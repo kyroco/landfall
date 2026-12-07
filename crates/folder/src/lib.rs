@@ -1,0 +1,125 @@
+//! Giving an agent its files on Linux. The agent gets a folder holding a commit's
+//! files, and every command run through [`LinuxFolders::run`] comes back with the
+//! list of what it read inside the folder: each file it opened, each folder it
+//! listed, and each path it asked for that was not there.
+//!
+//! The folder is a FUSE mount over a plain git checkout kept beside it. Reads and
+//! writes of file contents go straight to the checkout through the kernel, so only
+//! looking up a name, opening and listing pass through this crate, and that is where
+//! the notes are taken.
+
+#![cfg(target_os = "linux")]
+
+mod checkout;
+mod mount;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus};
+use std::sync::{Mutex, MutexGuard};
+
+use landfall_core::{AgentFiles, AgentName, CommitId, Fault, Folder};
+
+pub use mount::Reads;
+
+/// Folders for the agents on this machine, each holding a commit of one repository.
+pub struct LinuxFolders {
+    source: String,
+    root: PathBuf,
+    served: Mutex<HashMap<AgentName, mount::Served>>,
+}
+
+/// What one command run in a folder gave.
+#[derive(Debug)]
+pub struct Ran {
+    pub status: ExitStatus,
+    pub reads: Reads,
+}
+
+impl LinuxFolders {
+    /// Folders made from the repository at `source` (a path or a URL git can
+    /// clone), each one placed under `root`.
+    pub fn new(source: impl Into<String>, root: impl Into<PathBuf>) -> Self {
+        LinuxFolders {
+            source: source.into(),
+            root: root.into(),
+            served: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Runs `command` in `agent`'s folder and notes everything it read there,
+    /// including what the processes it starts read.
+    pub fn run(&self, agent: &AgentName, command: &mut Command) -> Result<Ran, Fault> {
+        let served = self.served();
+        let folder = served
+            .get(agent)
+            .ok_or_else(|| no_folder(agent))?
+            .clone_handle();
+        // The lock is let go so other agents' folders keep working while this command runs.
+        drop(served);
+        folder.run(command)
+    }
+
+    fn served(&self) -> MutexGuard<'_, HashMap<AgentName, mount::Served>> {
+        // A panic while the lock was held leaves the map whole, so keep using it.
+        self.served
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn places(&self, agent: &AgentName) -> Result<(PathBuf, PathBuf), Fault> {
+        let name = &agent.0;
+        // The name becomes a folder name, so it must not climb out of the root or hide.
+        if name.is_empty() || name.starts_with('.') || name.contains('/') || name.contains('\0') {
+            return Err(Fault(format!(
+                "the agent name {name:?} cannot be a folder name"
+            )));
+        }
+        Ok((self.root.join(name), self.root.join(".landfall").join(name)))
+    }
+}
+
+impl AgentFiles for LinuxFolders {
+    fn give(&self, agent: &AgentName, at: &CommitId) -> Result<Folder, Fault> {
+        let (folder, checkout) = self.places(agent)?;
+        let mut served = self.served();
+        // Starting work again gives a fresh folder, so the old one is taken down first.
+        if let Some(old) = served.remove(agent) {
+            old.stop()?;
+        }
+        if checkout.exists() {
+            std::fs::remove_dir_all(&checkout)
+                .map_err(|e| fault("could not clear the old checkout", &checkout, e))?;
+        }
+        checkout::clone_at(&self.source, &checkout, at)?;
+        std::fs::create_dir_all(&folder)
+            .map_err(|e| fault("could not make the folder", &folder, e))?;
+        let mounted = mount::Served::start(&checkout, &folder)?;
+        served.insert(agent.clone(), mounted);
+        Ok(Folder(folder.to_string_lossy().into_owned()))
+    }
+
+    fn handed_in(&self, agent: &AgentName) -> Result<CommitId, Fault> {
+        if !self.served().contains_key(agent) {
+            return Err(no_folder(agent));
+        }
+        let (_, checkout) = self.places(agent)?;
+        checkout::head(&checkout)
+    }
+
+    fn content(&self, agent: &AgentName, path: &str) -> Result<Option<String>, Fault> {
+        if !self.served().contains_key(agent) {
+            return Err(no_folder(agent));
+        }
+        let (_, checkout) = self.places(agent)?;
+        checkout::content(&checkout, path)
+    }
+}
+
+fn no_folder(agent: &AgentName) -> Fault {
+    Fault(format!("{} has no folder", agent.0))
+}
+
+fn fault(what: &str, path: &Path, error: impl std::fmt::Display) -> Fault {
+    Fault(format!("{what} at {}: {error}", path.display()))
+}

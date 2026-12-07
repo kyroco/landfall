@@ -1,0 +1,225 @@
+// An agent's folder on Linux, served from real git repositories in both formats (LAND-2).
+#![cfg(target_os = "linux")]
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use landfall_core::{AgentFiles, AgentName, CommitId};
+use landfall_folder::LinuxFolders;
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "-c",
+            "user.name=Agent",
+            "-c",
+            "user.email=agent@example.com",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+fn scratch() -> PathBuf {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "folder-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::SeqCst)
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// A repository in `format` whose first commit holds a text file, a program, a
+/// link and a nested file, and whose second commit changes the text file.
+fn repository(format: &str) -> (PathBuf, CommitId, PathBuf) {
+    let place = scratch();
+    let source = place.join("source");
+    fs::create_dir_all(source.join("bin")).unwrap();
+    fs::create_dir_all(source.join("nested/deep")).unwrap();
+    git(
+        &source,
+        &[
+            "init",
+            "-q",
+            "-b",
+            "main",
+            &format!("--object-format={format}"),
+        ],
+    );
+    fs::write(source.join("a.txt"), "first\n").unwrap();
+    fs::write(source.join("bin/run.sh"), "#!/bin/sh\ncat a.txt\n").unwrap();
+    fs::set_permissions(source.join("bin/run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    std::os::unix::fs::symlink("a.txt", source.join("link")).unwrap();
+    fs::write(source.join("nested/deep/file.txt"), "deep\n").unwrap();
+    git(&source, &["add", "-A"]);
+    git(&source, &["commit", "-q", "-m", "first"]);
+    let first = CommitId(git(&source, &["rev-parse", "HEAD"]));
+    fs::write(source.join("a.txt"), "second\n").unwrap();
+    git(&source, &["commit", "-q", "-am", "second"]);
+    (source, first, place.join("agents"))
+}
+
+fn serve(format: &str) -> (LinuxFolders, AgentName, PathBuf, CommitId) {
+    let (source, first, root) = repository(format);
+    let folders = LinuxFolders::new(source.to_string_lossy(), &root);
+    let agent = AgentName("ada".into());
+    let folder = PathBuf::from(folders.give(&agent, &first).unwrap().0);
+    (folders, agent, folder, first)
+}
+
+fn every_file_reads_as_git_holds_it_and_git_works(format: &str) {
+    let (folders, agent, folder, first) = serve(format);
+
+    assert_eq!(fs::read_to_string(folder.join("a.txt")).unwrap(), "first\n");
+    assert_eq!(
+        fs::read_to_string(folder.join("nested/deep/file.txt")).unwrap(),
+        "deep\n"
+    );
+    let program = fs::metadata(folder.join("bin/run.sh")).unwrap();
+    assert_eq!(program.permissions().mode() & 0o111, 0o111);
+    assert_eq!(
+        fs::read_link(folder.join("link")).unwrap(),
+        Path::new("a.txt")
+    );
+    assert_eq!(fs::read_to_string(folder.join("link")).unwrap(), "first\n");
+    let ran = Command::new(folder.join("bin/run.sh"))
+        .current_dir(&folder)
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "first\n");
+
+    // Git reads every file again from the folder, so any byte, mark or link that differs from the commit shows.
+    assert_eq!(git(&folder, &["rev-parse", "HEAD"]), first.0);
+    git(&folder, &["update-index", "--really-refresh"]);
+    assert_eq!(git(&folder, &["status", "--porcelain"]), "");
+    assert_eq!(folders.handed_in(&agent).unwrap(), first);
+
+    fs::write(folder.join("a.txt"), "changed by the agent\n").unwrap();
+    fs::OpenOptions::new()
+        .append(true)
+        .open(folder.join("a.txt"))
+        .and_then(|mut f| std::io::Write::write_all(&mut f, b"and more\n"))
+        .unwrap();
+    fs::write(folder.join("new.txt"), "new\n").unwrap();
+    fs::remove_file(folder.join("nested/deep/file.txt")).unwrap();
+    fs::create_dir(folder.join("made")).unwrap();
+    fs::rename(folder.join("new.txt"), folder.join("made/moved.txt")).unwrap();
+    fs::set_permissions(folder.join("a.txt"), fs::Permissions::from_mode(0o755)).unwrap();
+    std::os::unix::fs::symlink("made/moved.txt", folder.join("link2")).unwrap();
+    let changed = git(&folder, &["status", "--porcelain"]);
+    assert!(
+        changed.contains("a.txt")
+            && changed.contains("made/")
+            && changed.contains("nested/deep/file.txt"),
+        "{changed}"
+    );
+
+    git(&folder, &["add", "-A"]);
+    git(&folder, &["commit", "-q", "-m", "the agent's work"]);
+    assert_eq!(git(&folder, &["status", "--porcelain"]), "");
+    git(&folder, &["fsck", "--no-progress"]);
+    let work = CommitId(git(&folder, &["rev-parse", "HEAD"]));
+    assert_ne!(work, first);
+    assert_eq!(folders.handed_in(&agent).unwrap(), work);
+    let tree = git(&folder, &["ls-tree", "-r", "--name-only", "HEAD"]);
+    assert_eq!(tree, "a.txt\nbin/run.sh\nlink\nlink2\nmade/moved.txt");
+    assert_eq!(
+        git(&folder, &["show", "HEAD:a.txt"]),
+        "changed by the agent\nand more"
+    );
+    assert!(git(&folder, &["ls-tree", "HEAD", "a.txt"]).starts_with("100755"));
+}
+
+#[test]
+fn a_sha1_folder_reads_as_git_holds_it_and_git_works() {
+    every_file_reads_as_git_holds_it_and_git_works("sha1");
+}
+
+#[test]
+fn a_sha256_folder_reads_as_git_holds_it_and_git_works() {
+    every_file_reads_as_git_holds_it_and_git_works("sha256");
+}
+
+fn sh(script: &str) -> Command {
+    let mut command = Command::new("sh");
+    command.args(["-c", script]);
+    command
+}
+
+fn set(paths: &[&str]) -> std::collections::BTreeSet<String> {
+    paths.iter().map(|p| p.to_string()).collect()
+}
+
+#[test]
+fn a_run_holds_every_file_opened_folder_listed_and_path_missing() {
+    let (folders, agent, _folder, _) = serve("sha256");
+    // The work is spread over processes the command starts, in more than one program.
+    let ran = folders
+        .run(
+            &agent,
+            &mut sh(
+                "cat a.txt > /dev/null; ls nested > /dev/null; test -e nope; \
+                     sh -c 'cat nested/deep/file.txt > /dev/null; ./bin/run.sh > /dev/null'; \
+                     python3 -c 'import os; os.path.exists(\"gone/away\")'; exit 3",
+            ),
+        )
+        .unwrap();
+    assert_eq!(ran.status.code(), Some(3));
+    assert!(
+        ran.reads
+            .opened
+            .is_superset(&set(&["a.txt", "nested/deep/file.txt", "bin/run.sh"])),
+        "{:?}",
+        ran.reads
+    );
+    assert!(ran.reads.listed.contains("nested"), "{:?}", ran.reads);
+    assert!(
+        ran.reads.missing.is_superset(&set(&["nope", "gone"])),
+        "{:?}",
+        ran.reads
+    );
+    assert!(!ran.reads.opened.contains("link"), "{:?}", ran.reads);
+}
+
+#[test]
+fn runs_at_the_same_time_each_hold_only_their_own_reads() {
+    let (folders, agent, _folder, _) = serve("sha1");
+    let (one, two) = std::thread::scope(|s| {
+        let one = s.spawn(|| {
+            folders
+                .run(&agent, &mut sh("cat a.txt; sleep 1; cat a.txt"))
+                .unwrap()
+        });
+        let two = s.spawn(|| {
+            folders
+                .run(&agent, &mut sh("cat link; sleep 1; ls bin"))
+                .unwrap()
+        });
+        (one.join().unwrap(), two.join().unwrap())
+    });
+    assert!(
+        one.reads.opened.contains("a.txt") && !one.reads.opened.contains("link"),
+        "{:?}",
+        one.reads
+    );
+    assert!(one.reads.listed.is_empty(), "{:?}", one.reads);
+    assert!(
+        two.reads.opened.contains("link") && two.reads.listed.contains("bin"),
+        "{:?}",
+        two.reads
+    );
+}

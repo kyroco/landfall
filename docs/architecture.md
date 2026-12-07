@@ -55,7 +55,7 @@ the program chooses each part, and the core never does.
 | Doing the git work | `GitWork` | A Rust git library (gitoxide), on SHA-1 and SHA-256 | LAND-3 |
 | Copying landed work out | `CopyOut` | A push to GitHub | LAND-7 |
 | Keeping the results of checks | `ResultStore` | One SQLite file on the server | LAND-4 |
-| Giving an agent its files | `AgentFiles` | A folder on Linux that the helper serves file by file | LAND-2 |
+| Giving an agent its files | `AgentFiles` | A folder on Linux that the helper serves file by file: `crates/folder` (ADR-0004) | LAND-2 |
 | Running a check | `CheckRunner` | On the agent's own machine, through the helper | LAND-5 |
 | Telling an agent news | `NewsDesk` | The answer to its open "wait for news" request | LAND-8 |
 | Taking requests from agents | `FrontDoor` | Five requests, as MCP tools and on a command line | LAND-9 |
@@ -70,6 +70,7 @@ core.
 |---|---|---|
 | The repository's files, commits and branches | `GitWork` | Commit ids, content ids, a merge or a clash, a move or "someone moved it", a git pack of commits, a count of landings, the commit the copy out last held; it takes an agent's commits in as a git pack |
 | The results of checks | `ResultStore` | Passed, failed with what the check printed last and the paths that run read, or unknown, for a check and its inputs |
+| An agent's folder and the checkout behind it | `AgentFiles` (`crates/folder`) | The folder's path, the commit handed in, the content id of a path in it now, and what a run read |
 
 No other part reads or writes these. The results part never reads a file of
 the repository itself: the flow hands it a way to ask the git part for the
@@ -109,8 +110,9 @@ content of a path in the merged commit.
 ## Where the code is behind this page
 
 - `GitWork` has a real part, `crates/git` (ADR-0002), `ResultStore` has
-  one, `crates/results` (ADR-0003), and `CopyOut` has one, `crates/github`
-  (ADR-0006). The other real parts are LAND-2, LAND-5, LAND-8 and LAND-9.
+  one, `crates/results` (ADR-0003), `AgentFiles` has one, `crates/folder`
+  (ADR-0004), and `CopyOut` has one, `crates/github` (ADR-0006). The other
+  real parts are LAND-5, LAND-8 and LAND-9.
 - The GitHub part takes its repository and branch as a value, and reads its
   key from the machine. The settings file that names them is LAND-15.
 - "I am done" carries the agent's commits as a git pack, and the flow takes
@@ -122,4 +124,6 @@ content of a path in the merged commit.
 - "What is the state" answers the shared branch's newest commit, where the
   asker's own work started, and how GitHub's copy stands. The other agents
   nearby come with LAND-8.
+- The folder takes its commits from a repository the agent's machine can
+  clone. Getting them from the server is LAND-9.
 - Agents have names but no tokens yet. That is LAND-9.

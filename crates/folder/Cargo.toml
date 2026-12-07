@@ -1,0 +1,14 @@
+[package]
+name = "landfall-folder"
+version = "0.1.0"
+description = "Landfall's folder for an agent on Linux: it serves a commit's files and notes every file a command reads."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# The folder is served with FUSE, which only the Linux agents need, so on a Mac this crate builds empty.
+[target.'cfg(target_os = "linux")'.dependencies]
+landfall-core = { path = "../core" }
+fuser = "0.19"
+gix = { version = "0.91", default-features = false, features = ["sha1", "sha256", "worktree-mutation", "blocking-network-client"] }
+libc = "0.2"

@@ -1,0 +1,91 @@
+//! The plain checkout a folder is served from, made with the git library so both
+//! SHA-1 and SHA-256 repositories work.
+
+use std::path::Path;
+use std::sync::atomic::AtomicBool;
+
+use gix::refs::transaction::PreviousValue;
+use landfall_core::{CommitId, Fault};
+
+/// Clones `source` into `into` and checks out commit `at` on the branch the
+/// clone starts on, so the agent works on that branch as it always would.
+pub fn clone_at(source: &str, into: &Path, at: &CommitId) -> Result<(), Fault> {
+    let stop = AtomicBool::new(false);
+    let mut clone = gix::prepare_clone(source, into).map_err(|e| failed("prepare the clone", e))?;
+    let (mut checkout, _) = clone
+        .fetch_then_checkout(gix::progress::Discard, &stop)
+        .map_err(|e| failed("fetch", e))?;
+    let repo = checkout.repo();
+    let commit =
+        gix::ObjectId::from_hex(at.0.as_bytes()).map_err(|e| failed("read the commit id", e))?;
+    repo.find_commit(commit)
+        .map_err(|e| failed("find the commit", e))?;
+    let head = repo.head_name().map_err(|e| failed("read HEAD", e))?;
+    match head {
+        // The branch HEAD names is pointed at the commit, so the checkout below writes exactly that commit's files.
+        Some(branch) => {
+            repo.reference(branch, commit, PreviousValue::Any, "landfall: start work")
+                .map_err(|e| failed("point the branch at the commit", e))?;
+        }
+        None => {
+            return Err(Fault(
+                "the repository's HEAD names no branch, so there is nothing to work on".into(),
+            ));
+        }
+    }
+    checkout
+        .main_worktree(gix::progress::Discard, &stop)
+        .map_err(|e| failed("check out the files", e))?;
+    Ok(())
+}
+
+/// The commit the checkout's HEAD points at now.
+pub fn head(checkout: &Path) -> Result<CommitId, Fault> {
+    let repo = gix::open(checkout).map_err(|e| failed("open the folder's repository", e))?;
+    let id = repo.head_id().map_err(|e| failed("read HEAD", e))?;
+    Ok(CommitId(id.to_string()))
+}
+
+/// The id of what is at `path` in the checkout now, named as the git part names
+/// content: a file or link is the id git would give its bytes, and a folder is
+/// the id of its listing, its names sorted one a line with a slash after each
+/// folder. `None` when nothing is there.
+pub fn content(checkout: &Path, path: &str) -> Result<Option<String>, Fault> {
+    let hash = gix::open(checkout)
+        .map_err(|e| failed("open the folder's repository", e))?
+        .object_hash();
+    let real = checkout.join(path);
+    let meta = match std::fs::symlink_metadata(&real) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(failed("read the path", e)),
+    };
+    let bytes = if meta.file_type().is_symlink() {
+        use std::os::unix::ffi::OsStrExt;
+        let target = std::fs::read_link(&real).map_err(|e| failed("read the link", e))?;
+        target.as_os_str().as_bytes().to_vec()
+    } else if meta.is_dir() {
+        let mut names = Vec::new();
+        for entry in std::fs::read_dir(&real).map_err(|e| failed("list the folder", e))? {
+            let entry = entry.map_err(|e| failed("list the folder", e))?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            // Git's own folder is never in a commit, so it is never in a listing the git part names.
+            if path.is_empty() && name == ".git" {
+                continue;
+            }
+            let folder = entry.file_type().map_err(|e| failed("list the folder", e))?.is_dir();
+            names.push(if folder { format!("{name}/") } else { name });
+        }
+        names.sort();
+        names.join("\n").into_bytes()
+    } else {
+        std::fs::read(&real).map_err(|e| failed("read the file", e))?
+    };
+    let id = gix::objs::compute_hash(hash, gix::objs::Kind::Blob, &bytes)
+        .map_err(|e| failed("name the content", e))?;
+    Ok(Some(id.to_string()))
+}
+
+fn failed(what: &str, error: impl std::fmt::Display) -> Fault {
+    Fault(format!("could not {what}: {error}"))
+}

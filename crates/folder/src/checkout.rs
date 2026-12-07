@@ -33,11 +33,16 @@ pub fn clone_at(source: &str, into: &Path, at: &CommitId) -> Result<(), Fault> {
             ));
         }
     }
-    checkout
+    let (repo, _) = checkout
         .main_worktree(gix::progress::Discard, &stop)
         .map_err(|e| failed("check out the files", e))?;
-    // A submodule's files are not checked out, so git in the folder would see it as deleted.
-    if into.join(".gitmodules").exists() {
+    // A submodule's files are not checked out, so the folder would not hold what git holds there.
+    let index = repo.index().map_err(|e| failed("read the index", e))?;
+    if index
+        .entries()
+        .iter()
+        .any(|entry| entry.mode == gix::index::entry::Mode::COMMIT)
+    {
         return Err(Fault(
             "the repository has submodules, and an agent's folder does not serve them".into(),
         ));

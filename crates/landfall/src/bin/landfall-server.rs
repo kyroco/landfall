@@ -118,48 +118,59 @@ fn server_settings(args: &[String], place: &Place) -> Result<ServerSettings, Str
         copy_to: None,
     };
     let mut branch = place.repo.branch.clone();
-    match std::fs::read_to_string(&file) {
-        Ok(text) => {
-            let wrong = |setting: &str, right: &str| {
+    match std::fs::read(&file) {
+        Ok(bytes) => {
+            let text = String::from_utf8(bytes).map_err(|_| {
                 format!(
-                    "{}: {setting} should be {right}; mend it, then start the server again.",
-                    file.display()
-                )
-            };
-            // The error's own words are left out, since they can quote the file.
-            let table: toml::Table = text.parse().map_err(|e: toml::de::Error| {
-                let line = e
-                    .span()
-                    .map_or(1, |span| text[..span.start].matches('\n').count() + 1);
-                format!(
-                    "{} line {line} is not a setting; a setting is written as name = \"value\", then start the server again.",
+                    "{} should be text in UTF-8; save it as UTF-8, then start the server again.",
                     file.display()
                 )
             })?;
-            for (key, value) in table {
-                let value = value.as_str().map(str::to_string);
-                match key.as_str() {
+            // No message quotes the file, since it reaches the server's log; each names the line.
+            let at = |span: std::ops::Range<usize>| landfall_checks::line_of(&text, span.start);
+            let wrong = |line: usize, setting: &str, right: &str| {
+                format!(
+                    "{} line {line}: {setting} should be {right}; mend it, then start the server again.",
+                    file.display()
+                )
+            };
+            let table = toml::de::DeTable::parse(&text).map_err(|e| {
+                format!(
+                    "{} line {} is not a setting; a setting is written as name = \"value\", then start the server again.",
+                    file.display(),
+                    e.span().map_or(1, at)
+                )
+            })?;
+            for (key, value) in table.get_ref() {
+                let line = at(key.span());
+                let value = value.get_ref().as_str().map(str::to_string);
+                match key.get_ref().as_ref() {
                     "branch" => {
                         branch = Some(value.ok_or_else(|| {
-                            wrong("branch", "a branch name in quotes, such as \"main\"")
+                            wrong(line, "branch", "a branch name in quotes, such as \"main\"")
                         })?)
                     }
                     "listen" => {
                         settings.listen = value.ok_or_else(|| {
-                            wrong("listen", "an address in quotes, such as \"127.0.0.1:7777\"")
+                            wrong(
+                                line,
+                                "listen",
+                                "an address in quotes, such as \"127.0.0.1:7777\"",
+                            )
                         })?
                     }
                     "copy_to" => {
                         settings.copy_to = Some(value.ok_or_else(|| {
                             wrong(
+                                line,
                                 "copy_to",
-                                "a GitHub repository in quotes, as \"owner/name\"",
+                                "a GitHub repository in quotes, such as \"kyroco/landfall\"",
                             )
                         })?)
                     }
-                    other => {
+                    _ => {
                         return Err(format!(
-                            "{}: {other} is not a setting; the settings are branch, listen and copy_to.",
+                            "{} line {line} is not a setting; the settings are branch, listen and copy_to.",
                             file.display()
                         ));
                     }
@@ -240,6 +251,17 @@ fn serve(args: &[String]) -> Result<(), String> {
             )
         })?;
     }
+    // With no key GitHub refuses every push, so the owner hears it now, not never.
+    if let Some(repository) = &settings.copy_to
+        && std::env::var(landfall_github::TOKEN_SETTING)
+            .unwrap_or_default()
+            .is_empty()
+    {
+        return Err(format!(
+            "copy_to names {repository}, but {} is not set, so GitHub would refuse every copy; set it to a GitHub key that may push there, then start the server again.",
+            landfall_github::TOKEN_SETTING
+        ));
+    }
     let copy_out = match &settings.copy_to {
         Some(repository) => {
             let github = landfall_github::GitHub::start(
@@ -257,7 +279,13 @@ fn serve(args: &[String]) -> Result<(), String> {
     };
     let link = HelperLink::new(&settings.branch, git.clone());
     let door = landfall_door::server::open(&settings.listen, data.clone(), link.clone())
-        .map_err(|f| f.0)?;
+        .map_err(|f| {
+            format!(
+                "{}; set listen in {} or give --listen an address of this machine that is free, such as \"{LISTEN}\".",
+                f.0,
+                data.join(SERVER_SETTINGS).display()
+            )
+        })?;
     let parts = Parts {
         git,
         copy_out,
@@ -291,8 +319,9 @@ fn serve(args: &[String]) -> Result<(), String> {
         Some(repository) => said += &format!("Each landing is copied to GitHub's {repository}.\n"),
         None => {
             said += &format!(
-                "Landings are not copied to GitHub; set copy_to in {} to copy them.\n",
-                data.join(SERVER_SETTINGS).display()
+                "Landings are not copied to GitHub; set copy_to in {}, and {} to a GitHub key that may push there, to copy them.\n",
+                data.join(SERVER_SETTINGS).display(),
+                landfall_github::TOKEN_SETTING
             )
         }
     }

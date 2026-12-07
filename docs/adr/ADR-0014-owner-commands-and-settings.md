@@ -49,19 +49,24 @@ with what it does, and a plain answer when a setting is wrong.
      saying what it does, and leaves a file that is already there as it is.
      The owner only has to fill in the checks and commit the file.
    - `add-agent <name>` prints the agent's new token once, and the command to
-     run on its machine with that token. `remove-agent <name>` takes the
-     agent's access away; the server reads the agents file on every request
-     (ADR-0012), so it holds at once.
+     run on its machine with that token, naming the address the server last
+     listened at, which `serve` keeps in the file `address` in the data
+     folder. `remove-agent <name>` takes the agent's access away; the server
+     reads the agents file on every request (ADR-0012), so it holds at once.
+     The agents file is locked with a file lock while it is rewritten, so
+     owner commands run side by side lose no agent.
    - `--repo <path>` and `--data <folder>` point any of them elsewhere.
 2. The server's own settings are `branch`, `listen` and `copy_to`, in
    `settings.toml` in the data folder, so they are no check's input. A flag
    (`--branch`, `--listen`, `--copy-to`) wins over the file. The key for
    GitHub is never in a file: it is read from the machine setting
-   `LANDFALL_GITHUB_TOKEN` (ADR-0006).
+   `LANDFALL_GITHUB_TOKEN` (ADR-0006). With `copy_to` set and no key there,
+   `serve` stops, since GitHub would refuse every copy.
 3. `landfall.toml` holds only the checks. A name it does not know, such as
    `[check]`, is a mistake, since a misspelled table would quietly run no
-   check. When the file cannot be read as TOML, the answer gives the line and
-   not the error's own words, since those can quote the file.
+   check. No answer about either settings file quotes it, neither a name in
+   it nor the TOML reader's own words, since the server's answer reaches its
+   log: each names the line of the mistake and what a right one looks like.
 4. On a mistake in either file, or in a flag, `serve` stops before it
    listens, and says which setting is wrong and what a right value looks
    like. A mistake in `landfall.toml` on the shared branch is found by

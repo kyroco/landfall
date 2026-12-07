@@ -11,7 +11,8 @@ Decisions are in `docs/adr`. Written December 7, 2026 for LAND-1.
 1. An agent asks to **start work**. It gets a folder holding the files of the
    shared branch.
 2. The agent **runs a check** through Landfall, with any command, in any
-   language. Landfall notes every file the check opened, every folder it
+   language. A check that already passed with exactly the inputs the agent's
+   folder gives is answered from the kept results and not run again. Landfall notes every file the check opened, every folder it
    listed, and every path it asked for that was not there, and keeps the
    result under the check's name and the exact content of those inputs.
 3. The agent says **I am done**. Landfall merges the work onto the newest

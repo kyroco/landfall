@@ -29,6 +29,8 @@ pub struct Helper {
     branch: String,
     /// The server numbers each hello, and a server started again needs a new one.
     session: AtomicU64,
+    /// How many folders this helper has given, so a request can tell whether it made one.
+    gives: AtomicU64,
 }
 
 /// The parts the helper answers the server's calls with.
@@ -65,6 +67,7 @@ impl Helper {
             agent: AgentName(name.to_string()),
             branch: String::new(),
             session: AtomicU64::new(0),
+            gives: AtomicU64::new(0),
         };
         helper.branch = helper.hello()?;
         Ok(helper)
@@ -225,6 +228,7 @@ impl Helper {
                     let folder = PathBuf::from(&folder.0);
                     write_given(&local.given_at, &folder, &at);
                     *lock(given) = Some((folder, at));
+                    self.gives.fetch_add(1, Ordering::SeqCst);
                 }
                 Done::folder(folder)
             }
@@ -273,7 +277,7 @@ impl Helper {
             Ask::State => "see the state",
             Ask::WaitForNews => "wait for news",
         };
-        let before = lock(given).clone();
+        let gives = self.gives.load(Ordering::SeqCst);
         let starting = matches!(ask, Ask::StartWork);
         let pack = match ask {
             Ask::Done => match self.new_commits(local, given) {
@@ -290,7 +294,7 @@ impl Helper {
             },
             // A start that failed after the folder was made names it, so the agent can mend what broke there.
             Err(problem) => match lock(given).clone() {
-                Some((folder, _)) if starting && lock(given).clone() != before => {
+                Some((folder, _)) if starting && self.gives.load(Ordering::SeqCst) != gives => {
                     Back::Problem(format!(
                         "{problem}\nYour new folder is {}, holding the newest shared branch.",
                         folder.display()

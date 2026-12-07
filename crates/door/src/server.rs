@@ -3,6 +3,7 @@
 //! the helpers' own requests, under the same check of name and token, to the
 //! link to the helpers, which it is handed and does not own.
 
+use std::io::Read;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -15,6 +16,9 @@ use crate::wire::{Said, Sent};
 
 /// The header naming the agent a request is from; its token must be that agent's.
 pub const AGENT_HEADER: &str = "Landfall-Agent";
+/// The largest body a request may carry, far above any pack of an agent's
+/// work, so a request claiming more is refused before any of it is read.
+const LARGEST_BODY: usize = 1 << 30;
 
 /// The front door on the server: it listens at one address.
 pub struct WebDoor {
@@ -41,17 +45,31 @@ impl WebDoor {
     fn handle(&self, flow: &Flow, mut request: tiny_http::Request) {
         let (status, body) = self.answer(flow, &mut request);
         let json = Header::from_bytes("Content-Type", "application/json").expect("a valid header");
+        let mut response = Response::from_data(body)
+            .with_status_code(status)
+            .with_header(json);
+        // A body too large to take is never read, so the connection it came on is closed.
+        if status == 413 {
+            response.add_header(Header::from_bytes("Connection", "close").expect("a valid header"));
+        }
         // An agent that hung up gets no answer, and nothing else is lost.
-        let _ = request.respond(
-            Response::from_data(body)
-                .with_status_code(status)
-                .with_header(json),
-        );
+        let _ = request.respond(response);
     }
 
     fn answer(&self, flow: &Flow, request: &mut tiny_http::Request) -> (u16, Vec<u8>) {
         if *request.method() != Method::Post {
             return problem(405, "the front door takes only POST requests");
+        }
+        // Checked on the length the request claims, before the token, so a request from anyone is refused unread.
+        if request
+            .body_length()
+            .is_some_and(|length| length > LARGEST_BODY)
+        {
+            eprintln!("landfall: refused a request whose body is too large");
+            return problem(
+                413,
+                "the request's body is larger than the front door takes",
+            );
         }
         let header = |name: &str| {
             request
@@ -78,8 +96,17 @@ impl WebDoor {
             }
         };
         let mut body = Vec::new();
-        if let Err(e) = request.as_reader().read_to_end(&mut body) {
+        // A body sent in pieces names no length up front, so it is cut off one byte past the largest taken.
+        if let Err(e) =
+            Read::take(request.as_reader(), LARGEST_BODY as u64 + 1).read_to_end(&mut body)
+        {
             return problem(400, &format!("could not read the request: {e}"));
+        }
+        if body.len() > LARGEST_BODY {
+            return problem(
+                413,
+                "the request's body is larger than the front door takes",
+            );
         }
         match request.url() {
             "/ask" => self.ask(flow, &agent, &body),

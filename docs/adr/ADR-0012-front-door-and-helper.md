@@ -51,6 +51,15 @@ container cannot be reached from outside, so the server cannot call it.
    gives HTTPS). Every request carries the header `Landfall-Agent` with the
    agent's name and `Authorization: Bearer` with its token; the server
    refuses it unless that token is that agent's, before it reads the body.
+   Before even that, a request whose body claims more than 1 GB, far above
+   any pack of an agent's work, is refused unread and its connection closed,
+   since the server is reached at a public address and anyone can send one;
+   a body sent in pieces is cut off at the same size. The HTTP library is
+   `tiny_http_dh`, the maintained fork of tiny_http with the same API,
+   because tiny_http 0.12.0 throws away an unread body by first allocating
+   a buffer the size the request claims, so one request with no token and
+   a huge claimed size stopped the whole server. The fork needs Rust 1.98.1
+   or newer.
 3. Tokens are kept in the file `agents` in the server's data folder, one line
    per agent: its name and the SHA-256 of its token. The file is read on every
    request, so a token taken away is refused at once. `agents::add` and

@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::flow::{Answer, Flow, Request};
 use crate::points::{
-    AgentFiles, AgentName, CheckName, CheckRun, CheckRunner, CommitId, CopyOut, Fault, Folder,
-    FrontDoor, GitWork, Input, Known, Merge, Move, News, NewsDesk, Parts, ResultStore,
+    AgentFiles, AgentName, CheckName, CheckRun, CheckRunner, CommitId, CopyOut, CopyState, Fault,
+    Folder, FrontDoor, GitWork, Input, Known, Merge, Move, News, NewsDesk, Parts, ResultStore,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -45,7 +45,7 @@ impl StandIns {
         let news = Arc::new(StandInNews::default());
         let parts = Parts {
             git: git.clone(),
-            copy_out: copy_out.clone(),
+            copy_out: Some(copy_out.clone()),
             results: results.clone(),
             files: agent_files.clone(),
             runner: runner.clone(),
@@ -223,9 +223,27 @@ impl GitWork for StandInGit {
         // A stand-in agent commits straight into this repository, so its commits are already here.
         Ok(())
     }
+
+    fn pack(&self, _work: &CommitId, _since: &CommitId) -> Result<Vec<u8>, Fault> {
+        // Every stand-in commit is already wherever it is needed, so a pack carries nothing.
+        Ok(vec![])
+    }
+
+    fn landings_between(&self, older: &CommitId, newer: &CommitId) -> Result<Option<usize>, Fault> {
+        let commits = lock(&self.commits);
+        let (mut at, mut count) = (newer.clone(), 0);
+        while at != *older {
+            match commits.get(&at).and_then(|commit| commit.parents.first()) {
+                Some(parent) => at = parent.clone(),
+                None => return Ok(None),
+            }
+            count += 1;
+        }
+        Ok(Some(count))
+    }
 }
 
-/// Copies out to a list in memory.
+/// Copies out to a list in memory, so it always holds the newest landing.
 #[derive(Default)]
 pub struct StandInCopyOut {
     copied: Mutex<Vec<CommitId>>,
@@ -241,6 +259,10 @@ impl CopyOut for StandInCopyOut {
     fn copy(&self, landed: &CommitId) -> Result<(), Fault> {
         lock(&self.copied).push(landed.clone());
         Ok(())
+    }
+
+    fn state(&self, _shared: &CommitId) -> Result<CopyState, Fault> {
+        Ok(CopyState::UpToDate)
     }
 }
 

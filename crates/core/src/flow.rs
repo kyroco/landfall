@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use crate::points::{
-    AgentName, CheckName, CommitId, Fault, Folder, Known, Merge, Move, News, Parts,
+    AgentName, CheckName, CommitId, CopyState, Fault, Folder, Known, Merge, Move, News, Parts,
 };
 
 /// The five things an agent can ask for.
@@ -26,17 +26,19 @@ pub enum Answer {
         passed: bool,
     },
     /// The work is on the shared branch as `commit`; `copied_out` says whether
-    /// the copy out went through too.
+    /// the copy out went through too, and is false when no copy out is set.
     Landed {
         commit: CommitId,
         copied_out: bool,
     },
     Clash(Vec<String>),
     CheckFailed(CheckName),
-    /// The shared branch's newest commit, and the commit the asker's open work started from.
+    /// The shared branch's newest commit, the commit the asker's open work
+    /// started from, and how the copy out stands.
     State {
         shared: CommitId,
         open_work: Option<CommitId>,
+        copy: CopyState,
     },
     News(Option<News>),
     /// The request cannot be done as asked; the words say what to do instead.
@@ -119,7 +121,11 @@ impl Flow {
             }
         };
         self.open_work().remove(agent);
-        let copied_out = self.parts.copy_out.copy(&landed).is_ok();
+        // A copy out that fails does not undo the landing; the copy out tries again later.
+        let copied_out = match &self.parts.copy_out {
+            Some(copy_out) => copy_out.copy(&landed).is_ok(),
+            None => false,
+        };
         self.parts.news.tell(agent, News::Landed(landed.clone()))?;
         Ok(Answer::Landed {
             commit: landed,
@@ -159,7 +165,15 @@ impl Flow {
     fn state(&self, agent: &AgentName) -> Result<Answer, Fault> {
         let shared = self.parts.git.tip()?;
         let open_work = self.open_work().get(agent).cloned();
-        Ok(Answer::State { shared, open_work })
+        let copy = match &self.parts.copy_out {
+            Some(copy_out) => copy_out.state(&shared)?,
+            None => CopyState::NotSet,
+        };
+        Ok(Answer::State {
+            shared,
+            open_work,
+            copy,
+        })
     }
 
     fn open_work(&self) -> std::sync::MutexGuard<'_, HashMap<AgentName, CommitId>> {

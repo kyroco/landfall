@@ -67,6 +67,21 @@ pub enum Move {
     SomeoneMovedIt,
 }
 
+/// How the copy out stands against the shared branch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyState {
+    /// No copy out is set, so Landfall runs without one.
+    NotSet,
+    /// The copy has not answered since Landfall started, so how far behind it is is not known.
+    NotReached,
+    /// The copy holds the shared branch's newest commit.
+    UpToDate,
+    /// The copy is this many landings behind, and is tried again later.
+    Behind(usize),
+    /// Someone put commits on the copy that Landfall does not hold, so Landfall leaves it alone.
+    HasOtherCommits,
+}
+
 /// What an agent is told when something happens to its work.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum News {
@@ -101,11 +116,20 @@ pub trait GitWork: Send + Sync {
     fn move_shared(&self, from: &CommitId, to: &CommitId) -> Result<Move, Fault>;
     /// Stores an agent's commits, handed in as a git pack, and moves no branch.
     fn take_in(&self, pack: &[u8]) -> Result<(), Fault>;
+    /// A git pack of every commit of `work` that `since` lacks, with the files
+    /// and folders they add.
+    fn pack(&self, work: &CommitId, since: &CommitId) -> Result<Vec<u8>, Fault>;
+    /// How many landings lead from `older` to `newer`, following each commit's
+    /// first parent, or `None` when `older` is not on that line or is not held here.
+    fn landings_between(&self, older: &CommitId, newer: &CommitId) -> Result<Option<usize>, Fault>;
 }
 
 /// Copying landed work out, so people and CI can see it.
 pub trait CopyOut: Send + Sync {
+    /// Brings the copy up to the shared branch, which `landed` just moved, and never moves it backward.
     fn copy(&self, landed: &CommitId) -> Result<(), Fault>;
+    /// How the copy stands against `shared`, the shared branch's newest commit.
+    fn state(&self, shared: &CommitId) -> Result<CopyState, Fault>;
 }
 
 /// Keeping the results of checks. The only part that touches where results are kept.
@@ -161,11 +185,12 @@ pub trait FrontDoor: Send + Sync {
 }
 
 /// The parts the flow runs with, one for each job it hands out. The front door
-/// is not here because it calls the flow, not the other way round.
+/// is not here because it calls the flow, not the other way round. A copy out
+/// is optional because a repository may have nowhere to copy to.
 #[derive(Clone)]
 pub struct Parts {
     pub git: Arc<dyn GitWork>,
-    pub copy_out: Arc<dyn CopyOut>,
+    pub copy_out: Option<Arc<dyn CopyOut>>,
     pub results: Arc<dyn ResultStore>,
     pub files: Arc<dyn AgentFiles>,
     pub runner: Arc<dyn CheckRunner>,

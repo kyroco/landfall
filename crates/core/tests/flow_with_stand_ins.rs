@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use landfall_core::stand_in::{StandInFrontDoor, StandInResults, StandIns};
 use landfall_core::{
-    AgentName, Answer, CheckName, CheckRun, Fault, Flow, FrontDoor, GitWork, Known, News, Parts,
-    Request, ResultStore,
+    AgentName, Answer, CheckName, CheckRun, CopyState, Fault, Flow, FrontDoor, GitWork, Known,
+    News, Parts, Request, ResultStore,
 };
 
 /// A results part the core has never seen: it counts lookups and hands the rest to the stand-in.
@@ -130,7 +130,8 @@ fn two_agents_work_is_taken_in_merged_looked_up_and_landed() {
         answers[2],
         Answer::State {
             shared: bob_landed.clone(),
-            open_work: None
+            open_work: None,
+            copy: CopyState::UpToDate,
         }
     );
     assert_eq!(

@@ -3,6 +3,7 @@
 ## Status
 
 Accepted, December 7, 2026 (LAND-3).
+Revised the same day (LAND-7, ADR-0004): `pack` is a call on `GitWork`, so the GitHub part can ask for one.
 
 ## Principle Alignment
 
@@ -46,7 +47,7 @@ folder, on its own machine.
    `gix-pack`, with both hash formats turned on.
 2. `GitWork` gains one call, `take_in(pack)`, which stores the commits of a git
    pack and moves no branch. The same git part, opened on the agent's own
-   repository, makes that pack with `Git::pack(work, since)`: every commit of
+   repository, makes that pack with `pack(work, since)`: every commit of
    `work` that `since` lacks, with the files and folders they add.
 3. A merge is a merge commit whose parents are the shared branch's commit and
    the agent's commit, made by "Landfall", so the agent's commits keep their

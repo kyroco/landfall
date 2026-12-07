@@ -351,6 +351,50 @@ fn a_run_holds_each_name_it_looked_at_without_opening_with_its_kind() {
     }
 }
 
+fn a_run_holds_what_it_changed_as_it_was_when_the_run_started(format: &str) {
+    let (folders, agent, folder, _) = serve(format);
+    let head = |path: &str| {
+        format!(
+            "file:{}",
+            git(&folder, &["rev-parse", &format!("HEAD:{path}")])
+        )
+    };
+    let deep_listing = folders.content(&agent, "nested/deep").unwrap();
+    // Rewritten in place, saved over through a renamed temporary file, deleted, and a folder listed then added to.
+    let ran = folders
+        .run(
+            &agent,
+            &mut sh(
+                "ls nested/deep > /dev/null; cat a.txt > /dev/null; echo tidy > a.txt; \
+                     cat nested/deep/file.txt > /dev/null; echo saved > nested/deep/.new; \
+                     mv nested/deep/.new nested/deep/file.txt; \
+                     cat bin/run.sh > /dev/null; rm bin/run.sh; echo out > nested/deep/report",
+            ),
+        )
+        .unwrap();
+    assert!(ran.status.success());
+    let read = read(&ran);
+    for path in ["a.txt", "nested/deep/file.txt", "bin/run.sh"] {
+        assert_eq!(
+            read.get(path),
+            Some(&Some(head(path))),
+            "{path} in {read:?}"
+        );
+    }
+    assert_eq!(read.get("nested/deep"), Some(&deep_listing), "{read:?}");
+    assert_eq!(fs::read_to_string(folder.join("a.txt")).unwrap(), "tidy\n");
+}
+
+#[test]
+fn a_sha1_run_holds_what_it_changed_as_it_was_when_the_run_started() {
+    a_run_holds_what_it_changed_as_it_was_when_the_run_started("sha1");
+}
+
+#[test]
+fn a_sha256_run_holds_what_it_changed_as_it_was_when_the_run_started() {
+    a_run_holds_what_it_changed_as_it_was_when_the_run_started("sha256");
+}
+
 #[test]
 fn a_run_that_looks_at_a_pipe_or_a_socket_in_the_folder_ends() {
     let (folders, agent, _folder, _) = serve("sha1");

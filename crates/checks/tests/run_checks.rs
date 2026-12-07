@@ -233,6 +233,37 @@ fn runs_listed_checks_and_answers_from_what_is_kept(setup: &Setup) {
     assert_eq!(setup.runs()[before..], ["bad", "one.sh", "two.sh"]);
 }
 
+#[test]
+fn a_check_that_rewrites_what_it_read_runs_again_on_the_rewritten_files() {
+    for format in ["sha1", "sha256"] {
+        let setup = Setup::new(format);
+        let ada = AgentName("ada".into());
+        let (folder, _) = setup.start(&ada);
+        let note = setup.runs.display();
+        let settings = fs::read_to_string(folder.join("landfall.toml"))
+            .unwrap()
+            .replace(
+                "[checks]\n",
+                &format!(
+                    "[checks]\ntidy = \"echo tidy >> {note}; cat a.txt; echo tidied > a.txt\"\n"
+                ),
+            );
+        fs::write(folder.join("landfall.toml"), settings).unwrap();
+        assert_eq!(
+            setup.run(&ada, "tidy"),
+            answer("tidy", true, false, "first\n")
+        );
+        // The pass is kept under a.txt as the check found it, so the bytes it wrote have never been checked.
+        assert_eq!(
+            setup.run(&ada, "tidy"),
+            answer("tidy", true, false, "tidied\n")
+        );
+        // That second run found the bytes it wrote, so they are known now.
+        assert_eq!(setup.run(&ada, "tidy"), answer("tidy", true, true, ""));
+        assert_eq!(setup.runs(), ["tidy", "tidy"]);
+    }
+}
+
 fn lands_with_checks_run_on_the_merged_files(setup: &Setup) {
     let (ada, bob) = (AgentName("ada".into()), AgentName("bob".into()));
     let (ada_folder, _) = setup.start(&ada);

@@ -490,7 +490,14 @@ fn tokens_and_problems(format: &str) {
     let mut status = String::new();
     BufReader::new(&huge).read_line(&mut status).unwrap();
     assert!(status.starts_with("HTTP/1.1 4"), "{status}");
-    drop(huge);
+    // The server reads no more of that body: what the sender goes on sending ends the connection.
+    huge.set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let _ = huge.write_all(&[b'x'; 1 << 20]);
+    let _ = huge.write_all(b"\r\n\r\n");
+    let mut rest = Vec::new();
+    std::io::Read::read_to_end(&mut huge, &mut rest)
+        .expect("the server should close the connection");
 
     // A request with no helper behind it says how to start one.
     let nobody = Agent {

@@ -110,10 +110,12 @@ content of a path in the merged commit.
 - `GitWork` has a real part, `crates/git` (ADR-0002), and `ResultStore` has
   one, `crates/results` (ADR-0003). The other real parts are LAND-2 and
   LAND-5 to LAND-9.
-- The flow does not take an agent's commits in yet: carrying the pack to the
-  server is LAND-13, and calling `take_in` before the merge is LAND-6.
-- The flow tells only the agent that said it was done about a clash or a
-  failed check. Telling both agents whose work met is LAND-6 and LAND-8.
+- "I am done" carries the agent's commits as a git pack, and the flow takes
+  it in before the merge (ADR-0005). Carrying the pack from the agent's
+  machine to the server is LAND-13.
+- On a clash or a failed check, both agents are told, each with the other's
+  name (ADR-0005). The other agent hears it at its next "wait for news";
+  hearing it at once is LAND-8.
 - "What is the state" answers the shared branch's newest commit and where the
   asker's own work started. The other agents nearby and whether GitHub's copy
   is behind come with LAND-8 and LAND-7.

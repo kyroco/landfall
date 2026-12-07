@@ -22,3 +22,4 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0001](ADR-0001-core-and-points.md) | The core knows only the flow, and every part plugs in through a declared point | Accepted |
 | [ADR-0002](ADR-0002-git-part.md) | The git part uses gitoxide and takes an agent's work in as a git pack | Accepted |
 | [ADR-0003](ADR-0003-results-in-one-sqlite-file.md) | The results of checks are kept in one SQLite file, found by a key of their exact inputs | Accepted |
+| [ADR-0005](ADR-0005-the-lander.md) | The lander takes the pack in with "I am done", and names the agents whose landed work it met | Accepted |

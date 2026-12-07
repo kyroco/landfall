@@ -1,6 +1,6 @@
 //! The results part: keeps the result of each check by the check's name and the
 //! exact inputs it read, in one SQLite file. It fills the core's `ResultStore`
-//! point and is the only part that opens that file (docs/adr/ADR-0002).
+//! point and is the only part that opens that file (docs/adr/ADR-0003).
 
 use std::collections::HashMap;
 use std::path::Path;

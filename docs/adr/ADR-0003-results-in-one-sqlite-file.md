@@ -1,4 +1,4 @@
-# ADR-0002: The results of checks are kept in one SQLite file, found by a key of their exact inputs
+# ADR-0003: The results of checks are kept in one SQLite file, found by a key of their exact inputs
 
 ## Status
 

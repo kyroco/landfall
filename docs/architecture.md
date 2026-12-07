@@ -108,7 +108,7 @@ content of a path in the merged commit.
 ## Where the code is behind this page
 
 - `GitWork` has a real part, `crates/git` (ADR-0002), and `ResultStore` has
-  one, `crates/results` (ADR-0002). The other real parts are LAND-2 and
+  one, `crates/results` (ADR-0003). The other real parts are LAND-2 and
   LAND-5 to LAND-9.
 - The flow does not take an agent's commits in yet: carrying the pack to the
   server is LAND-13, and calling `take_in` before the merge is LAND-6.

@@ -79,7 +79,15 @@ impl Flow {
         if !self.open_work().contains_key(agent) {
             return Ok(refused_without_work());
         }
-        // An agent that asks for a check always runs it, even when a result is kept.
+        // A check that passed with exactly these inputs is never run again; any other is.
+        let files = &self.parts.files;
+        let known = self
+            .parts
+            .results
+            .lookup(check, &mut |path| files.content(agent, path))?;
+        if known == Known::Passed {
+            return Ok(Answer::CheckRan { passed: true });
+        }
         let run = self.parts.runner.run_in_folder(agent, check)?;
         self.parts.results.keep(check, &run)?;
         Ok(Answer::CheckRan { passed: run.passed })

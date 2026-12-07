@@ -319,6 +319,10 @@ impl AgentFiles for StandInFiles {
             .cloned()
             .ok_or_else(|| Fault(format!("{} has no folder", agent.0)))
     }
+
+    fn content(&self, agent: &AgentName, path: &str) -> Result<Option<String>, Fault> {
+        self.git.content(&self.handed_in(agent)?, path)
+    }
 }
 
 /// Runs a check by listing every folder and reading every file, through the

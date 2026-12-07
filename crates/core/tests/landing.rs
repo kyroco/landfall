@@ -84,7 +84,7 @@ impl GitWork for HeldGit {
         self.inner.take_in(pack)
     }
 
-    fn pack(&self, work: &CommitId, since: &CommitId) -> Result<Vec<u8>, Fault> {
+    fn pack(&self, work: &CommitId, since: Option<&CommitId>) -> Result<Vec<u8>, Fault> {
         self.inner.pack(work, since)
     }
 

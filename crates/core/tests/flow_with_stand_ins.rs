@@ -81,11 +81,7 @@ fn two_agents_work_is_taken_in_merged_looked_up_and_landed() {
         ],
     );
     assert_eq!(answers[0], Answer::CheckRan { passed: true });
-    let Answer::Landed {
-        commit: ada_landed,
-        copied_out: true,
-    } = answers[1].clone()
-    else {
+    let Answer::Landed { commit: ada_landed } = answers[1].clone() else {
         panic!("ada's work did not land: {:?}", answers[1]);
     };
     assert_eq!(
@@ -119,11 +115,7 @@ fn two_agents_work_is_taken_in_merged_looked_up_and_landed() {
         ],
     );
     assert_eq!(answers[0], Answer::CheckRan { passed: true });
-    let Answer::Landed {
-        commit: bob_landed,
-        copied_out: true,
-    } = answers[1].clone()
-    else {
+    let Answer::Landed { commit: bob_landed } = answers[1].clone() else {
         panic!("bob's work did not land: {:?}", answers[1]);
     };
     assert_eq!(

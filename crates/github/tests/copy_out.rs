@@ -294,14 +294,14 @@ impl Setup {
             repository: self.github.url(),
             branch: "main".to_string(),
         };
-        let copy = Arc::new(GitHub::start(self.git.clone(), settings, RETRY));
+        let copy = Arc::new(GitHub::start(self.git.clone(), settings, RETRY).unwrap());
         (Flow::new(self.parts(Some(copy.clone()))), copy)
     }
 
     /// Says "I am done" for `agent`, handing in its commits as a pack, and gives the landed commit.
     fn done(&self, flow: &Flow, agent: &AgentName) -> CommitId {
         let (started, head) = self.files.work(agent);
-        let pack = self.git.pack(&head, &started).unwrap();
+        let pack = self.git.pack(&head, Some(&started)).unwrap();
         match flow.handle(agent, Request::Done(pack)).unwrap() {
             Answer::Landed { commit, .. } => commit,
             other => panic!("the work did not land: {other:?}"),

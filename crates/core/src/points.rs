@@ -75,7 +75,7 @@ pub enum Move {
 pub enum CopyState {
     /// No copy out is set, so Landfall runs without one.
     NotSet,
-    /// The copy has not answered since Landfall started, so how far behind it is is not known.
+    /// The copy has not answered since Landfall started, and nothing has landed since.
     NotReached,
     /// The copy holds the shared branch's newest commit.
     UpToDate,
@@ -130,8 +130,8 @@ pub trait GitWork: Send + Sync {
     /// Stores an agent's commits, handed in as a git pack, and moves no branch.
     fn take_in(&self, pack: &[u8]) -> Result<(), Fault>;
     /// A git pack of every commit of `work` that `since` lacks, with the files
-    /// and folders they add.
-    fn pack(&self, work: &CommitId, since: &CommitId) -> Result<Vec<u8>, Fault>;
+    /// and folders they add, or of all of `work`'s history when there is no `since`.
+    fn pack(&self, work: &CommitId, since: Option<&CommitId>) -> Result<Vec<u8>, Fault>;
     /// How many landings lead from `older` to `newer`, following each commit's
     /// first parent, or `None` when `older` is not on that line or is not held here.
     fn landings_between(&self, older: &CommitId, newer: &CommitId) -> Result<Option<usize>, Fault>;
@@ -139,8 +139,9 @@ pub trait GitWork: Send + Sync {
 
 /// Copying landed work out, so people and CI can see it.
 pub trait CopyOut: Send + Sync {
-    /// Brings the copy up to the shared branch, which `landed` just moved, and never moves it backward.
-    fn copy(&self, landed: &CommitId) -> Result<(), Fault>;
+    /// Asks for the copy to be brought up to the shared branch, which `landed`
+    /// just moved, without waiting for it, and never moves the copy backward.
+    fn copy(&self, landed: &CommitId);
     /// How the copy stands against `shared`, the shared branch's newest commit.
     fn state(&self, shared: &CommitId) -> Result<CopyState, Fault>;
 }

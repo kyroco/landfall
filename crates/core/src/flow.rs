@@ -26,11 +26,9 @@ pub enum Answer {
     CheckRan {
         passed: bool,
     },
-    /// The work is on the shared branch as `commit`; `copied_out` says whether
-    /// the copy out went through too, and is false when no copy out is set.
+    /// The work is on the shared branch as `commit`.
     Landed {
         commit: CommitId,
-        copied_out: bool,
     },
     /// The work changed the same lines as the agents in `with`, in these files.
     Clash {
@@ -160,16 +158,11 @@ impl Flow {
             };
             return self.tell_both(agent, &tip, stop);
         };
-        // A copy out that fails does not undo the landing; the copy out tries again later.
-        let copied_out = match &self.parts.copy_out {
-            Some(copy_out) => copy_out.copy(&landed).is_ok(),
-            None => false,
-        };
+        if let Some(copy_out) = &self.parts.copy_out {
+            copy_out.copy(&landed);
+        }
         self.parts.news.tell(agent, News::Landed(landed.clone()))?;
-        Ok(Answer::Landed {
-            commit: landed,
-            copied_out,
-        })
+        Ok(Answer::Landed { commit: landed })
     }
 
     /// Moves the shared branch to `merged`, and on success closes the agent's

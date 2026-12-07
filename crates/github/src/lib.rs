@@ -3,7 +3,7 @@
 //! the way `git push` does. It only ever moves that branch forward, and leaves
 //! it alone when someone put commits there that Landfall does not hold.
 
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use base64::Engine;
@@ -21,7 +21,8 @@ pub struct Settings {
     pub branch: String,
 }
 
-/// The copy out to GitHub. A copy that fails is tried again every `retry_every`.
+/// The copy out to GitHub. It copies on a thread of its own, when a landing
+/// wakes it and every `retry_every` besides, so no landing waits on GitHub.
 pub struct GitHub {
     copier: Arc<Copier>,
 }
@@ -29,56 +30,75 @@ pub struct GitHub {
 struct Copier {
     git: Arc<dyn GitWork>,
     remote: Remote,
-    /// GitHub's branch as last seen, or `None` before GitHub has answered once.
+    /// The shared branch's newest commit when Landfall started.
+    started: CommitId,
+    /// GitHub's branch as last seen, or `None` before GitHub has shown one.
     seen: Mutex<Option<CommitId>>,
-    /// Only one copy talks to GitHub at a time, so two never race each other there.
-    copying: Mutex<()>,
+    /// Set by a landing so the copier's thread wakes at once.
+    woken: Mutex<bool>,
+    wake: Condvar,
 }
 
 impl GitHub {
     /// Starts copying the shared branch of `git` to the branch `settings` names,
     /// with the key in the machine setting `LANDFALL_GITHUB_TOKEN` when there is one.
-    pub fn start(git: Arc<dyn GitWork>, settings: Settings, retry_every: Duration) -> Self {
+    pub fn start(
+        git: Arc<dyn GitWork>,
+        settings: Settings,
+        retry_every: Duration,
+    ) -> Result<Self, Fault> {
         let token = std::env::var(TOKEN_SETTING)
             .ok()
             .filter(|token| !token.is_empty());
         let copier = Arc::new(Copier {
+            started: git.tip()?,
             git,
             remote: Remote::new(settings, token),
             seen: Mutex::new(None),
-            copying: Mutex::new(()),
+            woken: Mutex::new(false),
+            wake: Condvar::new(),
         });
         let weak = Arc::downgrade(&copier);
-        std::thread::spawn(move || catch_up_until_dropped(weak, retry_every));
-        GitHub { copier }
+        std::thread::spawn(move || copy_until_dropped(weak, retry_every));
+        Ok(GitHub { copier })
     }
 }
 
-/// Brings GitHub up to the shared branch now, then again every `retry_every`,
-/// until the copy out is dropped.
-fn catch_up_until_dropped(copier: Weak<Copier>, retry_every: Duration) {
+/// Brings GitHub up to the shared branch now, then each time a landing wakes
+/// it or `retry_every` passes, until the copy out is dropped.
+fn copy_until_dropped(copier: Weak<Copier>, retry_every: Duration) {
     while let Some(copier) = copier.upgrade() {
         // A failure here is shown by "what is the state" and tried again on the next round.
         let _ = copier.catch_up();
-        drop(copier);
-        std::thread::sleep(retry_every);
+        let woken = lock(&copier.woken);
+        let (mut woken, _) = copier
+            .wake
+            .wait_timeout_while(woken, retry_every, |woken| !*woken)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *woken = false;
     }
 }
 
 impl CopyOut for GitHub {
-    fn copy(&self, _landed: &CommitId) -> Result<(), Fault> {
-        // The newest landing is copied, not `landed`, so a late copy never moves GitHub backward.
-        self.copier.catch_up()
+    fn copy(&self, _landed: &CommitId) {
+        // The thread copies the newest landing, not `landed`, so a late copy never moves GitHub backward.
+        *lock(&self.copier.woken) = true;
+        self.copier.wake.notify_one();
     }
 
     fn state(&self, shared: &CommitId) -> Result<CopyState, Fault> {
+        let git = &self.copier.git;
         let Some(theirs) = lock(&self.copier.seen).clone() else {
-            return Ok(CopyState::NotReached);
+            // GitHub has shown no branch since the start, so count what landed since then.
+            return Ok(match git.landings_between(&self.copier.started, shared)? {
+                Some(0) | None => CopyState::NotReached,
+                Some(landings) => CopyState::Behind(landings),
+            });
         };
         if theirs == *shared {
             return Ok(CopyState::UpToDate);
         }
-        Ok(match self.copier.git.landings_between(&theirs, shared)? {
+        Ok(match git.landings_between(&theirs, shared)? {
             Some(landings) => CopyState::Behind(landings),
             None => CopyState::HasOtherCommits,
         })
@@ -86,24 +106,24 @@ impl CopyOut for GitHub {
 }
 
 impl Copier {
+    /// Asks GitHub where its branch is, and moves it forward to the shared
+    /// branch's newest commit when it is on that commit's line.
     fn catch_up(&self) -> Result<(), Fault> {
-        let _one_at_a_time = lock(&self.copying);
         let ours = self.git.tip()?;
-        if lock(&self.seen).as_ref() == Some(&ours) {
-            return Ok(());
-        }
         let theirs = self.remote.tip()?;
-        *lock(&self.seen) = Some(theirs.clone());
-        if theirs == ours {
+        *lock(&self.seen) = theirs.clone();
+        if theirs.as_ref() == Some(&ours) {
             return Ok(());
         }
-        if self.git.landings_between(&theirs, &ours)?.is_none() {
+        if let Some(theirs) = &theirs
+            && self.git.landings_between(theirs, &ours)?.is_none()
+        {
             return Err(Fault(
                 "GitHub's branch holds commits Landfall does not, so it is left alone".to_string(),
             ));
         }
-        let pack = self.git.pack(&ours, &theirs)?;
-        self.remote.push(&theirs, &ours, pack)?;
+        let pack = self.git.pack(&ours, theirs.as_ref())?;
+        self.remote.push(theirs.as_ref(), &ours, pack)?;
         *lock(&self.seen) = Some(ours);
         Ok(())
     }
@@ -151,8 +171,8 @@ impl Remote {
         }
     }
 
-    /// The commit GitHub's branch points at now.
-    fn tip(&self) -> Result<CommitId, Fault> {
+    /// The commit GitHub's branch points at now, or `None` when GitHub has no such branch.
+    fn tip(&self) -> Result<Option<CommitId>, Fault> {
         let mut request = self
             .http
             .get(format!("{}/info/refs?service=git-receive-pack", self.url));
@@ -167,22 +187,21 @@ impl Remote {
             if let Some((id, name)) = line.trim_end().split_once(' ')
                 && name == self.branch
             {
-                return Ok(CommitId(id.to_string()));
+                return Ok(Some(CommitId(id.to_string())));
             }
         }
-        Err(Fault(format!(
-            "GitHub has no branch {} to copy to",
-            self.branch
-        )))
+        Ok(None)
     }
 
     /// Moves GitHub's branch from `from` to `to`, sending the commits it lacks,
-    /// only if the branch still points at `from`.
-    fn push(&self, from: &CommitId, to: &CommitId, pack: Vec<u8>) -> Result<(), Fault> {
+    /// only if the branch still points at `from`, or makes it when there is no `from`.
+    fn push(&self, from: Option<&CommitId>, to: &CommitId, pack: Vec<u8>) -> Result<(), Fault> {
         let format = if to.0.len() == 64 { "sha256" } else { "sha1" };
+        // Git names a branch that is not there yet by an id of all zeros.
+        let from = from.map_or_else(|| "0".repeat(to.0.len()), |from| from.0.clone());
         let command = format!(
-            "{} {} {}\0report-status object-format={format}\n",
-            from.0, to.0, self.branch
+            "{from} {} {}\0report-status object-format={format}\n",
+            to.0, self.branch
         );
         let mut body = packet(command.as_bytes());
         body.extend_from_slice(b"0000");

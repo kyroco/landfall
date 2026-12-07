@@ -122,7 +122,7 @@ fn takes_commits_in_and_leaves_the_shared_branch(folder: &Path, kind: Kind) {
     let work = commit(&agent, Some(&first), &[("src/d.txt", "d\n")]);
     assert_eq!(work.0.len(), kind.len_in_hex());
 
-    let pack = agent_git.pack(&work, &start).unwrap();
+    let pack = agent_git.pack(&work, Some(&start)).unwrap();
     server_git.take_in(&pack).unwrap();
 
     assert_eq!(server_git.tip().unwrap(), newer);
@@ -321,7 +321,7 @@ fn lands_work_handed_in_as_a_pack(folder: &Path, kind: Kind) {
             .lock()
             .unwrap()
             .insert(agent.clone(), work.clone());
-        (work.clone(), agent_git.pack(&work, &start).unwrap())
+        (work.clone(), agent_git.pack(&work, Some(&start)).unwrap())
     };
     for agent in [&ada, &bob] {
         assert!(matches!(

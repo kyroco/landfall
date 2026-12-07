@@ -234,7 +234,7 @@ impl GitWork for StandInGit {
         Ok(())
     }
 
-    fn pack(&self, _work: &CommitId, _since: &CommitId) -> Result<Vec<u8>, Fault> {
+    fn pack(&self, _work: &CommitId, _since: Option<&CommitId>) -> Result<Vec<u8>, Fault> {
         // Every stand-in commit is already wherever it is needed, so a pack carries nothing.
         Ok(vec![])
     }
@@ -266,9 +266,8 @@ impl StandInCopyOut {
 }
 
 impl CopyOut for StandInCopyOut {
-    fn copy(&self, landed: &CommitId) -> Result<(), Fault> {
+    fn copy(&self, landed: &CommitId) {
         lock(&self.copied).push(landed.clone());
-        Ok(())
     }
 
     fn state(&self, _shared: &CommitId) -> Result<CopyState, Fault> {

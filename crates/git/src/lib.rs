@@ -160,11 +160,15 @@ impl GitWork for Git {
         Ok(())
     }
 
-    fn pack(&self, work: &CommitId, since: &CommitId) -> Result<Vec<u8>, Fault> {
+    fn pack(&self, work: &CommitId, since: Option<&CommitId>) -> Result<Vec<u8>, Fault> {
         let repo = self.repo();
+        let hidden = match since {
+            Some(since) => vec![id(&repo, since)?],
+            None => vec![],
+        };
         let new_commits: Vec<ObjectId> = repo
             .rev_walk([id(&repo, work)?])
-            .with_hidden([id(&repo, since)?])
+            .with_hidden(hidden)
             .all()
             .map_err(fault("list the new commits"))?
             .map(|info| info.map(|info| info.id))

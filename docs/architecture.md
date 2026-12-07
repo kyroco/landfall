@@ -78,8 +78,9 @@ content of a path in the merged commit.
 ## The rules the architecture review holds
 
 - **Direction.** The core names no part, in code, tests or settings. Parts
-  depend on the core, never the reverse, and one part never names another.
-  Held by `crates/core/tests/core_names_no_part.rs` and the compiler (R1).
+  depend on the core, never the reverse, and one part's code never names
+  another. A part's tests may use the git part, since a test needs a real
+  repository and only the git part opens one (ADR-0006). Held by `crates/core/tests/core_names_no_part.rs` and the compiler (R1).
 - **Points.** A job the core hands out is declared as a trait in
   `points.rs`, with a stand-in. A part reaches another only through a point
   (R2).

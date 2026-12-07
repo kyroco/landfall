@@ -63,7 +63,9 @@ work twice.
    dropped the second time. The server waits 150 seconds for a helper that
    stopped asking for calls before it gives a call up, longer than the
    helper's two minutes of trying, so an answer that comes back within them
-   is still taken.
+   is still taken. A call that names many paths' contents waits only 5
+   seconds, since a folder answers it in well under one, so another agent's
+   machine that just dropped off delays a lookup by at most that.
 6. A helper names the form of the calls it reads (`WIRE`) when it says hello,
    and the server refuses one that names another, as every helper of the
    release before this one does, in one sentence saying to install the same

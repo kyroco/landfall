@@ -22,6 +22,10 @@ pub const POLL: Duration = Duration::from_secs(20);
 /// A helper that has not asked for calls for this long is taken to be gone;
 /// it is longer than a helper keeps trying through a lost connection, so its answer is still taken.
 const GONE: Duration = Duration::from_secs(150);
+/// A folder names its paths' contents in well under a second, so a helper that
+/// has not done so in this long is not answering now, as when its machine just
+/// dropped off, and one agent's quiet helper never slows another's request.
+const NAMED_WITHIN: Duration = Duration::from_secs(5);
 /// The form of the calls between helper and server, which a helper names in its
 /// hello, so one that cannot read the calls is refused instead of handed them.
 pub const WIRE: u32 = 2;
@@ -191,6 +195,18 @@ impl HelperLink {
 
     /// Hands `call` to the helper of `agent` and waits for its answer, while the helper is there.
     fn call(&self, agent: &AgentName, call: Call) -> Result<(u64, Done), Fault> {
+        self.call_within(agent, call, None)
+    }
+
+    /// Hands `call` to the helper of `agent` and waits for its answer, while the
+    /// helper is there, and no longer than `within` when it is given.
+    fn call_within(
+        &self,
+        agent: &AgentName,
+        call: Call,
+        within: Option<Duration>,
+    ) -> Result<(u64, Done), Fault> {
+        let deadline = within.map(|within| Instant::now() + within);
         let mut joined = self.lock();
         let Some(link) = joined
             .get_mut(agent)
@@ -213,9 +229,18 @@ impl HelperLink {
                 link.calls.retain(|(waiting, _)| *waiting != id);
                 return Err(Fault(format!("{}'s helper stopped answering", agent.0)));
             }
+            let now = Instant::now();
+            if deadline.is_some_and(|deadline| now >= deadline) {
+                link.calls.retain(|(waiting, _)| *waiting != id);
+                return Err(Fault(format!(
+                    "{}'s helper did not answer in time; try again",
+                    agent.0
+                )));
+            }
+            let wait = deadline.map_or(LOOK_AGAIN, |deadline| (deadline - now).min(LOOK_AGAIN));
             joined = self
                 .changed
-                .wait_timeout(joined, LOOK_AGAIN)
+                .wait_timeout(joined, wait)
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .0;
         }
@@ -288,7 +313,8 @@ impl AgentFiles for HelperFiles {
         let call = Call::Contents {
             paths: paths.to_vec(),
         };
-        wire::expect(self.0.done(agent, call)?, |done| match done {
+        let (_, done) = self.0.call_within(agent, call, Some(NAMED_WITHIN))?;
+        wire::expect(done, |done| match done {
             Done::Contents(contents) if contents.len() == paths.len() => Some(contents),
             _ => None,
         })

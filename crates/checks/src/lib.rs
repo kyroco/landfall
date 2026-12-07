@@ -172,6 +172,7 @@ fn run(files: &dyn AgentFiles, agent: &AgentName, check: &CheckName) -> Result<C
         inputs.push(Input {
             path: SETTINGS.to_string(),
             content: files.content(agent, SETTINGS)?,
+            looked: false,
         });
     }
     let start = printed.len().saturating_sub(PRINTED_LAST);

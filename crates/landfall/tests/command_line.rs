@@ -496,7 +496,8 @@ fn tokens_and_problems(format: &str) {
     .unwrap();
     let mut status = String::new();
     BufReader::new(&huge).read_line(&mut status).unwrap();
-    assert!(status.starts_with("HTTP/1.1 4"), "{status}");
+    // 413, not 401: the size is refused before the token is looked at.
+    assert!(status.starts_with("HTTP/1.1 413"), "{status}");
     // The server reads no more of that body: what the sender goes on sending ends the connection.
     huge.set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
@@ -508,8 +509,14 @@ fn tokens_and_problems(format: &str) {
         }
     }
     let mut rest = Vec::new();
-    std::io::Read::read_to_end(&mut huge, &mut rest)
-        .expect("the server should close the connection");
+    // A close may come as a reset, since the server leaves bytes unread; a wait that ran out means it stayed open.
+    if let Err(e) = std::io::Read::read_to_end(&mut huge, &mut rest) {
+        assert_eq!(
+            e.kind(),
+            std::io::ErrorKind::ConnectionReset,
+            "the server should close the connection: {e}"
+        );
+    }
 
     // A request with no helper behind it says how to start one.
     let nobody = Agent {

@@ -72,7 +72,8 @@ network, start it with `landfall-server serve --listen 0.0.0.0:7777`; the
 commands it prints then name `0.0.0.0`, which agents must replace with the
 server machine's own address on that network, such as `192.168.1.20`. Or put
 an HTTPS tunnel (such as a Cloudflare Tunnel) in front of `127.0.0.1:7777`
-and give agents the tunnel's address.
+and give agents the tunnel's address. `docs/run-on-a-mac.md` walks through
+that on a Mac, with the server and the tunnel starting by themselves.
 
 ## 4. Add your agents
 

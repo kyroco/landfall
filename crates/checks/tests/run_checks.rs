@@ -299,6 +299,8 @@ fn a_rust_project_built_by_one_agent_is_known_to_another_on_sha1_and_sha256() {
             )
             .unwrap();
             fs::write(source.join("src/lib.rs"), lib(1)).unwrap();
+            fs::create_dir_all(source.join("tests")).unwrap();
+            fs::write(source.join("tests/it.rs"), it(1)).unwrap();
             fs::write(source.join(".gitignore"), "/target\n").unwrap();
             fs::write(
                 source.join("landfall.toml"),
@@ -322,11 +324,14 @@ fn a_rust_project_built_by_one_agent_is_known_to_another_on_sha1_and_sha256() {
             answer.already_known
         };
         assert!(!ran(&ada));
-        // Scenario 3: a source the build tool only looks at on a warm run has new content, so the check runs.
+        // Only the outside test changes, so the warm run builds it alone and only looks at src/lib.rs.
+        fs::write(folder.join("tests/it.rs"), it(2)).unwrap();
+        assert!(!ran(&ada));
+        // Scenario 3: the source that warm run only looked at has new content, so the check runs.
         fs::write(folder.join("src/lib.rs"), lib(2)).unwrap();
         assert!(!ran(&ada));
         assert!(folder.join("target").is_dir());
-        assert_eq!(setup.runs(), ["test", "test"]);
+        assert_eq!(setup.runs(), ["test", "test", "test"]);
 
         // Scenarios 1 and 2: the warm result is kept under the sources alone, so the lander on the merged commit finds it.
         assert!(matches!(
@@ -335,7 +340,7 @@ fn a_rust_project_built_by_one_agent_is_known_to_another_on_sha1_and_sha256() {
         ));
         assert_eq!(
             setup.runs(),
-            ["test", "test"],
+            ["test", "test", "test"],
             "the check ran again at landing"
         );
 
@@ -343,7 +348,7 @@ fn a_rust_project_built_by_one_agent_is_known_to_another_on_sha1_and_sha256() {
         let (fresh, _) = setup.start(&bob);
         assert!(!fresh.join("target").exists());
         assert!(ran(&bob), "{format}: the check ran again on a fresh folder");
-        assert_eq!(setup.runs(), ["test", "test"]);
+        assert_eq!(setup.runs(), ["test", "test", "test"]);
     }
 }
 
@@ -352,4 +357,9 @@ fn lib(n: u32) -> String {
     format!(
         "pub fn answer() -> u32 {{ {n} }}\n\n#[test]\nfn answers() {{ assert_eq!(answer(), {n}); }}\n"
     )
+}
+
+/// A test outside the library, which cargo builds on its own, numbered `n` so a change shows.
+fn it(n: u32) -> String {
+    format!("#[test]\nfn outside_{n}() {{ assert!(tiny::answer() > 0); }}\n")
 }

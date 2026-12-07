@@ -432,11 +432,15 @@ fn listing_id(folder: &Path, names: &str) -> String {
 
 fn a_run_leaves_out_what_git_ignores(format: &str) {
     let (folders, agent, folder, _) = serve(format);
-    fs::write(folder.join(".gitignore"), "out/\n*.log\n").unwrap();
+    fs::write(folder.join(".gitignore"), "out/\nkept/\n*.log\n").unwrap();
     fs::write(folder.join("new.txt"), "not committed yet\n").unwrap();
+    // Git still tracks a file it was told to add inside a folder its rules ignore.
+    fs::create_dir(folder.join("kept")).unwrap();
+    fs::write(folder.join("kept/held.txt"), "tracked\n").unwrap();
+    git(&folder, &["add", "-f", "kept/held.txt"]);
     // Like a build tool, the check builds into a folder git ignores only when its output is older than the source.
     let script = "mkdir -p out; [ out/built -nt a.txt ] || cp a.txt out/built; cat out/built > /dev/null; \
-                  echo done > run.log; cat new.txt > /dev/null; ls > /dev/null";
+                  echo done > run.log; cat new.txt > /dev/null; ls > /dev/null; ls kept > /dev/null";
     for run in ["cold", "warm"] {
         let ran = folders.run(&agent, &mut sh(script)).unwrap();
         assert!(ran.status.success());
@@ -453,6 +457,8 @@ fn a_run_leaves_out_what_git_ignores(format: &str) {
             matches!(read.get("new.txt"), Some(Some(_))),
             "{run}: {read:?}"
         );
+        // A folder holding a file git tracks is not ignored, as in git.
+        assert!(matches!(read.get("kept"), Some(Some(_))), "{run}: {read:?}");
         // The rules that left paths out are an input, so changing them makes the result not found.
         assert!(
             matches!(read.get(".gitignore"), Some(Some(_))),
@@ -463,7 +469,7 @@ fn a_run_leaves_out_what_git_ignores(format: &str) {
             read.get(""),
             Some(&Some(listing_id(
                 &folder,
-                ".gitignore\na.txt\nbin/\nlink\nnested/\nnew.txt"
+                ".gitignore\na.txt\nbin/\nkept/\nlink\nnested/\nnew.txt"
             ))),
             "{run}"
         );

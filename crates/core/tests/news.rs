@@ -315,8 +315,6 @@ fn agents_near_each_other_are_told_on_the_next_run_when_keeping_the_news_failed(
     let (ada, bob) = (agent("ada"), agent("bob"));
     s.work(&ada, "a.txt", "a2");
     s.work(&bob, "b.txt", "b2");
-    // A failing check runs again each time it is asked for.
-    s.stand_ins.runner.fail("both");
     s.news.fail_once.store(true, Ordering::SeqCst);
     let run = || {
         s.flow

@@ -49,7 +49,10 @@ the helper and the five requests are `landfall start`, `check`, `done`,
 `landfall mcp` offers the same five as MCP tools to an agent that starts it
 (ADR-0013).
 The helper asks the server for calls with a request that waits, so the
-agent's machine is never reached from outside.
+agent's machine is never reached from outside. No request waits longer than
+30 seconds, so none is cut off by the tunnel: the server answers within 20
+seconds that the work goes on, and the helper asks again with the request's
+ticket until the answer comes (ADR-0017).
 
 ## The core and its points
 

@@ -3,28 +3,111 @@
 //! the helpers' own requests, under the same check of name and token, to the
 //! link to the helpers, which it is handed and does not own.
 
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use landfall_core::{AgentName, Fault, Flow, FrontDoor};
 use tiny_http::{Header, Method, Response};
 
 use crate::agents;
 use crate::link::{HelperLink, Next, Waited};
-use crate::wire::{Said, Sent};
+use crate::wire::{Said, Sent, Ticket};
 
 /// The header naming the agent a request is from; its token must be that agent's.
 pub const AGENT_HEADER: &str = "Landfall-Agent";
 /// The largest body a request may carry, far above any pack of an agent's
 /// work, so a request claiming more is refused before any of it is read.
 const LARGEST_BODY: usize = 1 << 30;
+/// How long a request waits for its answer before the server says the work goes
+/// on, well under the 100 seconds after which Cloudflare cuts a request off.
+pub const HOLD: Duration = Duration::from_secs(20);
+/// How long an answer is kept for a helper that lost its connection before it took it.
+const KEPT: Duration = Duration::from_secs(600);
 
 /// The front door on the server: it listens at one address.
 pub struct WebDoor {
     http: tiny_http::Server,
     data: PathBuf,
     link: Arc<HelperLink>,
+    asked: Arc<Asked>,
+}
+
+/// Each request under its agent and ticket, with the time its answer came, its status and its body.
+type Requests = HashMap<(AgentName, String), Option<(Instant, u16, Vec<u8>)>>;
+
+/// Each request an agent's helper made, under the ticket the helper gave it,
+/// with its answer once the flow gave one.
+#[derive(Default)]
+struct Asked {
+    requests: Mutex<Requests>,
+    answered: Condvar,
+}
+
+impl Asked {
+    fn lock(&self) -> MutexGuard<'_, Requests> {
+        // The requests stay whole after a panic elsewhere, so keep using them.
+        self.requests
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Notes the request with `ticket`, and says whether it is new, so it is done only once.
+    fn begin(&self, agent: &AgentName, ticket: &str) -> bool {
+        let mut requests = self.lock();
+        requests.retain(|_, answer| answer.as_ref().is_none_or(|(at, _, _)| at.elapsed() < KEPT));
+        let key = (agent.clone(), ticket.to_string());
+        if requests.contains_key(&key) {
+            return false;
+        }
+        requests.insert(key, None);
+        true
+    }
+
+    fn end(&self, agent: &AgentName, ticket: &str, status: u16, body: Vec<u8>) {
+        let key = (agent.clone(), ticket.to_string());
+        self.lock()
+            .insert(key, Some((Instant::now(), status, body)));
+        self.answered.notify_all();
+    }
+
+    /// The answer to the request with `ticket` once it comes within `HOLD`, or
+    /// that the work goes on, or that the server knows no such request.
+    fn wait(&self, agent: &AgentName, ticket: &str) -> (u16, Vec<u8>) {
+        let key = (agent.clone(), ticket.to_string());
+        let deadline = Instant::now() + HOLD;
+        let mut requests = self.lock();
+        loop {
+            match requests.get(&key) {
+                None => {
+                    return problem(
+                        410,
+                        "the server knows no such request, as after it started again",
+                    );
+                }
+                Some(Some((_, status, body))) => return (*status, body.clone()),
+                Some(None) => {}
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return (202, vec![]);
+            }
+            requests = self
+                .answered
+                .wait_timeout(requests, deadline - now)
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .0;
+        }
+    }
+}
+
+/// What the front door does with one request.
+enum Handled {
+    Now(u16, Vec<u8>),
+    /// A new request of the five, to do under its ticket.
+    Begin(AgentName, String, Vec<u8>),
 }
 
 /// Opens the front door at `listen` (such as `127.0.0.1:7777`), for agents
@@ -33,7 +116,12 @@ pub struct WebDoor {
 pub fn open(listen: &str, data: PathBuf, link: Arc<HelperLink>) -> Result<WebDoor, Fault> {
     let http = tiny_http::Server::http(listen)
         .map_err(|e| Fault(format!("could not listen at {listen}: {e}")))?;
-    Ok(WebDoor { http, data, link })
+    Ok(WebDoor {
+        http,
+        data,
+        link,
+        asked: Arc::default(),
+    })
 }
 
 impl WebDoor {
@@ -43,18 +131,26 @@ impl WebDoor {
     }
 
     fn handle(&self, flow: &Flow, mut request: tiny_http::Request) {
-        let (status, body) = self.answer(flow, &mut request);
-        let json = Header::from_bytes("Content-Type", "application/json").expect("a valid header");
-        let response = Response::from_data(body)
-            .with_status_code(status)
-            .with_header(json);
-        // An agent that hung up gets no answer, and nothing else is lost.
-        let _ = request.respond(response);
+        match self.answer(&mut request) {
+            Ok(Handled::Now(status, body)) | Err((status, body)) => respond(request, status, body),
+            Ok(Handled::Begin(agent, ticket, body)) => {
+                // The answer goes out within the hold from a thread of its own, while this one does the work.
+                let asked = self.asked.clone();
+                let (waiting, on) = (agent.clone(), ticket.clone());
+                std::thread::spawn(move || {
+                    let (status, body) = asked.wait(&waiting, &on);
+                    respond(request, status, body);
+                });
+                let (status, body) = self.ask(flow, &agent, &body);
+                self.asked.end(&agent, &ticket, status, body);
+            }
+        }
     }
 
-    fn answer(&self, flow: &Flow, request: &mut tiny_http::Request) -> (u16, Vec<u8>) {
+    /// What to do with `request`, or the problem to answer at once.
+    fn answer(&self, request: &mut tiny_http::Request) -> Result<Handled, (u16, Vec<u8>)> {
         if *request.method() != Method::Post {
-            return problem(405, "the front door takes only POST requests");
+            return Err(problem(405, "the front door takes only POST requests"));
         }
         // Checked on the length the request claims, before the token, so a request from anyone is refused unread.
         if request
@@ -62,10 +158,10 @@ impl WebDoor {
             .is_some_and(|length| length > LARGEST_BODY)
         {
             eprintln!("landfall: refused a request whose body is too large");
-            return problem(
+            return Err(problem(
                 413,
                 "the request's body is larger than the front door takes",
-            );
+            ));
         }
         let header = |name: &str| {
             request
@@ -82,13 +178,16 @@ impl WebDoor {
             Some(Ok(Some(agent))) if named.as_deref() == Some(agent.0.as_str()) => agent,
             Some(Err(fault)) => {
                 eprintln!("landfall: could not read the agents file");
-                return problem(500, &fault.0);
+                return Err(problem(500, &fault.0));
             }
             _ => {
                 eprintln!(
                     "landfall: refused a request whose token is missing or is not the named agent's"
                 );
-                return problem(401, "the token is missing or is not the named agent's");
+                return Err(problem(
+                    401,
+                    "the token is missing or is not the named agent's",
+                ));
             }
         };
         let mut body = Vec::new();
@@ -96,21 +195,38 @@ impl WebDoor {
         if let Err(e) =
             Read::take(request.as_reader(), LARGEST_BODY as u64 + 1).read_to_end(&mut body)
         {
-            return problem(400, &format!("could not read the request: {e}"));
+            return Err(problem(400, &format!("could not read the request: {e}")));
         }
         if body.len() > LARGEST_BODY {
-            return problem(
+            return Err(problem(
                 413,
                 "the request's body is larger than the front door takes",
-            );
+            ));
         }
-        match request.url() {
-            "/ask" => self.ask(flow, &agent, &body),
+        let (status, body) = match request.url() {
+            "/ask" => {
+                let Ok(Ticket { ticket }) = serde_json::from_slice(&body) else {
+                    return Err(problem(
+                        400,
+                        "the request carries no ticket; use a helper of the same version as the server",
+                    ));
+                };
+                if self.asked.begin(&agent, &ticket) {
+                    return Ok(Handled::Begin(agent, ticket, body));
+                }
+                // The helper sent it again after it lost the answer, so it gets the answer of the first.
+                self.asked.wait(&agent, &ticket)
+            }
+            "/answer" => match serde_json::from_slice(&body) {
+                Ok(Ticket { ticket }) => self.asked.wait(&agent, &ticket),
+                Err(_) => problem(400, "the request for an answer names no ticket"),
+            },
             "/helper/hello" => self.hello(&agent),
             "/helper/next" => self.next(&agent, &body),
             "/helper/answer" => self.answered(&agent, &body),
             _ => problem(404, "the front door has no such address"),
-        }
+        };
+        Ok(Handled::Now(status, body))
     }
 
     fn ask(&self, flow: &Flow, agent: &AgentName, body: &[u8]) -> (u16, Vec<u8>) {
@@ -142,10 +258,10 @@ impl WebDoor {
     }
 
     fn next(&self, agent: &AgentName, body: &[u8]) -> (u16, Vec<u8>) {
-        let Ok(Next { session }) = serde_json::from_slice(body) else {
+        let Ok(Next { session, holds }) = serde_json::from_slice(body) else {
             return problem(400, "the request for a call names no session");
         };
-        match self.link.next(agent, session) {
+        match self.link.next(agent, session, &holds) {
             Waited::Call(numbered) => (200, serde_json::to_vec(&numbered).expect("plain values")),
             Waited::Nothing => (204, vec![]),
             Waited::TakenOver => problem(409, "another helper for this agent started"),
@@ -178,6 +294,15 @@ impl FrontDoor for WebDoor {
         });
         Ok(())
     }
+}
+
+fn respond(request: tiny_http::Request, status: u16, body: Vec<u8>) {
+    let json = Header::from_bytes("Content-Type", "application/json").expect("a valid header");
+    let response = Response::from_data(body)
+        .with_status_code(status)
+        .with_header(json);
+    // An agent that hung up gets no answer, and nothing else is lost.
+    let _ = request.respond(response);
 }
 
 fn problem(status: u16, words: &str) -> (u16, Vec<u8>) {

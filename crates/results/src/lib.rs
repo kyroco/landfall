@@ -163,6 +163,24 @@ impl ResultStore for SqliteResults {
         })
     }
 
+    fn paths(&self, check: &CheckName) -> Result<Vec<String>, Fault> {
+        let sets: Vec<String> = self
+            .db()
+            .prepare_cached("SELECT paths FROM read_sets WHERE check_name = ?1")
+            .and_then(|mut sets| {
+                sets.query_map(params![check.0], |row| row.get(0))?
+                    .collect()
+            })
+            .map_err(|e| fault("read the results file", e))?;
+        let mut paths: Vec<String> = sets
+            .iter()
+            .flat_map(|set| unpack_paths(set).map(|(path, _)| path.to_string()))
+            .collect();
+        paths.sort();
+        paths.dedup();
+        Ok(paths)
+    }
+
     fn keep(&self, check: &CheckName, run: &CheckRun) -> Result<(), Fault> {
         let mut inputs: Vec<&Input> = run.inputs.iter().collect();
         // A path both opened and looked at keeps the opened input, which sorts first.

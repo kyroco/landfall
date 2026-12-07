@@ -1408,7 +1408,10 @@ impl Cloudflare {
                     std::thread::sleep(Duration::from_millis(100));
                     let lost_now = lost(&lost_until);
                     open.lock().unwrap().retain(|(agent, server, waiting)| {
-                        let late = waiting.lock().unwrap().is_some_and(|since| since.elapsed() > limit);
+                        let late = waiting
+                            .lock()
+                            .unwrap()
+                            .is_some_and(|since| since.elapsed() > limit);
                         if late {
                             cut.fetch_add(1, Ordering::SeqCst);
                         }
@@ -1452,8 +1455,16 @@ impl Cloudflare {
                             let _ = to.shutdown(Shutdown::Write);
                         });
                     };
-                    pump(agent.try_clone().unwrap(), server.try_clone().unwrap(), true);
-                    pump(server.try_clone().unwrap(), agent.try_clone().unwrap(), false);
+                    pump(
+                        agent.try_clone().unwrap(),
+                        server.try_clone().unwrap(),
+                        true,
+                    );
+                    pump(
+                        server.try_clone().unwrap(),
+                        agent.try_clone().unwrap(),
+                        false,
+                    );
                     open.lock().unwrap().push((agent, server, waiting));
                 }
             });
@@ -1507,7 +1518,11 @@ fn slow_checks_answer_through_cloudflare(format: &str) {
     let said = ada.ask(&["check"]);
     assert_eq!(said.code, 0, "{}", said.text);
     assert_eq!(said.text, "passed slow\n");
-    assert_eq!(runs(), 1, "the check ran again after the connection came back");
+    assert_eq!(
+        runs(),
+        1,
+        "the check ran again after the connection came back"
+    );
 
     // Landing needs the check run on the merge, since its input changed again, and the connection is lost meanwhile.
     commit(&folder, "a.txt", "third\n");
@@ -1521,7 +1536,11 @@ fn slow_checks_answer_through_cloudflare(format: &str) {
             "Landed: your work is on the shared branch as commit {landed}. Start work again for your next change.\n"
         )
     );
-    assert_eq!(runs(), 2, "the landing ran its check again after the connection came back");
+    assert_eq!(
+        runs(),
+        2,
+        "the landing ran its check again after the connection came back"
+    );
     assert_eq!(
         cloudflare.cut.load(Ordering::SeqCst),
         0,

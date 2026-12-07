@@ -8,14 +8,18 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 use landfall_core::{AgentFiles, AgentName, CheckName, CheckRunner, CommitId, Fault, GitWork};
 use ureq::tls::{RootCerts, TlsConfig};
 
 use crate::link::{Answered, Hello, Next, Numbered, POLL};
-use crate::server::AGENT_HEADER;
-use crate::wire::{self, Ask, Back, Call, Done, Said, Sent, Told};
+use crate::server::{AGENT_HEADER, HOLD};
+use crate::wire::{self, Ask, Back, Call, Done, Said, Sent, Ticket, Told};
+
+/// How long the helper keeps trying to reach the server again after it lost it
+/// partway through a request, before it tells the agent.
+const LOST: Duration = Duration::from_secs(120);
 
 /// Opens the git part on a folder, so the helper can pack the agent's new commits.
 pub type OpenGit = Box<dyn Fn(&Path) -> Result<Arc<dyn GitWork>, Fault> + Send + Sync>;
@@ -31,6 +35,10 @@ pub struct Helper {
     session: AtomicU64,
     /// How many folders this helper has given, so a request can tell whether it made one.
     gives: AtomicU64,
+    /// How many requests this helper has sent, for each request's ticket.
+    sent: AtomicU64,
+    /// The calls taken and not yet answered, so the server hands out again only one that was lost.
+    holds: Mutex<Vec<u64>>,
 }
 
 /// Opens the socket at `socket` that the agent's commands talk to, before the
@@ -92,6 +100,8 @@ impl Helper {
             branch: String::new(),
             session: AtomicU64::new(0),
             gives: AtomicU64::new(0),
+            sent: AtomicU64::new(0),
+            holds: Mutex::new(vec![]),
         };
         helper.branch = helper.hello()?;
         Ok(helper)
@@ -102,6 +112,8 @@ impl Helper {
         let hello: Hello = serde_json::from_slice(&self.post("/helper/hello", b"{}")?)
             .map_err(|_| self.garbled())?;
         self.session.store(hello.session, Ordering::SeqCst);
+        // A new session starts with no calls, and the server may number them afresh.
+        lock(&self.holds).clear();
         Ok(hello.branch)
     }
 
@@ -147,6 +159,7 @@ impl Helper {
         loop {
             let next = serde_json::to_vec(&Next {
                 session: self.session.load(Ordering::SeqCst),
+                holds: lock(&self.holds).clone(),
             })
             .expect("plain values");
             let response = self
@@ -206,6 +219,7 @@ impl Helper {
                 eprintln!("landfall helper: a call came in a form it cannot read");
                 continue;
             };
+            lock(&self.holds).push(id);
             let (helper, local, given) = (self.clone(), local.clone(), given.clone());
             std::thread::spawn(move || {
                 let kind = call.kind();
@@ -222,9 +236,10 @@ impl Helper {
                     done,
                 };
                 let body = serde_json::to_vec(&answered).expect("plain values");
-                if helper.post("/helper/answer", &body).is_err() {
+                if helper.through("/helper/answer", &body).is_err() {
                     eprintln!("landfall helper: could not hand an answer back");
                 }
+                lock(&helper.holds).retain(|held| *held != id);
             });
         }
     }
@@ -247,6 +262,7 @@ impl Helper {
             }
             Call::HandedIn => Done::commit(local.files.handed_in(agent)),
             Call::Content { path } => Done::content(local.files.content(agent, &path)),
+            Call::Contents { paths } => Done::contents(local.files.contents(agent, &paths)),
             Call::Checks => Done::names(local.runner.checks(agent)),
             Call::RunInFolder { check } => {
                 Done::run(local.runner.run_in_folder(agent, &CheckName(check)))
@@ -308,8 +324,14 @@ impl Helper {
             },
             _ => None,
         };
-        let sent = serde_json::to_vec(&Sent { ask, pack }).expect("plain values");
-        let back = match self.post("/ask", &sent) {
+        let ticket = self.ticket();
+        let sent = serde_json::to_vec(&Sent {
+            ticket: ticket.clone(),
+            ask,
+            pack,
+        })
+        .expect("plain values");
+        let back = match self.ask_until_answered(&sent, ticket) {
             Ok(body) => match serde_json::from_slice::<Said>(&body) {
                 Ok(said) => {
                     // Landed commits are handed in, so the folder is free to be replaced by a new start.
@@ -382,26 +404,84 @@ impl Helper {
         Ok((head, pack))
     }
 
-    /// Posts `body` to the server's `address` with the agent's token, and hands
-    /// back the answer's body, or one sentence for the agent saying what went wrong.
-    fn post(&self, address: &str, body: &[u8]) -> Result<Vec<u8>, String> {
-        let response = self
+    /// A ticket no other request of this agent's carries, even one from a helper before this one.
+    fn ticket(&self) -> String {
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        format!("{now}-{}", self.sent.fetch_add(1, Ordering::SeqCst))
+    }
+
+    /// Sends one of the five requests, and asks for its answer again each time
+    /// the server says the work goes on, so no request stays open long. A
+    /// connection lost on the way is tried again under the same ticket, which
+    /// the server does only once.
+    fn ask_until_answered(&self, sent: &[u8], ticket: String) -> Result<Vec<u8>, String> {
+        let again = serde_json::to_vec(&Ticket { ticket }).expect("plain values");
+        let (mut address, mut body) = ("/ask", sent);
+        loop {
+            let (status, answer) = self.through(address, body)?;
+            if status != 202 {
+                return self.read(status, answer);
+            }
+            (address, body) = ("/answer", &again[..]);
+        }
+    }
+
+    /// Posts `body` to the server's `address`, trying again through a lost
+    /// connection for up to `LOST`, and hands back the status and body.
+    fn through(&self, address: &str, body: &[u8]) -> Result<(u16, Vec<u8>), String> {
+        let mut lost: Option<Instant> = None;
+        loop {
+            match self.exchange(address, body) {
+                Ok(answer) => return Ok(answer),
+                Err(e) if lost.get_or_insert_with(Instant::now).elapsed() >= LOST => {
+                    return Err(format!(
+                        "The helper could not reach the Landfall server at {}: {e}; check that the server is running and the address is right, then try again.",
+                        self.server
+                    ));
+                }
+                Err(_) => {
+                    eprintln!("landfall helper: lost the server, trying again");
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            }
+        }
+    }
+
+    /// Posts `body` to the server's `address` with the agent's token once, and
+    /// hands back the status and body, or what kept them from coming.
+    fn exchange(&self, address: &str, body: &[u8]) -> Result<(u16, Vec<u8>), ureq::Error> {
+        let mut response = self
             .http
             .post(format!("{}{address}", self.server))
             .header("Authorization", &self.authorization)
             .header(AGENT_HEADER, &self.agent.0)
             .header("Content-Type", "application/json")
-            .send(body);
-        let mut response = response.map_err(|e| {
+            .config()
+            // The server answers within its hold, so a longer silence is a connection lost without a word.
+            .timeout_recv_response(Some(HOLD * 3))
+            .build()
+            .send(body)?;
+        let status = response.status().as_u16();
+        Ok((status, response.body_mut().read_to_vec()?))
+    }
+
+    /// Posts `body` to the server's `address` with the agent's token, and hands
+    /// back the answer's body, or one sentence for the agent saying what went wrong.
+    fn post(&self, address: &str, body: &[u8]) -> Result<Vec<u8>, String> {
+        let (status, body) = self.exchange(address, body).map_err(|e| {
             format!(
                 "The helper could not reach the Landfall server at {}: {e}; check that the server is running and the address is right, then try again.",
                 self.server
             )
         })?;
-        let status = response.status().as_u16();
-        let body = response.body_mut().read_to_vec().map_err(|e| {
-            format!("The helper lost the server's answer on the way: {e}; try again.")
-        })?;
+        self.read(status, body)
+    }
+
+    /// The body of an answer the server gave with `status`, or one sentence for the agent saying what went wrong.
+    fn read(&self, status: u16, body: Vec<u8>) -> Result<Vec<u8>, String> {
         match status {
             200 => Ok(body),
             401 => Err(

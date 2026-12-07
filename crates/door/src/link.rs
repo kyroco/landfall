@@ -48,10 +48,13 @@ pub struct Answered {
     pub done: Done,
 }
 
-/// A helper's request for its next call.
+/// A helper's request for its next call, with the calls it already holds, so
+/// a call whose handing out was lost with a connection is handed out again.
 #[derive(Serialize, Deserialize)]
 pub struct Next {
     pub session: u64,
+    #[serde(default)]
+    pub holds: Vec<u64>,
 }
 
 /// What a helper's request for a call gets.
@@ -125,8 +128,9 @@ impl HelperLink {
         }
     }
 
-    /// The next call for the helper of `agent` in `session`, waiting up to `POLL` for one.
-    pub fn next(&self, agent: &AgentName, session: u64) -> Waited {
+    /// The next call for the helper of `agent` in `session` that it does not
+    /// already hold, waiting up to `POLL` for one. A call stays until it is answered.
+    pub fn next(&self, agent: &AgentName, session: u64, holds: &[u64]) -> Waited {
         let deadline = Instant::now() + POLL;
         let mut joined = self.lock();
         loop {
@@ -138,8 +142,11 @@ impl HelperLink {
             }
             let now = Instant::now();
             link.seen = now;
-            if let Some((id, call)) = link.calls.pop_front() {
-                return Waited::Call(Numbered { id, call });
+            if let Some((id, call)) = link.calls.iter().find(|(id, _)| !holds.contains(id)) {
+                return Waited::Call(Numbered {
+                    id: *id,
+                    call: call.clone(),
+                });
             }
             if now >= deadline {
                 return Waited::Nothing;
@@ -160,8 +167,12 @@ impl HelperLink {
             .filter(|link| link.session == answered.session)
         {
             Some(link) => {
-                link.answers.insert(answered.id, answered.done);
-                self.changed.notify_all();
+                // An answer sent again after its first got through finds its call gone, and is dropped.
+                if link.calls.iter().any(|(id, _)| *id == answered.id) {
+                    link.calls.retain(|(id, _)| *id != answered.id);
+                    link.answers.insert(answered.id, answered.done);
+                    self.changed.notify_all();
+                }
                 true
             }
             None => false,
@@ -259,6 +270,16 @@ impl AgentFiles for HelperFiles {
         };
         wire::expect(self.0.done(agent, call)?, |done| match done {
             Done::Content(content) => Some(content),
+            _ => None,
+        })
+    }
+
+    fn contents(&self, agent: &AgentName, paths: &[String]) -> Result<Vec<Option<String>>, Fault> {
+        let call = Call::Contents {
+            paths: paths.to_vec(),
+        };
+        wire::expect(self.0.done(agent, call)?, |done| match done {
+            Done::Contents(contents) if contents.len() == paths.len() => Some(contents),
             _ => None,
         })
     }

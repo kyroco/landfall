@@ -26,6 +26,8 @@ pub enum Ask {
 /// agent's new commits as a git pack, in base64.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Sent {
+    /// Names the request, so one sent again after its answer was lost is not done twice.
+    pub ticket: String,
     #[serde(flatten)]
     pub ask: Ask,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -44,6 +46,12 @@ impl Sent {
             Ask::WaitForNews => Request::WaitForNews,
         })
     }
+}
+
+/// The ticket a request was sent under, as the helper asks for its answer.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Ticket {
+    pub ticket: String,
 }
 
 /// What the helper hands back to the command line: the server's reply, or one
@@ -270,6 +278,9 @@ pub enum Call {
     Content {
         path: String,
     },
+    Contents {
+        paths: Vec<String>,
+    },
     Checks,
     RunInFolder {
         check: String,
@@ -292,6 +303,7 @@ impl Call {
             Call::Give { .. } => "give a folder",
             Call::HandedIn => "say which commit the folder holds",
             Call::Content { .. } => "name a path's content",
+            Call::Contents { .. } => "name many paths' content",
             Call::Checks => "list the checks",
             Call::RunInFolder { .. } => "run a check in the folder",
             Call::ChecksOn { .. } => "list the checks of a merge",
@@ -307,6 +319,7 @@ pub enum Done {
     Folder(String),
     Commit(String),
     Content(Option<String>),
+    Contents(Vec<Option<String>>),
     Names(Vec<String>),
     Run(Ran),
     Fault(String),
@@ -365,6 +378,10 @@ impl Done {
 
     pub fn content(answer: Result<Option<String>, Fault>) -> Self {
         answer.map_or_else(|f| Done::Fault(f.0), Done::Content)
+    }
+
+    pub fn contents(answer: Result<Vec<Option<String>>, Fault>) -> Self {
+        answer.map_or_else(|f| Done::Fault(f.0), Done::Contents)
     }
 
     pub fn names(answer: Result<Vec<CheckName>, Fault>) -> Self {

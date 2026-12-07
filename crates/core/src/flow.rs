@@ -243,28 +243,50 @@ impl Flow {
         };
         let files = &self.parts.files;
         let mut answers = vec![];
-        for check in checks {
+        // What the lookups read, asked of the folder in one call; a run may change the folder, so it is asked again after one.
+        let mut now: HashMap<String, Option<String>> = HashMap::new();
+        let mut fresh = false;
+        for (at, check) in checks.iter().enumerate() {
+            if !fresh {
+                let mut paths = vec![];
+                for later in &checks[at..] {
+                    paths.extend(self.parts.results.paths(later)?);
+                }
+                paths.sort();
+                paths.dedup();
+                now = if paths.is_empty() {
+                    HashMap::new()
+                } else {
+                    let contents = files.contents(agent, &paths)?;
+                    paths.into_iter().zip(contents).collect()
+                };
+                fresh = true;
+            }
             // A check that passed with exactly these inputs is never run again; any other is.
             let known = self
                 .parts
                 .results
-                .lookup(&check, &mut |path| files.content(agent, path))?;
+                .lookup(check, &mut |path| match now.get(path) {
+                    Some(content) => Ok(content.clone()),
+                    None => files.content(agent, path),
+                })?;
             let answer = if let Known::Passed { read } = known {
                 // A pass already kept says what the check reads, so agents changing those files still hear of each other.
-                self.tell_nearby(agent, &check, &read)?;
+                self.tell_nearby(agent, check, &read)?;
                 CheckAnswer {
-                    check,
+                    check: check.clone(),
                     passed: true,
                     already_known: true,
                     printed: String::new(),
                 }
             } else {
-                let run = self.parts.runner.run_in_folder(agent, &check)?;
+                let run = self.parts.runner.run_in_folder(agent, check)?;
+                fresh = false;
                 // The agents nearby are told before the result is kept, so a run whose news could not be kept runs again.
-                self.tell_nearby(agent, &check, &run.inputs)?;
-                self.parts.results.keep(&check, &run)?;
+                self.tell_nearby(agent, check, &run.inputs)?;
+                self.parts.results.keep(check, &run)?;
                 CheckAnswer {
-                    check,
+                    check: check.clone(),
                     passed: run.passed,
                     already_known: false,
                     printed: run.printed_last,
@@ -400,12 +422,13 @@ impl Flow {
         shared: &[CommitId],
         inputs: &[Input],
     ) -> Result<bool, Fault> {
-        for input in inputs {
-            // An agent whose folder is still being made has changed nothing yet.
-            let Ok(now) = self.parts.files.content(agent, &input.path) else {
-                return Ok(false);
-            };
-            if self.changed(shared, input, &now)? {
+        let paths: Vec<String> = inputs.iter().map(|input| input.path.clone()).collect();
+        // An agent whose folder is still being made has changed nothing yet.
+        let Ok(contents) = self.parts.files.contents(agent, &paths) else {
+            return Ok(false);
+        };
+        for (input, now) in inputs.iter().zip(&contents) {
+            if self.changed(shared, input, now)? {
                 return Ok(true);
             }
         }

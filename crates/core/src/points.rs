@@ -218,6 +218,11 @@ pub trait ResultStore: Send + Sync {
     ) -> Result<Known, Fault>;
     /// Keeps the result of one run of `check`.
     fn keep(&self, check: &CheckName, run: &CheckRun) -> Result<(), Fault>;
+    /// Every path a lookup of `check` would read, so they can be read together
+    /// first; a store that cannot say hands back none, and each is read alone.
+    fn paths(&self, _check: &CheckName) -> Result<Vec<String>, Fault> {
+        Ok(vec![])
+    }
 }
 
 /// Giving an agent its files.
@@ -229,6 +234,11 @@ pub trait AgentFiles: Send + Sync {
     /// The id of the content at `path` in the agent's folder as it is now, named
     /// as `GitWork::content` names it, or `None` when nothing is there.
     fn content(&self, agent: &AgentName, path: &str) -> Result<Option<String>, Fault>;
+    /// The content of each of `paths`, in order, as `content` names it.
+    fn contents(&self, agent: &AgentName, paths: &[String]) -> Result<Vec<Option<String>>, Fault> {
+        // A folder far from the server answers many paths in one call instead.
+        paths.iter().map(|path| self.content(agent, path)).collect()
+    }
     /// The bytes at `path` in the agent's folder as it is now, or `None` when no
     /// file is there.
     fn read(&self, agent: &AgentName, _path: &str) -> Result<Option<Vec<u8>>, Fault> {

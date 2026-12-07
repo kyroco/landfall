@@ -1,7 +1,7 @@
 //! The flow: take work in, merge it, look up the checks, land it or tell the agent.
 //! It knows each part only by the point it fills.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -98,6 +98,8 @@ struct Landing {
 struct Open {
     started: CommitId,
     landed_since: Vec<Landing>,
+    /// Each check and other agent this agent was already told it is near.
+    told_near: HashSet<(CheckName, AgentName)>,
 }
 
 /// Why a landing stopped short of moving the shared branch.
@@ -216,6 +218,7 @@ impl Flow {
                 Open {
                     started: tip.clone(),
                     landed_since: vec![],
+                    told_near: HashSet::new(),
                 },
             );
             tip
@@ -295,7 +298,8 @@ impl Flow {
     }
 
     /// When `agent` changed a file that this run of `check` read, tells it and
-    /// every other agent that changed a file the run read about each other.
+    /// every other agent that changed a file the run read about each other,
+    /// once for each check and pair of agents.
     fn tell_nearby(
         &self,
         agent: &AgentName,
@@ -310,10 +314,10 @@ impl Flow {
         let Some((_, started)) = starts.iter().find(|(who, _)| who == agent) else {
             return Ok(());
         };
-        let git = &self.parts.git;
+        let tip = self.parts.git.tip()?;
         let mut changed_here = false;
         for input in inputs {
-            if git.content(started, &input.path)? != input.content {
+            if self.changed(started, &tip, &input.path, &input.content)? {
                 changed_here = true;
                 break;
             }
@@ -321,33 +325,50 @@ impl Flow {
         if !changed_here {
             return Ok(());
         }
-        let mut with = vec![];
+        let mut near = vec![];
         for (other, started) in &starts {
-            if other != agent && self.changes_any(other, started, inputs)? {
-                with.push(other.clone());
+            if other != agent && self.changes_any(other, started, &tip, inputs)? {
+                near.push(other.clone());
             }
         }
-        if with.is_empty() {
-            return Ok(());
+        near.sort();
+        let (mut with, mut tell) = (vec![], vec![]);
+        {
+            let mut open = self.open_work();
+            let mut first_time = |who: &AgentName, of: &AgentName| {
+                open.get_mut(who)
+                    .is_some_and(|work| work.told_near.insert((check.clone(), of.clone())))
+            };
+            for other in near {
+                if first_time(agent, &other) {
+                    with.push(other.clone());
+                }
+                if first_time(&other, agent) {
+                    tell.push(other);
+                }
+            }
         }
-        with.sort();
-        for other in &with {
+        for other in &tell {
             let news = News::Nearby {
                 check: check.clone(),
                 with: vec![agent.clone()],
             };
             self.tell(other, news)?;
         }
+        if with.is_empty() {
+            return Ok(());
+        }
         let check = check.clone();
         self.tell(agent, News::Nearby { check, with })
     }
 
     /// Whether the folder of `agent`, whose work started at `started`, now holds
-    /// a change to any of `inputs`.
+    /// a change of its own to any of `inputs`.
     fn changes_any(
         &self,
         agent: &AgentName,
         started: &CommitId,
+        tip: &CommitId,
         inputs: &[Input],
     ) -> Result<bool, Fault> {
         for input in inputs {
@@ -355,11 +376,25 @@ impl Flow {
             let Ok(now) = self.parts.files.content(agent, &input.path) else {
                 return Ok(false);
             };
-            if now != self.parts.git.content(started, &input.path)? {
+            if self.changed(started, tip, &input.path, &now)? {
                 return Ok(true);
             }
         }
         Ok(false)
+    }
+
+    /// Whether `now`, the content at `path` in an agent's folder, is the agent's
+    /// own change: neither what its work started from nor what the shared branch
+    /// holds, since an agent that merged the shared branch in changed none of that.
+    fn changed(
+        &self,
+        started: &CommitId,
+        tip: &CommitId,
+        path: &str,
+        now: &Option<String>,
+    ) -> Result<bool, Fault> {
+        let git = &self.parts.git;
+        Ok(git.content(started, path)? != *now && git.content(tip, path)? != *now)
     }
 
     /// Moves the shared branch to `merged`, and on success closes the agent's

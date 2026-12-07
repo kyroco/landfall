@@ -282,6 +282,8 @@ fn serve_in(folder: &Path, listen: &str, log: fs::File) -> (Child, String) {
 fn owner(folder: &Path, args: &[&str]) -> Said {
     Command::new(SERVER)
         .current_dir(folder)
+        // No test holds a key for GitHub, whatever the machine running the tests has.
+        .env_remove("LANDFALL_GITHUB_TOKEN")
         .args(args)
         .output()
         .unwrap()
@@ -1109,46 +1111,76 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
     assert_eq!(said.code, 0, "{}", said.text);
     assert!(ada.ask(&["check", "good"]).text.contains("passed good\n"));
 
-    // A mistake in the checks stops a server starting and the agent's start, naming the setting.
+    // A mistake in the checks stops a server starting and the agent's start, naming
+    // the setting by its line and a right value, and quoting nothing of the file.
     let bob_token = stack.add("bob");
     let bob = stack.helper("bob", &bob_token).unwrap();
-    commit(&repo, "landfall.toml", "[check]\ngood = \"cat a.txt\"\n");
-    let said = bob.ask(&["start"]);
-    assert_problem(&said);
-    assert!(
-        said.text.contains("check is not a setting"),
-        "{}",
-        said.text
+    let says = |said: &Said, wanted: &[&str]| {
+        assert_problem(said);
+        assert!(!said.text.contains(SECRET), "{}", said.text);
+        for words in wanted {
+            assert!(said.text.contains(words), "{}", said.text);
+        }
+    };
+    commit(
+        &repo,
+        "landfall.toml",
+        &format!("[checks]\ngood = \"cat a.txt\"\n[{SECRET}]\n"),
     );
-    let said = owner(&repo, &["serve", "--listen", "127.0.0.1:0"]);
-    assert_problem(&said);
-    assert!(
-        said.text.contains("check is not a setting"),
-        "{}",
-        said.text
+    let unknown = [
+        "landfall.toml line 3 is not a setting",
+        "the settings are [checks] and [checks_from]",
+    ];
+    says(&bob.ask(&["start"]), &unknown);
+    says(
+        &owner(&repo, &["serve", "--listen", "127.0.0.1:0"]),
+        &unknown,
     );
     commit(&repo, "landfall.toml", &format!("[checks {SECRET}\n"));
-    let said = owner(&repo, &["serve", "--listen", "127.0.0.1:0"]);
-    assert_problem(&said);
-    assert!(said.text.contains("landfall.toml line 1"), "{}", said.text);
-    assert!(!said.text.contains(SECRET), "{}", said.text);
+    says(
+        &owner(&repo, &["serve", "--listen", "127.0.0.1:0"]),
+        &["landfall.toml line 1", "name = \"a command\""],
+    );
     git(&repo, &["revert", "--no-edit", "HEAD", "HEAD~1"]);
 
     // A mistake in the server's own settings stops it, naming the setting and a right value.
     let settings = stack.data.join("settings.toml");
-    for (mistake, named) in [
+    let mistakes: [(Vec<u8>, &[&str]); 7] = [
         (
-            "copy-to = \"kyroco/landfall\"\n",
-            "copy-to is not a setting",
+            format!("\"{SECRET}\" = \"kyroco/landfall\"\n").into_bytes(),
+            &[
+                "settings.toml line 1 is not a setting",
+                "branch, listen and copy_to",
+            ],
         ),
-        ("listen = \"here\"\n", "such as \"127.0.0.1:7777\""),
-        ("copy_to = \"landfall\"\n", "as owner/name"),
-        ("branch = \"no-such\"\n", "no branch named no-such"),
-    ] {
+        (
+            b"listen = \"here\"\n".to_vec(),
+            &["listen", "such as \"127.0.0.1:7777\""],
+        ),
+        (
+            b"listen = \"203.0.113.5:7777\"\n".to_vec(),
+            &["listen", "such as \"127.0.0.1:7777\""],
+        ),
+        (
+            b"copy_to = \"landfall\"\n".to_vec(),
+            &["copy_to", "such as \"kyroco/landfall\""],
+        ),
+        (
+            b"copy_to = \"kyroco/landfall\"\n".to_vec(),
+            &["copy_to", "LANDFALL_GITHUB_TOKEN"],
+        ),
+        (
+            b"branch = \"no-such\"\n".to_vec(),
+            &["no branch named no-such", "a branch it has"],
+        ),
+        (
+            b"# caf\xe9\nbranch = \"main\"\n".to_vec(),
+            &["settings.toml", "save it as UTF-8"],
+        ),
+    ];
+    for (mistake, wanted) in mistakes {
         fs::write(&settings, mistake).unwrap();
-        let said = owner(&repo, &["serve"]);
-        assert_problem(&said);
-        assert!(said.text.contains(named), "{}", said.text);
+        says(&owner(&repo, &["serve"]), wanted);
     }
 
     assert_logs_clean(&stack);

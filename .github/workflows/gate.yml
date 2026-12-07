@@ -17,7 +17,12 @@ jobs:
     outputs:
       code: ${{ steps.diff.outputs.code }}
     steps:
-      - uses: actions/checkout@v4
+      # A plain clone, because actions/checkout makes a SHA-1 repository and this one is SHA-256.
+      - name: Check out
+        run: |
+          git clone --quiet --no-checkout --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+          git fetch --quiet --depth=1 origin "$GITHUB_SHA"
+          git checkout --quiet --detach FETCH_HEAD
       - id: diff
         env:
           # A pull request compares with its base; a run by hand or a batch compares with main.
@@ -41,7 +46,12 @@ jobs:
         runner: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      # A plain clone, because actions/checkout makes a SHA-1 repository and this one is SHA-256.
+      - name: Check out
+        run: |
+          git clone --quiet --no-checkout --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+          git fetch --quiet --depth=1 origin "$GITHUB_SHA"
+          git checkout --quiet --detach FETCH_HEAD
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --locked
 

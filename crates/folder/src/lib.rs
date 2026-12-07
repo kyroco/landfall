@@ -57,8 +57,13 @@ impl LinuxFolders {
     }
 }
 
-impl AgentFiles for LinuxFolders {
-    fn give(&self, agent: &AgentName, at: &CommitId) -> Result<Folder, Fault> {
+impl LinuxFolders {
+    fn give_from(
+        &self,
+        agent: &AgentName,
+        at: &CommitId,
+        pack: Option<&[u8]>,
+    ) -> Result<Folder, Fault> {
         let (folder, checkout) = self.places(agent)?;
         let mut served = self.served();
         // Starting work again gives a fresh folder, so the old one is taken down first.
@@ -69,12 +74,22 @@ impl AgentFiles for LinuxFolders {
             std::fs::remove_dir_all(&checkout)
                 .map_err(|e| fault("could not clear the old checkout", &checkout, e))?;
         }
-        checkout::clone_at(&self.source, &checkout, at)?;
+        checkout::clone_at(&self.source, &checkout, at, pack)?;
         std::fs::create_dir_all(&folder)
             .map_err(|e| fault("could not make the folder", &folder, e))?;
         let mounted = mount::Served::start(&checkout, &folder)?;
         served.insert(agent.clone(), mounted);
         Ok(Folder(folder.to_string_lossy().into_owned()))
+    }
+}
+
+impl AgentFiles for LinuxFolders {
+    fn give(&self, agent: &AgentName, at: &CommitId) -> Result<Folder, Fault> {
+        self.give_from(agent, at, None)
+    }
+
+    fn give_with(&self, agent: &AgentName, at: &CommitId, pack: &[u8]) -> Result<Folder, Fault> {
+        self.give_from(agent, at, Some(pack))
     }
 
     fn handed_in(&self, agent: &AgentName) -> Result<CommitId, Fault> {
@@ -91,6 +106,14 @@ impl AgentFiles for LinuxFolders {
         }
         let (_, checkout) = self.places(agent)?;
         checkout::content(&checkout, path)
+    }
+
+    fn read(&self, agent: &AgentName, path: &str) -> Result<Option<Vec<u8>>, Fault> {
+        if !self.served().contains_key(agent) {
+            return Err(no_folder(agent));
+        }
+        let (_, checkout) = self.places(agent)?;
+        checkout::read(&checkout, path)
     }
 
     fn run(&self, agent: &AgentName, command: &mut Command) -> Result<FolderRun, Fault> {

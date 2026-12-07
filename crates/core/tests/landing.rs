@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 
 use landfall_core::stand_in::{StandInGit, StandIns};
 use landfall_core::{
-    AgentName, Answer, CheckName, CommitId, Fault, Flow, GitWork, Merge, Move, News, Parts, Request,
+    AgentName, Answer, CheckName, Checks, CommitId, Fault, Flow, GitWork, Merge, Move, News, Parts,
+    Request,
 };
 
 /// What a held landing waits for.
@@ -156,7 +157,7 @@ impl Setup {
     fn work(&self, agent: &AgentName, path: &str, content: &str) -> CommitId {
         assert!(matches!(
             self.ask(agent, Request::StartWork),
-            Answer::Started(_)
+            Answer::Started { .. }
         ));
         self.stand_ins
             .files
@@ -167,9 +168,10 @@ impl Setup {
     /// Runs every check the way the agent would before it says it is done.
     fn run_checks(&self, agent: &AgentName, checks: &[&str]) {
         for name in checks {
-            assert_eq!(
-                self.ask(agent, Request::RunCheck(check(name))),
-                Answer::CheckRan { passed: true }
+            let answer = self.ask(agent, Request::RunCheck(Checks::One(check(name))));
+            assert!(
+                matches!(&answer, Answer::Checks(ran) if ran.len() == 1 && ran[0].passed),
+                "{answer:?}"
             );
         }
     }

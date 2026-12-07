@@ -326,7 +326,7 @@ fn lands_work_handed_in_as_a_pack(folder: &Path, kind: Kind) {
     for agent in [&ada, &bob] {
         assert!(matches!(
             flow.handle(agent, Request::StartWork).unwrap(),
-            Answer::Started(_)
+            Answer::Started { .. }
         ));
     }
 

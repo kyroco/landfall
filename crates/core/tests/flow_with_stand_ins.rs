@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use landfall_core::stand_in::{StandInFrontDoor, StandInResults, StandIns};
 use landfall_core::{
-    AgentName, Answer, CheckName, CheckRun, CopyState, Fault, Flow, FrontDoor, GitWork, Known,
-    News, Parts, Request, ResultStore,
+    AgentName, Answer, CheckName, CheckRun, Checks, CopyState, Fault, Flow, FrontDoor, GitWork,
+    Known, News, Parts, Request, ResultStore,
 };
 
 /// A results part the core has never seen: it counts lookups and hands the rest to the stand-in.
@@ -59,11 +59,11 @@ fn two_agents_work_is_taken_in_merged_looked_up_and_landed() {
 
     assert!(matches!(
         ask(&flow, &ada, vec![Request::StartWork])[0],
-        Answer::Started(_)
+        Answer::Started { .. }
     ));
     assert!(matches!(
         ask(&flow, &bob, vec![Request::StartWork])[0],
-        Answer::Started(_)
+        Answer::Started { .. }
     ));
 
     // Ada adds a file, runs the check, and lands: at landing the result is looked up, not run.
@@ -75,12 +75,12 @@ fn two_agents_work_is_taken_in_merged_looked_up_and_landed() {
         &flow,
         &ada,
         vec![
-            Request::RunCheck(unit.clone()),
+            Request::RunCheck(Checks::One(unit.clone())),
             Request::Done(vec![]),
             Request::WaitForNews,
         ],
     );
-    assert_eq!(answers[0], Answer::CheckRan { passed: true });
+    assert!(matches!(&answers[0], Answer::Checks(ran) if ran.len() == 1 && ran[0].passed));
     let Answer::Landed { commit: ada_landed } = answers[1].clone() else {
         panic!("ada's work did not land: {:?}", answers[1]);
     };
@@ -109,12 +109,12 @@ fn two_agents_work_is_taken_in_merged_looked_up_and_landed() {
         &flow,
         &bob,
         vec![
-            Request::RunCheck(unit.clone()),
+            Request::RunCheck(Checks::One(unit.clone())),
             Request::Done(vec![]),
             Request::State,
         ],
     );
-    assert_eq!(answers[0], Answer::CheckRan { passed: true });
+    assert!(matches!(&answers[0], Answer::Checks(ran) if ran.len() == 1 && ran[0].passed));
     let Answer::Landed { commit: bob_landed } = answers[1].clone() else {
         panic!("bob's work did not land: {:?}", answers[1]);
     };

@@ -277,7 +277,7 @@ fn agent(name: &str) -> AgentName {
 fn start(flow: &Flow, agent: &AgentName) {
     assert!(matches!(
         flow.handle(agent, Request::StartWork).unwrap(),
-        Answer::Started(_)
+        Answer::Started { .. }
     ));
 }
 

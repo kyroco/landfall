@@ -12,20 +12,40 @@ use crate::points::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
     StartWork,
-    RunCheck(CheckName),
+    RunCheck(Checks),
     /// I am done: the agent's new commits come with it as a git pack.
     Done(Vec<u8>),
     State,
     WaitForNews,
 }
 
+/// Which checks an agent asks to run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Checks {
+    One(CheckName),
+    Every,
+}
+
+/// How one check an agent asked for went. `already_known` says it passed with
+/// exactly these inputs before, so nothing ran and nothing was printed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckAnswer {
+    pub check: CheckName,
+    pub passed: bool,
+    pub already_known: bool,
+    pub printed: String,
+}
+
 /// The flow's answer to one request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
-    Started(Folder),
-    CheckRan {
-        passed: bool,
+    /// The agent's folder, and the checks the repository lists in it.
+    Started {
+        folder: Folder,
+        checks: Vec<CheckName>,
     },
+    /// One answer for each check asked for, in the order they were asked.
+    Checks(Vec<CheckAnswer>),
     /// The work is on the shared branch as `commit`.
     Landed {
         commit: CommitId,
@@ -92,7 +112,7 @@ impl Flow {
     pub fn handle(&self, agent: &AgentName, request: Request) -> Result<Answer, Fault> {
         match request {
             Request::StartWork => self.start_work(agent),
-            Request::RunCheck(check) => self.run_check(agent, &check),
+            Request::RunCheck(checks) => self.run_checks(agent, checks),
             Request::Done(pack) => self.done(agent, &pack),
             Request::State => self.state(agent),
             Request::WaitForNews => Ok(Answer::News(self.parts.news.wait(agent)?)),
@@ -114,25 +134,46 @@ impl Flow {
             tip
         };
         let folder = self.parts.files.give(agent, &tip)?;
-        Ok(Answer::Started(folder))
+        let checks = self.parts.runner.checks(agent)?;
+        Ok(Answer::Started { folder, checks })
     }
 
-    fn run_check(&self, agent: &AgentName, check: &CheckName) -> Result<Answer, Fault> {
+    fn run_checks(&self, agent: &AgentName, checks: Checks) -> Result<Answer, Fault> {
         if !self.open_work().contains_key(agent) {
             return Ok(refused_without_work());
         }
-        // A check that passed with exactly these inputs is never run again; any other is.
+        let checks = match checks {
+            Checks::One(check) => vec![check],
+            Checks::Every => self.parts.runner.checks(agent)?,
+        };
         let files = &self.parts.files;
-        let known = self
-            .parts
-            .results
-            .lookup(check, &mut |path| files.content(agent, path))?;
-        if known == Known::Passed {
-            return Ok(Answer::CheckRan { passed: true });
+        let mut answers = vec![];
+        for check in checks {
+            // A check that passed with exactly these inputs is never run again; any other is.
+            let known = self
+                .parts
+                .results
+                .lookup(&check, &mut |path| files.content(agent, path))?;
+            let answer = if known == Known::Passed {
+                CheckAnswer {
+                    check,
+                    passed: true,
+                    already_known: true,
+                    printed: String::new(),
+                }
+            } else {
+                let run = self.parts.runner.run_in_folder(agent, &check)?;
+                self.parts.results.keep(&check, &run)?;
+                CheckAnswer {
+                    check,
+                    passed: run.passed,
+                    already_known: false,
+                    printed: run.printed_last,
+                }
+            };
+            answers.push(answer);
         }
-        let run = self.parts.runner.run_in_folder(agent, check)?;
-        self.parts.results.keep(check, &run)?;
-        Ok(Answer::CheckRan { passed: run.passed })
+        Ok(Answer::Checks(answers))
     }
 
     fn done(&self, agent: &AgentName, pack: &[u8]) -> Result<Answer, Fault> {
@@ -145,7 +186,7 @@ impl Flow {
             let tip = self.parts.git.tip()?;
             let stop = match self.parts.git.merge(&tip, &work)? {
                 Merge::Clash(files) => Stop::Clash(files),
-                Merge::Merged(merged) => match self.first_failing_check(agent, &merged)? {
+                Merge::Merged(merged) => match self.first_failing_check(agent, &tip, &merged)? {
                     Some((check, printed, read)) => Stop::Failed(check, printed, read),
                     None => {
                         if self.land(agent, &tip, &merged)? == Move::Moved {
@@ -257,10 +298,13 @@ impl Flow {
     fn first_failing_check(
         &self,
         agent: &AgentName,
+        tip: &CommitId,
         merged: &CommitId,
     ) -> Result<Option<(CheckName, String, Vec<String>)>, Fault> {
         let git = &self.parts.git;
-        for check in self.parts.runner.checks(agent, merged)? {
+        // The agent's machine holds the shared branch up to `tip` at least, so the merge's own commits are all it lacks.
+        let pack = git.pack(merged, Some(tip))?;
+        for check in self.parts.runner.checks_on(agent, merged, &pack)? {
             let known = self
                 .parts
                 .results
@@ -269,7 +313,7 @@ impl Flow {
                 Known::Passed => continue,
                 Known::Failed { printed, read } => (printed, read),
                 Known::Unknown => {
-                    let run = self.parts.runner.run_on(agent, &check, merged)?;
+                    let run = self.parts.runner.run_on(agent, &check, merged, &pack)?;
                     self.parts.results.keep(&check, &run)?;
                     if run.passed {
                         continue;

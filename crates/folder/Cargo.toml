@@ -12,3 +12,5 @@ landfall-core = { path = "../core" }
 fuser = "0.19"
 gix = { version = "0.91", default-features = false, features = ["sha1", "sha256", "worktree-mutation", "blocking-network-client"] }
 libc = "0.2"
+# A folder of a merge the agent's machine lacks is made from a git pack the server sends.
+gix-pack = { version = "0.78", default-features = false, features = ["streaming-input"] }

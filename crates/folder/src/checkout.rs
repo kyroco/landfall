@@ -7,15 +7,33 @@ use std::sync::atomic::AtomicBool;
 use gix::refs::transaction::PreviousValue;
 use landfall_core::{CommitId, Fault};
 
-/// Clones `source` into `into` and checks out commit `at` on the branch the
-/// clone starts on, so the agent works on that branch as it always would.
-pub fn clone_at(source: &str, into: &Path, at: &CommitId) -> Result<(), Fault> {
+/// Clones `source` into `into`, takes in `pack` when there is one, and checks
+/// out commit `at` on the branch the clone starts on, so the agent works on
+/// that branch as it always would.
+pub fn clone_at(
+    source: &str,
+    into: &Path,
+    at: &CommitId,
+    pack: Option<&[u8]>,
+) -> Result<(), Fault> {
     let stop = AtomicBool::new(false);
     let mut clone = gix::prepare_clone(source, into).map_err(|e| failed("prepare the clone", e))?;
     let (mut checkout, _) = clone
         .fetch_then_checkout(gix::progress::Discard, &stop)
         .map_err(|e| failed("fetch", e))?;
     let repo = checkout.repo();
+    if let Some(pack) = pack {
+        gix_pack::Bundle::write_to_directory(
+            &mut &*pack,
+            Some(&repo.objects.store_ref().path().join("pack")),
+            &mut gix::progress::Discard,
+            &stop,
+            Some(&repo.objects),
+            repo.object_hash(),
+            Default::default(),
+        )
+        .map_err(|e| failed("take in the commits the clone lacks", e))?;
+    }
     let commit =
         gix::ObjectId::from_hex(at.0.as_bytes()).map_err(|e| failed("read the commit id", e))?;
     repo.find_commit(commit)
@@ -57,6 +75,16 @@ pub fn head(checkout: &Path) -> Result<CommitId, Fault> {
     Ok(CommitId(id.to_string()))
 }
 
+/// The bytes of the file at `path` in the checkout now, or `None` when no file is there.
+pub fn read(checkout: &Path, path: &str) -> Result<Option<Vec<u8>>, Fault> {
+    inside(path)?;
+    match std::fs::read(checkout.join(path)) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(failed("read the file", e)),
+    }
+}
+
 /// The id of what is at `path` in the checkout now, named as the git part names
 /// content: a file or link is the id git would give its bytes, and a folder is
 /// the id of its listing, its names sorted one a line with a slash after each
@@ -65,13 +93,7 @@ pub fn content(checkout: &Path, path: &str) -> Result<Option<String>, Fault> {
     let hash = gix::open(checkout)
         .map_err(|e| failed("open the folder's repository", e))?
         .object_hash();
-    // Every path the notes hold is a plain path inside the folder, so anything else cannot name a read.
-    if !Path::new(path)
-        .components()
-        .all(|c| matches!(c, std::path::Component::Normal(_)))
-    {
-        return Err(Fault(format!("{path:?} is not a path inside the folder")));
-    }
+    inside(path)?;
     let real = checkout.join(path);
     let meta = match std::fs::symlink_metadata(&real) {
         Ok(meta) => meta,
@@ -105,6 +127,17 @@ pub fn content(checkout: &Path, path: &str) -> Result<Option<String>, Fault> {
     let id = gix::objs::compute_hash(hash, gix::objs::Kind::Blob, &bytes)
         .map_err(|e| failed("name the content", e))?;
     Ok(Some(id.to_string()))
+}
+
+fn inside(path: &str) -> Result<(), Fault> {
+    // Every path the notes hold is a plain path inside the folder, so anything else cannot name a read.
+    if !Path::new(path)
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err(Fault(format!("{path:?} is not a path inside the folder")));
+    }
+    Ok(())
 }
 
 fn failed(what: &str, error: impl std::fmt::Display) -> Fault {

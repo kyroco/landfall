@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use landfall_core::stand_in::StandIns;
 use landfall_core::{
-    AgentName, Answer, CheckName, CheckRun, Fault, Flow, GitWork, Input, Known, Parts, Request,
-    ResultStore,
+    AgentName, Answer, CheckAnswer, CheckName, CheckRun, Checks, Fault, Flow, GitWork, Input,
+    Known, Parts, Request, ResultStore,
 };
 use landfall_results::SqliteResults;
 
@@ -89,13 +89,25 @@ fn a_passed_check_is_found_again_from_any_commit_and_any_agent() {
 
     // Ada runs the check; Bob asks for it and then lands, and both times it is answered from the store with nothing run.
     assert_eq!(
-        flow.handle(&ada, Request::RunCheck(unit())).unwrap(),
-        Answer::CheckRan { passed: true }
+        flow.handle(&ada, Request::RunCheck(Checks::One(unit())))
+            .unwrap(),
+        Answer::Checks(vec![CheckAnswer {
+            check: unit(),
+            passed: true,
+            already_known: false,
+            printed: String::new(),
+        }])
     );
     let runs_before = stand_ins.runner.runs().len();
     assert_eq!(
-        flow.handle(&bob, Request::RunCheck(unit())).unwrap(),
-        Answer::CheckRan { passed: true }
+        flow.handle(&bob, Request::RunCheck(Checks::One(unit())))
+            .unwrap(),
+        Answer::Checks(vec![CheckAnswer {
+            check: unit(),
+            passed: true,
+            already_known: true,
+            printed: String::new(),
+        }])
     );
     assert_eq!(stand_ins.runner.runs().len(), runs_before);
     assert!(matches!(

@@ -499,7 +499,7 @@ fn with_folders(paths: &[&str]) -> BTreeSet<String> {
 }
 
 impl CheckRunner for StandInRunner {
-    fn checks(&self, _agent: &AgentName, _at: &CommitId) -> Result<Vec<CheckName>, Fault> {
+    fn checks(&self, _agent: &AgentName) -> Result<Vec<CheckName>, Fault> {
         Ok(self.checks.clone())
     }
 
@@ -507,11 +507,21 @@ impl CheckRunner for StandInRunner {
         self.run(check, &self.files.handed_in(agent)?)
     }
 
+    fn checks_on(
+        &self,
+        _agent: &AgentName,
+        _at: &CommitId,
+        _pack: &[u8],
+    ) -> Result<Vec<CheckName>, Fault> {
+        Ok(self.checks.clone())
+    }
+
     fn run_on(
         &self,
         _agent: &AgentName,
         check: &CheckName,
         at: &CommitId,
+        _pack: &[u8],
     ) -> Result<CheckRun, Fault> {
         self.run(check, at)
     }

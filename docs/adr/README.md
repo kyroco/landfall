@@ -25,3 +25,4 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0004](ADR-0004-agent-folder-on-linux.md) | An agent's folder on Linux is a FUSE mount over a plain checkout, and the kernel moves file contents | Accepted |
 | [ADR-0005](ADR-0005-the-lander.md) | The lander takes the pack in with "I am done", and names the agents whose landed work it met | Accepted |
 | [ADR-0006](ADR-0006-copy-out-to-github.md) | Each landing is copied out by pushing the newest landed commit to GitHub, forward only | Accepted |
+| [ADR-0007](ADR-0007-checks-run-through-the-helper.md) | Checks are listed in landfall.toml and run with sh in a folder, and at landing in a second folder made from a pack | Accepted |

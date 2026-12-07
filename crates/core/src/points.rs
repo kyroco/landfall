@@ -181,6 +181,18 @@ pub trait AgentFiles: Send + Sync {
     /// The id of the content at `path` in the agent's folder as it is now, named
     /// as `GitWork::content` names it, or `None` when nothing is there.
     fn content(&self, agent: &AgentName, path: &str) -> Result<Option<String>, Fault>;
+    /// The bytes at `path` in the agent's folder as it is now, or `None` when no
+    /// file is there.
+    fn read(&self, agent: &AgentName, _path: &str) -> Result<Option<Vec<u8>>, Fault> {
+        // Only a folder on disk has bytes to hand back.
+        Err(Fault(format!("{}'s folder cannot be read", agent.0)))
+    }
+    /// Gives `agent` a folder holding commit `at`, whose commits the repository
+    /// the folder comes from may lack and `pack` holds, as a git pack.
+    fn give_with(&self, agent: &AgentName, _at: &CommitId, _pack: &[u8]) -> Result<Folder, Fault> {
+        // Only a folder that can take in a pack can hold a commit it was not cloned with.
+        Err(Fault(format!("{}'s folder cannot take in a pack", agent.0)))
+    }
     /// Runs `command` in the agent's folder and hands back everything it and the
     /// processes it starts read there, each named as `content` names it now.
     fn run(
@@ -195,16 +207,26 @@ pub trait AgentFiles: Send + Sync {
 
 /// Running a check, on the agent's own machine.
 pub trait CheckRunner: Send + Sync {
-    /// The checks the repository lists, as of commit `at`.
-    fn checks(&self, agent: &AgentName, at: &CommitId) -> Result<Vec<CheckName>, Fault>;
+    /// The checks the repository lists in the agent's folder as it is now.
+    fn checks(&self, agent: &AgentName) -> Result<Vec<CheckName>, Fault>;
     /// Runs `check` in the agent's folder as it is now.
     fn run_in_folder(&self, agent: &AgentName, check: &CheckName) -> Result<CheckRun, Fault>;
-    /// Runs `check` on the files of commit `at`, on the machine of `agent`.
+    /// The checks the repository lists in commit `at`, a merge the agent's
+    /// machine may lack and `pack` holds, as a git pack.
+    fn checks_on(
+        &self,
+        agent: &AgentName,
+        at: &CommitId,
+        pack: &[u8],
+    ) -> Result<Vec<CheckName>, Fault>;
+    /// Runs `check` on the files of commit `at`, on the machine of `agent`, with
+    /// `pack` holding the commits that machine may lack.
     fn run_on(
         &self,
         agent: &AgentName,
         check: &CheckName,
         at: &CommitId,
+        pack: &[u8],
     ) -> Result<CheckRun, Fault>;
 }
 

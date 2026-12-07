@@ -6,5 +6,5 @@ pub mod flow;
 pub mod points;
 pub mod stand_in;
 
-pub use flow::{Answer, Flow, Request};
+pub use flow::{Answer, CheckAnswer, Checks, Flow, Request};
 pub use points::*;

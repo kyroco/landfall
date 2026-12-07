@@ -1,0 +1,224 @@
+//! Running a repository's checks on the agent's own machine. The repository
+//! lists its checks in `landfall.toml`, each check is a command run with `sh` in
+//! a folder, and the folder hands back what the command read. This part reaches
+//! folders only through the `AgentFiles` point.
+
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+
+use landfall_core::{
+    AgentFiles, AgentName, CheckName, CheckRun, CheckRunner, CommitId, Fault, Input,
+};
+
+/// The settings file, at the top of the repository.
+pub const SETTINGS: &str = "landfall.toml";
+
+/// How much of the end of what a check printed is kept.
+const PRINTED_LAST: usize = 16 * 1024;
+
+/// Runs checks in agents' folders: each agent's own folder, and a second
+/// folder per agent for a merge the server asks about at landing.
+pub struct FolderChecks {
+    files: Arc<dyn AgentFiles>,
+    landing: Arc<dyn AgentFiles>,
+}
+
+impl FolderChecks {
+    /// Runs checks in the folders `files` gives, and at landing in the folders
+    /// `landing` gives, which must be another place than `files`.
+    pub fn new(files: Arc<dyn AgentFiles>, landing: Arc<dyn AgentFiles>) -> Self {
+        FolderChecks { files, landing }
+    }
+
+    /// Gives the agent a landing folder at `at`, unless it holds `at` already.
+    fn landing_at(&self, agent: &AgentName, at: &CommitId, pack: &[u8]) -> Result<(), Fault> {
+        if self.landing.handed_in(agent).ok().as_ref() != Some(at) {
+            self.landing.give_with(agent, at, pack)?;
+        }
+        Ok(())
+    }
+}
+
+impl CheckRunner for FolderChecks {
+    fn checks(&self, agent: &AgentName) -> Result<Vec<CheckName>, Fault> {
+        names(&*self.files, agent)
+    }
+
+    fn run_in_folder(&self, agent: &AgentName, check: &CheckName) -> Result<CheckRun, Fault> {
+        run(&*self.files, agent, check)
+    }
+
+    fn checks_on(
+        &self,
+        agent: &AgentName,
+        at: &CommitId,
+        pack: &[u8],
+    ) -> Result<Vec<CheckName>, Fault> {
+        self.landing_at(agent, at, pack)?;
+        names(&*self.landing, agent)
+    }
+
+    fn run_on(
+        &self,
+        agent: &AgentName,
+        check: &CheckName,
+        at: &CommitId,
+        pack: &[u8],
+    ) -> Result<CheckRun, Fault> {
+        self.landing_at(agent, at, pack)?;
+        run(&*self.landing, agent, check)
+    }
+}
+
+/// What `landfall.toml` says about checks.
+#[derive(Default)]
+struct Settings {
+    /// Checks listed one by one: each name and its command.
+    each: BTreeMap<String, String>,
+    /// A command that prints check names one a line, and a command that runs one, given the name as `$1`.
+    from: Option<(String, String)>,
+}
+
+fn settings(files: &dyn AgentFiles, agent: &AgentName) -> Result<Settings, Fault> {
+    let Some(bytes) = files.read(agent, SETTINGS)? else {
+        return Ok(Settings::default());
+    };
+    let text = String::from_utf8(bytes).map_err(|_| wrong("the file", "text in UTF-8"))?;
+    let table: toml::Table = text
+        .parse()
+        .map_err(|e| Fault(format!("{SETTINGS} is not valid TOML: {e}")))?;
+    let mut settings = Settings::default();
+    if let Some(checks) = table.get("checks") {
+        let checks = checks
+            .as_table()
+            .ok_or_else(|| wrong("[checks]", "a table of check names, each = \"a command\""))?;
+        for (name, command) in checks {
+            let command = command.as_str().ok_or_else(|| {
+                wrong(
+                    &format!("checks.{name}"),
+                    "a command in quotes, such as \"cargo test\"",
+                )
+            })?;
+            settings.each.insert(name.clone(), command.to_string());
+        }
+    }
+    if let Some(from) = table.get("checks_from") {
+        let command = |key: &str| {
+            from.get(key).and_then(|value| value.as_str()).ok_or_else(|| {
+                wrong(
+                    &format!("checks_from.{key}"),
+                    "a command in quotes; list prints one check name a line, and run gets the name as $1",
+                )
+            })
+        };
+        settings.from = Some((command("list")?.to_string(), command("run")?.to_string()));
+    }
+    Ok(settings)
+}
+
+fn wrong(setting: &str, right: &str) -> Fault {
+    Fault(format!("{SETTINGS}: {setting} should be {right}"))
+}
+
+/// The names of the checks, those listed one by one first, then those the list command prints.
+fn names(files: &dyn AgentFiles, agent: &AgentName) -> Result<Vec<CheckName>, Fault> {
+    let settings = settings(files, agent)?;
+    let mut names: Vec<CheckName> = settings
+        .each
+        .keys()
+        .map(|name| CheckName(name.clone()))
+        .collect();
+    if let Some((list, _)) = &settings.from {
+        let (ran, printed) = command(files, agent, list, None, false)?;
+        if !ran.status.success() {
+            return Err(Fault(format!(
+                "the list command in {SETTINGS} failed ({}), so the checks are not known",
+                ran.status
+            )));
+        }
+        for line in String::from_utf8_lossy(&printed).lines() {
+            let name = CheckName(line.trim().to_string());
+            if !name.0.is_empty() && !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    Ok(names)
+}
+
+/// Runs `check` in the folder and keeps the end of what it printed.
+fn run(files: &dyn AgentFiles, agent: &AgentName, check: &CheckName) -> Result<CheckRun, Fault> {
+    let settings = settings(files, agent)?;
+    let run = match (settings.each.get(&check.0), &settings.from) {
+        (Some(command), _) => command.clone(),
+        (None, Some((_, run))) => run.clone(),
+        (None, None) => {
+            return Err(Fault(format!(
+                "{SETTINGS} lists no check named {}",
+                check.0
+            )));
+        }
+    };
+    let (ran, printed) = command(files, agent, &run, Some(&check.0), true)?;
+    let mut inputs = ran.inputs;
+    // The settings file names the command, so a change to it must run the check again.
+    if !inputs.iter().any(|input| input.path == SETTINGS) {
+        inputs.push(Input {
+            path: SETTINGS.to_string(),
+            content: files.content(agent, SETTINGS)?,
+        });
+    }
+    let start = printed.len().saturating_sub(PRINTED_LAST);
+    Ok(CheckRun {
+        passed: ran.status.success(),
+        inputs,
+        printed_last: String::from_utf8_lossy(&printed[start..]).into_owned(),
+    })
+}
+
+/// Runs `line` with `sh` in the folder, `name` as `$1`, and hands back the run
+/// and what it printed: its output and errors together for a check, only its
+/// output for a list.
+fn command(
+    files: &dyn AgentFiles,
+    agent: &AgentName,
+    line: &str,
+    name: Option<&str>,
+    errors_too: bool,
+) -> Result<(landfall_core::FolderRun, Vec<u8>), Fault> {
+    let piped = |e: std::io::Error| Fault(format!("could not catch what the command printed: {e}"));
+    let (mut reader, writer) = std::io::pipe().map_err(piped)?;
+    let mut sh = Command::new("sh");
+    sh.arg("-c").arg(line).arg("landfall").args(name);
+    sh.stdin(Stdio::null());
+    if errors_too {
+        sh.stderr(writer.try_clone().map_err(piped)?);
+    } else {
+        sh.stderr(Stdio::null());
+    }
+    sh.stdout(writer);
+    // The pipe is read while the command runs, so a command that prints a lot never waits on it.
+    let printed = std::thread::spawn(move || {
+        let mut printed = Vec::new();
+        let mut chunk = [0u8; 8192];
+        while let Ok(read) = reader.read(&mut chunk) {
+            if read == 0 {
+                break;
+            }
+            printed.extend_from_slice(&chunk[..read]);
+            if errors_too && printed.len() > 2 * PRINTED_LAST {
+                printed.drain(..printed.len() - PRINTED_LAST);
+            }
+        }
+        printed
+    });
+    let ran = files.run(agent, &mut sh);
+    // The command keeps its end of the pipe open until it is dropped, and the reader waits for that end.
+    drop(sh);
+    let printed = printed
+        .join()
+        .map_err(|_| Fault("could not catch what the command printed".into()))?;
+    Ok((ran?, printed))
+}

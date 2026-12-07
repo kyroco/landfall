@@ -54,6 +54,13 @@ pub fn content(checkout: &Path, path: &str) -> Result<Option<String>, Fault> {
     let hash = gix::open(checkout)
         .map_err(|e| failed("open the folder's repository", e))?
         .object_hash();
+    // Every path the notes hold is a plain path inside the folder, so anything else cannot name a read.
+    if !Path::new(path)
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err(Fault(format!("{path:?} is not a path inside the folder")));
+    }
     let real = checkout.join(path);
     let meta = match std::fs::symlink_metadata(&real) {
         Ok(meta) => meta,
@@ -73,7 +80,10 @@ pub fn content(checkout: &Path, path: &str) -> Result<Option<String>, Fault> {
             if path.is_empty() && name == ".git" {
                 continue;
             }
-            let folder = entry.file_type().map_err(|e| failed("list the folder", e))?.is_dir();
+            let folder = entry
+                .file_type()
+                .map_err(|e| failed("list the folder", e))?
+                .is_dir();
             names.push(if folder { format!("{name}/") } else { name });
         }
         names.sort();

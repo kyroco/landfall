@@ -107,6 +107,33 @@ fn every_file_reads_as_git_holds_it_and_git_works(format: &str) {
     git(&folder, &["update-index", "--really-refresh"]);
     assert_eq!(git(&folder, &["status", "--porcelain"]), "");
     assert_eq!(folders.handed_in(&agent).unwrap(), first);
+    // Content is named as git names it, so an unchanged path matches the commit's own ids.
+    let id = |path: &str| folders.content(&agent, path).unwrap();
+    for path in ["a.txt", "link", "bin/run.sh", "nested/deep/file.txt"] {
+        assert_eq!(
+            id(path),
+            Some(git(&folder, &["rev-parse", &format!("HEAD:{path}")])),
+            "{path}"
+        );
+    }
+    let listing = |names: &str| {
+        let mut out = Command::new("git")
+            .arg("-C")
+            .arg(&folder)
+            .args(["hash-object", "--stdin"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(&mut out.stdin.take().unwrap(), names.as_bytes()).unwrap();
+        String::from_utf8(out.wait_with_output().unwrap().stdout)
+            .unwrap()
+            .trim()
+            .to_string()
+    };
+    assert_eq!(id(""), Some(listing("a.txt\nbin/\nlink\nnested/")));
+    assert_eq!(id("nested"), Some(listing("deep/")));
+    assert_eq!(id("nope"), None);
 
     fs::write(folder.join("a.txt"), "changed by the agent\n").unwrap();
     fs::OpenOptions::new()
@@ -135,6 +162,11 @@ fn every_file_reads_as_git_holds_it_and_git_works(format: &str) {
     let work = CommitId(git(&folder, &["rev-parse", "HEAD"]));
     assert_ne!(work, first);
     assert_eq!(folders.handed_in(&agent).unwrap(), work);
+    assert_eq!(
+        id("a.txt"),
+        Some(git(&folder, &["rev-parse", "HEAD:a.txt"]))
+    );
+    assert_eq!(id("nested/deep/file.txt"), None);
     let tree = git(&folder, &["ls-tree", "-r", "--name-only", "HEAD"]);
     assert_eq!(tree, "a.txt\nbin/run.sh\nlink\nlink2\nmade/moved.txt");
     assert_eq!(

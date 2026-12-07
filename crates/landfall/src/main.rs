@@ -83,7 +83,12 @@ fn helper(args: &[String]) -> Result<(), String> {
     // The agent is told its folder's path, which must work from wherever it runs a command.
     let folders = std::path::absolute(&folders).map_err(|e| format!("The helper could not find where the folders go ({e}); give --folders a full path, then start the helper again."))?;
     let given_at = folders.join(format!(".given-{name}"));
-    let helper = Helper::connect(&server, &name, &token)?;
+    let socket = socket(args);
+    let listener = landfall_door::helper::listen(&socket)?;
+    let helper = Helper::connect(&server, &name, &token).inspect_err(|_| {
+        // A refused helper leaves no socket behind for the agent's commands to find.
+        let _ = std::fs::remove_file(&socket);
+    })?;
     let branch = helper.branch().to_string();
     let files = Arc::new(landfall_folder::LinuxFolders::from_packs(&branch, folders));
     let local = Local {
@@ -94,7 +99,7 @@ fn helper(args: &[String]) -> Result<(), String> {
         }),
         given_at,
     };
-    helper.serve(local, &socket(args))
+    helper.serve(local, listener)
 }
 
 #[cfg(not(target_os = "linux"))]

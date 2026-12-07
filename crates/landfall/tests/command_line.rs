@@ -161,24 +161,31 @@ impl Stack {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        let started = Instant::now();
-        while !socket.exists() {
-            if helper.try_wait().unwrap().is_some() {
-                return Err(helper.wait_with_output().unwrap());
+        // The helper says it is serving once the server took its token; a refused one stops instead.
+        let mut stderr = BufReader::new(helper.stderr.take().unwrap());
+        let mut said = String::new();
+        loop {
+            let mut line = String::new();
+            if stderr.read_line(&mut line).unwrap() == 0 {
+                let status = helper.wait().unwrap();
+                return Err(Output {
+                    status,
+                    stdout: vec![],
+                    stderr: said.into_bytes(),
+                });
             }
-            assert!(
-                started.elapsed() < Duration::from_secs(30),
-                "the helper never listened"
-            );
-            std::thread::sleep(Duration::from_millis(20));
+            said.push_str(&line);
+            if line.starts_with("landfall helper: serving") {
+                break;
+            }
         }
         // From here on the helper's log goes to a file, read with the server's at the end.
-        let mut stderr = helper.stderr.take().unwrap();
         let mut file = fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(self.place.join(format!("helper-{name}.log")))
             .unwrap();
+        file.write_all(said.as_bytes()).unwrap();
         std::thread::spawn(move || std::io::copy(&mut stderr, &mut file));
         // A helper already running for this agent must stop by itself once the new one has started.
         if let Some(mut old) = self.helpers.insert(name.to_string(), helper) {

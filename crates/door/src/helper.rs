@@ -33,6 +33,30 @@ pub struct Helper {
     gives: AtomicU64,
 }
 
+/// Opens the socket at `socket` that the agent's commands talk to, before the
+/// helper says hello, so a helper that cannot serve never takes over from one
+/// that can. The error is one sentence for the agent.
+pub fn listen(socket: &Path) -> Result<UnixListener, String> {
+    if UnixStream::connect(socket).is_ok() {
+        return Err(format!(
+            "A helper already answers at {}; use it, or stop it and start this one again.",
+            socket.display()
+        ));
+    }
+    // A socket left by a helper that stopped answers nothing, so it is cleared.
+    let _ = std::fs::remove_file(socket);
+    socket
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| UnixListener::bind(socket))
+        .map_err(|e| {
+            format!(
+                "The helper could not open its socket at {} ({e}); give --socket a path in a folder you can write to, then start the helper again.",
+                socket.display()
+            )
+        })
+}
+
 /// The parts the helper answers the server's calls with.
 pub struct Local {
     pub files: Arc<dyn AgentFiles>,
@@ -92,20 +116,9 @@ impl Helper {
     }
 
     /// Answers the server's calls with `local`, and the agent's requests made on
-    /// the command line through the socket at `socket`, until another helper
+    /// the command line through `listener`, until another helper
     /// for the same agent takes over. The error is one sentence for the agent.
-    pub fn serve(self, local: Local, socket: &Path) -> Result<(), String> {
-        let _ = std::fs::remove_file(socket);
-        let listener = socket
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| UnixListener::bind(socket))
-            .map_err(|e| {
-                format!(
-                    "The helper could not open its socket at {} ({e}); give --socket a path in a folder you can write to, then start the helper again.",
-                    socket.display()
-                )
-            })?;
+    pub fn serve(self, local: Local, listener: UnixListener) -> Result<(), String> {
         let helper = Arc::new(self);
         // A helper started again picks up the folder the last one gave, so its work can still be handed in.
         let given: Arc<Given> = Arc::new(Mutex::new(read_given(&local.given_at)));

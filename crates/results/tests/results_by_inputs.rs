@@ -99,7 +99,7 @@ fn a_passed_check_is_found_again_from_any_commit_and_any_agent() {
     );
     assert_eq!(stand_ins.runner.runs().len(), runs_before);
     assert!(matches!(
-        flow.handle(&bob, Request::Done).unwrap(),
+        flow.handle(&bob, Request::Done(vec![])).unwrap(),
         Answer::Landed { .. }
     ));
     assert_eq!(stand_ins.runner.runs().len(), runs_before);

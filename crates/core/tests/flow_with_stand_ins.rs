@@ -76,7 +76,7 @@ fn two_agents_work_is_taken_in_merged_looked_up_and_landed() {
         &ada,
         vec![
             Request::RunCheck(unit.clone()),
-            Request::Done,
+            Request::Done(vec![]),
             Request::WaitForNews,
         ],
     );
@@ -114,7 +114,7 @@ fn two_agents_work_is_taken_in_merged_looked_up_and_landed() {
         &bob,
         vec![
             Request::RunCheck(unit.clone()),
-            Request::Done,
+            Request::Done(vec![]),
             Request::State,
         ],
     );

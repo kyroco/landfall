@@ -124,33 +124,12 @@ impl StandInGit {
         id
     }
 
-    fn ancestors(&self, from: &CommitId) -> Vec<CommitId> {
-        let commits = lock(&self.commits);
-        let mut seen = vec![];
-        let mut queue = VecDeque::from([from.clone()]);
-        while let Some(id) = queue.pop_front() {
-            if seen.contains(&id) {
-                continue;
-            }
-            if let Some(commit) = commits.get(&id) {
-                queue.extend(commit.parents.iter().cloned());
-            }
-            seen.push(id);
-        }
-        seen
-    }
-}
-
-fn unknown(at: &CommitId) -> Fault {
-    Fault(format!("no commit {}", at.0))
-}
-
-impl GitWork for StandInGit {
-    fn tip(&self) -> Result<CommitId, Fault> {
-        Ok(lock(&self.shared).clone())
-    }
-
-    fn merge(&self, onto: &CommitId, work: &CommitId) -> Result<Merge, Fault> {
+    /// The files of `work` merged onto `onto`, and the paths both changed differently, sorted.
+    fn merge_files(
+        &self,
+        onto: &CommitId,
+        work: &CommitId,
+    ) -> Result<(BTreeMap<String, String>, Vec<String>), Fault> {
         let onto_line = self.ancestors(onto);
         let base = self
             .ancestors(work)
@@ -179,8 +158,39 @@ impl GitWork for StandInGit {
                 merged.insert(path.clone(), content.clone());
             }
         }
+        clashes.sort();
+        Ok((merged, clashes))
+    }
+
+    fn ancestors(&self, from: &CommitId) -> Vec<CommitId> {
+        let commits = lock(&self.commits);
+        let mut seen = vec![];
+        let mut queue = VecDeque::from([from.clone()]);
+        while let Some(id) = queue.pop_front() {
+            if seen.contains(&id) {
+                continue;
+            }
+            if let Some(commit) = commits.get(&id) {
+                queue.extend(commit.parents.iter().cloned());
+            }
+            seen.push(id);
+        }
+        seen
+    }
+}
+
+fn unknown(at: &CommitId) -> Fault {
+    Fault(format!("no commit {}", at.0))
+}
+
+impl GitWork for StandInGit {
+    fn tip(&self) -> Result<CommitId, Fault> {
+        Ok(lock(&self.shared).clone())
+    }
+
+    fn merge(&self, onto: &CommitId, work: &CommitId) -> Result<Merge, Fault> {
+        let (merged, clashes) = self.merge_files(onto, work)?;
         if !clashes.is_empty() {
-            clashes.sort();
             return Ok(Merge::Clash(clashes));
         }
         Ok(Merge::Merged(
@@ -316,6 +326,24 @@ impl StandInFiles {
         heads.insert(agent.clone(), next.clone());
         Ok(next)
     }
+
+    /// Acts as the agent merging the shared branch into its folder, as an agent
+    /// does to fix a clash, writing `content` at each path that clashed.
+    pub fn merge_shared(&self, agent: &AgentName, content: &str) -> Result<CommitId, Fault> {
+        let mut heads = lock(&self.heads);
+        let head = heads
+            .get(agent)
+            .cloned()
+            .ok_or_else(|| Fault(format!("{} has no folder", agent.0)))?;
+        let tip = self.git.tip()?;
+        let (mut files, clashes) = self.git.merge_files(&tip, &head)?;
+        for path in clashes {
+            files.insert(path, content.to_string());
+        }
+        let next = self.git.add(vec![head, tip], files);
+        heads.insert(agent.clone(), next.clone());
+        Ok(next)
+    }
 }
 
 impl AgentFiles for StandInFiles {
@@ -344,6 +372,7 @@ pub struct StandInRunner {
     files: Arc<dyn AgentFiles>,
     checks: Vec<CheckName>,
     reads: BTreeSet<String>,
+    reads_of: Mutex<HashMap<CheckName, BTreeSet<String>>>,
     failing: Mutex<HashSet<CheckName>>,
     runs: Mutex<Vec<(CheckName, CommitId)>>,
 }
@@ -360,24 +389,25 @@ impl StandInRunner {
             .iter()
             .map(|name| CheckName(name.to_string()))
             .collect();
-        let mut reads = BTreeSet::new();
-        for path in paths {
-            reads.insert(path.to_string());
-            let mut folder = *path;
-            while let Some((up, _)) = folder.rsplit_once('/') {
-                reads.insert(up.to_string());
-                folder = up;
-            }
-        }
-        reads.insert(String::new());
         StandInRunner {
             git,
             files,
             checks,
-            reads,
+            reads: with_folders(paths),
+            reads_of: Mutex::default(),
             failing: Mutex::default(),
             runs: Mutex::default(),
         }
+    }
+
+    /// Makes `check` read only the files at `paths`, and the folders they sit in, from now on.
+    pub fn reads(&self, check: &str, paths: &[&str]) {
+        lock(&self.reads_of).insert(CheckName(check.to_string()), with_folders(paths));
+    }
+
+    /// Makes `check` pass again from now on.
+    pub fn pass(&self, check: &str) {
+        lock(&self.failing).remove(&CheckName(check.to_string()));
     }
 
     /// Makes `check` fail from now on.
@@ -393,8 +423,12 @@ impl StandInRunner {
     fn run(&self, check: &CheckName, at: &CommitId) -> Result<CheckRun, Fault> {
         lock(&self.runs).push((check.clone(), at.clone()));
         // Only ids are asked for, so this runs beside any git part, whatever its ids look like.
+        let reads = lock(&self.reads_of)
+            .get(check)
+            .cloned()
+            .unwrap_or_else(|| self.reads.clone());
         let mut inputs = vec![];
-        for path in &self.reads {
+        for path in &reads {
             let content = self.git.content(at, path)?;
             inputs.push(Input {
                 path: path.clone(),
@@ -413,6 +447,20 @@ impl StandInRunner {
             printed_last,
         })
     }
+}
+
+/// The paths, every folder they sit in, and the top folder.
+fn with_folders(paths: &[&str]) -> BTreeSet<String> {
+    let mut reads = BTreeSet::from([String::new()]);
+    for path in paths {
+        reads.insert(path.to_string());
+        let mut folder = *path;
+        while let Some((up, _)) = folder.rsplit_once('/') {
+            reads.insert(up.to_string());
+            folder = up;
+        }
+    }
+    reads
 }
 
 impl CheckRunner for StandInRunner {

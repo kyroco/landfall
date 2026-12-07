@@ -67,12 +67,22 @@ pub enum Move {
     SomeoneMovedIt,
 }
 
-/// What an agent is told when something happens to its work.
+/// What an agent is told when something happens to its work. `with` names the
+/// agents whose landed work this work met, so each side knows whom to look to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum News {
     Landed(CommitId),
-    Clash(Vec<String>),
-    CheckFailed(CheckName),
+    /// The two pieces of work changed the same lines of these files.
+    Clash {
+        files: Vec<String>,
+        with: Vec<AgentName>,
+    },
+    /// The check failed on the pieces of work together, and `printed` is the end of what it printed.
+    CheckFailed {
+        check: CheckName,
+        printed: String,
+        with: Vec<AgentName>,
+    },
 }
 
 /// A part could not do its job. The words say why, and never hold a token or

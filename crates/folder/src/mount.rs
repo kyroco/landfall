@@ -42,11 +42,19 @@ const TTL: Duration = Duration::from_secs(24 * 60 * 60);
 /// Runs in progress, keyed by the session id each run's processes share.
 #[derive(Default)]
 struct Notes {
-    active: HashMap<i32, Reads>,
+    active: HashMap<i32, Noted>,
     /// How many runs have started a process whose session id is not known yet.
     starting: usize,
     /// What sessions read while a run was starting, kept until its id is known.
-    early: HashMap<i32, Reads>,
+    early: HashMap<i32, Noted>,
+}
+
+/// What one run has read so far.
+#[derive(Default)]
+struct Noted {
+    reads: Reads,
+    /// A name it read that is not text, which no input can hold.
+    odd: Option<PathBuf>,
 }
 
 enum Kind {
@@ -157,12 +165,21 @@ impl Runner {
         };
         let session = child.id() as i32;
         let waited = child.wait();
-        let reads = lock(&self.notes)
+        let noted = lock(&self.notes)
             .active
             .remove(&session)
             .unwrap_or_default();
         let status = waited.map_err(|e| Fault(format!("could not wait for the command: {e}")))?;
-        Ok(Ran { status, reads })
+        if let Some(odd) = noted.odd {
+            return Err(Fault(format!(
+                "the command read {}, a name that is not text, so what it read cannot be kept",
+                odd.display()
+            )));
+        }
+        Ok(Ran {
+            status,
+            reads: noted.reads,
+        })
     }
 }
 
@@ -307,13 +324,17 @@ impl Fs {
         };
         let mut notes = lock(&self.notes);
         let starting = notes.starting > 0;
-        let reads = match notes.active.contains_key(&session) {
+        let noted = match notes.active.contains_key(&session) {
             true => notes.active.get_mut(&session),
             false if starting => Some(notes.early.entry(session).or_default()),
             false => None,
         };
-        if let Some(reads) = reads {
-            let path = path.to_string_lossy().into_owned();
+        if let Some(noted) = noted {
+            let Some(path) = path.to_str().map(str::to_owned) else {
+                noted.odd = Some(path.to_path_buf());
+                return;
+            };
+            let reads = &mut noted.reads;
             match kind {
                 Kind::Opened => reads.opened.insert(path),
                 Kind::Listed => reads.listed.insert(path),

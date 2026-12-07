@@ -153,6 +153,8 @@ content of a path in the merged commit.
   (`LinuxFolders::from_packs`). Bringing newer shared commits into a folder
   that is already open is not built: after a clash, the agent starts work again.
 - Each agent's open work outlives a restart of the server (ADR-0015).
+- "Start work" is refused, with what to do, while a program sits inside the
+  agent's folder, so the folder is never taken down under it (ADR-0018).
 - Landfall is installed from a released download by `install.sh`, and an
   agent's machine connects with `landfall connect`, which starts the helper
   in the background and adds the MCP tools to Claude Code (ADR-0016). A

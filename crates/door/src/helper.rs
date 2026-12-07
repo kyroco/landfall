@@ -292,7 +292,9 @@ impl Helper {
         };
         let gives = self.gives.load(Ordering::SeqCst);
         let starting = matches!(ask, Ask::StartWork);
-        if starting && let Some(problem) = self.not_handed_in(local, given) {
+        if starting
+            && let Some(problem) = self.not_handed_in(local, given).or_else(|| in_use(given))
+        {
             return Back::Problem(problem);
         }
         let mut handing_in = None;
@@ -422,6 +424,31 @@ impl Helper {
             self.server
         )
     }
+}
+
+/// Says so in one sentence when a program sits inside the folder, since the
+/// folder cannot be taken down while one does.
+fn in_use(given: &Given) -> Option<String> {
+    let (folder, _) = lock(given).clone()?;
+    // A program's working folder and open files are named by their real path, so the folder is matched by its real path too.
+    let real = std::fs::canonicalize(&folder).unwrap_or_else(|_| folder.clone());
+    let inside = |link: PathBuf| std::fs::read_link(link).is_ok_and(|to| to.starts_with(&real));
+    // Only Linux has /proc, and only Linux serves the folder, so elsewhere nothing is found.
+    let programs = std::fs::read_dir("/proc").ok()?;
+    let held = programs.flatten().any(|program| {
+        let at = program.path();
+        let open = std::fs::read_dir(at.join("fd"))
+            .into_iter()
+            .flatten()
+            .flatten();
+        inside(at.join("cwd")) || open.map(|file| file.path()).any(&inside)
+    });
+    held.then(|| {
+        format!(
+            "Your folder {} is in use by a program inside it, such as a shell whose working folder is there, so it was kept as it is; leave the folder, for example with cd ~, then start work again.",
+            folder.display()
+        )
+    })
 }
 
 /// The folder a helper last gave and its first commit, as kept at `at`, if any.

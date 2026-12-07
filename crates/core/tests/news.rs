@@ -55,10 +55,12 @@ fn setup() -> Setup {
         inner: StandInNews::default(),
         asked: Mutex::new(tx),
     });
+    // A wait open far longer than any test runs finishes only if the news wakes it, so a passing test shows it heard at once.
     let flow = Flow::new(Parts {
         news,
         ..stand_ins.parts.clone()
-    });
+    })
+    .with_wait_limit(Duration::from_secs(24 * 60 * 60));
     Setup {
         stand_ins,
         flow,

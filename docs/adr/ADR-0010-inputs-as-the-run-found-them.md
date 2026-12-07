@@ -36,10 +36,12 @@ a folder it listed and then added to.
 
 1. Just before a change to a path, the folder notes what the path holds, as a
    content id (ADR-0008) or none when nothing is there, for every run in
-   progress that has already read that path (opened, listed, looked at or
-   found missing) and has not noted it yet. A change made before a run reads
-   a path, by the run or by anyone else, is what the run then reads, so it is
-   not noted for that run. A change is: opening a file to
+   progress that has not noted it yet and has already opened or listed it.
+   For the run's own change, a path it only looked at or found missing counts
+   too, so a file it looks at and then deletes is named as it was. A change
+   from outside the run, made before the run opens or lists a path, is what
+   the run then reads, so it is not noted for that run; the folder tells the
+   run's own requests from others by their session. A change is: opening a file to
    write or to empty it, setting its size, creating, deleting or renaming a
    name (both the old and the new name), and making a folder, link, hard link
    or device node.

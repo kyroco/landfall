@@ -9,8 +9,8 @@ are now noted, the kernel no longer keeps looked-up names (decision 5), and
 content ids start with their kind (decision 7).
 
 Revised December 7, 2026 (LAND-18, ADR-0010): a path the run changed is named
-as it was just before the first change to it after the run read it, not
-after the run (decision 3).
+as it was just before the first change to it after the run read it (ADR-0010
+says which changes count), not after the run (decision 3).
 
 ## Principle Alignment
 

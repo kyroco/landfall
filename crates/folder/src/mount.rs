@@ -43,14 +43,15 @@ pub struct Reads {
 }
 
 impl Reads {
-    /// Whether the run read `path` and has not yet noted what it held, since a
-    /// change before the run reads a path is what the run then reads.
-    fn wants_before(&self, path: &str) -> bool {
+    /// Whether a change to `path` now should note what it holds for this run:
+    /// once the run has opened or listed it, or for the run's own change once it
+    /// has asked for the name at all. A change from outside to a name the run
+    /// only looked at is what the run reads when it then opens it.
+    fn wants_before(&self, path: &str, own: bool) -> bool {
         !self.before.contains_key(path)
             && (self.opened.contains(path)
                 || self.listed.contains(path)
-                || self.looked.contains(path)
-                || self.missing.contains(path))
+                || own && (self.looked.contains(path) || self.missing.contains(path)))
     }
 }
 
@@ -385,14 +386,26 @@ impl Fs {
     /// Notes what `paths` hold now, just before a change to them, for every run
     /// that has read them and not noted them yet, so a run's inputs are named as
     /// it found them.
-    fn before(&self, paths: &[PathBuf]) {
+    fn before(&self, req: &Request, paths: &[PathBuf]) {
+        {
+            let notes = lock(&self.notes);
+            if notes.active.is_empty() && notes.early.is_empty() {
+                return;
+            }
+        }
+        // The changer's session says which run, if any, is making the change itself.
+        let changer = session_of(req.pid());
         let wanted: BTreeSet<&str> = {
             let notes = lock(&self.notes);
-            let runs: Vec<&Noted> = notes.active.values().chain(notes.early.values()).collect();
+            let runs: Vec<(&i32, &Noted)> = notes.active.iter().chain(notes.early.iter()).collect();
             paths
                 .iter()
                 .filter_map(|path| path.to_str())
-                .filter(|path| runs.iter().any(|run| run.reads.wants_before(path)))
+                .filter(|path| {
+                    runs.iter().any(|(session, run)| {
+                        run.reads.wants_before(path, changer == Some(**session))
+                    })
+                })
                 .collect()
         };
         for path in wanted {
@@ -402,8 +415,8 @@ impl Fs {
             };
             let mut notes = lock(&self.notes);
             let Notes { active, early, .. } = &mut *notes;
-            for run in active.values_mut().chain(early.values_mut()) {
-                if run.reads.wants_before(path) {
+            for (session, run) in active.iter_mut().chain(early.iter_mut()) {
+                if run.reads.wants_before(path, changer == Some(*session)) {
                     run.reads.before.insert(path.to_owned(), content.clone());
                 }
             }
@@ -605,7 +618,7 @@ impl Filesystem for Fs {
 
     fn setattr(
         &self,
-        _req: &Request,
+        req: &Request,
         ino: INodeNo,
         mode: Option<u32>,
         uid: Option<u32>,
@@ -623,7 +636,7 @@ impl Filesystem for Fs {
         reply: ReplyAttr,
     ) {
         if size.is_some() {
-            self.before(&self.names(ino));
+            self.before(req, &self.names(ino));
         }
         let result = (|| -> Result<FileAttr, Errno> {
             let target = self.target(ino)?;
@@ -699,7 +712,7 @@ impl Filesystem for Fs {
 
     fn mknod(
         &self,
-        _req: &Request,
+        req: &Request,
         parent: INodeNo,
         name: &OsStr,
         mode: u32,
@@ -710,7 +723,7 @@ impl Filesystem for Fs {
     ) {
         let result = (|| {
             let path = self.child(parent, name)?;
-            self.before(&and_parent(&path));
+            self.before(req, &and_parent(&path));
             let c = c_path(&self.real(&path))?;
             // SAFETY: the path is a valid C string.
             check(unsafe { libc::mknod(c.as_ptr(), mode, rdev as libc::dev_t) })?;
@@ -725,7 +738,7 @@ impl Filesystem for Fs {
 
     fn mkdir(
         &self,
-        _req: &Request,
+        req: &Request,
         parent: INodeNo,
         name: &OsStr,
         mode: u32,
@@ -735,7 +748,7 @@ impl Filesystem for Fs {
     ) {
         let result = (|| {
             let path = self.child(parent, name)?;
-            self.before(&and_parent(&path));
+            self.before(req, &and_parent(&path));
             std::fs::create_dir(self.real(&path)).map_err(Errno::from)?;
             self.set_mode(&path, mode)?;
             self.entry(path)
@@ -746,9 +759,9 @@ impl Filesystem for Fs {
         }
     }
 
-    fn unlink(&self, _req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
+    fn unlink(&self, req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
         match self.child(parent, name).and_then(|p| {
-            self.before(&and_parent(&p));
+            self.before(req, &and_parent(&p));
             let ino = self.named(&p);
             std::fs::remove_file(self.real(&p)).map_err(Errno::from)?;
             self.forget(ino, &p);
@@ -759,9 +772,9 @@ impl Filesystem for Fs {
         }
     }
 
-    fn rmdir(&self, _req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
+    fn rmdir(&self, req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
         match self.child(parent, name).and_then(|p| {
-            self.before(&and_parent(&p));
+            self.before(req, &and_parent(&p));
             let ino = self.named(&p);
             std::fs::remove_dir(self.real(&p)).map_err(Errno::from)?;
             self.forget(ino, &p);
@@ -774,7 +787,7 @@ impl Filesystem for Fs {
 
     fn symlink(
         &self,
-        _req: &Request,
+        req: &Request,
         parent: INodeNo,
         link_name: &OsStr,
         target: &Path,
@@ -783,7 +796,7 @@ impl Filesystem for Fs {
     ) {
         let result = (|| {
             let path = self.child(parent, link_name)?;
-            self.before(&and_parent(&path));
+            self.before(req, &and_parent(&path));
             std::os::unix::fs::symlink(target, self.real(&path)).map_err(Errno::from)?;
             self.entry(path)
         })();
@@ -795,7 +808,7 @@ impl Filesystem for Fs {
 
     fn rename(
         &self,
-        _req: &Request,
+        req: &Request,
         parent: INodeNo,
         name: &OsStr,
         newparent: INodeNo,
@@ -807,7 +820,7 @@ impl Filesystem for Fs {
         let result = (|| {
             let from = self.child(parent, name)?;
             let to = self.child(newparent, newname)?;
-            self.before(&[and_parent(&from), and_parent(&to)].concat());
+            self.before(req, &[and_parent(&from), and_parent(&to)].concat());
             let (c_from, c_to) = (c_path(&self.real(&from))?, c_path(&self.real(&to))?);
             let exchange = flags.bits() & libc::RENAME_EXCHANGE != 0;
             let replaced = self.named(&to);
@@ -843,7 +856,7 @@ impl Filesystem for Fs {
 
     fn link(
         &self,
-        _req: &Request,
+        req: &Request,
         ino: INodeNo,
         newparent: INodeNo,
         newname: &OsStr,
@@ -852,7 +865,7 @@ impl Filesystem for Fs {
         let result = (|| {
             let from = self.path(ino)?;
             let to = self.child(newparent, newname)?;
-            self.before(&and_parent(&to));
+            self.before(req, &and_parent(&to));
             std::fs::hard_link(self.real(&from), self.real(&to)).map_err(Errno::from)?;
             self.entry(to)
         })();
@@ -880,7 +893,7 @@ impl Filesystem for Fs {
         }
         // Opening to write can empty the file at once, so what it held is noted first.
         if flags.0 & libc::O_ACCMODE != libc::O_RDONLY || flags.0 & libc::O_TRUNC != 0 {
-            self.before(&self.names(ino));
+            self.before(req, &self.names(ino));
         }
         let file = match open_options(flags.0).open(self.real(&path)) {
             Ok(file) => file,
@@ -1117,7 +1130,7 @@ impl Filesystem for Fs {
             Err(e) => return reply.error(e),
         };
         self.note(req, Kind::Opened, &path);
-        self.before(&and_parent(&path));
+        self.before(req, &and_parent(&path));
         let mut options = open_options(flags);
         options.create(true).mode(mode & 0o7777);
         if flags & libc::O_EXCL != 0 {

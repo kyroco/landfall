@@ -230,6 +230,12 @@ fn a_run_holds_every_file_opened_folder_listed_and_path_missing() {
         ran.reads
     );
     assert!(!ran.reads.opened.contains("link"), "{:?}", ran.reads);
+    // A name that is not text cannot be kept as an input, so the run says so instead of keeping a changed name.
+    assert!(
+        folders
+            .run(&agent, &mut sh("test -e \"$(printf 'odd\\377')\""))
+            .is_err()
+    );
 }
 
 #[test]

@@ -24,7 +24,8 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || 'main' }}
         run: |
           git fetch --quiet --depth=1 origin "$BASE"
-          changed="$(git diff --name-only FETCH_HEAD HEAD)"
+          # No renames, so a code file moved into docs/ still counts as code; no quoting, so every name matches as written.
+          changed="$(git -c core.quotePath=false diff --no-renames --name-only FETCH_HEAD HEAD)"
           echo "Files that differ from $BASE:"
           echo "$changed"
           # Documents are anything under docs/, any Markdown file, and the license.

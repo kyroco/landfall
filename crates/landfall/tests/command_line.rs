@@ -1145,7 +1145,11 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
 
     // A mistake in the server's own settings stops it, naming the setting and a right value.
     let settings = stack.data.join("settings.toml");
-    let mistakes: [(Vec<u8>, &[&str]); 7] = [
+    let mistakes: [(Vec<u8>, &[&str]); 8] = [
+        (
+            b"branch = \"release..1\"\n".to_vec(),
+            &["branch", "such as \"main\""],
+        ),
         (
             format!("\"{SECRET}\" = \"kyroco/landfall\"\n").into_bytes(),
             &[

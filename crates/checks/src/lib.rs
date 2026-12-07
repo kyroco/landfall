@@ -98,61 +98,87 @@ pub fn check_settings(bytes: &[u8]) -> Result<(), Fault> {
     parse(bytes).map(|_| ())
 }
 
+/// The line of `text` that byte `at` is on, counted from 1.
+pub fn line_of(text: &str, at: usize) -> usize {
+    text.get(..at)
+        .map_or(1, |before| before.matches('\n').count() + 1)
+}
+
 fn parse(bytes: &[u8]) -> Result<Settings, Fault> {
-    let text = std::str::from_utf8(bytes).map_err(|_| wrong("the file", "text in UTF-8"))?;
-    // The error's own words are left out, since they can quote the file.
-    let table: toml::Table = text.parse().map_err(|e: toml::de::Error| {
-        let line = e
-            .span()
-            .map_or(1, |span| text[..span.start].matches('\n').count() + 1);
+    let text = std::str::from_utf8(bytes).map_err(|_| {
         Fault(format!(
-            "{SETTINGS} line {line} is not a setting; a check is written under [checks] as name = \"a command\""
+            "{SETTINGS} should be text in UTF-8; save it as UTF-8"
+        ))
+    })?;
+    // No message quotes the file, neither a name in it nor the parser's own words,
+    // since a message can reach a log; each names the line instead.
+    let at = |span: std::ops::Range<usize>| line_of(text, span.start);
+    let table = toml::de::DeTable::parse(text).map_err(|e| {
+        Fault(format!(
+            "{SETTINGS} line {} is not a setting; a check is written under [checks] as name = \"a command\"",
+            e.span().map_or(1, at)
         ))
     })?;
     let mut settings = Settings::default();
-    for (key, value) in &table {
-        match key.as_str() {
+    for (key, value) in table.get_ref() {
+        let line = at(key.span());
+        match key.get_ref().as_ref() {
             "checks" => {
-                let checks = value.as_table().ok_or_else(|| {
-                    wrong("[checks]", "a table of check names, each = \"a command\"")
+                let checks = value.get_ref().as_table().ok_or_else(|| {
+                    wrong(
+                        line,
+                        "[checks]",
+                        "a table of checks, each name = \"a command\"",
+                    )
                 })?;
                 for (name, command) in checks {
-                    let command = command.as_str().ok_or_else(|| {
+                    let command = command.get_ref().as_str().ok_or_else(|| {
                         wrong(
-                            &format!("checks.{name}"),
-                            "a command in quotes, such as \"cargo test\"",
+                            at(name.span()),
+                            "a check",
+                            "name = \"a command\", such as test = \"cargo test\"",
                         )
                     })?;
-                    settings.each.insert(name.clone(), command.to_string());
+                    settings
+                        .each
+                        .insert(name.get_ref().to_string(), command.to_string());
                 }
             }
             "checks_from" => {
-                let from = value.as_table().ok_or_else(|| {
+                let from = value.get_ref().as_table().ok_or_else(|| {
                     wrong(
+                        line,
                         "[checks_from]",
                         "a table with list = \"a command\" and run = \"a command\"",
                     )
                 })?;
-                if let Some(other) = from.keys().find(|key| *key != "list" && *key != "run") {
-                    return Err(wrong(
-                        &format!("checks_from.{other}"),
-                        "left out; [checks_from] holds only list and run",
-                    ));
+                if let Some((other, _)) = from
+                    .iter()
+                    .find(|(key, _)| !matches!(key.get_ref().as_ref(), "list" | "run"))
+                {
+                    return Err(Fault(format!(
+                        "{SETTINGS} line {} is not a setting of [checks_from]; it holds only list = \"a command\" and run = \"a command\"",
+                        at(other.span())
+                    )));
                 }
                 let command = |key: &str| {
-                    from.get(key).and_then(|value| value.as_str()).ok_or_else(|| {
-                        wrong(
-                            &format!("checks_from.{key}"),
-                            "a command in quotes; list prints one check name a line, and run gets the name as $1",
-                        )
-                    })
+                    from.get(key)
+                        .and_then(|value| value.get_ref().as_str())
+                        .map(str::to_string)
+                        .ok_or_else(|| {
+                            wrong(
+                                line,
+                                &format!("[checks_from] {key}"),
+                                "a command in quotes; list prints one check name a line, and run gets the name as $1",
+                            )
+                        })
                 };
-                settings.from = Some((command("list")?.to_string(), command("run")?.to_string()));
+                settings.from = Some((command("list")?, command("run")?));
             }
             // An unknown name is most often a misspelled one, which would quietly run no check.
-            other => {
+            _ => {
                 return Err(Fault(format!(
-                    "{SETTINGS}: {other} is not a setting; the settings are [checks] and [checks_from]"
+                    "{SETTINGS} line {line} is not a setting; the settings are [checks] and [checks_from]"
                 )));
             }
         }
@@ -160,8 +186,10 @@ fn parse(bytes: &[u8]) -> Result<Settings, Fault> {
     Ok(settings)
 }
 
-fn wrong(setting: &str, right: &str) -> Fault {
-    Fault(format!("{SETTINGS}: {setting} should be {right}"))
+fn wrong(line: usize, setting: &str, right: &str) -> Fault {
+    Fault(format!(
+        "{SETTINGS} line {line}: {setting} should be {right}"
+    ))
 }
 
 /// The names of the checks, those listed one by one first, then those the list command prints.

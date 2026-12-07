@@ -52,9 +52,11 @@ and a readme a newcomer can follow to a first landing.
    `target/release` programs are the files published. The release holds
    `landfall-linux-x86_64`, `landfall-server-linux-x86_64`,
    `landfall-mac-arm64`, `landfall-server-mac-arm64`, `install.sh` and
-   `SHA256SUMS`.
+   `SHA256SUMS`. The Linux programs are built on the oldest Ubuntu runner,
+   22.04, so they need glibc 2.35 or newer, not the newest runner's 2.39.
 3. `install.sh` picks the machine's files, refuses any other machine in one
-   sentence, checks each file against `SHA256SUMS`, and puts both programs in
+   sentence, checks each file against `SHA256SUMS`, runs each once to be sure
+   this machine can, and puts both programs in
    `/usr/local/bin` when this user may write there, else in `~/.local/bin`
    (or `LANDFALL_INSTALL_DIR`), then prints the version. It reads the newest
    release's files by default, or `LANDFALL_DOWNLOAD`. With `connect ...`

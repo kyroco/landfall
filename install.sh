@@ -55,6 +55,11 @@ for program in landfall landfall-server; do
     exit 1
   fi
   chmod 755 "$work/$file"
+  # Tried before it is put in place, so a machine that cannot run it keeps what it had.
+  if ! "$work/$file" --version >/dev/null 2>&1; then
+    echo "This machine cannot run $file; Landfall's Linux programs need glibc 2.35 or newer (Ubuntu 22.04, Debian 12 or newer), so build Landfall from source here instead." >&2
+    exit 1
+  fi
   # Moved in whole, so a program that is running keeps working while it is replaced.
   mv -f "$work/$file" "$into/$program.new"
   mv -f "$into/$program.new" "$into/$program"

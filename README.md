@@ -28,8 +28,10 @@ before connecting:
 It downloads both programs for this machine from the newest release, checks
 them against the release's `SHA256SUMS`, puts them in `/usr/local/bin` (or
 `~/.local/bin` when you may not write there), and prints the version. It
-needs only `sh` and `curl`: no Rust and no git. Run it again to update. To
-put the programs elsewhere, set `LANDFALL_INSTALL_DIR`.
+needs only `sh` and `curl`: no Rust and no git. On Linux the programs need
+glibc 2.35 or newer (Ubuntu 22.04, Debian 12 or newer); on an older machine
+the install says so and installs nothing. Run it again to update. To put the
+programs elsewhere, set `LANDFALL_INSTALL_DIR`.
 
 ## 2. Tell Landfall your checks
 
@@ -65,10 +67,12 @@ You may also run `serve` in a working clone. If you do, do not commit on the
 branch Landfall serves in that folder; work in another clone, or on another
 branch.
 
-Agents on other machines need to reach the server's address. Give it one they
-can reach, for example `landfall-server serve --listen 0.0.0.0:7777` on a
-private network, or put an HTTPS tunnel (such as a Cloudflare Tunnel) in
-front of `127.0.0.1:7777` and give agents the tunnel's address.
+Agents on other machines need to reach the server's address. On a private
+network, start it with `landfall-server serve --listen 0.0.0.0:7777`; the
+commands it prints then name `0.0.0.0`, which agents must replace with the
+server machine's own address on that network, such as `192.168.1.20`. Or put
+an HTTPS tunnel (such as a Cloudflare Tunnel) in front of `127.0.0.1:7777`
+and give agents the tunnel's address.
 
 ## 4. Add your agents
 
@@ -87,7 +91,9 @@ are shared by every agent. To take one away:
 ## 5. Connect each agent's machine
 
 On each agent's Linux machine, run the command `add-agent` printed for it,
-with your tunnel's address in place of the one shown if you use one:
+with the address agents reach the server at (your tunnel's, or the server's
+own address on the network in place of `0.0.0.0`) in place of the one shown
+when they differ:
 
     curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | LANDFALL_TOKEN=<its token> sh -s -- connect --server <address> --name ada
 
@@ -99,7 +105,9 @@ later; any MCP client can start `landfall mcp`. The helper writes to
 restarts.
 
 The agent's machine needs git, since the agent commits with it, and FUSE
-(`/dev/fuse`), since the agent's folder is served through it.
+(`/dev/fuse`), since the agent's folder is served through it. An agent that
+does not run as root also needs `fusermount3` (the `fuse3` package on Ubuntu
+and Debian).
 
 To try two agents on one Linux machine, give the second its own home folder:
 put `HOME=~/bob` in front of `sh` in bob's command, and in front of bob's
@@ -125,8 +133,10 @@ branch does not move, and both agents are told which files or which check,
 and whose work theirs met.
 
 `landfall state` says where the shared branch is, where your work stands and
-who else has work open. `landfall wait` waits for news, such as another
-agent's landing that touched files your checks read. Every problem is told
+who else has work open. `landfall wait` waits for news: that your work
+landed, that it met a clash or a failed check together with another agent's,
+or that another agent with open work is changing files a check you both run
+reads. Every problem is told
 in one sentence: what happened, then what to do.
 
 ## Settings

@@ -293,9 +293,10 @@ fn a_rust_project_built_by_one_agent_is_known_to_another_on_sha1_and_sha256() {
     for format in ["sha1", "sha256"] {
         let setup = Setup::with(format, |source, note| {
             fs::create_dir_all(source.join("src")).unwrap();
+            // With no doc tests, a warm run that rebuilds only the outside test never opens src/lib.rs.
             fs::write(
                 source.join("Cargo.toml"),
-                "[workspace]\n\n[package]\nname = \"tiny\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+                "[workspace]\n\n[package]\nname = \"tiny\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\ndoctest = false\n",
             )
             .unwrap();
             fs::write(source.join("src/lib.rs"), lib(1)).unwrap();

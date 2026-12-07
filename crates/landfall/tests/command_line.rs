@@ -1576,22 +1576,28 @@ fn known_checks_answer_in_a_few_calls(format: &str) {
             for file in 0..FILES_EACH {
                 fs::write(part.join(format!("f{file}")), format!("{check} {file}\n")).unwrap();
             }
-            toml.push_str(&format!("c{check} = \"cat part{check}/*\"\n"));
+            // The first two checks also read one shared file.
+            let shared = if check < 2 { " shared" } else { "" };
+            toml.push_str(&format!("c{check} = \"cat part{check}/*{shared}\"\n"));
         }
+        fs::write(place.join("source").join("shared"), "shared\n").unwrap();
         toml
     });
-    let (token, bob_token) = (stack.add("ada"), stack.add("bob"));
+    let token = stack.add("ada");
     let ada = stack.helper("ada", &token).unwrap();
-    let bob = stack.helper("bob", &bob_token).unwrap();
     let folder = ada.start();
-    bob.start();
-    // Ada changes a file a check reads, so each run asks whether bob changes it too.
-    fs::write(folder.join("part0").join("f0"), "changed\n").unwrap();
+    for other in ["bob", "cy"] {
+        let other_token = stack.add(other);
+        stack.helper(other, &other_token).unwrap().start();
+    }
+    // Ada changes a file two checks read, so each run asks whether bob and cy change it too.
+    fs::write(folder.join("shared"), "changed\n").unwrap();
     let first = ada.ask(&["check"]);
     assert_eq!(first.code, 0, "{}", first.text);
     assert!(!first.text.contains("already known"), "{}", first.text);
-    // Bob's machine drops off with his work open, and his quiet helper must not slow ada down.
+    // Bob's and cy's machines drop off with their work open, and their quiet helpers must not slow ada down.
     stack.kill("bob");
+    stack.kill("cy");
 
     let calls = || {
         // The helper's log reaches its file a moment after the helper writes it.

@@ -10,6 +10,10 @@ use landfall_core::{CheckName, CheckRun, Fault, Input, Known, ResultStore};
 use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
 
+/// The most runs kept for one check. The oldest go first, so a lookup of every
+/// check stays well under a second however long the history grows.
+const KEPT_PER_CHECK: i64 = 200;
+
 /// The results of checks, kept in one SQLite file.
 pub struct SqliteResults {
     db: Mutex<Connection>,
@@ -160,6 +164,12 @@ impl ResultStore for SqliteResults {
         .and_then(|mut add| {
             add.execute(params![check.0, key, packed, run.passed, run.printed_last])
         })
+        .map_err(|e| fault("write the results file", e))?;
+        db.prepare_cached(
+            "DELETE FROM runs WHERE check_name = ?1 AND id NOT IN
+             (SELECT id FROM runs WHERE check_name = ?1 ORDER BY id DESC LIMIT ?2)",
+        )
+        .and_then(|mut forget| forget.execute(params![check.0, KEPT_PER_CHECK]))
         .map_err(|e| fault("write the results file", e))?;
         Ok(())
     }

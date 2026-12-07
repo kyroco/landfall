@@ -29,9 +29,13 @@ fn every_scenario_holds_on_sha1_and_sha256() {
             std::env::temp_dir().join(format!("landfall-github-{kind}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         landed_work_is_the_head_on_github(&folder.join("one"), kind);
+        a_branch_github_lacks_is_made(&folder.join("one-new"), kind);
         github_ends_at_the_newest_landing_and_never_moves_backward(&folder.join("two"), kind);
         a_landing_succeeds_while_github_is_away_and_is_copied_later(&folder.join("three"), kind);
+        github_away_since_start_is_counted_from_the_start(&folder.join("three-start"), kind);
+        a_landing_does_not_wait_on_a_github_that_hangs(&folder.join("three-hang"), kind);
         a_direct_push_on_github_is_left_alone_and_shown(&folder.join("four"), kind);
+        a_direct_push_after_a_copy_is_shown_with_no_new_landing(&folder.join("four-later"), kind);
         landfall_runs_with_no_copy_set(&folder.join("five"), kind);
         std::fs::remove_dir_all(&folder).unwrap();
     }
@@ -39,20 +43,37 @@ fn every_scenario_holds_on_sha1_and_sha256() {
 
 /// Scenario 1.
 fn landed_work_is_the_head_on_github(folder: &Path, kind: Kind) {
-    let setup = Setup::new(folder, kind);
-    let (flow, _copy) = setup.flow_copying_to(&setup.github.url());
+    let setup = Setup::new(folder, kind, true);
+    let (flow, _copy) = setup.flow_copying();
     let ada = agent("ada");
 
     let landed = setup.land(&flow, &ada, "a.txt");
 
-    assert_eq!(setup.github.tip(), landed);
-    assert_eq!(setup.state(&flow, &ada), CopyState::UpToDate);
+    eventually("GitHub holds the landing", || {
+        setup.github.tip() == Some(landed.clone())
+    });
+    eventually("the state says up to date", || {
+        setup.state(&flow, &ada) == CopyState::UpToDate
+    });
+}
+
+/// Scenario 1, when the named branch is not on GitHub yet.
+fn a_branch_github_lacks_is_made(folder: &Path, kind: Kind) {
+    let setup = Setup::new(folder, kind, false);
+    let (flow, _copy) = setup.flow_copying();
+    let ada = agent("ada");
+
+    let landed = setup.land(&flow, &ada, "a.txt");
+
+    eventually("GitHub makes the branch at the landing", || {
+        setup.github.tip() == Some(landed.clone())
+    });
 }
 
 /// Scenario 2.
 fn github_ends_at_the_newest_landing_and_never_moves_backward(folder: &Path, kind: Kind) {
-    let setup = Setup::new(folder, kind);
-    let (flow, _copy) = setup.flow_copying_to(&setup.github.url());
+    let setup = Setup::new(folder, kind, true);
+    let (flow, _copy) = setup.flow_copying();
     let agents: Vec<AgentName> = ["ada", "bob", "cy", "di"].map(agent).into();
     for (name, agent) in agents.iter().enumerate() {
         start(&flow, agent);
@@ -61,8 +82,8 @@ fn github_ends_at_the_newest_landing_and_never_moves_backward(folder: &Path, kin
 
     std::thread::scope(|scope| {
         for agent in &agents {
-            let flow = &flow;
-            scope.spawn(move || flow.handle(agent, Request::Done).unwrap());
+            let (flow, setup) = (&flow, &setup);
+            scope.spawn(move || setup.done(flow, agent));
         }
     });
 
@@ -71,7 +92,9 @@ fn github_ends_at_the_newest_landing_and_never_moves_backward(folder: &Path, kin
         setup.git.landings_between(&setup.first, &newest).unwrap(),
         Some(4)
     );
-    assert_eq!(setup.github.tip(), newest);
+    eventually("GitHub ends at the newest landing", || {
+        setup.github.tip() == Some(newest.clone())
+    });
     let moves = setup.github.moves();
     assert!(!moves.is_empty());
     for (from, to) in moves {
@@ -84,22 +107,16 @@ fn github_ends_at_the_newest_landing_and_never_moves_backward(folder: &Path, kin
 
 /// Scenario 3.
 fn a_landing_succeeds_while_github_is_away_and_is_copied_later(folder: &Path, kind: Kind) {
-    let setup = Setup::new(folder, kind);
-    let (flow, _copy) = setup.flow_copying_to(&setup.github.url());
+    let setup = Setup::new(folder, kind, true);
+    let (flow, _copy) = setup.flow_copying();
     let (ada, bob) = (agent("ada"), agent("bob"));
     setup.land(&flow, &ada, "a.txt");
-    assert_eq!(setup.state(&flow, &ada), CopyState::UpToDate);
+    eventually("the first landing is copied", || {
+        setup.state(&flow, &ada) == CopyState::UpToDate
+    });
     setup.github.go_away();
 
-    start(&flow, &ada);
-    setup.files.commit(&ada, "b.txt");
-    let Answer::Landed {
-        commit: first,
-        copied_out: false,
-    } = flow.handle(&ada, Request::Done).unwrap()
-    else {
-        panic!("the landing did not succeed with GitHub away");
-    };
+    let first = setup.land(&flow, &ada, "b.txt");
     let second = setup.land(&flow, &bob, "c.txt");
 
     assert_eq!(setup.git.tip().unwrap(), second);
@@ -110,46 +127,98 @@ fn a_landing_succeeds_while_github_is_away_and_is_copied_later(folder: &Path, ki
     assert_eq!(setup.state(&flow, &ada), CopyState::Behind(2));
 
     setup.github.come_back();
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while setup.github.tip() != second {
-        assert!(Instant::now() < deadline, "the copy was never tried again");
-        std::thread::sleep(RETRY);
-    }
-    assert_eq!(setup.state(&flow, &ada), CopyState::UpToDate);
+    eventually("the copy is tried again with no new landing", || {
+        setup.github.tip() == Some(second.clone())
+            && setup.state(&flow, &ada) == CopyState::UpToDate
+    });
+}
+
+/// Scenario 3, when GitHub has not answered since Landfall started.
+fn github_away_since_start_is_counted_from_the_start(folder: &Path, kind: Kind) {
+    let setup = Setup::new(folder, kind, true);
+    setup.github.go_away();
+    let (flow, _copy) = setup.flow_copying();
+    let (ada, bob) = (agent("ada"), agent("bob"));
+
+    setup.land(&flow, &ada, "a.txt");
+    let second = setup.land(&flow, &bob, "b.txt");
+
+    assert_eq!(setup.state(&flow, &ada), CopyState::Behind(2));
+    setup.github.come_back();
+    eventually("the copy is tried again with no new landing", || {
+        setup.github.tip() == Some(second.clone())
+            && setup.state(&flow, &ada) == CopyState::UpToDate
+    });
+}
+
+/// Scenario 3, when GitHub takes the connection and never answers.
+fn a_landing_does_not_wait_on_a_github_that_hangs(folder: &Path, kind: Kind) {
+    let setup = Setup::new(folder, kind, true);
+    let (flow, _copy) = setup.flow_copying();
+    let (ada, bob) = (agent("ada"), agent("bob"));
+    setup.land(&flow, &ada, "a.txt");
+    eventually("the first landing is copied", || {
+        setup.state(&flow, &ada) == CopyState::UpToDate
+    });
+    setup.github.hang();
+
+    let began = Instant::now();
+    setup.land(&flow, &ada, "b.txt");
+    setup.land(&flow, &bob, "c.txt");
+
+    assert!(
+        began.elapsed() < Duration::from_secs(5),
+        "two landings waited {:?} on GitHub",
+        began.elapsed()
+    );
+    assert_eq!(setup.state(&flow, &ada), CopyState::Behind(2));
 }
 
 /// Scenario 4.
 fn a_direct_push_on_github_is_left_alone_and_shown(folder: &Path, kind: Kind) {
-    let setup = Setup::new(folder, kind);
-    let (flow, _copy) = setup.flow_copying_to(&setup.github.url());
+    let setup = Setup::new(folder, kind, true);
+    let (flow, _copy) = setup.flow_copying();
     let ada = agent("ada");
     let theirs = setup.github.push_directly("theirs.txt");
 
-    start(&flow, &ada);
-    setup.files.commit(&ada, "a.txt");
-    let answer = flow.handle(&ada, Request::Done).unwrap();
+    setup.land(&flow, &ada, "a.txt");
 
-    assert!(matches!(
-        answer,
-        Answer::Landed {
-            copied_out: false,
-            ..
-        }
-    ));
-    assert_eq!(setup.github.tip(), theirs);
-    assert_eq!(setup.state(&flow, &ada), CopyState::HasOtherCommits);
+    eventually("the state shows the commits GitHub holds", || {
+        setup.state(&flow, &ada) == CopyState::HasOtherCommits
+    });
+    std::thread::sleep(RETRY * 4);
+    assert_eq!(setup.github.tip(), Some(theirs));
+}
+
+/// Scenario 4, when the push by hand comes after a copy and nothing lands after it.
+fn a_direct_push_after_a_copy_is_shown_with_no_new_landing(folder: &Path, kind: Kind) {
+    let setup = Setup::new(folder, kind, true);
+    let (flow, _copy) = setup.flow_copying();
+    let ada = agent("ada");
+    let landed = setup.land(&flow, &ada, "a.txt");
+    eventually("the landing is copied", || {
+        setup.github.tip() == Some(landed.clone())
+            && setup.state(&flow, &ada) == CopyState::UpToDate
+    });
+
+    let theirs = setup.github.push_directly("theirs.txt");
+
+    eventually("the state shows the commits GitHub holds", || {
+        setup.state(&flow, &ada) == CopyState::HasOtherCommits
+    });
+    assert_eq!(setup.github.tip(), Some(theirs));
 }
 
 /// Scenario 5.
 fn landfall_runs_with_no_copy_set(folder: &Path, kind: Kind) {
-    let setup = Setup::new(folder, kind);
+    let setup = Setup::new(folder, kind, true);
     let flow = Flow::new(setup.parts(None));
     let ada = agent("ada");
 
     let landed = setup.land(&flow, &ada, "a.txt");
 
     assert_eq!(setup.git.tip().unwrap(), landed);
-    assert_eq!(setup.github.tip(), setup.first);
+    assert_eq!(setup.github.tip(), Some(setup.first.clone()));
     assert_eq!(setup.state(&flow, &ada), CopyState::NotSet);
 }
 
@@ -164,7 +233,16 @@ fn start(flow: &Flow, agent: &AgentName) {
     ));
 }
 
-/// Landfall's own repository and a GitHub that holds the same first commit.
+/// Waits up to 20 seconds for `done` to hold, since the copy runs beside the flow.
+fn eventually(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !done() {
+        assert!(Instant::now() < deadline, "never happened: {what}");
+        std::thread::sleep(RETRY);
+    }
+}
+
+/// Landfall's own repository and a GitHub that holds the same first commit, or no branch at all.
 struct Setup {
     git: Arc<Git>,
     files: Arc<Folders>,
@@ -173,13 +251,16 @@ struct Setup {
 }
 
 impl Setup {
-    fn new(folder: &Path, kind: Kind) -> Self {
+    fn new(folder: &Path, kind: Kind, github_has_branch: bool) -> Self {
         let server = folder.join("server");
         let first = commit(&init(&server, kind), None, "README.md");
         set_main(&server, &first);
         let github = folder.join("github");
-        assert_eq!(commit(&init(&github, kind), None, "README.md"), first);
-        set_main(&github, &first);
+        let github_repo = init(&github, kind);
+        if github_has_branch {
+            assert_eq!(commit(&github_repo, None, "README.md"), first);
+            set_main(&github, &first);
+        }
         let git = Arc::new(Git::open(&server, "main").unwrap());
         Setup {
             files: Arc::new(Folders {
@@ -208,23 +289,30 @@ impl Setup {
         }
     }
 
-    fn flow_copying_to(&self, url: &str) -> (Flow, Arc<GitHub>) {
+    fn flow_copying(&self) -> (Flow, Arc<GitHub>) {
         let settings = Settings {
-            repository: url.to_string(),
+            repository: self.github.url(),
             branch: "main".to_string(),
         };
         let copy = Arc::new(GitHub::start(self.git.clone(), settings, RETRY));
         (Flow::new(self.parts(Some(copy.clone()))), copy)
     }
 
+    /// Says "I am done" for `agent`, handing in its commits as a pack, and gives the landed commit.
+    fn done(&self, flow: &Flow, agent: &AgentName) -> CommitId {
+        let (started, head) = self.files.work(agent);
+        let pack = self.git.pack(&head, &started).unwrap();
+        match flow.handle(agent, Request::Done(pack)).unwrap() {
+            Answer::Landed { commit, .. } => commit,
+            other => panic!("the work did not land: {other:?}"),
+        }
+    }
+
     /// Starts work for `agent`, commits one new file, and lands it.
     fn land(&self, flow: &Flow, agent: &AgentName, file: &str) -> CommitId {
         start(flow, agent);
         self.files.commit(agent, file);
-        match flow.handle(agent, Request::Done).unwrap() {
-            Answer::Landed { commit, .. } => commit,
-            other => panic!("the work did not land: {other:?}"),
-        }
+        self.done(flow, agent)
     }
 
     fn state(&self, flow: &Flow, agent: &AgentName) -> CopyState {
@@ -235,29 +323,37 @@ impl Setup {
     }
 }
 
-/// Each agent's folder is the commit it is on, written straight into Landfall's repository.
+/// Each agent's folder is the commit it started on and the commit it is on now,
+/// written straight into Landfall's repository.
 struct Folders {
     repo: PathBuf,
-    heads: Mutex<HashMap<AgentName, CommitId>>,
+    heads: Mutex<HashMap<AgentName, (CommitId, CommitId)>>,
 }
 
 impl Folders {
     fn commit(&self, agent: &AgentName, file: &str) {
         let mut heads = self.heads.lock().unwrap();
-        let head = heads[agent].clone();
+        let (started, head) = heads[agent].clone();
         let next = commit(&gix::open(&self.repo).unwrap(), Some(&head), file);
-        heads.insert(agent.clone(), next);
+        heads.insert(agent.clone(), (started, next));
+    }
+
+    fn work(&self, agent: &AgentName) -> (CommitId, CommitId) {
+        self.heads.lock().unwrap()[agent].clone()
     }
 }
 
 impl AgentFiles for Folders {
     fn give(&self, agent: &AgentName, at: &CommitId) -> Result<Folder, Fault> {
-        self.heads.lock().unwrap().insert(agent.clone(), at.clone());
+        self.heads
+            .lock()
+            .unwrap()
+            .insert(agent.clone(), (at.clone(), at.clone()));
         Ok(Folder(agent.0.clone()))
     }
 
     fn handed_in(&self, agent: &AgentName) -> Result<CommitId, Fault> {
-        Ok(self.heads.lock().unwrap()[agent].clone())
+        Ok(self.heads.lock().unwrap()[agent].1.clone())
     }
 
     fn content(&self, _agent: &AgentName, _path: &str) -> Result<Option<String>, Fault> {
@@ -266,12 +362,13 @@ impl AgentFiles for Folders {
     }
 }
 
-/// A bare repository whose branch GitHub's way of pushing reaches over plain
-/// HTTP, as `git push` reaches github.com, and which can go away and come back.
+/// A bare repository whose branch is reached over plain HTTP the way `git push`
+/// reaches github.com, and which can go away, hang, and come back.
 struct FakeGitHub {
     repo: PathBuf,
     port: u16,
     up: Arc<AtomicBool>,
+    hanging: Arc<AtomicBool>,
     moves: Arc<Mutex<Vec<(CommitId, CommitId)>>>,
 }
 
@@ -286,6 +383,7 @@ impl FakeGitHub {
             repo,
             port,
             up: Arc::new(AtomicBool::new(false)),
+            hanging: Arc::new(AtomicBool::new(false)),
             moves: Arc::default(),
         };
         github.come_back();
@@ -296,12 +394,9 @@ impl FakeGitHub {
         format!("http://127.0.0.1:{}/owner/name.git", self.port)
     }
 
-    fn git(&self) -> Git {
-        Git::open(&self.repo, "main").unwrap()
-    }
-
-    fn tip(&self) -> CommitId {
-        self.git().tip().unwrap()
+    /// GitHub's branch, or `None` when it has none.
+    fn tip(&self) -> Option<CommitId> {
+        Git::open(&self.repo, "main").unwrap().tip().ok()
     }
 
     fn moves(&self) -> Vec<(CommitId, CommitId)> {
@@ -310,9 +405,15 @@ impl FakeGitHub {
 
     /// Acts as a person pushing a commit to GitHub's branch by hand.
     fn push_directly(&self, file: &str) -> CommitId {
-        let theirs = commit(&gix::open(&self.repo).unwrap(), Some(&self.tip()), file);
+        let parent = self.tip().unwrap();
+        let theirs = commit(&gix::open(&self.repo).unwrap(), Some(&parent), file);
         set_main(&self.repo, &theirs);
         theirs
+    }
+
+    /// Takes every connection from now on and never answers.
+    fn hang(&self) {
+        self.hanging.store(true, Ordering::SeqCst);
     }
 
     fn go_away(&self) {
@@ -327,13 +428,24 @@ impl FakeGitHub {
     fn come_back(&self) {
         let listener = TcpListener::bind(("127.0.0.1", self.port)).unwrap();
         self.up.store(true, Ordering::SeqCst);
-        let (repo, up, moves) = (self.repo.clone(), self.up.clone(), self.moves.clone());
+        let (repo, up, hanging, moves) = (
+            self.repo.clone(),
+            self.up.clone(),
+            self.hanging.clone(),
+            self.moves.clone(),
+        );
         std::thread::spawn(move || {
+            let mut held = vec![];
             for stream in listener.incoming() {
                 if !up.load(Ordering::SeqCst) {
                     break;
                 }
-                serve(&repo, &moves, stream.unwrap());
+                let stream = stream.unwrap();
+                if hanging.load(Ordering::SeqCst) {
+                    held.push(stream);
+                    continue;
+                }
+                serve(&repo, &moves, stream);
             }
         });
     }
@@ -359,14 +471,25 @@ fn serve(repo: &Path, moves: &Mutex<Vec<(CommitId, CommitId)>>, stream: TcpStrea
     }
     let mut body = vec![0; length];
     reader.read_exact(&mut body).unwrap();
+    let repository = gix::open(repo).unwrap();
+    let format = if repository.object_hash() == Kind::Sha256 {
+        "sha256"
+    } else {
+        "sha1"
+    };
     let git = Git::open(repo, "main").unwrap();
     let (kind, answer) = if first.starts_with("GET ") {
-        let tip = git.tip().unwrap().0;
-        let format = if tip.len() == 64 { "sha256" } else { "sha1" };
+        let advertised = match git.tip() {
+            Ok(tip) => format!("{} refs/heads/main", tip.0),
+            Err(_) => format!(
+                "{} capabilities^{{}}",
+                ObjectId::null(repository.object_hash())
+            ),
+        };
         let mut answer = packet("# service=git-receive-pack\n");
         answer.extend(b"0000");
         answer.extend(packet(&format!(
-            "{tip} refs/heads/main\0report-status object-format={format}\n"
+            "{advertised}\0report-status object-format={format}\n"
         )));
         answer.extend(b"0000");
         ("advertisement", answer)
@@ -382,8 +505,21 @@ fn serve(repo: &Path, moves: &Mutex<Vec<(CommitId, CommitId)>>, stream: TcpStrea
         git.take_in(&body[size + 4..]).unwrap();
         // GitHub refuses a push whose commits it cannot read whole, so check the new one reads.
         assert!(git.content(&to, "").unwrap().is_some());
+        let moved = if from.0.bytes().all(|digit| digit == b'0') {
+            let to_id = ObjectId::from_hex(to.0.as_bytes()).unwrap();
+            repository
+                .reference(
+                    "refs/heads/main",
+                    to_id,
+                    PreviousValue::MustNotExist,
+                    "push",
+                )
+                .is_ok()
+        } else {
+            git.move_shared(&from, &to).unwrap() == Move::Moved
+        };
         let mut answer = packet("unpack ok\n");
-        if git.move_shared(&from, &to).unwrap() == Move::Moved {
+        if moved {
             moves.lock().unwrap().push((from, to));
             answer.extend(packet(&format!("ok {name}\n")));
         } else {

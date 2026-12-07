@@ -421,6 +421,7 @@ pub struct StandInRunner {
     checks: Vec<CheckName>,
     reads: BTreeSet<String>,
     reads_of: Mutex<HashMap<CheckName, BTreeSet<String>>>,
+    looks_at: Mutex<HashMap<CheckName, BTreeSet<String>>>,
     failing: Mutex<HashSet<CheckName>>,
     runs: Mutex<Vec<(CheckName, CommitId)>>,
 }
@@ -443,6 +444,7 @@ impl StandInRunner {
             checks,
             reads: with_folders(paths),
             reads_of: Mutex::default(),
+            looks_at: Mutex::default(),
             failing: Mutex::default(),
             runs: Mutex::default(),
         }
@@ -451,6 +453,12 @@ impl StandInRunner {
     /// Makes `check` read only the files at `paths`, and the folders they sit in, from now on.
     pub fn reads(&self, check: &str, paths: &[&str]) {
         lock(&self.reads_of).insert(CheckName(check.to_string()), with_folders(paths));
+    }
+
+    /// Makes `check` also look at the names `paths` without opening them, from now on.
+    pub fn looks_at(&self, check: &str, paths: &[&str]) {
+        let paths = paths.iter().map(|path| path.to_string()).collect();
+        lock(&self.looks_at).insert(CheckName(check.to_string()), paths);
     }
 
     /// Makes `check` pass again from now on.
@@ -475,13 +483,18 @@ impl StandInRunner {
             .get(check)
             .cloned()
             .unwrap_or_else(|| self.reads.clone());
+        let looked = lock(&self.looks_at).get(check).cloned().unwrap_or_default();
         let mut inputs = vec![];
-        for path in &reads {
+        for (path, looked) in reads
+            .iter()
+            .map(|p| (p, false))
+            .chain(looked.iter().map(|p| (p, true)))
+        {
             let content = self.git.content(at, path)?;
             inputs.push(Input {
                 path: path.clone(),
                 content,
-                looked: false,
+                looked,
             });
         }
         let passed = !lock(&self.failing).contains(check);

@@ -77,6 +77,30 @@ fn setup() -> Setup {
     }
 }
 
+/// A setup whose check `c` reads `c.txt` and only looks at the folder `docs`,
+/// as a program does on its way to a file it opens there.
+fn passing_through_docs() -> Setup {
+    let stand_ins = StandIns::new(&[("c.txt", "c"), ("docs/a.txt", "a")], &["c"]);
+    stand_ins.runner.reads("c", &["c.txt"]);
+    stand_ins.runner.looks_at("c", &["docs"]);
+    let (tx, asked) = channel();
+    let news = Arc::new(WatchedNews {
+        inner: StandInNews::default(),
+        asked: Mutex::new(tx),
+        fail_once: AtomicBool::new(false),
+    });
+    let flow = Flow::new(Parts {
+        news: news.clone(),
+        ..stand_ins.parts.clone()
+    });
+    Setup {
+        stand_ins,
+        news,
+        flow,
+        asked: Mutex::new(asked),
+    }
+}
+
 fn agent(name: &str) -> AgentName {
     AgentName(name.to_string())
 }
@@ -363,4 +387,40 @@ fn scenario_5_a_wait_with_nothing_to_tell_ends_with_no_news_and_can_be_asked_aga
             with: vec![bob.clone()],
         }])
     );
+}
+
+#[test]
+fn a_new_name_in_a_folder_a_check_only_passed_through_names_no_one_in_a_failure() {
+    let s = passing_through_docs();
+    let (ada, bob) = (agent("ada"), agent("bob"));
+    s.work(&ada, "c.txt", "c2");
+    s.work(&bob, "docs/b.txt", "b");
+    s.landed(&bob);
+    s.stand_ins.runner.fail("c");
+
+    let ada_told = s.ask(&ada, Request::Done(vec![]));
+
+    // Bob only added a name to a folder the check passed through, which cannot change what the check did.
+    assert_eq!(
+        ada_told.answer,
+        Answer::CheckFailed {
+            check: check("c"),
+            printed: "c failed".to_string(),
+            with: vec![],
+        }
+    );
+    assert_eq!(s.ask(&bob, Request::State).news, vec![]);
+}
+
+#[test]
+fn a_new_name_in_a_folder_a_check_only_passed_through_is_not_near() {
+    let s = passing_through_docs();
+    let (ada, bob) = (agent("ada"), agent("bob"));
+    s.work(&ada, "c.txt", "c2");
+    s.work(&bob, "docs/b.txt", "b");
+
+    let ran = s.ask(&ada, Request::RunCheck(Checks::One(check("c"))));
+
+    assert_eq!(ran.news, vec![]);
+    assert_eq!(s.ask(&bob, Request::State).news, vec![]);
 }

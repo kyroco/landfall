@@ -1075,8 +1075,10 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
     // One command adds an agent and prints its token once, and its helper works with it.
     let said = owner(&repo, &["add-agent", "ada"]);
     assert!(
-        said.text
-            .contains("landfall helper --server http://127.0.0.1:7777 --name ada"),
+        said.text.contains(&format!(
+            "landfall helper --server {} --name ada",
+            stack.address
+        )),
         "{}",
         said.text
     );

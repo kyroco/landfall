@@ -414,3 +414,68 @@ fn a_repository_with_submodules_is_refused_in_plain_words() {
     let folder = PathBuf::from(folders.give(&agent, &without).unwrap().0);
     assert_eq!(git(&folder, &["status", "--porcelain"]), "");
 }
+
+/// The id the git part gives a folder whose listing is `names`.
+fn listing_id(folder: &Path, names: &str) -> String {
+    let mut out = Command::new("git")
+        .arg("-C")
+        .arg(folder)
+        .args(["hash-object", "--stdin"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut out.stdin.take().unwrap(), names.as_bytes()).unwrap();
+    let id = String::from_utf8(out.wait_with_output().unwrap().stdout).unwrap();
+    format!("folder:{}", id.trim())
+}
+
+fn a_run_leaves_out_what_git_ignores(format: &str) {
+    let (folders, agent, folder, _) = serve(format);
+    fs::write(folder.join(".gitignore"), "out/\n*.log\n").unwrap();
+    fs::write(folder.join("new.txt"), "not committed yet\n").unwrap();
+    // Like a build tool, the check builds into a folder git ignores only when its output is older than the source.
+    let script = "mkdir -p out; [ out/built -nt a.txt ] || cp a.txt out/built; cat out/built > /dev/null; \
+                  echo done > run.log; cat new.txt > /dev/null; ls > /dev/null";
+    for run in ["cold", "warm"] {
+        let ran = folders.run(&agent, &mut sh(script)).unwrap();
+        assert!(ran.status.success());
+        let read = read(&ran);
+        // Scenario 1: no ignored path is an input, and the source the build looked at is.
+        assert!(
+            read.keys()
+                .all(|path| path != "out" && !path.starts_with("out/") && !path.ends_with(".log")),
+            "{run}: {read:?}"
+        );
+        assert!(read.contains_key("a.txt"), "{run}: {read:?}");
+        // Scenario 4: a file git neither ignores nor tracks is still an input.
+        assert!(
+            matches!(read.get("new.txt"), Some(Some(_))),
+            "{run}: {read:?}"
+        );
+        // The rules that left paths out are an input, so changing them makes the result not found.
+        assert!(
+            matches!(read.get(".gitignore"), Some(Some(_))),
+            "{run}: {read:?}"
+        );
+        // A folder's listing leaves out the names git ignores, as a fresh folder or the merged commit would show it.
+        assert_eq!(
+            read.get(""),
+            Some(&Some(listing_id(
+                &folder,
+                ".gitignore\na.txt\nbin/\nlink\nnested/\nnew.txt"
+            ))),
+            "{run}"
+        );
+    }
+}
+
+#[test]
+fn a_sha1_run_leaves_out_what_git_ignores() {
+    a_run_leaves_out_what_git_ignores("sha1");
+}
+
+#[test]
+fn a_sha256_run_leaves_out_what_git_ignores() {
+    a_run_leaves_out_what_git_ignores("sha256");
+}

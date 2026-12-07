@@ -61,10 +61,35 @@ struct Setup {
 
 impl Setup {
     fn new(format: &str) -> Self {
+        Setup::with(format, |source, note| {
+            fs::create_dir_all(source.join("tests")).unwrap();
+            fs::write(
+                source.join("landfall.toml"),
+                format!(
+                    "[checks]\n\
+                     good = \"echo good >> {note}; cat a.txt; cat fixed 2>/dev/null || true\"\n\
+                     bad = \"echo bad >> {note}; cat fixed 2>/dev/null || {{ echo broken; exit 1; }}\"\n\
+                     \n\
+                     [checks_from]\n\
+                     list = \"ls tests\"\n\
+                     run = 'echo $1 >> {note}; sh \"tests/$1\"'\n"
+                ),
+            )
+            .unwrap();
+            fs::write(source.join("a.txt"), "first\n").unwrap();
+            fs::write(source.join("b.txt"), "unread\n").unwrap();
+            fs::write(source.join("tests/one.sh"), "echo one\n").unwrap();
+            fs::write(source.join("tests/two.sh"), "echo two\n").unwrap();
+        })
+    }
+
+    /// The same server, its first commit holding what `write` puts in the
+    /// source given the file each check notes its runs in.
+    fn with(format: &str, write: impl FnOnce(&Path, &str)) -> Self {
         let place = scratch();
         let source = place.join("source");
         let runs = place.join("runs");
-        fs::create_dir_all(source.join("tests")).unwrap();
+        fs::create_dir_all(&source).unwrap();
         git(
             &source,
             &[
@@ -75,24 +100,7 @@ impl Setup {
                 &format!("--object-format={format}"),
             ],
         );
-        let note = runs.display();
-        fs::write(
-            source.join("landfall.toml"),
-            format!(
-                "[checks]\n\
-                 good = \"echo good >> {note}; cat a.txt; cat fixed 2>/dev/null || true\"\n\
-                 bad = \"echo bad >> {note}; cat fixed 2>/dev/null || {{ echo broken; exit 1; }}\"\n\
-                 \n\
-                 [checks_from]\n\
-                 list = \"ls tests\"\n\
-                 run = 'echo $1 >> {note}; sh \"tests/$1\"'\n"
-            ),
-        )
-        .unwrap();
-        fs::write(source.join("a.txt"), "first\n").unwrap();
-        fs::write(source.join("b.txt"), "unread\n").unwrap();
-        fs::write(source.join("tests/one.sh"), "echo one\n").unwrap();
-        fs::write(source.join("tests/two.sh"), "echo two\n").unwrap();
+        write(&source, &runs.display().to_string());
         git(&source, &["add", "-A"]);
         git(&source, &["commit", "-q", "-m", "first"]);
         let server = place.join("server");
@@ -278,4 +286,70 @@ fn hand_in(setup: &Setup, agent: &AgentName, folder: &Path) -> Vec<u8> {
         .unwrap()
         .pack(&work, Some(&start))
         .unwrap()
+}
+
+#[test]
+fn a_rust_project_built_by_one_agent_is_known_to_another_on_sha1_and_sha256() {
+    for format in ["sha1", "sha256"] {
+        let setup = Setup::with(format, |source, note| {
+            fs::create_dir_all(source.join("src")).unwrap();
+            fs::write(
+                source.join("Cargo.toml"),
+                "[workspace]\n\n[package]\nname = \"tiny\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            )
+            .unwrap();
+            fs::write(source.join("src/lib.rs"), lib(1)).unwrap();
+            fs::write(source.join(".gitignore"), "/target\n").unwrap();
+            fs::write(
+                source.join("landfall.toml"),
+                format!(
+                    "[checks]\ntest = \"echo test >> {note}; unset CARGO_TARGET_DIR; cargo test --offline -q 2>&1\"\n"
+                ),
+            )
+            .unwrap();
+            let locked = Command::new("cargo")
+                .args(["generate-lockfile", "--offline"])
+                .current_dir(source)
+                .status()
+                .unwrap();
+            assert!(locked.success());
+        });
+        let (ada, bob) = (AgentName("ada".into()), AgentName("bob".into()));
+        let (folder, _) = setup.start(&ada);
+        let ran = |agent: &AgentName| {
+            let answer = setup.run(agent, "test");
+            assert!(answer.passed, "{}", answer.printed);
+            answer.already_known
+        };
+        assert!(!ran(&ada));
+        // Scenario 3: a source the build tool only looks at on a warm run has new content, so the check runs.
+        fs::write(folder.join("src/lib.rs"), lib(2)).unwrap();
+        assert!(!ran(&ada));
+        assert!(folder.join("target").is_dir());
+        assert_eq!(setup.runs(), ["test", "test"]);
+
+        // Scenarios 1 and 2: the warm result is kept under the sources alone, so the lander on the merged commit finds it.
+        assert!(matches!(
+            setup.ask(&ada, Request::Done(hand_in(&setup, &ada, &folder))),
+            Answer::Landed { .. }
+        ));
+        assert_eq!(
+            setup.runs(),
+            ["test", "test"],
+            "the check ran again at landing"
+        );
+
+        // Scenario 5: another agent on a fresh folder at Ada's commit finds it known, and nothing runs.
+        let (fresh, _) = setup.start(&bob);
+        assert!(!fresh.join("target").exists());
+        assert!(ran(&bob), "{format}: the check ran again on a fresh folder");
+        assert_eq!(setup.runs(), ["test", "test"]);
+    }
+}
+
+/// A library whose one test checks that it answers `n`.
+fn lib(n: u32) -> String {
+    format!(
+        "pub fn answer() -> u32 {{ {n} }}\n\n#[test]\nfn answers() {{ assert_eq!(answer(), {n}); }}\n"
+    )
 }

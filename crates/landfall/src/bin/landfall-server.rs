@@ -233,7 +233,12 @@ fn serve(args: &[String]) -> Result<(), String> {
         )
     })?;
     let git: Arc<dyn GitWork> = Arc::new(
-        landfall_git::Git::open(&place.repo.git_folder, &settings.branch).map_err(|f| f.0)?,
+        landfall_git::Git::open(&place.repo.git_folder, &settings.branch).map_err(|_| {
+            format!(
+                "branch should be a branch name git accepts, such as \"main\"; mend it in {} or in --branch.",
+                data.join(SERVER_SETTINGS).display()
+            )
+        })?,
     );
     let tip = git.tip().map_err(|_| {
         format!(

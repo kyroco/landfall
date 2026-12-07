@@ -84,6 +84,23 @@ content of a path in the merged commit.
   (R2).
 - **One way in and out.** Each body of data above is reached only through its
   door, by a named call that hands back a plain value (R3).
+- **Call shape.** A call across a point takes and hands back only the plain
+  values declared in `points.rs` (a commit id, a check's name, passed or
+  failed), never a type that belongs to one part (R3).
+- **Seams.** The points are the only seams. Whatever builds a program picks
+  each part once, in one `Parts` value, and no other code asks which part is
+  in use (R2).
+- **What each build carries.** Two programs, the server and the helper, each
+  built for Linux x86_64 and Mac arm64 and for no other machine. Each carries
+  only the parts it uses, and the core runs with any part replaced by its
+  stand-in (R2).
+- **Leftovers.** A part that is swapped out leaves with its whole crate. No
+  dead point, no unused stand-in and no setting for a part that is gone stays
+  behind (R4).
+- **Tests and checks.** A test goes through what a user of Landfall can hit:
+  the five requests, the install and the command line, on real git
+  repositories in SHA-1 and SHA-256. One command checks everything:
+  `cargo test --workspace --locked`.
 - **Simplest thing.** A point exists only for a job in the brief. No machinery
   for a case that has not happened (R4).
 

@@ -302,7 +302,7 @@ fn lands_work_handed_in_as_a_pack(folder: &Path, kind: Kind) {
     ));
     let flow = Flow::new(Parts {
         git: git.clone(),
-        copy_out: Arc::new(StandInCopyOut::default()),
+        copy_out: Some(Arc::new(StandInCopyOut::default())),
         results: Arc::new(StandInResults::default()),
         files: files.clone(),
         runner: runner.clone(),

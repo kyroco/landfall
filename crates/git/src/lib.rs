@@ -32,54 +32,6 @@ impl Git {
         })
     }
 
-    /// Makes a git pack of the commits in `work` that `since` does not have,
-    /// with every file and folder they add, for the server to take in.
-    pub fn pack(&self, work: &CommitId, since: &CommitId) -> Result<Vec<u8>, Fault> {
-        let repo = self.repo();
-        let new_commits: Vec<ObjectId> = repo
-            .rev_walk([id(&repo, work)?])
-            .with_hidden([id(&repo, since)?])
-            .all()
-            .map_err(fault("list the new commits"))?
-            .map(|info| info.map(|info| info.id))
-            .collect::<Result<_, _>>()
-            .map_err(fault("list the new commits"))?;
-        let mut objects = repo.objects.clone().into_inner();
-        // Making a pack keeps the place of each object, so the packs holding them must stay open.
-        objects.prevent_pack_unload();
-        let interrupt = AtomicBool::new(false);
-        let (counts, _) = output::count::objects_unthreaded(
-            &objects,
-            &mut new_commits.into_iter().map(Ok),
-            &gix::progress::Discard,
-            &interrupt,
-            output::count::objects::ObjectExpansion::TreeAdditionsComparedToAncestor,
-        )
-        .map_err(fault("find what the new commits add"))?;
-        let total = counts.len() as u32;
-        let entries = output::entry::iter_from_counts(
-            counts,
-            objects,
-            Box::new(gix::progress::Discard),
-            output::entry::iter_from_counts::Options {
-                thread_limit: Some(1),
-                ..Default::default()
-            },
-        )
-        .map_err(fault("make the pack"))?;
-        let mut writer = output::bytes::FromEntriesIter::new(
-            gix::parallel::InOrderIter::from(entries),
-            Vec::new(),
-            total,
-            gix_pack::data::Version::V2,
-            repo.object_hash(),
-        );
-        for written in &mut writer {
-            written.map_err(fault("write the pack"))?;
-        }
-        Ok(writer.into_write())
-    }
-
     fn repo(&self) -> gix::Repository {
         let mut repo = self.repo.to_thread_local();
         // A merge reads the same files many times, so keep them in memory once read.
@@ -206,6 +158,71 @@ impl GitWork for Git {
         )
         .map_err(fault("take in the agent's commits"))?;
         Ok(())
+    }
+
+    fn pack(&self, work: &CommitId, since: &CommitId) -> Result<Vec<u8>, Fault> {
+        let repo = self.repo();
+        let new_commits: Vec<ObjectId> = repo
+            .rev_walk([id(&repo, work)?])
+            .with_hidden([id(&repo, since)?])
+            .all()
+            .map_err(fault("list the new commits"))?
+            .map(|info| info.map(|info| info.id))
+            .collect::<Result<_, _>>()
+            .map_err(fault("list the new commits"))?;
+        let mut objects = repo.objects.clone().into_inner();
+        // Making a pack keeps the place of each object, so the packs holding them must stay open.
+        objects.prevent_pack_unload();
+        let interrupt = AtomicBool::new(false);
+        let (counts, _) = output::count::objects_unthreaded(
+            &objects,
+            &mut new_commits.into_iter().map(Ok),
+            &gix::progress::Discard,
+            &interrupt,
+            output::count::objects::ObjectExpansion::TreeAdditionsComparedToAncestor,
+        )
+        .map_err(fault("find what the new commits add"))?;
+        let total = counts.len() as u32;
+        let entries = output::entry::iter_from_counts(
+            counts,
+            objects,
+            Box::new(gix::progress::Discard),
+            output::entry::iter_from_counts::Options {
+                thread_limit: Some(1),
+                ..Default::default()
+            },
+        )
+        .map_err(fault("make the pack"))?;
+        let mut writer = output::bytes::FromEntriesIter::new(
+            gix::parallel::InOrderIter::from(entries),
+            Vec::new(),
+            total,
+            gix_pack::data::Version::V2,
+            repo.object_hash(),
+        );
+        for written in &mut writer {
+            written.map_err(fault("write the pack"))?;
+        }
+        Ok(writer.into_write())
+    }
+
+    fn landings_between(&self, older: &CommitId, newer: &CommitId) -> Result<Option<usize>, Fault> {
+        let repo = self.repo();
+        let (older, mut at) = (id(&repo, older)?, id(&repo, newer)?);
+        let mut count = 0;
+        while at != older {
+            let parent = repo
+                .find_commit(at)
+                .map_err(fault("read a landing"))?
+                .parent_ids()
+                .next();
+            match parent {
+                Some(parent) => at = parent.detach(),
+                None => return Ok(None),
+            }
+            count += 1;
+        }
+        Ok(Some(count))
     }
 }
 

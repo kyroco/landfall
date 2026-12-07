@@ -55,11 +55,17 @@ container cannot be reached from outside, so the server cannot call it.
    any pack of an agent's work, is refused unread and its connection closed,
    since the server is reached at a public address and anyone can send one;
    a body sent in pieces is cut off at the same size. The HTTP library is
-   `tiny_http_dh`, the maintained fork of tiny_http with the same API,
-   because tiny_http 0.12.0 throws away an unread body by first allocating
-   a buffer the size the request claims, so one request with no token and
-   a huge claimed size stopped the whole server. The fork needs Rust 1.98.1
-   or newer.
+   tiny_http 0.12.0, pinned exactly and kept in `vendor/tiny_http` as
+   published on crates.io with one change, in `src/util/equal_reader.rs`:
+   tiny_http throws away an unread body by first allocating a buffer the
+   size the request claims, so one request with no token and a huge
+   claimed size stopped the whole server; the change drains it with a
+   small fixed buffer. The maintained fork `tiny_http_dh` (one publisher,
+   Danny Heijl) has the same fix, but at 0.12.4 it also changes about 1,100
+   lines (a new thread pool, TLS, logging on by default), too much to read
+   and vouch for in a program that faces the network and holds the tokens.
+   Moving to a newer tiny_http means reading its difference first and
+   carrying the change over if it is still needed.
 3. Tokens are kept in the file `agents` in the server's data folder, one line
    per agent: its name and the SHA-256 of its token. The file is read on every
    request, so a token taken away is refused at once. `agents::add` and

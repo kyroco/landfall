@@ -65,7 +65,7 @@ fn render_said(said: &Said) -> (String, i32) {
         ),
         Told::Clash { files, with } => (
             format!(
-                "Not landed: your work and {} changed the same lines in {}; start work again to get a folder with the newest shared branch, make your change there, and say done again.\n",
+                "Not landed: your work and {} changed the same lines in {}; copy out what you need of your change, then start work, which says how to drop these commits before it gives you a folder with the newest shared branch, and make your change there.\n",
                 whose(with),
                 files.join(", ")
             ),

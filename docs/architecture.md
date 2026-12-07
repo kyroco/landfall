@@ -67,6 +67,7 @@ the program chooses each part, and the core never does.
 | Giving an agent its files | `AgentFiles` | A folder on Linux that the helper serves file by file: `crates/folder` (ADR-0004) | LAND-2 |
 | Running a check | `CheckRunner` | On the agent's own machine, through the helper: `crates/checks` (ADR-0007) | LAND-5 |
 | Keeping an agent's news | `NewsDesk` | One SQLite file on the server; the core answers open waits | LAND-8 |
+| Keeping each agent's open work | `WorkBook` | One SQLite file on the server: `crates/work` (ADR-0015) | LAND-20 |
 | Taking requests from agents | `FrontDoor` | Five requests over HTTP, each with an agent's name and token, carried by the helper from the command line or from MCP tools: `WebDoor` in `crates/door` (ADR-0012, ADR-0013) | LAND-13, LAND-14 |
 
 A real part is a crate of its own under `crates/`. It depends on the core and
@@ -80,6 +81,7 @@ core.
 | The repository's files, commits and branches | `GitWork` | Commit ids, content ids, a merge or a clash, a move or "someone moved it", a git pack of commits, a count of landings, the commit the copy out last held; it takes an agent's commits in as a git pack |
 | The results of checks | `ResultStore` | Passed or failed with the paths that run read (and for a failure what it printed last), or unknown, for a check and its inputs |
 | The news kept for each agent | `NewsDesk` | The agent's news, oldest first, taken once |
+| Each agent's open work | `WorkBook` (`crates/work`) | Every agent's open work as last kept: where it started, the landings since, the checks it shares |
 | An agent's folder and the checkout behind it | `AgentFiles` (`crates/folder`) | The folder's path, the commit handed in, the content id and bytes of a path in it now, and what a run read; it takes a merge in as a git pack. The folder is a git repository, so the pack of an agent's new commits comes from the git part (`GitWork`) opened on it, not from here |
 | The agents and their tokens (the `agents` file in the server's data folder) | `crates/door/src/agents.rs` | Whose a token is; it adds an agent with a new token and takes one away |
 
@@ -145,5 +147,4 @@ content of a path in the merged commit.
 - An agent's folder on its own machine is made from packs the server sends
   (`LinuxFolders::from_packs`). Bringing newer shared commits into a folder
   that is already open is not built: after a clash, the agent starts work again.
-- The server keeps open work only in memory, so after it starts again each
-  agent starts work again (ADR-0012); keeping it is LAND-20.
+- Each agent's open work outlives a restart of the server (ADR-0015).

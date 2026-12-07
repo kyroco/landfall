@@ -352,6 +352,33 @@ fn a_run_holds_each_name_it_looked_at_without_opening_with_its_kind() {
 }
 
 #[test]
+fn a_run_that_looks_at_a_pipe_or_a_socket_in_the_folder_ends() {
+    let (folders, agent, _folder, _) = serve("sha1");
+    folders
+        .run(
+            &agent,
+            &mut sh("mkfifo pipe; python3 -c 'import socket; socket.socket(socket.AF_UNIX).bind(\"sock\")'"),
+        )
+        .unwrap();
+    // Nothing ever writes to the pipe, so reading it to name its content would wait for ever.
+    let folders: &'static LinuxFolders = Box::leak(Box::new(folders));
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(folders.run(&agent, &mut sh("test -p pipe && test -S sock")));
+    });
+    let ran = rx
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the run did not end")
+        .unwrap();
+    assert!(ran.status.success());
+    let looked = looked(&ran);
+    assert!(
+        looked.contains_key("pipe") && looked.contains_key("sock"),
+        "{looked:?}"
+    );
+}
+
+#[test]
 fn a_repository_with_submodules_is_refused_in_plain_words() {
     let (source, first, root) = repository("sha1");
     let other = git(&source, &["rev-parse", "HEAD"]);

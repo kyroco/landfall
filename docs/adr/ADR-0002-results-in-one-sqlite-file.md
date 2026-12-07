@@ -3,6 +3,7 @@
 ## Status
 
 Accepted, December 7, 2026 (LAND-4).
+Revised the same day: at most 200 runs kept per check, an agent's ask answered from the store, and the door check walks every crate.
 
 ## Principle Alignment
 
@@ -41,12 +42,18 @@ last (scenario 3), which the core's `Known` and `CheckRun` did not carry.
    whether it passed, and the end of what it printed. The check's name and
    the SHA-256 are unique together, so a run with the same inputs replaces
    the one before and becomes the newest.
-3. A lookup reads the check's runs newest first, asks the git part for each
-   path once, and answers from the first run whose every input reads the
-   same now: passed, failed with what it printed, or unknown.
-4. The core's `CheckRun` gains `printed_last`, and `Known::Failed` carries it,
+3. A lookup reads the check's runs newest first, asks for each path once,
+   and answers from the first run whose every input reads the same now:
+   passed, failed with what it printed, or unknown. At landing the flow
+   reads through the git part; when an agent asks for a check, it reads
+   through the agent's folder (a new call, `AgentFiles::content`), and a
+   check that passed with those inputs is not run again.
+4. At most 200 runs are kept for each check, and the oldest go first, so a
+   lookup's time has a ceiling however long the history grows. A file that
+   goes back to a state older than that simply runs its checks again.
+5. The core's `CheckRun` gains `printed_last`, and `Known::Failed` carries it,
    so the lander can hand a failure's words to the agents.
-5. SQLite is optimized in test builds too, so the timing test measures the
+6. SQLite is optimized in test builds too, so the timing test measures the
    code and not unoptimized C.
 
 ## Rationale
@@ -66,21 +73,21 @@ Builds: Linux x86_64 and Mac arm64.
 
 ## Acceptance Criteria
 
-- AC-1: A check that passed is answered "passed" for any commit and agent with the same inputs, and nothing runs at landing.
+- AC-1: A check that passed is answered "passed" for any commit and agent with the same inputs, and nothing runs, at landing or when an agent asks for it.
 - AC-2: One input that differs (a file, a folder listing, a missing path now there or the reverse) gives "not known".
 - AC-3: A failed check is answered "failed" with what it printed last, and becomes "passed" when run again with the same inputs and it passes.
-- AC-4: Every one of 57 checks of a new commit is answered in under one second.
+- AC-4: Every one of 57 checks of a new commit is answered in under one second, with as many runs kept as the part ever keeps.
 - AC-5: A result kept before a restart is there after it.
-- AC-6: A test fails if any crate but the results part can reach SQLite on its own.
+- AC-6: A test fails if any crate of the workspace, whatever its name, can reach a SQLite library except through the results part.
 
 ## You Are Done When
 
 - AC-1 to AC-5: `crates/results/tests/results_by_inputs.rs` passes.
-- AC-6: `crates/results/tests/only_the_results_part_opens_the_file.rs` passes, and was seen to fail on a copy where another crate depended on `rusqlite`.
+- AC-6: `crates/results/tests/only_the_results_part_opens_the_file.rs` passes, and was seen to fail on a copy where a crate named `git-part` depended on `rusqlite`.
 - Not done here: running a check or noting what it reads (LAND-5), and the time the real git part takes to read a path (LAND-3).
 
 ## Falsifiability
 
-If a lookup of a real repository's checks passes one second once the history
-grows, the scan is the wrong shape, and an index of paths (the third option)
-is revisited with the measured numbers.
+If checks run again often because a file went back to a state older than the
+newest 200 runs, the cap is too small, and an index of paths (the third
+option) is revisited with the measured numbers.

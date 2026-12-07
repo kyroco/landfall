@@ -142,4 +142,4 @@ content of a path in the merged commit.
   (`LinuxFolders::from_packs`). Bringing newer shared commits into a folder
   that is already open is not built: after a clash, the agent starts work again.
 - The server keeps open work only in memory, so after it starts again each
-  agent starts work again (ADR-0012).
+  agent starts work again (ADR-0012); keeping it is LAND-20.

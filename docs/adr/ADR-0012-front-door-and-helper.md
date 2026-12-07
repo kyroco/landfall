@@ -82,7 +82,7 @@ container cannot be reached from outside, so the server cannot call it.
    takes over, and the old one stops and says so. When the server started
    again and knows no helper, it answers so, and the helper says hello again
    and goes on; the server keeps open work only in memory, so after it
-   starts again each agent starts work again. A helper whose token was taken
+   starts again each agent starts work again, until LAND-20 keeps open work across a restart. A helper whose token was taken
    away keeps running, so each request the agent makes is told why it is
    refused and what to do.
 7. The agent's machine cannot clone the server's repository, so the folder

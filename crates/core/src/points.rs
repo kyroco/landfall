@@ -135,6 +135,11 @@ pub trait GitWork: Send + Sync {
     /// How many landings lead from `older` to `newer`, following each commit's
     /// first parent, or `None` when `older` is not on that line or is not held here.
     fn landings_between(&self, older: &CommitId, newer: &CommitId) -> Result<Option<usize>, Fault>;
+    /// The commit the copy out was last seen to hold, kept in the repository so
+    /// it outlives a restart, or `None` when none was ever kept.
+    fn copy_mark(&self) -> Result<Option<CommitId>, Fault>;
+    /// Keeps `at` as the commit the copy out was last seen to hold.
+    fn set_copy_mark(&self, at: &CommitId) -> Result<(), Fault>;
 }
 
 /// Copying landed work out, so people and CI can see it.

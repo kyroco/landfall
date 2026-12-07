@@ -228,7 +228,31 @@ impl GitWork for Git {
         }
         Ok(Some(count))
     }
+
+    fn copy_mark(&self) -> Result<Option<CommitId>, Fault> {
+        let repo = self.repo();
+        let Some(mark) = repo
+            .try_find_reference(COPY_MARK)
+            .map_err(fault("find the copy's mark"))?
+        else {
+            return Ok(None);
+        };
+        let at = mark
+            .into_fully_peeled_id()
+            .map_err(fault("read the copy's mark"))?;
+        Ok(Some(CommitId(at.to_string())))
+    }
+
+    fn set_copy_mark(&self, at: &CommitId) -> Result<(), Fault> {
+        let repo = self.repo();
+        repo.reference(COPY_MARK, id(&repo, at)?, PreviousValue::Any, "copy out")
+            .map_err(fault("keep the copy's mark"))?;
+        Ok(())
+    }
 }
+
+/// Where the commit the copy out last held is kept, beside the branches, as git keeps a remote's branches.
+const COPY_MARK: &str = "refs/landfall/copied";
 
 /// The id of a folder's listing: the id git would give a file holding the
 /// folder's names, one a line, sorted, with a slash after each folder. It

@@ -91,6 +91,14 @@ impl GitWork for HeldGit {
     fn landings_between(&self, older: &CommitId, newer: &CommitId) -> Result<Option<usize>, Fault> {
         self.inner.landings_between(older, newer)
     }
+
+    fn copy_mark(&self) -> Result<Option<CommitId>, Fault> {
+        self.inner.copy_mark()
+    }
+
+    fn set_copy_mark(&self, at: &CommitId) -> Result<(), Fault> {
+        self.inner.set_copy_mark(at)
+    }
 }
 
 struct Setup {

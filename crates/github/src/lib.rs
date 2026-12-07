@@ -32,7 +32,7 @@ struct Copier {
     remote: Remote,
     /// The shared branch's newest commit when Landfall started.
     started: CommitId,
-    /// GitHub's branch as last seen, or `None` before GitHub has shown one.
+    /// GitHub's branch as last seen, kept by the git part past a restart, or `None` before GitHub has shown one.
     seen: Mutex<Option<CommitId>>,
     /// Set by a landing so the copier's thread wakes at once.
     woken: Mutex<bool>,
@@ -50,11 +50,12 @@ impl GitHub {
         let token = std::env::var(TOKEN_SETTING)
             .ok()
             .filter(|token| !token.is_empty());
+        let seen = git.copy_mark()?;
         let copier = Arc::new(Copier {
             started: git.tip()?,
             git,
             remote: Remote::new(settings, token),
-            seen: Mutex::new(None),
+            seen: Mutex::new(seen),
             woken: Mutex::new(false),
             wake: Condvar::new(),
         });
@@ -111,7 +112,7 @@ impl Copier {
     fn catch_up(&self) -> Result<(), Fault> {
         let ours = self.git.tip()?;
         let theirs = self.remote.tip()?;
-        *lock(&self.seen) = theirs.clone();
+        self.see(theirs.clone())?;
         if theirs.as_ref() == Some(&ours) {
             return Ok(());
         }
@@ -124,7 +125,20 @@ impl Copier {
         }
         let pack = self.git.pack(&ours, theirs.as_ref())?;
         self.remote.push(theirs.as_ref(), &ours, pack)?;
-        *lock(&self.seen) = Some(ours);
+        self.see(Some(ours))
+    }
+
+    /// Notes where GitHub's branch is, and keeps it past a restart when Landfall holds that commit.
+    fn see(&self, theirs: Option<CommitId>) -> Result<(), Fault> {
+        if let Some(theirs) = &theirs
+            && self
+                .git
+                .landings_between(theirs, &self.git.tip()?)?
+                .is_some()
+        {
+            self.git.set_copy_mark(theirs)?;
+        }
+        *lock(&self.seen) = theirs;
         Ok(())
     }
 }

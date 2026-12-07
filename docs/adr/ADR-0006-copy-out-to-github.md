@@ -7,8 +7,8 @@ Accepted, December 7, 2026 (LAND-7).
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The GitHub part is its own crate, `crates/github`; the core gains a state for the copy and names no host.
-- **R2 (every job is a declared point with a stand-in)**: conforms. The part fills `CopyOut` and nothing else, and reaches the repository only through `GitWork`, which gains two calls the stand-in fills.
-- **R3 (one way in and out of each body of data)**: conforms. The GitHub part never opens the repository: it asks the git part for a pack and for a count of landings.
+- **R2 (every job is a declared point with a stand-in)**: conforms. The part fills `CopyOut` and nothing else, and reaches the repository only through `GitWork`, which gains four calls the stand-in fills.
+- **R3 (one way in and out of each body of data)**: conforms. The GitHub part never opens the repository: it asks the git part for a pack, a count of landings and the copy's mark.
 - **R4 (the simplest thing that meets the results)**: conforms. One push of the newest commit, from one thread of the part's own, and no queue of copies.
 
 ## Context
@@ -59,16 +59,20 @@ lines.
    leaves it alone. Because every round asks, a hand push shows even when
    nothing new lands.
 4. "What is the state" carries `CopyState`: not set, up to date, behind by a
-   number of landings, or holding commits Landfall does not hold. When GitHub
-   has not answered since Landfall started, the number counts the landings
-   since the start; with none, the state says GitHub has not been reached.
+   number of landings, or holding commits Landfall does not hold. The commit
+   GitHub was last seen to hold is kept in Landfall's repository as
+   `refs/landfall/copied`, the way git keeps a remote's branches, so the count
+   holds after a restart while GitHub is away. With no such mark yet, the
+   count starts when Landfall started; with nothing landed since, the state
+   says GitHub has not been reached.
 5. A copy out is optional in `Parts`. With none set, Landfall lands as before
    and the state says the copy is not set. The answer to "I am done" no longer
    says whether the copy went through; the state says how the copy stands.
 6. `GitWork` gains `pack(work, since)`, which was the git part's own call
    (ADR-0002), with `since` empty for a branch GitHub does not have, and
    `landings_between(older, newer)`, which follows first parents, since every
-   landing is a merge whose first parent is the shared branch.
+   landing is a merge whose first parent is the shared branch, and
+   `copy_mark` and `set_copy_mark`, which keep the mark of decision 4.
 7. The GitHub part's tests run on the git part, since a test needs a real
    repository and only the git part opens one; its code names no other part.
 
@@ -83,7 +87,7 @@ show, not to erase.
 
 ## Architecture Alignment
 
-- **The core and its points**: conforms. Two calls added to `GitWork`, one to
+- **The core and its points**: conforms. Four calls added to `GitWork`, one to
   `CopyOut`, and one plain value, `CopyState`.
 - **One way in and out of each body of data**: conforms. The repository is
   still reached only through `GitWork`.

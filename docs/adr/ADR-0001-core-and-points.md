@@ -55,8 +55,10 @@ register through points the core declares.
    fills one point.
 5. The core depends on nothing but Rust's standard library, so the compiler
    refuses any line of the core that names a part or a part's library. The
-   test `crates/core/tests/core_names_no_part.rs` fails if the core's
-   `Cargo.toml` ever lists a dependency.
+   test `crates/core/tests/core_names_no_part.rs` fails if Cargo resolves any
+   dependency for the core (with every feature, on every machine, of every
+   kind), or if a core file pulls in another file with `#[path]` or
+   `include!`.
 6. To look up a result, the flow hands the results part a way to ask the git
    part for a path's content in the merged commit, so the results part never
    reads the repository itself.

@@ -24,6 +24,9 @@ landfall-server remove-agent <name>
 /// The server's own settings file, in the data folder, so it is no check's input.
 const SERVER_SETTINGS: &str = "settings.toml";
 
+/// The file in the data folder where serve keeps the address it listens at.
+const ADDRESS: &str = "address";
+
 /// Where the server listens when nothing says otherwise.
 const LISTEN: &str = "127.0.0.1:7777";
 
@@ -271,6 +274,13 @@ fn serve(args: &[String]) -> Result<(), String> {
         ),
     };
     let address = format!("http://{}", door.address());
+    // add-agent names this address, which a flag may have changed from the settings file.
+    std::fs::write(data.join(ADDRESS), &address).map_err(|e| {
+        format!(
+            "Could not write {} ({e}); give --data a folder Landfall may write.",
+            data.join(ADDRESS).display()
+        )
+    })?;
     let mut said = format!("Landfall is listening at {address}\n");
     said += &format!(
         "It lands work on the branch {} of {}.\n",
@@ -410,12 +420,16 @@ fn agent_name(args: &[String], command: &str) -> Result<String, String> {
 fn add_agent(args: &[String]) -> Result<(), String> {
     let name = agent_name(args, "add-agent")?;
     let place = place(args)?;
-    let settings = server_settings(args, &place)?;
+    // The address the server last listened at, or where it will listen when it never ran.
+    let address = match std::fs::read_to_string(place.data.join(ADDRESS)) {
+        Ok(address) => address,
+        Err(_) => format!("http://{}", server_settings(args, &place)?.listen),
+    };
     let token = agents::add(&place.data, &name).map_err(|f| format!("{}.", f.0))?;
     print!(
         "{name}'s token is shown only this once: {token}\n\
          On {name}'s machine, run this, with your tunnel's address in place of this one if it has one:\n    {}\n",
-        connect(&format!("http://{}", settings.listen), &name, &token)
+        connect(&address, &name, &token)
     );
     Ok(())
 }

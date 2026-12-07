@@ -266,3 +266,32 @@ fn runs_at_the_same_time_each_hold_only_their_own_reads() {
         "{two:?}"
     );
 }
+
+#[test]
+fn a_repository_with_submodules_is_refused_in_plain_words() {
+    let (source, first, root) = repository("sha1");
+    let other = git(&source, &["rev-parse", "HEAD"]);
+    fs::write(
+        source.join(".gitmodules"),
+        "[submodule \"sub\"]\n\tpath = sub\n\turl = ../sub\n",
+    )
+    .unwrap();
+    git(
+        &source,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{other},sub"),
+        ],
+    );
+    git(&source, &["add", ".gitmodules"]);
+    git(&source, &["commit", "-q", "-m", "a submodule"]);
+    let with = CommitId(git(&source, &["rev-parse", "HEAD"]));
+    let folders = LinuxFolders::new(source.to_string_lossy(), &root);
+    let agent = AgentName("ada".into());
+    // The folder does not serve a submodule's files, so it says so instead of serving a folder git calls changed.
+    let refused = folders.give(&agent, &with).unwrap_err();
+    assert!(refused.0.contains("submodule"), "{}", refused.0);
+    assert!(folders.give(&agent, &first).is_ok());
+}

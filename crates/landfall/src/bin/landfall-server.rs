@@ -71,7 +71,11 @@ fn serve(args: &[String]) -> Result<(), String> {
         news: Arc::new(
             landfall_news::SqliteNews::open(&data.join("news.sqlite")).map_err(|f| f.0)?,
         ),
+        work: Arc::new(
+            landfall_work::SqliteWork::open(&data.join("work.sqlite")).map_err(|f| f.0)?,
+        ),
     };
     println!("Landfall is listening at http://{}", door.address());
-    door.serve(&Flow::new(parts)).map_err(|f| f.0)
+    door.serve(&Flow::new(parts).map_err(|f| f.0)?)
+        .map_err(|f| f.0)
 }

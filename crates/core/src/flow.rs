@@ -1,13 +1,13 @@
 //! The flow: take work in, merge it, look up the checks, land it or tell the agent.
 //! It knows each part only by the point it fills.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use crate::points::{
-    AgentName, CheckName, CommitId, CopyState, Fault, Folder, Input, Known, Merge, Move, News,
-    Parts, counted,
+    AgentName, CheckName, CommitId, CopyState, Fault, Folder, Input, Known, Landing, Merge, Move,
+    News, OpenWork, Parts, counted,
 };
 
 /// The five things an agent can ask for.
@@ -103,22 +103,6 @@ pub struct Reply {
 /// program that builds the flow sets another limit.
 pub const WAIT_LIMIT: Duration = Duration::from_secs(30);
 
-/// One landing: who landed, and the shared branch's commit before and after it.
-#[derive(Clone)]
-struct Landing {
-    agent: AgentName,
-    before: CommitId,
-    after: CommitId,
-}
-
-/// An agent's open work: where it started, and every landing since then.
-struct Open {
-    started: CommitId,
-    landed_since: Vec<Landing>,
-    /// Each check and other agent this agent was already told it is near.
-    told_near: HashSet<(CheckName, AgentName)>,
-}
-
 /// Why a landing stopped short of moving the shared branch.
 enum Stop {
     Clash(Vec<String>),
@@ -137,21 +121,23 @@ struct Waits {
 /// The core. It holds the parts, which agents have work open, and who waits for news.
 pub struct Flow {
     parts: Parts,
-    open: Mutex<HashMap<AgentName, Open>>,
+    open: Mutex<BTreeMap<AgentName, OpenWork>>,
     waits: Mutex<Waits>,
     news_came: Condvar,
     wait_limit: Duration,
 }
 
 impl Flow {
-    pub fn new(parts: Parts) -> Self {
-        Flow {
+    /// A flow over `parts`, with every agent's open work as it was last kept.
+    pub fn new(parts: Parts) -> Result<Self, Fault> {
+        let open = parts.work.open_work()?;
+        Ok(Flow {
             parts,
-            open: Mutex::new(HashMap::new()),
+            open: Mutex::new(open),
             waits: Mutex::default(),
             news_came: Condvar::new(),
             wait_limit: WAIT_LIMIT,
-        }
+        })
     }
 
     /// The same flow, with "wait for news" open for `limit` when nothing happens.
@@ -232,13 +218,14 @@ impl Flow {
             let tip = self.parts.git.tip()?;
             open.insert(
                 agent.clone(),
-                Open {
+                OpenWork {
                     started: tip.clone(),
                     landed_since: vec![],
-                    told_near: HashSet::new(),
+                    told_near: Default::default(),
                 },
             );
             forget_near(&mut open, agent);
+            self.parts.work.keep(&open)?;
             tip
         };
         let folder = self.parts.files.give(agent, &tip)?;
@@ -367,9 +354,14 @@ impl Flow {
                 .is_none_or(|work| work.told_near.contains(&(check.clone(), of.clone())))
         };
         let mark = |who: &AgentName, of: &AgentName| {
-            if let Some(work) = self.open_work().get_mut(who) {
-                work.told_near.insert((check.clone(), of.clone()));
+            let mut open = self.open_work();
+            let marked = open
+                .get_mut(who)
+                .is_some_and(|work| work.told_near.insert((check.clone(), of.clone())));
+            if marked {
+                self.parts.work.keep(&open)?;
             }
+            Ok(())
         };
         // Each side is marked only once its news is kept, so news that could not be kept is tried again.
         let mut with = vec![];
@@ -380,7 +372,7 @@ impl Flow {
                     with: vec![agent.clone()],
                 };
                 self.tell(&other, news)?;
-                mark(&other, agent);
+                mark(&other, agent)?;
             }
             if !told(agent, &other) {
                 with.push(other);
@@ -395,7 +387,7 @@ impl Flow {
         };
         self.tell(agent, news)?;
         for other in &with {
-            mark(agent, other);
+            mark(agent, other)?;
         }
         Ok(())
     }
@@ -455,6 +447,7 @@ impl Flow {
             for other in open.values_mut() {
                 other.landed_since.push(landing.clone());
             }
+            self.parts.work.keep(&open)?;
         }
         Ok(moved)
     }
@@ -612,7 +605,7 @@ impl Flow {
         })
     }
 
-    fn open_work(&self) -> MutexGuard<'_, HashMap<AgentName, Open>> {
+    fn open_work(&self) -> MutexGuard<'_, BTreeMap<AgentName, OpenWork>> {
         // A panic while the lock was held leaves the map whole, so keep using it.
         self.open
             .lock()
@@ -629,7 +622,7 @@ impl Flow {
 
 /// Forgets, for every other open work, that it was told it is near `agent`,
 /// whose work just ended or started over.
-fn forget_near(open: &mut HashMap<AgentName, Open>, agent: &AgentName) {
+fn forget_near(open: &mut BTreeMap<AgentName, OpenWork>, agent: &AgentName) {
     for work in open.values_mut() {
         work.told_near.retain(|(_, of)| of != agent);
     }

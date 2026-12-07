@@ -1,12 +1,12 @@
 // Only the results part opens the results file (LAND-4, scenario 6; R3 in CLAUDE.md).
 // To open a SQLite file a crate needs a SQLite library, so no crate of the
-// workspace may reach one except by asking the results part, or the news part,
-// which keeps its own file (ADR-0009).
+// workspace may reach one except by asking the results part, or the news part
+// or the open work part, which each keep their own file (ADR-0009, ADR-0015).
 
 use std::process::Command;
 
 const RESULTS_PART: &str = "landfall-results";
-const NEWS_PART: &str = "landfall-news";
+const OWN_FILES: [&str; 2] = ["landfall-news", "landfall-work"];
 
 #[test]
 fn no_other_part_reaches_sqlite_but_through_the_results_part() {
@@ -41,7 +41,10 @@ fn no_other_part_reaches_sqlite_but_through_the_results_part() {
         if name.contains("sqlite") {
             if path.iter().any(|on_the_way| on_the_way == RESULTS_PART) {
                 sqlite_through_results = true;
-            } else if !path.iter().any(|on_the_way| on_the_way == NEWS_PART) {
+            } else if !path
+                .iter()
+                .any(|on_the_way| OWN_FILES.contains(&on_the_way.as_str()))
+            {
                 others.push(format!("{} -> {name}", path.join(" -> ")));
             }
         }

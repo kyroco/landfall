@@ -14,6 +14,7 @@ landfall-git = { path = "../git" }
 landfall-github = { path = "../github" }
 landfall-news = { path = "../news" }
 landfall-results = { path = "../results" }
+landfall-work = { path = "../work" }
 
 # The helper's parts: the agent's folder needs Linux, so only a Linux build carries them.
 [target.'cfg(target_os = "linux")'.dependencies]

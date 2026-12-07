@@ -15,7 +15,7 @@ use ureq::tls::{RootCerts, TlsConfig};
 
 use crate::link::{Answered, Hello, Next, Numbered, POLL};
 use crate::server::AGENT_HEADER;
-use crate::wire::{self, Ask, Back, Call, Done, Said, Sent};
+use crate::wire::{self, Ask, Back, Call, Done, Said, Sent, Told};
 
 /// Opens the git part on a folder, so the helper can pack the agent's new commits.
 pub type OpenGit = Box<dyn Fn(&Path) -> Result<Arc<dyn GitWork>, Fault> + Send + Sync>;
@@ -292,9 +292,16 @@ impl Helper {
         };
         let gives = self.gives.load(Ordering::SeqCst);
         let starting = matches!(ask, Ask::StartWork);
+        if starting && let Some(problem) = self.not_handed_in(local, given) {
+            return Back::Problem(problem);
+        }
+        let mut handing_in = None;
         let pack = match ask {
             Ask::Done => match self.new_commits(local, given) {
-                Ok(pack) => Some(wire::pack(&pack)),
+                Ok((head, pack)) => {
+                    handing_in = Some(head);
+                    Some(wire::pack(&pack))
+                }
                 Err(problem) => return Back::Problem(problem),
             },
             _ => None,
@@ -302,7 +309,16 @@ impl Helper {
         let sent = serde_json::to_vec(&Sent { ask, pack }).expect("plain values");
         let back = match self.post("/ask", &sent) {
             Ok(body) => match serde_json::from_slice::<Said>(&body) {
-                Ok(said) => Back::Reply(said),
+                Ok(said) => {
+                    // Landed commits are handed in, so the folder is free to be replaced by a new start.
+                    if let (Told::Landed { .. }, Some(head)) = (&said.answer, handing_in)
+                        && let Some((folder, at)) = lock(given).as_mut()
+                    {
+                        write_given(&local.given_at, folder, &head);
+                        *at = head;
+                    }
+                    Back::Reply(said)
+                }
                 Err(_) => Back::Problem(self.garbled()),
             },
             // A start that failed after the folder was made names it, so the agent can mend what broke there.
@@ -325,8 +341,24 @@ impl Helper {
         back
     }
 
-    /// A git pack of the commits the agent made in its folder since the server gave it.
-    fn new_commits(&self, local: &Local, given: &Given) -> Result<Vec<u8>, String> {
+    /// Says so in one sentence when the agent's folder holds commits it has not
+    /// handed in, since a new start would replace the folder and lose them.
+    fn not_handed_in(&self, local: &Local, given: &Given) -> Option<String> {
+        let (folder, at) = lock(given).clone()?;
+        // A folder that is gone or unreadable holds nothing to lose.
+        let head = local.files.handed_in(&self.agent).ok()?;
+        (head != at).then(|| {
+            format!(
+                "Your folder {} holds commits that are not handed in, so it was kept as it is; hand them in with landfall done, or drop them with git reset --keep {} in the folder, then start work again.",
+                folder.display(),
+                at.0
+            )
+        })
+    }
+
+    /// The commit the agent's folder holds, and a git pack of the commits the
+    /// agent made there since the server gave it.
+    fn new_commits(&self, local: &Local, given: &Given) -> Result<(CommitId, Vec<u8>), String> {
         let Some((folder, at)) = lock(given).clone() else {
             return Err(
                 "This helper has given the agent no folder, so there is no work to hand in; start work first.".to_string(),
@@ -344,7 +376,8 @@ impl Helper {
             );
         }
         let git = (local.open_git)(&folder).map_err(fault)?;
-        git.pack(&head, Some(&at)).map_err(fault)
+        let pack = git.pack(&head, Some(&at)).map_err(fault)?;
+        Ok((head, pack))
     }
 
     /// Posts `body` to the server's `address` with the agent's token, and hands

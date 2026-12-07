@@ -134,6 +134,7 @@ fn setup() -> Setup {
         git: git.clone(),
         ..stand_ins.parts.clone()
     })
+    .unwrap()
     .with_wait_limit(Duration::ZERO);
     Setup {
         stand_ins,

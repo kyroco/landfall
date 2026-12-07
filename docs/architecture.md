@@ -127,7 +127,8 @@ content of a path in the merged commit.
   one, `crates/results` (ADR-0003), `AgentFiles` has one, `crates/folder`
   (ADR-0004), `CopyOut` has one, `crates/github` (ADR-0006), and
   `CheckRunner` has one, `crates/checks` (ADR-0007), and `NewsDesk` has
-  one, `crates/news` (ADR-0009). `FrontDoor` has one, `WebDoor` in
+  one, `crates/news` (ADR-0009), and `WorkBook` has one, `crates/work`
+  (ADR-0015). `FrontDoor` has one, `WebDoor` in
   `crates/door` (ADR-0012). On the server, `HelperFiles` fills `AgentFiles`
   and `HelperChecks` fills `CheckRunner` in the same crate, one type each,
   by handing each call to the agent's helper through the link to the

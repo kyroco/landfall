@@ -55,7 +55,8 @@ fn two_agents_work_is_taken_in_merged_looked_up_and_landed() {
     let flow = Flow::new(Parts {
         results: results.clone(),
         ..stand_ins.parts.clone()
-    });
+    })
+    .unwrap();
     let (ada, bob) = (AgentName("ada".to_string()), AgentName("bob".to_string()));
     let unit = CheckName("unit".to_string());
     let first = stand_ins.git.tip().unwrap();

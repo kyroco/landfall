@@ -1,6 +1,7 @@
 //! The points the core declares. Each job the core hands out is one trait here, and
 //! every part plugs in by filling one of them. Nothing in this file names a part.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::flow::Flow;
@@ -283,6 +284,31 @@ pub trait NewsDesk: Send + Sync {
     fn take(&self, agent: &AgentName) -> Result<Vec<News>, Fault>;
 }
 
+/// One landing: who landed, and the shared branch's commit before and after it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Landing {
+    pub agent: AgentName,
+    pub before: CommitId,
+    pub after: CommitId,
+}
+
+/// An agent's open work: the shared commit it started from, every landing
+/// since then, and each check and other agent it was told it is near.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenWork {
+    pub started: CommitId,
+    pub landed_since: Vec<Landing>,
+    pub told_near: BTreeSet<(CheckName, AgentName)>,
+}
+
+/// Keeping every agent's open work, so it outlives a restart of the server.
+pub trait WorkBook: Send + Sync {
+    /// Every agent's open work as it was last kept.
+    fn open_work(&self) -> Result<BTreeMap<AgentName, OpenWork>, Fault>;
+    /// Keeps `open` as every agent's open work, in place of what was kept before.
+    fn keep(&self, open: &BTreeMap<AgentName, OpenWork>) -> Result<(), Fault>;
+}
+
 /// Taking requests from agents. A front door hands each request to the flow
 /// and the answer back to the agent.
 pub trait FrontDoor: Send + Sync {
@@ -300,4 +326,5 @@ pub struct Parts {
     pub files: Arc<dyn AgentFiles>,
     pub runner: Arc<dyn CheckRunner>,
     pub news: Arc<dyn NewsDesk>,
+    pub work: Arc<dyn WorkBook>,
 }

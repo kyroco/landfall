@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use crate::flow::{Flow, Reply, Request};
 use crate::points::{
     AgentFiles, AgentName, CheckName, CheckRun, CheckRunner, CommitId, CopyOut, CopyState, Fault,
-    Folder, FrontDoor, GitWork, Input, Known, Merge, Move, News, NewsDesk, Parts, ResultStore,
-    counted,
+    Folder, FrontDoor, GitWork, Input, Known, Merge, Move, News, NewsDesk, OpenWork, Parts,
+    ResultStore, WorkBook, counted,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -51,6 +51,7 @@ impl StandIns {
             files: agent_files.clone(),
             runner: runner.clone(),
             news: news.clone(),
+            work: Arc::new(StandInWork::default()),
         };
         StandIns {
             parts,
@@ -569,6 +570,23 @@ impl NewsDesk for StandInNews {
 
     fn take(&self, agent: &AgentName) -> Result<Vec<News>, Fault> {
         Ok(lock(&self.queues).remove(agent).unwrap_or_default())
+    }
+}
+
+/// Keeps every agent's open work in memory.
+#[derive(Default)]
+pub struct StandInWork {
+    open: Mutex<BTreeMap<AgentName, OpenWork>>,
+}
+
+impl WorkBook for StandInWork {
+    fn open_work(&self) -> Result<BTreeMap<AgentName, OpenWork>, Fault> {
+        Ok(lock(&self.open).clone())
+    }
+
+    fn keep(&self, open: &BTreeMap<AgentName, OpenWork>) -> Result<(), Fault> {
+        *lock(&self.open) = open.clone();
+        Ok(())
     }
 }
 

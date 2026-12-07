@@ -68,6 +68,7 @@ fn setup() -> Setup {
         news: news.clone(),
         ..stand_ins.parts.clone()
     })
+    .unwrap()
     .with_wait_limit(Duration::from_secs(24 * 60 * 60));
     Setup {
         stand_ins,
@@ -92,7 +93,8 @@ fn passing_through_docs() -> Setup {
     let flow = Flow::new(Parts {
         news: news.clone(),
         ..stand_ins.parts.clone()
-    });
+    })
+    .unwrap();
     Setup {
         stand_ins,
         news,
@@ -359,7 +361,9 @@ fn agents_near_each_other_are_told_on_the_next_run_when_keeping_the_news_failed(
 #[test]
 fn scenario_5_a_wait_with_nothing_to_tell_ends_with_no_news_and_can_be_asked_again() {
     let s = setup();
-    let flow = Flow::new(s.stand_ins.parts.clone()).with_wait_limit(Duration::from_millis(20));
+    let flow = Flow::new(s.stand_ins.parts.clone())
+        .unwrap()
+        .with_wait_limit(Duration::from_millis(20));
     let (ada, bob) = (agent("ada"), agent("bob"));
 
     assert_eq!(

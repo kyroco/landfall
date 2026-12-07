@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex};
 use gix::hash::{Kind, ObjectId};
 use gix::objs::tree::EntryKind;
 use gix::refs::transaction::PreviousValue;
-use landfall_core::stand_in::{StandInCopyOut, StandInNews, StandInResults, StandInRunner};
+use landfall_core::stand_in::{
+    StandInCopyOut, StandInNews, StandInResults, StandInRunner, StandInWork,
+};
 use landfall_core::{
     AgentFiles, AgentName, Answer, CommitId, Fault, Flow, Folder, GitWork, Merge, Move, Parts,
     Request,
@@ -307,9 +309,11 @@ fn lands_work_handed_in_as_a_pack(folder: &Path, kind: Kind) {
         files: files.clone(),
         runner: runner.clone(),
         news: Arc::new(StandInNews::default()),
-    });
+        work: Arc::new(StandInWork::default()),
+    })
+    .unwrap();
     let (ada, bob) = (AgentName("ada".to_string()), AgentName("bob".to_string()));
-    let mut hand_in = |agent: &AgentName, a_txt: &str| {
+    let hand_in = |agent: &AgentName, a_txt: &str| {
         let (repo, agent_git) = repository(&folder.join(&agent.0), kind);
         assert_eq!(
             commit(&repo, None, &[("a.txt", LINES), ("b.txt", "b\n")]),

@@ -27,6 +27,7 @@ fn flow(stand_ins: &StandIns, path: &Path) -> Flow {
         news: Arc::new(SqliteNews::open(path).unwrap()),
         ..stand_ins.parts.clone()
     })
+    .unwrap()
 }
 
 #[test]

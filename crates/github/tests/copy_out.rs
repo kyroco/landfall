@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use gix::hash::{Kind, ObjectId};
 use gix::objs::tree::EntryKind;
 use gix::refs::transaction::PreviousValue;
-use landfall_core::stand_in::{StandInNews, StandInResults, StandInRunner};
+use landfall_core::stand_in::{StandInNews, StandInResults, StandInRunner, StandInWork};
 use landfall_core::{
     AgentFiles, AgentName, Answer, CommitId, CopyOut, CopyState, Fault, Flow, Folder, GitWork,
     Move, Parts, Request,
@@ -260,7 +260,7 @@ fn a_direct_push_after_a_copy_is_shown_with_no_new_landing(folder: &Path, kind: 
 /// Scenario 5.
 fn landfall_runs_with_no_copy_set(folder: &Path, kind: Kind) {
     let setup = Setup::new(folder, kind, true);
-    let flow = Flow::new(setup.parts(None));
+    let flow = Flow::new(setup.parts(None)).unwrap();
     let ada = agent("ada");
 
     let landed = setup.land(&flow, &ada, "a.txt");
@@ -334,6 +334,7 @@ impl Setup {
                 &[],
             )),
             news: Arc::new(StandInNews::default()),
+            work: Arc::new(StandInWork::default()),
         }
     }
 
@@ -343,7 +344,7 @@ impl Setup {
             branch: "main".to_string(),
         };
         let copy = Arc::new(GitHub::start(self.git.clone(), settings, RETRY).unwrap());
-        (Flow::new(self.parts(Some(copy.clone()))), copy)
+        (Flow::new(self.parts(Some(copy.clone()))).unwrap(), copy)
     }
 
     /// Says "I am done" for `agent`, handing in its commits as a pack, and gives the landed commit.

@@ -370,6 +370,26 @@ impl Agent {
         assert!(Path::new(folder).is_absolute(), "{}", said.text);
         PathBuf::from(folder)
     }
+
+    /// Drops the commits of work that did not land, as the refused start says to, and starts work again.
+    fn start_over(&self) -> PathBuf {
+        let said = self.ask(&["start"]);
+        assert_problem(&said);
+        let (folder, rest) = said
+            .text
+            .strip_prefix("Your folder ")
+            .and_then(|rest| rest.split_once(" holds commits that are not handed in"))
+            .unwrap_or_else(|| panic!("the refused start named no folder: {}", said.text));
+        let drop = rest
+            .split("drop them with ")
+            .nth(1)
+            .and_then(|rest| rest.split(" in the folder").next())
+            .unwrap_or_else(|| panic!("the refused start said no way to drop them: {}", said.text));
+        let args: Vec<&str> = drop.split(' ').collect();
+        assert_eq!(args[0], "git", "{}", said.text);
+        git(Path::new(folder), &args[1..]);
+        self.start()
+    }
 }
 
 /// A problem is told in one plain sentence first: what happened, then what to do.
@@ -649,7 +669,7 @@ fn tokens_and_problems(format: &str) {
 
     // A check that fails only on both works together keeps bob's off, and ada is not told bob's landed.
     let ada_folder = ada.start();
-    let bob_folder = bob.start();
+    let bob_folder = bob.start_over();
     commit(&ada_folder, "p", "ada\n");
     commit(&bob_folder, "q", "bob\n");
     assert_eq!(ada.ask(&["done"]).code, 0);
@@ -696,7 +716,7 @@ fn tokens_and_problems(format: &str) {
     );
     assert_problem(&said);
     assert_eq!(stack.tip(), ada_landed);
-    let bob_folder = bob.start();
+    let bob_folder = bob.start_over();
     commit(&bob_folder, "c.txt", "bob\n");
     let said = bob.ask(&["done"]);
     assert_eq!(said.code, 0, "{}", said.text);
@@ -823,7 +843,7 @@ fn helpers_and_servers_start_again(format: &str) {
         code: 2,
     });
 
-    // The server started again: the helpers find it, and work starts over and lands.
+    // The server started again: the helpers find it, and new work starts and lands.
     stack.restart_server(&["ada", "bob"]);
     let ada_folder = ada.start();
     commit(&ada_folder, "d.txt", "after\n");

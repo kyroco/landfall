@@ -32,3 +32,4 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0011](ADR-0011-ignored-files-are-not-inputs.md) | A path git ignores is not an input of a check | Accepted |
 | [ADR-0012](ADR-0012-front-door-and-helper.md) | The server takes the five requests over HTTP with a name and token per agent, and reaches each agent's folder through its helper, which asks for calls | Accepted |
 | [ADR-0013](ADR-0013-five-requests-as-mcp-tools.md) | The five requests are MCP tools through `landfall mcp`, which talks to the helper as the command line does | Accepted |
+| [ADR-0015](ADR-0015-open-work-kept-across-a-restart.md) | Each agent's open work is kept in one SQLite file, and a start that would replace commits not handed in is refused | Accepted |

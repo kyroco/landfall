@@ -72,7 +72,8 @@ fn a_passed_check_is_found_again_from_any_commit_and_any_agent() {
     let flow = Flow::new(Parts {
         results: results.clone(),
         ..stand_ins.parts.clone()
-    });
+    })
+    .unwrap();
     let (ada, bob) = (AgentName("ada".to_string()), AgentName("bob".to_string()));
 
     // Ada and Bob each make the same change in commits of their own.

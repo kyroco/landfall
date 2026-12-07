@@ -408,11 +408,17 @@ fn a_failure_names_only_agents_whose_landed_work_was_in_the_merge() {
     let s = setup();
     let (bob, cy) = (agent("bob"), agent("cy"));
     let bob_work = s.work(&bob, "a.txt", "a2");
-    s.work(&cy, "b.txt", "b2");
+    let cy_work = s.work(&cy, "b.txt", "b2");
     s.run_checks(&cy, &["a", "b", "c", "both"]);
     s.stand_ins.runner.fail("both");
 
-    // Cy lands while Bob's merge, made before Cy's landing, is being checked.
+    // Cy waits until Bob has merged, then lands while Bob's merge, made before
+    // Cy's landing, is being checked.
+    let merges = s.git.merges.clone();
+    let bob_merged = bob_work.clone();
+    s.git.hold(&cy_work, move || {
+        !merged_onto(&merges, &bob_merged).is_empty()
+    });
     let copy_out = s.stand_ins.copy_out.clone();
     s.git.hold(&bob_work, move || copy_out.copied().len() == 1);
     let (bob_answer, cy_answer) = std::thread::scope(|scope| {

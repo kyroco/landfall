@@ -28,9 +28,10 @@ carrying the pack to the server to the front door (LAND-13).
   agent's folder to report its changes, which LAND-2 and LAND-8 own. Not
   chosen.
 - **Name the other agent from the landings made since this work started.**
-  Each open work keeps the landings that happened after it started. When a
-  check fails, the agents named are those whose landing changed a path the
-  failing check read; for a clash, a path that clashes. Chosen.
+  Each open work keeps the landings that happened after it started. The
+  agents named are those whose landing is in the merge (up to the shared
+  commit the work was merged onto) and changed a path the failing run of the
+  check read; for a clash, a path that clashes. Chosen.
 
 ## Decision
 
@@ -49,6 +50,9 @@ carrying the pack to the server to the front door (LAND-13).
    landings met the work. The same news, naming the asker, is kept for each of
    them and handed over at their next "wait for news". The work stays open, so
    the agent fixes it and says "I am done" again.
+5. So that a failure found in the kept results names the same agents as one
+   found by a run, `Known::Failed` carries the paths that failing run read,
+   and the results part hands back the read set of the run it found.
 
 ## Rationale
 
@@ -59,7 +63,7 @@ point added.
 
 ## Architecture Alignment
 
-- **The core and its points**: conforms. The flow changed; the points did not, except that `News` now carries what the answers carry.
+- **The core and its points**: conforms. The flow changed; the points did not, except that `News` now carries what the answers carry and `Known::Failed` carries the paths its run read.
 - **One way in and out of each body of data**: conforms.
 - **The rules the architecture review holds**: conforms. Tests go through the five requests, on the stand-ins and on real SHA-1 and SHA-256 repositories.
 

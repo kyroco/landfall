@@ -284,7 +284,10 @@ impl ResultStore for StandInResults {
                 return Ok(if run.passed {
                     Known::Passed
                 } else {
-                    Known::Failed(run.printed_last.clone())
+                    Known::Failed {
+                        printed: run.printed_last.clone(),
+                        read: run.inputs.iter().map(|input| input.path.clone()).collect(),
+                    }
                 });
             }
         }

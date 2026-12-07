@@ -99,9 +99,10 @@ impl ResultStore for SqliteResults {
             .map_err(failed)?;
         // Read sets share most paths, so each path is read once per lookup.
         let mut now: HashMap<String, Option<String>> = HashMap::new();
-        let mut newest: Option<(i64, bool, String)> = None;
+        let mut newest: Option<(i64, bool, String, &str)> = None;
         for paths in &read_sets {
-            let paths: Vec<&str> = paths.split_terminator('\0').collect();
+            let set = paths.as_str();
+            let paths: Vec<&str> = set.split_terminator('\0').collect();
             for path in &paths {
                 if !now.contains_key(*path) {
                     now.insert(path.to_string(), read(path)?);
@@ -121,16 +122,19 @@ impl ResultStore for SqliteResults {
                 })
                 .map_err(failed)?;
             // When runs of two read sets both match, the newer is the answer.
-            if let Some(found) = found
-                && newest.as_ref().is_none_or(|kept| found.0 > kept.0)
+            if let Some((id, passed, printed)) = found
+                && newest.as_ref().is_none_or(|kept| id > kept.0)
             {
-                newest = Some(found);
+                newest = Some((id, passed, printed, set));
             }
         }
         Ok(match newest {
             None => Known::Unknown,
-            Some((_, true, _)) => Known::Passed,
-            Some((_, false, printed)) => Known::Failed(printed),
+            Some((_, true, _, _)) => Known::Passed,
+            Some((_, false, printed, set)) => Known::Failed {
+                printed,
+                read: set.split_terminator('\0').map(String::from).collect(),
+            },
         })
     }
 

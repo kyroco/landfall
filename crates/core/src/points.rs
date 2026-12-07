@@ -45,8 +45,11 @@ pub struct CheckRun {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Known {
     Passed,
-    /// The check failed, and this is the end of what it printed.
-    Failed(String),
+    /// The check failed: the end of what it printed, and every path that run read.
+    Failed {
+        printed: String,
+        read: Vec<String>,
+    },
     Unknown,
 }
 

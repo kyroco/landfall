@@ -69,7 +69,7 @@ core.
 | Body of data | Its door | What it hands back |
 |---|---|---|
 | The repository's files, commits and branches | `GitWork` | Commit ids, content ids, a merge or a clash, a move or "someone moved it"; it takes an agent's commits in as a git pack |
-| The results of checks | `ResultStore` | Passed, failed with what the check printed last, or unknown, for a check and its inputs |
+| The results of checks | `ResultStore` | Passed, failed with what the check printed last and the paths that run read, or unknown, for a check and its inputs |
 
 No other part reads or writes these. The results part never reads a file of
 the repository itself: the flow hands it a way to ask the git part for the

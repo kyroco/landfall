@@ -70,7 +70,7 @@ struct Open {
 /// Why a landing stopped short of moving the shared branch.
 enum Stop {
     Clash(Vec<String>),
-    /// The check, what it printed last, and every path its lookup or run read.
+    /// The check, what it printed last, and every path its failing run read.
     Failed(CheckName, String, Vec<String>),
 }
 
@@ -156,7 +156,7 @@ impl Flow {
                     }
                 },
             };
-            return self.tell_both(agent, stop);
+            return self.tell_both(agent, &tip, stop);
         };
         let copied_out = self.parts.copy_out.copy(&landed).is_ok();
         self.parts.news.tell(agent, News::Landed(landed.clone()))?;
@@ -187,12 +187,12 @@ impl Flow {
 
     /// Answers the agent that said it was done, and keeps the same news, with
     /// that agent's name, for every agent whose landed work it met.
-    fn tell_both(&self, agent: &AgentName, stop: Stop) -> Result<Answer, Fault> {
+    fn tell_both(&self, agent: &AgentName, tip: &CommitId, stop: Stop) -> Result<Answer, Fault> {
         let read = match &stop {
             Stop::Clash(files) => files,
             Stop::Failed(_, _, read) => read,
         };
-        let with = self.met(agent, read)?;
+        let with = self.met(agent, tip, read)?;
         let news = |with: Vec<AgentName>| match &stop {
             Stop::Clash(files) => News::Clash {
                 files: files.clone(),
@@ -218,20 +218,32 @@ impl Flow {
         })
     }
 
-    /// The agents who landed since `agent` started and changed any of `paths`.
-    fn met(&self, agent: &AgentName, paths: &[String]) -> Result<Vec<AgentName>, Fault> {
-        let landings = self
-            .open_work()
-            .get(agent)
-            .map(|open| open.landed_since.clone())
-            .unwrap_or_default();
+    /// The agents who landed after `agent` started and up to `tip`, the shared
+    /// commit its work was merged onto, and changed any of `paths`.
+    fn met(
+        &self,
+        agent: &AgentName,
+        tip: &CommitId,
+        paths: &[String],
+    ) -> Result<Vec<AgentName>, Fault> {
+        let mut landings = vec![];
+        if let Some(open) = self.open_work().get(agent)
+            && open.started != *tip
+        {
+            for landing in &open.landed_since {
+                landings.push(landing.clone());
+                if landing.after == *tip {
+                    break;
+                }
+            }
+        }
+        let git = &self.parts.git;
         let mut with: Vec<AgentName> = vec![];
         for landing in landings {
             if with.contains(&landing.agent) {
                 continue;
             }
             for path in paths {
-                let git = &self.parts.git;
                 if git.content(&landing.before, path)? != git.content(&landing.after, path)? {
                     with.push(landing.agent.clone());
                     break;
@@ -242,7 +254,7 @@ impl Flow {
     }
 
     /// Looks up every check on the merged files, runs only those with no kept
-    /// result, and gives the first that fails, what it printed, and every path read for it.
+    /// result, and gives the first that fails, what it printed, and every path that run read.
     fn first_failing_check(
         &self,
         agent: &AgentName,
@@ -250,22 +262,21 @@ impl Flow {
     ) -> Result<Option<(CheckName, String, Vec<String>)>, Fault> {
         let git = &self.parts.git;
         for check in self.parts.runner.checks(agent, merged)? {
-            let mut read = vec![];
-            let known = self.parts.results.lookup(&check, &mut |path| {
-                read.push(path.to_string());
-                git.content(merged, path)
-            })?;
-            let printed = match known {
+            let known = self
+                .parts
+                .results
+                .lookup(&check, &mut |path| git.content(merged, path))?;
+            let (printed, read) = match known {
                 Known::Passed => continue,
-                Known::Failed(printed) => printed,
+                Known::Failed { printed, read } => (printed, read),
                 Known::Unknown => {
                     let run = self.parts.runner.run_on(agent, &check, merged)?;
                     self.parts.results.keep(&check, &run)?;
                     if run.passed {
                         continue;
                     }
-                    read.extend(run.inputs.into_iter().map(|input| input.path));
-                    run.printed_last
+                    let read = run.inputs.into_iter().map(|input| input.path).collect();
+                    (run.printed_last, read)
                 }
             };
             return Ok(Some((check, printed, read)));

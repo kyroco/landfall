@@ -152,7 +152,14 @@ fn a_failed_check_is_answered_with_what_it_printed_until_it_passes() {
         .unwrap();
     assert_eq!(
         ask(&store, &unit(), &as_first_ran()),
-        Known::Failed("test add ... FAILED\n1 failed".to_string())
+        Known::Failed {
+            printed: "test add ... FAILED\n1 failed".to_string(),
+            read: vec![
+                "src".to_string(),
+                "src/extra.rs".to_string(),
+                "src/lib.rs".to_string()
+            ],
+        }
     );
 
     // The same inputs, run again, and this time it passed: the stored answer is now passed.

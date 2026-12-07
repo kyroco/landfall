@@ -91,9 +91,23 @@ pub fn read(checkout: &Path, path: &str) -> Result<Option<Vec<u8>>, Fault> {
 /// and for a folder the id of its listing, its names sorted one a line with a
 /// slash after each folder. `None` when nothing is there.
 pub fn content(checkout: &Path, path: &str) -> Result<Option<String>, Fault> {
-    let hash = gix::open(checkout)
+    content_as(hash_of(checkout)?, checkout, path)
+}
+
+/// The kind of id the checkout's repository gives content, SHA-1 or SHA-256.
+pub fn hash_of(checkout: &Path) -> Result<gix::hash::Kind, Fault> {
+    Ok(gix::open(checkout)
         .map_err(|e| failed("open the folder's repository", e))?
-        .object_hash();
+        .object_hash())
+}
+
+/// `content`, with the kind of id already known, so the folder can name a path
+/// in the middle of a run without opening the repository each time.
+pub fn content_as(
+    hash: gix::hash::Kind,
+    checkout: &Path,
+    path: &str,
+) -> Result<Option<String>, Fault> {
     inside(path)?;
     let real = checkout.join(path);
     let meta = match std::fs::symlink_metadata(&real) {

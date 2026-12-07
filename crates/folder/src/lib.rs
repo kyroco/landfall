@@ -150,7 +150,11 @@ impl AgentFiles for LinuxFolders {
             if only_looked && (reads.opened.contains(path) || reads.listed.contains(path)) {
                 continue;
             }
-            let content = self.content(agent, path)?;
+            // A path the run changed is named as it found it, not as it left it.
+            let content = match reads.before.get(path) {
+                Some(content) => content.clone(),
+                None => self.content(agent, path)?,
+            };
             inputs.push(Input {
                 path: path.clone(),
                 content,

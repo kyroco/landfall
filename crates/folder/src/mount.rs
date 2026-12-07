@@ -23,6 +23,8 @@ use fuser::{
 };
 use landfall_core::Fault;
 
+use crate::checkout;
+
 /// Everything one run read inside the folder, as paths relative to the folder,
 /// with `/` between names and the folder itself written as "".
 #[derive(Default)]
@@ -35,6 +37,9 @@ pub struct Reads {
     pub missing: BTreeSet<String>,
     /// Names it found there without opening them, such as with `test -f` or on the way to a path.
     pub looked: BTreeSet<String>,
+    /// What each path the run changed held just before its first change, as a
+    /// content id, or `None` when nothing was there.
+    pub before: HashMap<String, Option<String>>,
 }
 
 // Nothing outside the folder changes the checkout, so the kernel may keep what it was told.
@@ -233,6 +238,8 @@ struct Fs {
     checkout: PathBuf,
     /// The checkout's own inode number for its top folder, which FUSE calls 1.
     top: u64,
+    /// The kind of id the repository gives content.
+    hash: gix::hash::Kind,
     passthrough: bool,
     tables: Mutex<Tables>,
     notes: Arc<Mutex<Notes>>,
@@ -240,6 +247,7 @@ struct Fs {
 
 impl Fs {
     fn new(checkout: &Path, notes: Arc<Mutex<Notes>>) -> Result<Fs, Fault> {
+        let hash = checkout::hash_of(checkout)?;
         let top = std::fs::metadata(checkout)
             .map_err(|e| Fault(format!("could not read {}: {e}", checkout.display())))?
             .ino();
@@ -248,6 +256,7 @@ impl Fs {
         Ok(Fs {
             checkout: checkout.to_path_buf(),
             top,
+            hash,
             passthrough: false,
             tables: Mutex::new(tables),
             notes,
@@ -358,6 +367,34 @@ impl Fs {
                 Kind::Missing => reads.missing.insert(path),
                 Kind::Looked => reads.looked.insert(path),
             };
+        }
+    }
+
+    /// Notes what `paths` hold now, just before a change to them, for every run
+    /// that has not noted them yet, so a run's inputs are named as it found them.
+    fn before(&self, paths: &[PathBuf]) {
+        let wanted: BTreeSet<&str> = {
+            let notes = lock(&self.notes);
+            let runs: Vec<&Noted> = notes.active.values().chain(notes.early.values()).collect();
+            paths
+                .iter()
+                .filter_map(|path| path.to_str())
+                .filter(|path| runs.iter().any(|run| !run.reads.before.contains_key(*path)))
+                .collect()
+        };
+        for path in wanted {
+            // A path that cannot be named now is named when the run ends, as any other read.
+            let Ok(content) = checkout::content_as(self.hash, &self.checkout, path) else {
+                continue;
+            };
+            let mut notes = lock(&self.notes);
+            let Notes { active, early, .. } = &mut *notes;
+            for run in active.values_mut().chain(early.values_mut()) {
+                run.reads
+                    .before
+                    .entry(path.to_owned())
+                    .or_insert_with(|| content.clone());
+            }
         }
     }
 
@@ -498,6 +535,14 @@ fn timespec(time: Option<TimeOrNow>) -> libc::timespec {
     }
 }
 
+/// A path and the folder that holds it, whose listing changes when the path comes or goes.
+fn and_parent(path: &Path) -> [PathBuf; 2] {
+    [
+        path.to_path_buf(),
+        path.parent().map(Path::to_path_buf).unwrap_or_default(),
+    ]
+}
+
 fn kind_of(file_type: std::fs::FileType) -> FileType {
     FileType::from_std(file_type).unwrap_or(FileType::RegularFile)
 }
@@ -565,6 +610,9 @@ impl Filesystem for Fs {
         _kill_suid_gid: bool,
         reply: ReplyAttr,
     ) {
+        if size.is_some() {
+            self.before(&self.names(ino));
+        }
         let result = (|| -> Result<FileAttr, Errno> {
             let target = self.target(ino)?;
             if let Some(mode) = mode {
@@ -650,6 +698,7 @@ impl Filesystem for Fs {
     ) {
         let result = (|| {
             let path = self.child(parent, name)?;
+            self.before(&and_parent(&path));
             let c = c_path(&self.real(&path))?;
             // SAFETY: the path is a valid C string.
             check(unsafe { libc::mknod(c.as_ptr(), mode, rdev as libc::dev_t) })?;
@@ -674,6 +723,7 @@ impl Filesystem for Fs {
     ) {
         let result = (|| {
             let path = self.child(parent, name)?;
+            self.before(&and_parent(&path));
             std::fs::create_dir(self.real(&path)).map_err(Errno::from)?;
             self.set_mode(&path, mode)?;
             self.entry(path)
@@ -686,6 +736,7 @@ impl Filesystem for Fs {
 
     fn unlink(&self, _req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
         match self.child(parent, name).and_then(|p| {
+            self.before(&and_parent(&p));
             let ino = self.named(&p);
             std::fs::remove_file(self.real(&p)).map_err(Errno::from)?;
             self.forget(ino, &p);
@@ -698,6 +749,7 @@ impl Filesystem for Fs {
 
     fn rmdir(&self, _req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
         match self.child(parent, name).and_then(|p| {
+            self.before(&and_parent(&p));
             let ino = self.named(&p);
             std::fs::remove_dir(self.real(&p)).map_err(Errno::from)?;
             self.forget(ino, &p);
@@ -719,6 +771,7 @@ impl Filesystem for Fs {
     ) {
         let result = (|| {
             let path = self.child(parent, link_name)?;
+            self.before(&and_parent(&path));
             std::os::unix::fs::symlink(target, self.real(&path)).map_err(Errno::from)?;
             self.entry(path)
         })();
@@ -742,6 +795,7 @@ impl Filesystem for Fs {
         let result = (|| {
             let from = self.child(parent, name)?;
             let to = self.child(newparent, newname)?;
+            self.before(&[and_parent(&from), and_parent(&to)].concat());
             let (c_from, c_to) = (c_path(&self.real(&from))?, c_path(&self.real(&to))?);
             let exchange = flags.bits() & libc::RENAME_EXCHANGE != 0;
             let replaced = self.named(&to);
@@ -786,6 +840,7 @@ impl Filesystem for Fs {
         let result = (|| {
             let from = self.path(ino)?;
             let to = self.child(newparent, newname)?;
+            self.before(&and_parent(&to));
             std::fs::hard_link(self.real(&from), self.real(&to)).map_err(Errno::from)?;
             self.entry(to)
         })();
@@ -810,6 +865,10 @@ impl Filesystem for Fs {
         // The kernel says which file, not by which name, so every name it has counts as read.
         for name in self.names(ino) {
             self.note(req, Kind::Opened, &name);
+        }
+        // Opening to write can empty the file at once, so what it held is noted first.
+        if flags.0 & libc::O_ACCMODE != libc::O_RDONLY || flags.0 & libc::O_TRUNC != 0 {
+            self.before(&self.names(ino));
         }
         let file = match open_options(flags.0).open(self.real(&path)) {
             Ok(file) => file,
@@ -1046,6 +1105,7 @@ impl Filesystem for Fs {
             Err(e) => return reply.error(e),
         };
         self.note(req, Kind::Opened, &path);
+        self.before(&and_parent(&path));
         let mut options = open_options(flags);
         options.create(true).mode(mode & 0o7777);
         if flags & libc::O_EXCL != 0 {

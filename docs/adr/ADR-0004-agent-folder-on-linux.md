@@ -8,6 +8,10 @@ Revised December 7, 2026 (LAND-17, ADR-0008): names looked at without opening
 are now noted, the kernel no longer keeps looked-up names (decision 5), and
 content ids start with their kind (decision 7).
 
+Revised December 7, 2026 (LAND-18, ADR-0010): a path the run changed is named
+as it was just before the run's first change to it, not after the run
+(decision 3).
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The folder is its own crate, `crates/folder`, and the core does not name it.
@@ -60,7 +64,8 @@ the agents run on Linux as root, on one cloud machine image.
 3. `AgentFiles` gains `run`, so a command's reads come back through the point.
    It runs the command in the folder in a new session, and hands back its exit
    status and what it read, each path with its content id as `content` names
-   it after the run, or none when it was missing. A read belongs to a run when
+   it after the run, or as it was just before the run first changed it
+   (ADR-0010), or none when it was missing. A read belongs to a run when
    the process asking has that run's session id, so the processes a command
    starts count, and two runs at once each get only their own reads. Other
    folders refuse `run` unless they can see what a command reads.

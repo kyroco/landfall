@@ -20,4 +20,4 @@ Each decision about Landfall is one short record in this folder, named
 | Record | Title | Status |
 |---|---|---|
 | [ADR-0001](ADR-0001-core-and-points.md) | The core knows only the flow, and every part plugs in through a declared point | Accepted |
-| [ADR-0002](ADR-0002-results-in-one-sqlite-file.md) | The results of checks are kept in one SQLite file, one row per run | Accepted |
+| [ADR-0002](ADR-0002-results-in-one-sqlite-file.md) | The results of checks are kept in one SQLite file, found by a key of their exact inputs | Accepted |

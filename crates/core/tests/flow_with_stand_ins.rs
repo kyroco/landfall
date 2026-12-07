@@ -121,6 +121,7 @@ fn two_agents_work_is_taken_in_merged_looked_up_and_landed() {
         Answer::State {
             shared: bob_landed.clone(),
             open_work: None,
+            others: vec![],
             copy: CopyState::UpToDate,
         }
     );

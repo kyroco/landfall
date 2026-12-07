@@ -22,9 +22,18 @@ use landfall_core::{AgentFiles, AgentName, CommitId, Fault, Folder, FolderRun, I
 
 /// Folders for the agents on this machine, each holding a commit of one repository.
 pub struct LinuxFolders {
-    source: String,
+    source: Source,
     root: PathBuf,
     served: Mutex<HashMap<AgentName, mount::Served>>,
+}
+
+/// Where a folder's commits come from.
+enum Source {
+    /// A repository this machine can clone, by path or URL.
+    Clone(String),
+    /// Only the packs the server sends, kept in a copy of the repository under
+    /// the root, whose branch of this name the folders work on.
+    Packs(String),
 }
 
 impl LinuxFolders {
@@ -32,7 +41,18 @@ impl LinuxFolders {
     /// clone), each one placed under `root`.
     pub fn new(source: impl Into<String>, root: impl Into<PathBuf>) -> Self {
         LinuxFolders {
-            source: source.into(),
+            source: Source::Clone(source.into()),
+            root: root.into(),
+            served: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Folders made only from the packs the server sends with each folder, for
+    /// a machine that cannot clone the server's repository, placed under `root`
+    /// and working on the branch named `branch`.
+    pub fn from_packs(branch: impl Into<String>, root: impl Into<PathBuf>) -> Self {
+        LinuxFolders {
+            source: Source::Packs(branch.into()),
             root: root.into(),
             served: Mutex::new(HashMap::new()),
         }
@@ -79,7 +99,15 @@ impl LinuxFolders {
             std::fs::remove_dir_all(&checkout)
                 .map_err(|e| fault("could not clear the old checkout", &checkout, e))?;
         }
-        checkout::clone_at(&self.source, &checkout, at, pack)?;
+        match &self.source {
+            Source::Clone(source) => checkout::clone_at(source, &checkout, at, pack)?,
+            Source::Packs(branch) => {
+                // Names starting with a dot are never an agent's, so the copy never meets a folder.
+                let copy = self.root.join(".landfall").join(".copy");
+                checkout::keep(&copy, branch, at, pack.unwrap_or_default())?;
+                checkout::clone_at(&copy.to_string_lossy(), &checkout, at, None)?;
+            }
+        }
         std::fs::create_dir_all(&folder)
             .map_err(|e| fault("could not make the folder", &folder, e))?;
         let mounted = mount::Served::start(&checkout, &folder)?;

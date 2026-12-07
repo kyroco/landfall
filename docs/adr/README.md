@@ -30,3 +30,4 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0009](ADR-0009-news-at-once.md) | News reaches an agent at once, with its open wait or its next request, and is kept in one SQLite file | Accepted |
 | [ADR-0010](ADR-0010-inputs-as-the-run-found-them.md) | A check's inputs are named as the run found them, noted just before its first change to each path | Accepted |
 | [ADR-0011](ADR-0011-ignored-files-are-not-inputs.md) | A path git ignores is not an input of a check | Accepted |
+| [ADR-0012](ADR-0012-front-door-and-helper.md) | The server takes the five requests over HTTP with a name and token per agent, and reaches each agent's folder through its helper, which asks for calls | Accepted |

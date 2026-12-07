@@ -61,17 +61,34 @@ pub enum Answer {
         printed: String,
         with: Vec<AgentName>,
     },
-    /// The shared branch's newest commit, the commit the asker's open work
-    /// started from, and how the copy out stands.
+    /// The shared branch's newest commit, the asker's open work, every other
+    /// agent with open work, and how the copy out stands.
     State {
         shared: CommitId,
-        open_work: Option<CommitId>,
+        open_work: Option<OwnWork>,
+        others: Vec<OtherWork>,
         copy: CopyState,
     },
     /// The news a "wait for news" was answered with, empty when the wait reached its limit.
     News(Vec<News>),
     /// The request cannot be done as asked; the words say what to do instead.
     Refused(String),
+}
+
+/// Where the asker's open work stands: the shared commit it started from, and
+/// how many landings moved the shared branch since then.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnWork {
+    pub started: CommitId,
+    pub landings_since: usize,
+}
+
+/// Another agent with open work, and the checks that this agent and it are
+/// each changing files of, as the asker was told with `News::Nearby`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OtherWork {
+    pub agent: AgentName,
+    pub shared_checks: Vec<CheckName>,
 }
 
 /// The answer to one request, and the news kept for the agent until then, so
@@ -554,7 +571,33 @@ impl Flow {
 
     fn state(&self, agent: &AgentName) -> Result<Answer, Fault> {
         let shared = self.parts.git.tip()?;
-        let open_work = self.open_work().get(agent).map(|open| open.started.clone());
+        let (open_work, others) = {
+            let open = self.open_work();
+            let own = open.get(agent);
+            let mut others: Vec<OtherWork> = open
+                .keys()
+                .filter(|other| *other != agent)
+                .map(|other| {
+                    let mut shared_checks: Vec<CheckName> = own
+                        .iter()
+                        .flat_map(|own| &own.told_near)
+                        .filter(|(_, of)| of == other)
+                        .map(|(check, _)| check.clone())
+                        .collect();
+                    shared_checks.sort();
+                    OtherWork {
+                        agent: other.clone(),
+                        shared_checks,
+                    }
+                })
+                .collect();
+            others.sort_by(|a, b| a.agent.cmp(&b.agent));
+            let own = own.map(|own| OwnWork {
+                started: own.started.clone(),
+                landings_since: own.landed_since.len(),
+            });
+            (own, others)
+        };
         let copy = match &self.parts.copy_out {
             Some(copy_out) => copy_out.state(&shared)?,
             None => CopyState::NotSet,
@@ -562,6 +605,7 @@ impl Flow {
         Ok(Answer::State {
             shared,
             open_work,
+            others,
             copy,
         })
     }
@@ -590,5 +634,5 @@ fn forget_near(open: &mut HashMap<AgentName, Open>, agent: &AgentName) {
 }
 
 fn refused_without_work() -> Answer {
-    Answer::Refused("start work first".to_string())
+    Answer::Refused("there is no open work to check or hand in; start work first".to_string())
 }

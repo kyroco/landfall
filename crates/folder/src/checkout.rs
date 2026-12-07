@@ -69,6 +69,78 @@ pub fn clone_at(
     Ok(())
 }
 
+/// Keeps `pack` in the bare repository at `copy`, made on first use, and points
+/// its branch `branch`, which its HEAD names, at commit `at`, so a clone of it
+/// starts there.
+pub fn keep(copy: &Path, branch: &str, at: &CommitId, pack: &[u8]) -> Result<(), Fault> {
+    use gix::refs::transaction::{Change, LogChange, RefEdit, RefLog};
+    let repo = if copy.exists() {
+        gix::open(copy).map_err(|e| failed("open the copy of the repository", e))?
+    } else {
+        // A commit id's length says which kind of repository the server holds.
+        let hash = if at.0.len() == 64 {
+            gix::hash::Kind::Sha256
+        } else {
+            gix::hash::Kind::Sha1
+        };
+        let options = gix::create::Options {
+            object_hash: Some(hash),
+            ..Default::default()
+        };
+        gix::ThreadSafeRepository::init(copy, gix::create::Kind::Bare, options)
+            .map_err(|e| failed("make the copy of the repository", e))?
+            .to_thread_local()
+    };
+    if !pack.is_empty() {
+        let stop = AtomicBool::new(false);
+        gix_pack::Bundle::write_to_directory(
+            &mut &*pack,
+            Some(&repo.objects.store_ref().path().join("pack")),
+            &mut gix::progress::Discard,
+            &stop,
+            Some(&repo.objects),
+            repo.object_hash(),
+            Default::default(),
+        )
+        .map_err(|e| failed("take in the commits the server sent", e))?;
+    }
+    let commit =
+        gix::ObjectId::from_hex(at.0.as_bytes()).map_err(|e| failed("read the commit id", e))?;
+    repo.find_commit(commit)
+        .map_err(|e| failed("find the commit the server sent", e))?;
+    let name: gix::refs::FullName = format!("refs/heads/{branch}")
+        .try_into()
+        .map_err(|e| failed("read the branch name", e))?;
+    let log = LogChange {
+        mode: RefLog::AndReference,
+        force_create_reflog: false,
+        message: "landfall: the server sent it".into(),
+    };
+    let edits = vec![
+        RefEdit {
+            change: Change::Update {
+                log: log.clone(),
+                expected: PreviousValue::Any,
+                new: gix::refs::Target::Object(commit),
+            },
+            name: name.clone(),
+            deref: false,
+        },
+        RefEdit {
+            change: Change::Update {
+                log,
+                expected: PreviousValue::Any,
+                new: gix::refs::Target::Symbolic(name),
+            },
+            name: "HEAD".try_into().map_err(|e| failed("name HEAD", e))?,
+            deref: false,
+        },
+    ];
+    repo.edit_references(edits)
+        .map_err(|e| failed("point the copy's branch at the commit", e))?;
+    Ok(())
+}
+
 /// The commit the checkout's HEAD points at now.
 pub fn head(checkout: &Path) -> Result<CommitId, Fault> {
     let repo = gix::open(checkout).map_err(|e| failed("open the folder's repository", e))?;

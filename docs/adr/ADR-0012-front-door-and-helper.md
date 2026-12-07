@@ -1,0 +1,127 @@
+# ADR-0012: The server takes the five requests over HTTP with a name and token per agent, and reaches each agent's folder through its helper, which asks for calls
+
+## Status
+
+Accepted, December 7, 2026 (LAND-13).
+
+## Principle Alignment
+
+- **R1 (the core names no part)**: conforms. The core still depends on nothing but Rust's standard library. Its state answer gains the asker's landings since it started and the other agents with open work, which the flow already kept.
+- **R2 (every job is a declared point with a stand-in)**: conforms. The front door fills `FrontDoor`. On the server, the agents' helpers fill `AgentFiles` and `CheckRunner` by handing each call to the right helper. No point is added.
+- **R3 (one way in and out of each body of data)**: conforms. The agents and their tokens are a new body of data, one file, reached only through `crates/door/src/agents.rs`. The helper's copy of the repository is the folder part's, reached only through `AgentFiles`.
+- **R4 (the simplest thing that meets the results)**: conforms. Plain HTTP and JSON, one request that waits for calls, one program with five commands, and no new point.
+
+## Context
+
+Until LAND-13 every request came from a test inside the server's own
+process. A real agent runs on another machine (a cloud container) and reaches
+the server, on Robert's MacBook Pro, through one HTTPS address (a Cloudflare
+Tunnel). The brief says each agent has its own name and token, the helper
+runs beside the agent and serves its folder and checks, and the server asks
+that helper to run a check at landing and waits for the answer. A cloud
+container cannot be reached from outside, so the server cannot call it.
+
+## Options Considered
+
+- **The server calls the helper at an address of its own.** The agent's
+  machine is behind the cloud's network and takes no calls in. Not chosen.
+- **A two-way stream (WebSocket) between helper and server.** Works, but adds
+  a protocol and a library for what one waiting request does. Not chosen.
+- **The helper asks the server for calls with a request that waits up to 20
+  seconds, answers each call on a thread of its own, and posts the answer
+  back.** Plain HTTP through the tunnel, the agent's machine is never
+  reached, and a long check never holds up a quick call. Chosen.
+- **The command line talks to the server itself.** It would need the token
+  and the server's address in every command, and "I am done" needs the
+  commit the folder was given, which only the helper knows. Not chosen: the
+  command line talks to the helper over a socket on the same machine, and the
+  helper holds the address and the token.
+
+## Decision
+
+1. One program, `landfall`, built from `crates/landfall`. `landfall serve`
+   is the server, `landfall helper` runs beside an agent, and the five
+   requests are `landfall start`, `landfall check [<name>]`, `landfall done`,
+   `landfall state` and `landfall wait`. That crate is the only one that
+   names the parts; it picks each part once. The helper needs the folder
+   part, so it is in the Linux build only; on a Mac it says so in one sentence.
+2. The front door is `crates/door`. The server listens for HTTP (the tunnel
+   gives HTTPS). Every request carries the header `Landfall-Agent` with the
+   agent's name and `Authorization: Bearer` with its token; the server
+   refuses it unless that token is that agent's, before it reads the body.
+3. Tokens are kept in the file `agents` in the server's data folder, one line
+   per agent: its name and the SHA-256 of its token. The file is read on every
+   request, so a token taken away is refused at once. `agents::add` and
+   `agents::take_away` are the one door to it; the owner's commands (LAND-15)
+   call them, and so do the tests.
+4. The command line sends one request to the helper over a Unix socket and
+   writes the answer as plain text. Exit code 0 means it did what was asked,
+   1 means the answer reports a problem with the work (a failed check, a
+   clash, a refusal), and 2 means the request did not get through. Every
+   problem opens with one sentence saying what happened and, after a
+   semicolon, what to do next.
+5. "I am done": the helper packs the commits the folder holds since the
+   commit the server gave it, with the git part opened on the folder, and
+   sends the pack with the request. A folder with no new commits is refused
+   on the agent's machine.
+6. The server's `Helpers` fill `AgentFiles` (give, handed in, content) and
+   `CheckRunner` by handing each call to the helper of the agent it names.
+   A helper that has not asked for calls in 45 seconds is gone, and a call to
+   it fails at once. A new helper for the same agent takes over, and the old
+   one stops.
+7. The agent's machine cannot clone the server's repository, so the folder
+   part gains `LinuxFolders::from_packs`: its folders are cloned from a bare
+   copy of the repository under the folders' root, fed only by the packs the
+   server sends. The server remembers, for each helper, the newest commit
+   whose history it sent, and sends only what that helper lacks. At landing
+   it sends its own pack instead of the flow's, because the flow's pack
+   assumes the helper holds the shared commit the work was merged onto, which
+   a helper that started before other landings does not.
+8. "What is the state" answers the shared branch's newest commit, the
+   asker's open work (the commit it started from and how many landings came
+   since), every other agent with open work and the checks the asker was told
+   it shares with it, and how GitHub's copy stands.
+9. The server and the helper log one line per request and per call: who,
+   what kind, and how it ended. No token, no path, nothing a check printed
+   and no file's content goes into a log.
+
+## Rationale
+
+A request that waits is the plainest way through a tunnel to a machine that
+takes no calls in. Keeping the token beside the helper means the agent's
+commands carry nothing secret, and the name with the token makes acting as
+another agent fail even with its token. Packs are already how commits cross
+between the parts (ADR-0002, ADR-0007), so the helper's copy of the
+repository is built from them with nothing new to carry.
+
+## Architecture Alignment
+
+- **The core and its points**: conforms. `FrontDoor` gets its first real part, `crates/door`; `AgentFiles` and `CheckRunner` get a server-side part in the same crate.
+- **One way in and out of each body of data**: conforms. The agents file is reached only through `agents.rs`; the helper's copy of the repository only through the folder part.
+- **The rules the architecture review holds**: conforms. `crates/door` names no part: the helper gets its parts as trait objects and a way to open the git part from `crates/landfall`. Tests go through the command line, against a real server and real helpers, on SHA-1 and SHA-256 repositories.
+
+Builds: Linux x86_64 and Mac arm64. The server and the five commands build
+on both; the helper runs on Linux only, as the folder does.
+
+## Acceptance Criteria
+
+- AC-1: On a SHA-1 and a SHA-256 repository, an agent with its own helper
+  starts work, runs a check, waits for news, sees the state, and lands, all
+  on the command line; a second agent whose helper started before that
+  landing lands after it, with its check run on the merge.
+- AC-2: No token, a wrong token, the other agent's token and a token taken
+  away are refused and change nothing, and the other agent keeps working.
+- AC-3: Each problem answer opens with one sentence saying what happened and
+  what to do next.
+- AC-4: No log of the server or a helper holds a token or a file's content.
+
+## You Are Done When
+
+- AC-1 to AC-4: `crates/landfall/tests/command_line.rs` passes on Linux.
+
+## Falsifiability
+
+Looking up a check the agent asks to run reads each of its inputs from the
+helper, one call each. If that makes "run a check" slow through the tunnel
+on a real repository, the lookup is revisited with the measured time, for
+example by asking for many paths in one call.

@@ -254,8 +254,9 @@ impl Flow {
                 }
             } else {
                 let run = self.parts.runner.run_in_folder(agent, &check)?;
-                self.parts.results.keep(&check, &run)?;
+                // The agents nearby are told before the result is kept, so a run whose news could not be kept runs again.
                 self.tell_nearby(agent, &check, &run.inputs)?;
+                self.parts.results.keep(&check, &run)?;
                 CheckAnswer {
                     check,
                     passed: run.passed,

@@ -54,7 +54,8 @@ files that one check reads are told of each other when either runs it.
    file when its folder holds none of what the shared branch held at any
    point since its work started, so an agent that merged the shared branch
    in is not named for what others landed. A check answered from kept results
-   ran nothing, so it tells no one.
+   ran nothing, so it tells no one; the agents nearby are told before a run's
+   result is kept, so a run whose news could not be kept runs again.
 5. The news part (`crates/news`) keeps news in one SQLite file, one row per
    piece of news, taken and deleted in one transaction.
 

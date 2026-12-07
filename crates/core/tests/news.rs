@@ -1,6 +1,7 @@
 // An agent hears news at once: its work landed, a clash or a failed check with
 // other work, or another agent changing files the same check reads (LAND-8).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -12,14 +13,19 @@ use landfall_core::{
 };
 
 /// The stand-in news desk, except that it says whose news was asked for, so a
-/// test knows an agent's "wait for news" is open before it makes news happen.
+/// test knows an agent's "wait for news" is open before it makes news happen,
+/// and it can fail to keep news once, as a full disk would.
 struct WatchedNews {
     inner: StandInNews,
     asked: Mutex<Sender<AgentName>>,
+    fail_once: AtomicBool,
 }
 
 impl NewsDesk for WatchedNews {
     fn keep(&self, agent: &AgentName, news: News) -> Result<(), Fault> {
+        if self.fail_once.swap(false, Ordering::SeqCst) {
+            return Err(Fault("the disk is full".to_string()));
+        }
         self.inner.keep(agent, news)
     }
 
@@ -32,6 +38,7 @@ impl NewsDesk for WatchedNews {
 
 struct Setup {
     stand_ins: StandIns,
+    news: Arc<WatchedNews>,
     flow: Flow,
     asked: Mutex<Receiver<AgentName>>,
 }
@@ -54,15 +61,17 @@ fn setup() -> Setup {
     let news = Arc::new(WatchedNews {
         inner: StandInNews::default(),
         asked: Mutex::new(tx),
+        fail_once: AtomicBool::new(false),
     });
     // A wait open far longer than any test runs finishes only if the news wakes it, so a passing test shows it heard at once.
     let flow = Flow::new(Parts {
-        news,
+        news: news.clone(),
         ..stand_ins.parts.clone()
     })
     .with_wait_limit(Duration::from_secs(24 * 60 * 60));
     Setup {
         stand_ins,
+        news,
         flow,
         asked: Mutex::new(asked),
     }
@@ -239,8 +248,12 @@ fn an_agent_that_merged_the_shared_branch_is_not_near_files_it_did_not_change() 
     s.work(&bob, "x.txt", "x2");
     s.work(&cy, "b.txt", "b2");
     s.landed(&ada);
-    // Bob brings Ada's a.txt into his folder, as an agent does to settle a clash.
+    // Bob brings Ada's a.txt into his folder, as an agent does to settle a
+    // clash, and then Dee lands another a.txt.
     s.stand_ins.files.merge_shared(&bob, "x2").unwrap();
+    let dee = agent("dee");
+    s.work(&dee, "a.txt", "a3");
+    s.landed(&dee);
 
     let ran = s.ask(&cy, Request::RunCheck(Checks::One(check("both"))));
 
@@ -273,6 +286,52 @@ fn agents_near_each_other_are_told_once_however_often_the_check_runs() {
         "bob is told once, and ada not again"
     );
     assert_eq!(s.ask(&ada, Request::State).news, vec![]);
+}
+
+#[test]
+fn agents_near_each_other_are_told_again_when_one_comes_back_with_new_work() {
+    let s = setup();
+    let (ada, bob) = (agent("ada"), agent("bob"));
+    s.work(&ada, "a.txt", "a2");
+    s.work(&bob, "b.txt", "b2");
+    s.ask(&ada, Request::RunCheck(Checks::One(check("both"))));
+    s.ask(&bob, Request::State);
+    s.landed(&bob);
+    s.work(&bob, "b.txt", "b3");
+
+    let ran = s.ask(&bob, Request::RunCheck(Checks::One(check("both"))));
+
+    let nearby = |with: &AgentName| News::Nearby {
+        check: check("both"),
+        with: vec![with.clone()],
+    };
+    assert_eq!(ran.news, vec![nearby(&ada)]);
+    assert_eq!(s.ask(&ada, Request::State).news, vec![nearby(&bob)]);
+}
+
+#[test]
+fn agents_near_each_other_are_told_on_the_next_run_when_keeping_the_news_failed() {
+    let s = setup();
+    let (ada, bob) = (agent("ada"), agent("bob"));
+    s.work(&ada, "a.txt", "a2");
+    s.work(&bob, "b.txt", "b2");
+    // A failing check runs again each time it is asked for.
+    s.stand_ins.runner.fail("both");
+    s.news.fail_once.store(true, Ordering::SeqCst);
+    let run = || {
+        s.flow
+            .handle(&ada, Request::RunCheck(Checks::One(check("both"))))
+    };
+    assert!(run().is_err());
+
+    let ran = run().unwrap();
+
+    let nearby = |with: &AgentName| News::Nearby {
+        check: check("both"),
+        with: vec![with.clone()],
+    };
+    assert_eq!(ran.news, vec![nearby(&bob)]);
+    assert_eq!(s.ask(&bob, Request::State).news, vec![nearby(&ada)]);
 }
 
 #[test]

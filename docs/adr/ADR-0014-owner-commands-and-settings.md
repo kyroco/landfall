@@ -64,9 +64,12 @@ with what it does, and a plain answer when a setting is wrong.
    `serve` stops, since GitHub would refuse every copy.
 3. `landfall.toml` holds only the checks. A name it does not know, such as
    `[check]`, is a mistake, since a misspelled table would quietly run no
-   check. No answer about either settings file quotes it, neither a name in
-   it nor the TOML reader's own words, since the server's answer reaches its
-   log: each names the line of the mistake and what a right one looks like.
+   check. No answer about `landfall.toml` quotes it, neither a name in it
+   nor the TOML reader's own words, since an agent can land that file and
+   the server's answer reaches its log: each names the line of the mistake
+   and what a right one looks like. An answer about `settings.toml`, which
+   only the owner writes, may name a value set there, such as a branch the
+   repository does not have, but never the TOML reader's own words.
 4. On a mistake in either file, or in a flag, `serve` stops before it
    listens, and says which setting is wrong and what a right value looks
    like. A mistake in `landfall.toml` on the shared branch is found by

@@ -12,18 +12,38 @@ use landfall_core::{
 /// What a held landing waits for.
 type Until = Box<dyn Fn() -> bool + Send>;
 
-/// The stand-in git part, except that one agent's landing stops just after its
-/// merge, where its checks would be looked up or run, until other landings have happened.
+/// The stand-in git part, except that it notes every merge, and an agent's
+/// landing can be stopped just after its merge, where its checks would be
+/// looked up or run, until something else has happened.
 struct HeldGit {
     inner: Arc<StandInGit>,
-    hold: Mutex<Option<(CommitId, Until)>>,
+    holds: Mutex<Vec<(CommitId, Until)>>,
+    merges: Arc<Mutex<Vec<(CommitId, CommitId)>>>,
 }
 
 impl HeldGit {
     /// Holds the first merge of `work` until `until` is true, and fails the test after ten seconds.
     fn hold(&self, work: &CommitId, until: impl Fn() -> bool + Send + 'static) {
-        *self.hold.lock().unwrap() = Some((work.clone(), Box::new(until)));
+        self.holds
+            .lock()
+            .unwrap()
+            .push((work.clone(), Box::new(until)));
     }
+
+    /// The commits each merge of `work` was made onto, in order.
+    fn merged_onto(&self, work: &CommitId) -> Vec<CommitId> {
+        merged_onto(&self.merges, work)
+    }
+}
+
+fn merged_onto(merges: &Mutex<Vec<(CommitId, CommitId)>>, work: &CommitId) -> Vec<CommitId> {
+    merges
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, merged)| merged == work)
+        .map(|(onto, _)| onto.clone())
+        .collect()
 }
 
 impl GitWork for HeldGit {
@@ -33,12 +53,14 @@ impl GitWork for HeldGit {
 
     fn merge(&self, onto: &CommitId, work: &CommitId) -> Result<Merge, Fault> {
         let merged = self.inner.merge(onto, work)?;
+        self.merges
+            .lock()
+            .unwrap()
+            .push((onto.clone(), work.clone()));
         let held = {
-            let mut hold = self.hold.lock().unwrap();
-            match hold.as_ref() {
-                Some((held, _)) if held == work => hold.take(),
-                _ => None,
-            }
+            let mut holds = self.holds.lock().unwrap();
+            let at = holds.iter().position(|(held, _)| held == work);
+            at.map(|at| holds.remove(at))
         };
         if let Some((_, until)) = held {
             let deadline = Instant::now() + Duration::from_secs(10);
@@ -87,7 +109,8 @@ fn setup() -> Setup {
     stand_ins.runner.reads("both", &["a.txt", "b.txt"]);
     let git = Arc::new(HeldGit {
         inner: stand_ins.git.clone(),
-        hold: Mutex::default(),
+        holds: Mutex::default(),
+        merges: Arc::default(),
     });
     let flow = Flow::new(Parts {
         git: git.clone(),
@@ -341,12 +364,19 @@ fn scenario_6_work_merged_on_a_branch_that_moved_is_merged_again_by_landfall() {
     let s = setup();
     let (ada, bob) = (agent("ada"), agent("bob"));
     let ada_work = s.work(&ada, "a.txt", "a2");
-    s.work(&bob, "c.txt", "c2");
+    let bob_work = s.work(&bob, "b.txt", "b2");
     s.run_checks(&ada, &["a", "b", "c", "both"]);
     s.run_checks(&bob, &["a", "b", "c", "both"]);
+    let start = s.tip();
     let runs = s.runs();
 
-    // Ada's merge is made on the same shared commit as Bob's, and held until Bob has landed.
+    // Bob waits until Ada has merged, so both merges are made on the same
+    // shared commit, and Ada waits until Bob has landed.
+    let merges = s.git.merges.clone();
+    let ada_merged = ada_work.clone();
+    s.git.hold(&bob_work, move || {
+        !merged_onto(&merges, &ada_merged).is_empty()
+    });
     let copy_out = s.stand_ins.copy_out.clone();
     s.git.hold(&ada_work, move || copy_out.copied().len() == 1);
     let (ada_answer, bob_answer) = std::thread::scope(|scope| {
@@ -357,10 +387,18 @@ fn scenario_6_work_merged_on_a_branch_that_moved_is_merged_again_by_landfall() {
 
     let bob_landed = s.landed(bob_answer);
     let ada_landed = s.landed(ada_answer);
+    assert_eq!(s.git.merged_onto(&bob_work), vec![start.clone()]);
+    assert_eq!(
+        s.git.merged_onto(&ada_work),
+        vec![start, bob_landed.clone()]
+    );
     assert_eq!(
         s.stand_ins.git.parents(&ada_landed).unwrap(),
         vec![bob_landed, ada_work]
     );
     assert_eq!(s.tip(), ada_landed);
-    assert_eq!(s.runs(), runs, "nothing was asked of Ada");
+    // Every check was looked up again on the new merge, and only `both`, which
+    // reads both changes, needed a run: the one thing asked of Ada's machine.
+    assert_eq!(s.runs(), runs + 1);
+    assert_eq!(s.stand_ins.runner.runs()[runs], (check("both"), ada_landed));
 }

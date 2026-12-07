@@ -1,0 +1,7 @@
+{
+  "workflow": ".github/workflows/gate.yml",
+  "starts": [
+    "workflow_call",
+    "workflow_dispatch"
+  ]
+}

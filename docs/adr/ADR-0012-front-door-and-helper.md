@@ -8,7 +8,7 @@ Accepted, December 7, 2026 (LAND-13).
 
 - **R1 (the core names no part)**: conforms. The core still depends on nothing but Rust's standard library. Its state answer gains the asker's landings since it started and the other agents with open work, which the flow already kept.
 - **R2 (every job is a declared point with a stand-in)**: conforms. One type fills each point: `WebDoor` fills `FrontDoor`, and on the server `HelperFiles` fills `AgentFiles` and `HelperChecks` fills `CheckRunner`, each by handing calls to the agent's helper through the link to the helpers, a piece of its own that the front door is handed and does not own. No point is added.
-- **R3 (one way in and out of each body of data)**: conforms. The agents and their tokens are a new body of data, one file, reached only through `crates/door/src/agents.rs`. The helper's copy of the repository is the folder part's, reached only through `AgentFiles`. The agent's folder is a git repository, so the pack of its new commits is made by the git part, the only part that touches a repository's files; `AgentFiles` is not a second way to it.
+- **R3 (one way in and out of each body of data)**: conforms. The agents and their tokens are a new body of data, one file, reached only through `crates/door/src/agents.rs`. The helper's copy of the repository is the folder part's, reached only through `AgentFiles`. The agent's folder is a git repository, so the pack of its new commits is made by the git part, the part that makes every pack of commits; `AgentFiles` is not a second way to it.
 - **R4 (the simplest thing that meets the results)**: conforms. Plain HTTP and JSON, one request that waits for calls, two programs, and no new point.
 
 ## Context

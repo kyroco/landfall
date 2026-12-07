@@ -187,8 +187,8 @@ enum Handle {
 
 #[derive(Default)]
 struct Tables {
-    /// The path inside the folder of each inode the kernel knows.
-    paths: HashMap<u64, PathBuf>,
+    /// Every name inside the folder of each inode the kernel knows, since a hard link gives a file more than one.
+    paths: HashMap<u64, Vec<PathBuf>>,
     handles: HashMap<u64, Handle>,
     next_handle: u64,
     /// One backing file per inode, as the kernel allows no more.
@@ -210,7 +210,7 @@ impl Fs {
             .map_err(|e| Fault(format!("could not read {}: {e}", checkout.display())))?
             .ino();
         let mut tables = Tables::default();
-        tables.paths.insert(INodeNo::ROOT.0, PathBuf::new());
+        tables.paths.insert(INodeNo::ROOT.0, vec![PathBuf::new()]);
         Ok(Fs {
             checkout: checkout.to_path_buf(),
             top,
@@ -242,8 +242,36 @@ impl Fs {
         lock(&self.tables)
             .paths
             .get(&ino.0)
-            .cloned()
+            .and_then(|names| names.first().cloned())
             .ok_or(Errno::ENOENT)
+    }
+
+    fn names(&self, ino: INodeNo) -> Vec<PathBuf> {
+        lock(&self.tables)
+            .paths
+            .get(&ino.0)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The inode `path` names now, taken before a change that may take that name away.
+    fn named(&self, path: &Path) -> Option<u64> {
+        let meta = std::fs::symlink_metadata(self.real(path)).ok()?;
+        Some(self.ino(meta.ino()))
+    }
+
+    /// Forgets `path` as a name of `ino`, once the name is gone.
+    fn forget(&self, ino: Option<u64>, path: &Path) {
+        let Some(ino) = ino else {
+            return;
+        };
+        let mut tables = lock(&self.tables);
+        if let Some(names) = tables.paths.get_mut(&ino) {
+            names.retain(|name| name != path);
+            if names.is_empty() {
+                tables.paths.remove(&ino);
+            }
+        }
     }
 
     fn child(&self, parent: INodeNo, name: &OsStr) -> Result<PathBuf, Errno> {
@@ -258,7 +286,11 @@ impl Fs {
     fn entry(&self, path: PathBuf) -> Result<FileAttr, Errno> {
         let meta = std::fs::symlink_metadata(self.real(&path)).map_err(Errno::from)?;
         let attr = self.attr(&meta)?;
-        lock(&self.tables).paths.insert(attr.ino.0, path);
+        let mut tables = lock(&self.tables);
+        let names = tables.paths.entry(attr.ino.0).or_default();
+        if !names.contains(&path) {
+            names.push(path);
+        }
         Ok(attr)
     }
 
@@ -341,7 +373,7 @@ impl Fs {
 
     fn renamed(&self, from: &Path, to: &Path) {
         let mut tables = lock(&self.tables);
-        for path in tables.paths.values_mut() {
+        for path in tables.paths.values_mut().flatten() {
             // Joining an empty rest would add a trailing slash, which makes a file look like a folder.
             match path.strip_prefix(from) {
                 Ok(rest) if rest.as_os_str().is_empty() => *path = to.to_path_buf(),
@@ -575,7 +607,12 @@ impl Filesystem for Fs {
     fn unlink(&self, _req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
         match self
             .child(parent, name)
-            .and_then(|p| std::fs::remove_file(self.real(&p)).map_err(Errno::from))
+            .and_then(|p| {
+                let ino = self.named(&p);
+                std::fs::remove_file(self.real(&p)).map_err(Errno::from)?;
+                self.forget(ino, &p);
+                Ok(())
+            })
         {
             Ok(()) => reply.ok(),
             Err(e) => reply.error(e),
@@ -585,7 +622,12 @@ impl Filesystem for Fs {
     fn rmdir(&self, _req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
         match self
             .child(parent, name)
-            .and_then(|p| std::fs::remove_dir(self.real(&p)).map_err(Errno::from))
+            .and_then(|p| {
+                let ino = self.named(&p);
+                std::fs::remove_dir(self.real(&p)).map_err(Errno::from)?;
+                self.forget(ino, &p);
+                Ok(())
+            })
         {
             Ok(()) => reply.ok(),
             Err(e) => reply.error(e),
@@ -627,6 +669,10 @@ impl Filesystem for Fs {
             let from = self.child(parent, name)?;
             let to = self.child(newparent, newname)?;
             let (c_from, c_to) = (c_path(&self.real(&from))?, c_path(&self.real(&to))?);
+            let exchange = flags.bits() & libc::RENAME_EXCHANGE != 0;
+            let replaced = self.named(&to);
+            // Renaming onto another name of the same file changes nothing, so both names stay.
+            let same = replaced.is_some() && replaced == self.named(&from);
             // SAFETY: both paths are valid C strings.
             check(unsafe {
                 libc::renameat2(
@@ -637,12 +683,14 @@ impl Filesystem for Fs {
                     flags.bits(),
                 )
             })?;
-            if flags.bits() & libc::RENAME_EXCHANGE != 0 {
+            if exchange {
                 let hold = PathBuf::from("\0landfall-exchange");
                 self.renamed(&from, &hold);
                 self.renamed(&to, &from);
                 self.renamed(&hold, &to);
-            } else {
+            } else if !same {
+                // Whatever `to` named before is replaced, so that name of it goes.
+                self.forget(replaced, &to);
                 self.renamed(&from, &to);
             }
             Ok(())
@@ -685,7 +733,10 @@ impl Filesystem for Fs {
             Ok(path) => path,
             Err(e) => return reply.error(e),
         };
-        self.note(req, Kind::Opened, &path);
+        // The kernel says which file, not by which name, so every name it has counts as read.
+        for name in self.names(ino) {
+            self.note(req, Kind::Opened, &name);
+        }
         let file = match open_options(flags.0).open(self.real(&path)) {
             Ok(file) => file,
             Err(e) => return reply.error(Errno::from(e)),

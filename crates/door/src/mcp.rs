@@ -119,7 +119,7 @@ fn tools() -> Value {
         },
         {
             "name": "wait_for_news",
-            "description": "Wait for news: answers as soon as your work lands or clashes, or a check run finds that you and another agent are each changing files it reads; after about 30 seconds with no news, it says so and you can wait again.",
+            "description": "Wait for news about your work: it answers as soon as any comes. News is that your work landed; that it clashed with, or failed a check together with, other work; or, the first time a check run finds it, that you and another agent are each changing files that check reads. With no news after about 30 seconds, it says so and you can wait again.",
             "inputSchema": none,
         },
     ])

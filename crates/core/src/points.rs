@@ -1,0 +1,165 @@
+//! The points the core declares. Each job the core hands out is one trait here, and
+//! every part plugs in by filling one of them. Nothing in this file names a part.
+
+use std::sync::Arc;
+
+use crate::flow::Flow;
+
+/// A commit's id, as the git part writes it: 40 hex characters in a SHA-1
+/// repository, 64 in a SHA-256 one. The core only compares ids.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CommitId(pub String);
+
+/// The name an agent is known by.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AgentName(pub String);
+
+/// The name of one check of the repository, such as a test file.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CheckName(pub String);
+
+/// Where an agent's files are, as the agent's files part names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Folder(pub String);
+
+/// One thing a check read: a file it opened or a folder it listed, inside the
+/// agent's folder, and the id of its content as the git part names content
+/// (for a folder, the id of its listing), or `None` when the path was asked for
+/// and was not there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Input {
+    pub path: String,
+    pub content: Option<String>,
+}
+
+/// What one run of a check gave: whether it passed, and everything it read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckRun {
+    pub passed: bool,
+    pub inputs: Vec<Input>,
+}
+
+/// What the results part knows about a check with the inputs it was shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Known {
+    Passed,
+    Failed,
+    Unknown,
+}
+
+/// What a merge of an agent's work onto the shared branch gave.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Merge {
+    /// The merge commit, made without a checkout and not yet on the shared branch.
+    Merged(CommitId),
+    /// The two sides changed the same lines; these are the files that clash.
+    Clash(Vec<String>),
+}
+
+/// What a try to move the shared branch gave.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Move {
+    Moved,
+    /// Someone else moved the shared branch first, so it was left alone.
+    SomeoneMovedIt,
+}
+
+/// What an agent is told when something happens to its work.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum News {
+    Landed(CommitId),
+    Clash(Vec<String>),
+    CheckFailed(CheckName),
+}
+
+/// A part could not do its job. The words say why, and never hold a token or
+/// the content of a file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fault(pub String);
+
+impl std::fmt::Display for Fault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Fault {}
+
+/// Doing the git work. The only part that touches the repository's files.
+pub trait GitWork: Send + Sync {
+    /// The newest commit of the shared branch.
+    fn tip(&self) -> Result<CommitId, Fault>;
+    /// Merges `work` onto `onto`, without a checkout.
+    fn merge(&self, onto: &CommitId, work: &CommitId) -> Result<Merge, Fault>;
+    /// The id of the content at `path` in commit `at`, or `None` when nothing is
+    /// there. A folder's content is its listing, so its id changes when a name in it does.
+    fn content(&self, at: &CommitId, path: &str) -> Result<Option<String>, Fault>;
+    /// Moves the shared branch from `from` to `to`, only if it still points at `from`.
+    fn move_shared(&self, from: &CommitId, to: &CommitId) -> Result<Move, Fault>;
+}
+
+/// Copying landed work out, so people and CI can see it.
+pub trait CopyOut: Send + Sync {
+    fn copy(&self, landed: &CommitId) -> Result<(), Fault>;
+}
+
+/// Keeping the results of checks. The only part that touches where results are kept.
+pub trait ResultStore: Send + Sync {
+    /// Says whether a result is kept for `check` whose every input reads the
+    /// same through `read` now as it did when the check ran.
+    fn lookup(
+        &self,
+        check: &CheckName,
+        read: &mut dyn FnMut(&str) -> Result<Option<String>, Fault>,
+    ) -> Result<Known, Fault>;
+    /// Keeps the result of one run of `check`.
+    fn keep(&self, check: &CheckName, run: &CheckRun) -> Result<(), Fault>;
+}
+
+/// Giving an agent its files.
+pub trait AgentFiles: Send + Sync {
+    /// Gives `agent` a folder holding the files of commit `at`.
+    fn give(&self, agent: &AgentName, at: &CommitId) -> Result<Folder, Fault>;
+    /// The commit the agent's folder now holds, which is the work it hands in.
+    fn handed_in(&self, agent: &AgentName) -> Result<CommitId, Fault>;
+}
+
+/// Running a check, on the agent's own machine.
+pub trait CheckRunner: Send + Sync {
+    /// The checks the repository lists, as of commit `at`.
+    fn checks(&self, agent: &AgentName, at: &CommitId) -> Result<Vec<CheckName>, Fault>;
+    /// Runs `check` in the agent's folder as it is now.
+    fn run_in_folder(&self, agent: &AgentName, check: &CheckName) -> Result<CheckRun, Fault>;
+    /// Runs `check` on the files of commit `at`, on the machine of `agent`.
+    fn run_on(
+        &self,
+        agent: &AgentName,
+        check: &CheckName,
+        at: &CommitId,
+    ) -> Result<CheckRun, Fault>;
+}
+
+/// Telling an agent news.
+pub trait NewsDesk: Send + Sync {
+    fn tell(&self, agent: &AgentName, news: News) -> Result<(), Fault>;
+    /// The agent's next news, or `None` when there is none.
+    fn wait(&self, agent: &AgentName) -> Result<Option<News>, Fault>;
+}
+
+/// Taking requests from agents. A front door hands each request to the flow
+/// and the answer back to the agent.
+pub trait FrontDoor: Send + Sync {
+    fn serve(&self, flow: &Flow) -> Result<(), Fault>;
+}
+
+/// The parts the flow runs with, one for each job it hands out. The front door
+/// is not here because it calls the flow, not the other way round.
+#[derive(Clone)]
+pub struct Parts {
+    pub git: Arc<dyn GitWork>,
+    pub copy_out: Arc<dyn CopyOut>,
+    pub results: Arc<dyn ResultStore>,
+    pub files: Arc<dyn AgentFiles>,
+    pub runner: Arc<dyn CheckRunner>,
+    pub news: Arc<dyn NewsDesk>,
+}

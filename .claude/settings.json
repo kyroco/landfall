@@ -3,6 +3,7 @@
     "ISSUE_TRACKER": "linear",
     "LINEAR_TEAM_KEY": "LAND",
     "ADR_DIR": "docs/adr",
-    "ARCHITECTURE_DOC": "docs/architecture.md"
+    "ARCHITECTURE_DOC": "docs/architecture.md",
+    "PROJECT_PUSH_CHECK": ".claude/push-check.sh"
   }
 }

@@ -1,0 +1,68 @@
+# The Gate: builds Landfall once on each machine we ship to and runs every test on that build.
+# It runs on a pull request to main, and when started by hand or by Masthead's batch run on landing.
+name: Gate
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      # A plain clone, because actions/checkout makes a SHA-1 repository and this one is SHA-256.
+      - name: Check out
+        run: |
+          git clone --quiet --no-checkout --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+          git fetch --quiet --depth=1 origin "$GITHUB_SHA"
+          git checkout --quiet --detach FETCH_HEAD
+      - id: diff
+        env:
+          # A pull request compares with its base; a run by hand or a batch compares with main.
+          BASE: ${{ github.event.pull_request.base.sha || 'main' }}
+        run: |
+          git fetch --quiet --depth=1 origin "$BASE"
+          # No renames, so a code file moved into docs/ still counts as code; no quoting, so every name matches as written.
+          changed="$(git -c core.quotePath=false diff --no-renames --name-only FETCH_HEAD HEAD)"
+          echo "Files that differ from $BASE:"
+          echo "$changed"
+          # Documents are anything under docs/, any Markdown file, and the license.
+          code="$(echo "$changed" | grep -v -E '^(docs/.*|.*\.md|LICENSE)$' | grep -c . || true)"
+          if [ "$code" -gt 0 ]; then echo "code=true" >> "$GITHUB_OUTPUT"; else echo "code=false" >> "$GITHUB_OUTPUT"; fi
+
+  build:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    strategy:
+      matrix:
+        # Linux x86_64 for the cloud agents, Mac arm64 for the server.
+        runner: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      # A plain clone, because actions/checkout makes a SHA-1 repository and this one is SHA-256.
+      - name: Check out
+        run: |
+          git clone --quiet --no-checkout --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+          git fetch --quiet --depth=1 origin "$GITHUB_SHA"
+          git checkout --quiet --detach FETCH_HEAD
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked
+
+  gate:
+    needs: [changes, build]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          CHANGES: ${{ needs.changes.result }}
+          BUILD: ${{ needs.build.result }}
+        run: |
+          echo "changes: $CHANGES, build: $BUILD"
+          [ "$CHANGES" = "success" ] && { [ "$BUILD" = "success" ] || [ "$BUILD" = "skipped" ]; }

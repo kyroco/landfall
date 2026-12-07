@@ -1,0 +1,459 @@
+//! A stand-in for every point, kept in memory, so the flow runs with no real part.
+//! A real part replaces any one of these without a change to the core.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use crate::flow::{Answer, Flow, Request};
+use crate::points::{
+    AgentFiles, AgentName, CheckName, CheckRun, CheckRunner, CommitId, CopyOut, Fault, Folder,
+    FrontDoor, GitWork, Input, Known, Merge, Move, News, NewsDesk, Parts, ResultStore,
+};
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // A stand-in's data stays whole after a panic elsewhere, so keep using it.
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Every stand-in, wired to each other, with handles a test can use to act as an agent.
+pub struct StandIns {
+    pub parts: Parts,
+    pub git: Arc<StandInGit>,
+    pub copy_out: Arc<StandInCopyOut>,
+    pub results: Arc<StandInResults>,
+    pub files: Arc<StandInFiles>,
+    pub runner: Arc<StandInRunner>,
+    pub news: Arc<StandInNews>,
+}
+
+impl StandIns {
+    /// A shared branch whose first commit holds `files`, and a repository that lists `checks`.
+    pub fn new(files: &[(&str, &str)], checks: &[&str]) -> Self {
+        let git = Arc::new(StandInGit::new(files));
+        let copy_out = Arc::new(StandInCopyOut::default());
+        let results = Arc::new(StandInResults::default());
+        let agent_files = Arc::new(StandInFiles::new(git.clone()));
+        let runner = Arc::new(StandInRunner::new(git.clone(), agent_files.clone(), checks));
+        let news = Arc::new(StandInNews::default());
+        let parts = Parts {
+            git: git.clone(),
+            copy_out: copy_out.clone(),
+            results: results.clone(),
+            files: agent_files.clone(),
+            runner: runner.clone(),
+            news: news.clone(),
+        };
+        StandIns {
+            parts,
+            git,
+            copy_out,
+            results,
+            files: agent_files,
+            runner,
+            news,
+        }
+    }
+}
+
+struct Commit {
+    parents: Vec<CommitId>,
+    files: BTreeMap<String, String>,
+}
+
+/// Git in memory: each commit is a full set of files, and the content id is the content itself.
+pub struct StandInGit {
+    commits: Mutex<HashMap<CommitId, Commit>>,
+    shared: Mutex<CommitId>,
+}
+
+impl StandInGit {
+    fn new(files: &[(&str, &str)]) -> Self {
+        let first = CommitId("c0".to_string());
+        let files = files
+            .iter()
+            .map(|(path, content)| (path.to_string(), content.to_string()))
+            .collect();
+        let commits = HashMap::from([(
+            first.clone(),
+            Commit {
+                parents: vec![],
+                files,
+            },
+        )]);
+        StandInGit {
+            commits: Mutex::new(commits),
+            shared: Mutex::new(first),
+        }
+    }
+
+    /// Makes a commit on top of `parent` that writes `path`.
+    pub fn commit(&self, parent: &CommitId, path: &str, content: &str) -> Result<CommitId, Fault> {
+        let mut files = self.files(parent)?;
+        files.insert(path.to_string(), content.to_string());
+        Ok(self.add(vec![parent.clone()], files))
+    }
+
+    /// The files of commit `at`.
+    pub fn files(&self, at: &CommitId) -> Result<BTreeMap<String, String>, Fault> {
+        lock(&self.commits)
+            .get(at)
+            .map(|commit| commit.files.clone())
+            .ok_or_else(|| unknown(at))
+    }
+
+    /// The parents of commit `at`.
+    pub fn parents(&self, at: &CommitId) -> Result<Vec<CommitId>, Fault> {
+        lock(&self.commits)
+            .get(at)
+            .map(|commit| commit.parents.clone())
+            .ok_or_else(|| unknown(at))
+    }
+
+    fn add(&self, parents: Vec<CommitId>, files: BTreeMap<String, String>) -> CommitId {
+        let mut commits = lock(&self.commits);
+        let id = CommitId(format!("c{}", commits.len()));
+        commits.insert(id.clone(), Commit { parents, files });
+        id
+    }
+
+    fn ancestors(&self, from: &CommitId) -> Vec<CommitId> {
+        let commits = lock(&self.commits);
+        let mut seen = vec![];
+        let mut queue = VecDeque::from([from.clone()]);
+        while let Some(id) = queue.pop_front() {
+            if seen.contains(&id) {
+                continue;
+            }
+            if let Some(commit) = commits.get(&id) {
+                queue.extend(commit.parents.iter().cloned());
+            }
+            seen.push(id);
+        }
+        seen
+    }
+}
+
+fn unknown(at: &CommitId) -> Fault {
+    Fault(format!("no commit {}", at.0))
+}
+
+impl GitWork for StandInGit {
+    fn tip(&self) -> Result<CommitId, Fault> {
+        Ok(lock(&self.shared).clone())
+    }
+
+    fn merge(&self, onto: &CommitId, work: &CommitId) -> Result<Merge, Fault> {
+        let onto_line = self.ancestors(onto);
+        let base = self
+            .ancestors(work)
+            .into_iter()
+            .find(|id| onto_line.contains(id))
+            .ok_or_else(|| Fault("the two commits share no history".to_string()))?;
+        let (base, ours, theirs) = (self.files(&base)?, self.files(onto)?, self.files(work)?);
+        let paths: HashSet<&String> = base
+            .keys()
+            .chain(ours.keys())
+            .chain(theirs.keys())
+            .collect();
+        let mut merged = BTreeMap::new();
+        let mut clashes = vec![];
+        for path in paths {
+            let (was, mine, yours) = (base.get(path), ours.get(path), theirs.get(path));
+            let kept = if mine == yours || yours == was {
+                mine
+            } else if mine == was {
+                yours
+            } else {
+                clashes.push(path.clone());
+                continue;
+            };
+            if let Some(content) = kept {
+                merged.insert(path.clone(), content.clone());
+            }
+        }
+        if !clashes.is_empty() {
+            clashes.sort();
+            return Ok(Merge::Clash(clashes));
+        }
+        Ok(Merge::Merged(
+            self.add(vec![onto.clone(), work.clone()], merged),
+        ))
+    }
+
+    fn content(&self, at: &CommitId, path: &str) -> Result<Option<String>, Fault> {
+        let files = self.files(at)?;
+        if let Some(content) = files.get(path) {
+            return Ok(Some(content.clone()));
+        }
+        // A folder's content is its listing, one name a line, with a slash after each folder.
+        let prefix = if path.is_empty() {
+            String::new()
+        } else {
+            format!("{path}/")
+        };
+        let names: BTreeSet<String> = files
+            .keys()
+            .filter_map(|file| file.strip_prefix(&prefix))
+            .map(|rest| match rest.split_once('/') {
+                Some((folder, _)) => format!("{folder}/"),
+                None => rest.to_string(),
+            })
+            .collect();
+        Ok((!names.is_empty()).then(|| names.into_iter().collect::<Vec<_>>().join("\n")))
+    }
+
+    fn move_shared(&self, from: &CommitId, to: &CommitId) -> Result<Move, Fault> {
+        let mut shared = lock(&self.shared);
+        if *shared != *from {
+            return Ok(Move::SomeoneMovedIt);
+        }
+        *shared = to.clone();
+        Ok(Move::Moved)
+    }
+}
+
+/// Copies out to a list in memory.
+#[derive(Default)]
+pub struct StandInCopyOut {
+    copied: Mutex<Vec<CommitId>>,
+}
+
+impl StandInCopyOut {
+    pub fn copied(&self) -> Vec<CommitId> {
+        lock(&self.copied).clone()
+    }
+}
+
+impl CopyOut for StandInCopyOut {
+    fn copy(&self, landed: &CommitId) -> Result<(), Fault> {
+        lock(&self.copied).push(landed.clone());
+        Ok(())
+    }
+}
+
+/// Keeps results in a list in memory, newest last.
+#[derive(Default)]
+pub struct StandInResults {
+    kept: Mutex<Vec<(CheckName, CheckRun)>>,
+}
+
+impl ResultStore for StandInResults {
+    fn lookup(
+        &self,
+        check: &CheckName,
+        read: &mut dyn FnMut(&str) -> Result<Option<String>, Fault>,
+    ) -> Result<Known, Fault> {
+        let kept = lock(&self.kept).clone();
+        for run in kept
+            .iter()
+            .rev()
+            .filter(|(name, _)| name == check)
+            .map(|(_, run)| run)
+        {
+            let mut same = true;
+            for input in &run.inputs {
+                if read(&input.path)? != input.content {
+                    same = false;
+                    break;
+                }
+            }
+            if same {
+                return Ok(if run.passed {
+                    Known::Passed
+                } else {
+                    Known::Failed
+                });
+            }
+        }
+        Ok(Known::Unknown)
+    }
+
+    fn keep(&self, check: &CheckName, run: &CheckRun) -> Result<(), Fault> {
+        lock(&self.kept).push((check.clone(), run.clone()));
+        Ok(())
+    }
+}
+
+/// Gives each agent a pretend folder that is just the commit it is on.
+pub struct StandInFiles {
+    git: Arc<StandInGit>,
+    heads: Mutex<HashMap<AgentName, CommitId>>,
+}
+
+impl StandInFiles {
+    fn new(git: Arc<StandInGit>) -> Self {
+        StandInFiles {
+            git,
+            heads: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Acts as the agent editing `path` in its folder and committing it.
+    pub fn edit_and_commit(
+        &self,
+        agent: &AgentName,
+        path: &str,
+        content: &str,
+    ) -> Result<CommitId, Fault> {
+        let mut heads = lock(&self.heads);
+        let head = heads
+            .get(agent)
+            .ok_or_else(|| Fault(format!("{} has no folder", agent.0)))?;
+        let next = self.git.commit(head, path, content)?;
+        heads.insert(agent.clone(), next.clone());
+        Ok(next)
+    }
+}
+
+impl AgentFiles for StandInFiles {
+    fn give(&self, agent: &AgentName, at: &CommitId) -> Result<Folder, Fault> {
+        lock(&self.heads).insert(agent.clone(), at.clone());
+        Ok(Folder(format!("stand-in/{}", agent.0)))
+    }
+
+    fn handed_in(&self, agent: &AgentName) -> Result<CommitId, Fault> {
+        lock(&self.heads)
+            .get(agent)
+            .cloned()
+            .ok_or_else(|| Fault(format!("{} has no folder", agent.0)))
+    }
+}
+
+/// Runs a check by listing every folder and reading every file, through the
+/// git and agent's files points only, and passes unless told to fail it.
+pub struct StandInRunner {
+    git: Arc<dyn GitWork>,
+    files: Arc<dyn AgentFiles>,
+    checks: Vec<CheckName>,
+    failing: Mutex<HashSet<CheckName>>,
+    runs: Mutex<Vec<(CheckName, CommitId)>>,
+}
+
+impl StandInRunner {
+    pub fn new(git: Arc<dyn GitWork>, files: Arc<dyn AgentFiles>, checks: &[&str]) -> Self {
+        let checks = checks
+            .iter()
+            .map(|name| CheckName(name.to_string()))
+            .collect();
+        StandInRunner {
+            git,
+            files,
+            checks,
+            failing: Mutex::default(),
+            runs: Mutex::default(),
+        }
+    }
+
+    /// Makes `check` fail from now on.
+    pub fn fail(&self, check: &str) {
+        lock(&self.failing).insert(CheckName(check.to_string()));
+    }
+
+    /// Every run so far: which check, on which commit.
+    pub fn runs(&self) -> Vec<(CheckName, CommitId)> {
+        lock(&self.runs).clone()
+    }
+
+    fn run(&self, check: &CheckName, at: &CommitId) -> Result<CheckRun, Fault> {
+        lock(&self.runs).push((check.clone(), at.clone()));
+        let mut inputs = vec![];
+        let mut folders = vec![String::new()];
+        while let Some(folder) = folders.pop() {
+            let listing = self.git.content(at, &folder)?;
+            for name in listing.iter().flat_map(|listing| listing.lines()) {
+                let path = if folder.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{folder}/{name}")
+                };
+                match path.strip_suffix('/') {
+                    Some(sub) => folders.push(sub.to_string()),
+                    None => {
+                        let content = self.git.content(at, &path)?;
+                        inputs.push(Input { path, content });
+                    }
+                }
+            }
+            inputs.push(Input {
+                path: folder,
+                content: listing,
+            });
+        }
+        Ok(CheckRun {
+            passed: !lock(&self.failing).contains(check),
+            inputs,
+        })
+    }
+}
+
+impl CheckRunner for StandInRunner {
+    fn checks(&self, _agent: &AgentName, _at: &CommitId) -> Result<Vec<CheckName>, Fault> {
+        Ok(self.checks.clone())
+    }
+
+    fn run_in_folder(&self, agent: &AgentName, check: &CheckName) -> Result<CheckRun, Fault> {
+        self.run(check, &self.files.handed_in(agent)?)
+    }
+
+    fn run_on(
+        &self,
+        _agent: &AgentName,
+        check: &CheckName,
+        at: &CommitId,
+    ) -> Result<CheckRun, Fault> {
+        self.run(check, at)
+    }
+}
+
+/// Keeps each agent's news in a queue in memory.
+#[derive(Default)]
+pub struct StandInNews {
+    queues: Mutex<HashMap<AgentName, VecDeque<News>>>,
+}
+
+impl NewsDesk for StandInNews {
+    fn tell(&self, agent: &AgentName, news: News) -> Result<(), Fault> {
+        lock(&self.queues)
+            .entry(agent.clone())
+            .or_default()
+            .push_back(news);
+        Ok(())
+    }
+
+    fn wait(&self, agent: &AgentName) -> Result<Option<News>, Fault> {
+        Ok(lock(&self.queues)
+            .get_mut(agent)
+            .and_then(VecDeque::pop_front))
+    }
+}
+
+/// A front door that plays a list of requests and keeps every answer.
+pub struct StandInFrontDoor {
+    requests: Vec<(AgentName, Request)>,
+    answers: Mutex<Vec<Answer>>,
+}
+
+impl StandInFrontDoor {
+    pub fn new(requests: Vec<(AgentName, Request)>) -> Self {
+        StandInFrontDoor {
+            requests,
+            answers: Mutex::default(),
+        }
+    }
+
+    pub fn answers(&self) -> Vec<Answer> {
+        lock(&self.answers).clone()
+    }
+}
+
+impl FrontDoor for StandInFrontDoor {
+    fn serve(&self, flow: &Flow) -> Result<(), Fault> {
+        for (agent, request) in &self.requests {
+            let answer = flow.handle(agent, request.clone())?;
+            lock(&self.answers).push(answer);
+        }
+        Ok(())
+    }
+}

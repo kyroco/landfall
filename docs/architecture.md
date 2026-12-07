@@ -81,7 +81,9 @@ content of a path in the merged commit.
 - **Direction.** The core names no part, in code, tests or settings. Parts
   depend on the core, never the reverse, and one part's code never names
   another. A part's tests may use the git part, since a test needs a real
-  repository and only the git part opens one (ADR-0006). Held by `crates/core/tests/core_names_no_part.rs` and the compiler (R1).
+  repository and only the git part opens one (ADR-0006), and the folder
+  part, since a test of running a check needs a folder that sees what a
+  command reads and only the folder part is one (ADR-0007). Held by `crates/core/tests/core_names_no_part.rs` and the compiler (R1).
 - **Points.** A job the core hands out is declared as a trait in
   `points.rs`, with a stand-in. A part reaches another only through a point
   (R2).

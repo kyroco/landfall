@@ -55,8 +55,10 @@ started from and its own commits, but not the merge.
 5. At landing the flow makes a pack of the merge since the shared commit it
    was merged onto, and hands it with `checks_on` and `run_on`. The runner
    gives the agent a landing folder at the merge from that pack
-   (`AgentFiles::give_with`), from a second set of folders in another place,
-   and keeps it while the merge is the same.
+   (`AgentFiles::give_with`), and keeps it while the merge is the same. The
+   landing folder comes from the same folder part as the agent's own, under
+   the name `AgentName::landing` makes (the agent's name and `/landing`),
+   which no agent has, so it never replaces the agent's own folder.
 6. `AgentFiles` gains `read`, the bytes of a file in the folder, for the
    settings file, and `give_with`. Both refuse by default.
 
@@ -73,9 +75,10 @@ built for it.
   its own crate. The runner reaches folders only through `AgentFiles`.
 - **One way in and out of each body of data**: conforms.
 - **The rules the architecture review holds**: conforms. The runner's tests
-  use the folder part, since only it can run a command and see what it read,
-  and the git part, as ADR-0006 allows. Carrying the pack and the answers
-  over the network is LAND-13.
+  use the git part, as ADR-0006 allows, and the folder part, since only it
+  can run a command and see what it read; the Direction rule in
+  `docs/architecture.md` says so. Carrying the pack and the answers over the
+  network is LAND-13.
 
 Builds: Linux x86_64 and Mac arm64. The runner builds on both; it runs a
 check only where the folder can, which is Linux.

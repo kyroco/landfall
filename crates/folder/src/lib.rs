@@ -46,14 +46,19 @@ impl LinuxFolders {
     }
 
     fn places(&self, agent: &AgentName) -> Result<(PathBuf, PathBuf), Fault> {
-        let name = &agent.0;
+        let (name, root) = match agent.landing_of() {
+            // A name starting with a dot is never an agent's, so landing folders never meet an agent's own.
+            Some(owner) => (owner.0, self.root.join(".landing")),
+            None => (agent.0.clone(), self.root.clone()),
+        };
         // The name becomes a folder name, so it must not climb out of the root or hide.
         if name.is_empty() || name.starts_with('.') || name.contains('/') || name.contains('\0') {
             return Err(Fault(format!(
-                "the agent name {name:?} cannot be a folder name"
+                "the agent name {:?} cannot be a folder name",
+                agent.0
             )));
         }
-        Ok((self.root.join(name), self.root.join(".landfall").join(name)))
+        Ok((root.join(&name), root.join(".landfall").join(&name)))
     }
 }
 

@@ -18,26 +18,30 @@ pub const SETTINGS: &str = "landfall.toml";
 /// How much of the end of what a check printed is kept.
 const PRINTED_LAST: usize = 16 * 1024;
 
-/// Runs checks in agents' folders: each agent's own folder, and a second
-/// folder per agent for a merge the server asks about at landing.
+/// Runs checks in agents' folders: each agent's own folder, and at landing
+/// the agent's landing folder, which holds the merge the server asks about.
 pub struct FolderChecks {
     files: Arc<dyn AgentFiles>,
-    landing: Arc<dyn AgentFiles>,
 }
 
 impl FolderChecks {
-    /// Runs checks in the folders `files` gives, and at landing in the folders
-    /// `landing` gives, which must be another place than `files`.
-    pub fn new(files: Arc<dyn AgentFiles>, landing: Arc<dyn AgentFiles>) -> Self {
-        FolderChecks { files, landing }
+    /// Runs checks in the folders `files` gives.
+    pub fn new(files: Arc<dyn AgentFiles>) -> Self {
+        FolderChecks { files }
     }
 
-    /// Gives the agent a landing folder at `at`, unless it holds `at` already.
-    fn landing_at(&self, agent: &AgentName, at: &CommitId, pack: &[u8]) -> Result<(), Fault> {
-        if self.landing.handed_in(agent).ok().as_ref() != Some(at) {
-            self.landing.give_with(agent, at, pack)?;
+    /// The agent's landing folder at `at`, given again only when it holds another commit.
+    fn landing_at(
+        &self,
+        agent: &AgentName,
+        at: &CommitId,
+        pack: &[u8],
+    ) -> Result<AgentName, Fault> {
+        let landing = agent.landing();
+        if self.files.handed_in(&landing).ok().as_ref() != Some(at) {
+            self.files.give_with(&landing, at, pack)?;
         }
-        Ok(())
+        Ok(landing)
     }
 }
 
@@ -56,8 +60,8 @@ impl CheckRunner for FolderChecks {
         at: &CommitId,
         pack: &[u8],
     ) -> Result<Vec<CheckName>, Fault> {
-        self.landing_at(agent, at, pack)?;
-        names(&*self.landing, agent)
+        let landing = self.landing_at(agent, at, pack)?;
+        names(&*self.files, &landing)
     }
 
     fn run_on(
@@ -67,8 +71,8 @@ impl CheckRunner for FolderChecks {
         at: &CommitId,
         pack: &[u8],
     ) -> Result<CheckRun, Fault> {
-        self.landing_at(agent, at, pack)?;
-        run(&*self.landing, agent, check)
+        let landing = self.landing_at(agent, at, pack)?;
+        run(&*self.files, &landing, check)
     }
 }
 

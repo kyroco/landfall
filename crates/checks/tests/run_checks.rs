@@ -99,16 +99,12 @@ impl Setup {
         git(&place, &["clone", "-q", "--bare", "source", "server"]);
         let root = place.join("agents");
         let files = Arc::new(LinuxFolders::new(server.to_string_lossy(), &root));
-        let landing = Arc::new(LinuxFolders::new(
-            server.to_string_lossy(),
-            place.join("landing"),
-        ));
         let parts = Parts {
             git: Arc::new(Git::open(&server, "main").unwrap()),
             copy_out: None,
             results: Arc::new(StandInResults::default()),
             files: files.clone(),
-            runner: Arc::new(FolderChecks::new(files, landing)),
+            runner: Arc::new(FolderChecks::new(files)),
             news: Arc::new(StandInNews::default()),
         };
         Setup {
@@ -254,7 +250,7 @@ fn lands_with_checks_run_on_the_merged_files(setup: &Setup) {
         Answer::Landed { .. }
     ));
     assert_eq!(setup.runs()[5..], ["good"]);
-    let merged = setup.root.parent().unwrap().join("landing/ada");
+    let merged = setup.root.join(".landing/ada");
     assert_eq!(fs::read_to_string(merged.join("a.txt")).unwrap(), "ada\n");
     assert!(merged.join("fixed").exists());
 

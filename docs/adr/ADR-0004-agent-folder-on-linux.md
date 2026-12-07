@@ -50,7 +50,9 @@ the agents run on Linux as root, on one cloud machine image.
    starts on at the commit asked for, and checks it out. The folder is a FUSE
    mount of that checkout, so the agent works on that branch with git as it
    always does. Cloning from a path on the same machine makes gix start
-   `git-upload-pack`, as `git clone` itself does.
+   `git-upload-pack`, as `git clone` itself does. A repository with
+   submodules is refused in plain words, since their files are not checked
+   out and git in the folder would see them as deleted.
 3. `AgentFiles` gains `run`, so a command's reads come back through the point.
    It runs the command in the folder in a new session, and hands back its exit
    status and what it read, each path with its content id as `content` names

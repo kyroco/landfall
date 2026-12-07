@@ -36,6 +36,12 @@ pub fn clone_at(source: &str, into: &Path, at: &CommitId) -> Result<(), Fault> {
     checkout
         .main_worktree(gix::progress::Discard, &stop)
         .map_err(|e| failed("check out the files", e))?;
+    // A submodule's files are not checked out, so git in the folder would see it as deleted.
+    if into.join(".gitmodules").exists() {
+        return Err(Fault(
+            "the repository has submodules, and an agent's folder does not serve them".into(),
+        ));
+    }
     Ok(())
 }
 

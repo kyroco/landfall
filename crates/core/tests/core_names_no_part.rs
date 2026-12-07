@@ -55,29 +55,36 @@ fn the_core_is_built_only_from_its_own_files() {
     let core = Path::new(env!("CARGO_MANIFEST_DIR"));
     let workspace = core.join("../..").canonicalize().unwrap();
     let own = core.join("src").canonicalize().unwrap();
-    let deps = std::env::current_exe()
-        .unwrap()
+    // Where Cargo keeps the build differs between versions, so every folder of the target is searched.
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .parent()
         .unwrap()
         .to_path_buf();
     let mut lists = 0;
     let mut outside = vec![];
-    for entry in fs::read_dir(&deps).unwrap() {
-        let path = entry.unwrap().path();
-        let name = path.file_name().unwrap().to_string_lossy().to_string();
-        if !(name.starts_with("landfall_core-") && name.ends_with(".d")) {
-            continue;
-        }
-        lists += 1;
-        for line in fs::read_to_string(&path).unwrap().lines() {
-            let Some(file) = line.strip_suffix(':').filter(|file| !file.contains(": ")) else {
+    let mut folders = vec![target.clone()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
                 continue;
-            };
-            let file = workspace.join(file.replace("\\ ", " "));
-            // A file listed by an older build and since deleted is no longer part of the core.
-            if let Ok(real) = file.canonicalize() {
-                if !real.starts_with(&own) {
-                    outside.push(real.display().to_string());
+            }
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            if !(name.starts_with("landfall_core") && name.ends_with(".d")) {
+                continue;
+            }
+            lists += 1;
+            for line in fs::read_to_string(&path).unwrap().lines() {
+                let Some(file) = line.strip_suffix(':').filter(|file| !file.contains(": ")) else {
+                    continue;
+                };
+                let file = workspace.join(file.replace("\\ ", " "));
+                // A file listed by an older build and since deleted is no longer part of the core.
+                if let Ok(real) = file.canonicalize() {
+                    if !real.starts_with(&own) {
+                        outside.push(real.display().to_string());
+                    }
                 }
             }
         }
@@ -85,7 +92,7 @@ fn the_core_is_built_only_from_its_own_files() {
     assert!(
         lists > 0,
         "found no list of the core's files in {}",
-        deps.display()
+        target.display()
     );
     assert!(
         outside.is_empty(),

@@ -1,0 +1,259 @@
+//! Landfall's git part. It fills the core's `GitWork` point with gitoxide, a git
+//! library built into Landfall, so no `git` program is needed, and it works on
+//! SHA-1 and SHA-256 repositories alike.
+
+use std::path::Path;
+use std::sync::atomic::AtomicBool;
+
+use gix::bstr::ByteSlice;
+use gix::hash::ObjectId;
+use gix::merge::tree::TreatAsUnresolved;
+use gix::refs::Target;
+use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit};
+use gix_pack::data::output;
+use landfall_core::{CommitId, Fault, GitWork, Merge, Move};
+
+/// A git repository and the name of its shared branch.
+pub struct Git {
+    repo: gix::ThreadSafeRepository,
+    shared: gix::refs::FullName,
+}
+
+impl Git {
+    /// Opens the repository at `path`, whose shared branch is `shared` (such as `main`).
+    pub fn open(path: &Path, shared: &str) -> Result<Self, Fault> {
+        let repo = gix::open(path).map_err(fault("open the repository"))?;
+        let shared = format!("refs/heads/{shared}")
+            .try_into()
+            .map_err(fault("read the shared branch's name"))?;
+        Ok(Git {
+            repo: repo.into_sync(),
+            shared,
+        })
+    }
+
+    /// Makes a git pack of the commits in `work` that `since` does not have,
+    /// with every file and folder they add, for the server to take in.
+    pub fn pack(&self, work: &CommitId, since: &CommitId) -> Result<Vec<u8>, Fault> {
+        let repo = self.repo();
+        let new_commits: Vec<ObjectId> = repo
+            .rev_walk([id(&repo, work)?])
+            .with_hidden([id(&repo, since)?])
+            .all()
+            .map_err(fault("list the new commits"))?
+            .map(|info| info.map(|info| info.id))
+            .collect::<Result<_, _>>()
+            .map_err(fault("list the new commits"))?;
+        let mut objects = repo.objects.clone().into_inner();
+        // Making a pack keeps the place of each object, so the packs holding them must stay open.
+        objects.prevent_pack_unload();
+        let interrupt = AtomicBool::new(false);
+        let (counts, _) = output::count::objects_unthreaded(
+            &objects,
+            &mut new_commits.into_iter().map(Ok),
+            &gix::progress::Discard,
+            &interrupt,
+            output::count::objects::ObjectExpansion::TreeAdditionsComparedToAncestor,
+        )
+        .map_err(fault("find what the new commits add"))?;
+        let total = counts.len() as u32;
+        let entries = output::entry::iter_from_counts(
+            counts,
+            objects,
+            Box::new(gix::progress::Discard),
+            output::entry::iter_from_counts::Options {
+                thread_limit: Some(1),
+                ..Default::default()
+            },
+        )
+        .map_err(fault("make the pack"))?;
+        let mut writer = output::bytes::FromEntriesIter::new(
+            gix::parallel::InOrderIter::from(entries),
+            Vec::new(),
+            total,
+            gix_pack::data::Version::V2,
+            repo.object_hash(),
+        );
+        for written in &mut writer {
+            written.map_err(fault("write the pack"))?;
+        }
+        Ok(writer.into_write())
+    }
+
+    fn repo(&self) -> gix::Repository {
+        let mut repo = self.repo.to_thread_local();
+        // A merge reads the same files many times, so keep them in memory once read.
+        repo.object_cache_size_if_unset(64 << 20);
+        repo
+    }
+}
+
+impl GitWork for Git {
+    fn tip(&self) -> Result<CommitId, Fault> {
+        let repo = self.repo();
+        let tip = repo
+            .find_reference(&self.shared)
+            .map_err(fault("find the shared branch"))?
+            .into_fully_peeled_id()
+            .map_err(fault("read the shared branch"))?;
+        Ok(CommitId(tip.to_string()))
+    }
+
+    fn merge(&self, onto: &CommitId, work: &CommitId) -> Result<Merge, Fault> {
+        let repo = self.repo();
+        let (onto, work) = (id(&repo, onto)?, id(&repo, work)?);
+        let options = repo
+            .tree_merge_options()
+            .map_err(fault("read the merge settings"))?;
+        let mut outcome = repo
+            .merge_commits(onto, work, Default::default(), options.into())
+            .map_err(fault("merge the work"))?;
+        let unresolved = TreatAsUnresolved::git();
+        if outcome.tree_merge.has_unresolved_conflicts(unresolved) {
+            let mut files: Vec<String> = outcome
+                .tree_merge
+                .conflicts
+                .iter()
+                .filter(|conflict| conflict.is_unresolved(unresolved))
+                .flat_map(|conflict| [conflict.ours.location(), conflict.theirs.location()])
+                .map(|path| path.to_str_lossy().into_owned())
+                .collect();
+            files.sort();
+            files.dedup();
+            return Ok(Merge::Clash(files));
+        }
+        let tree = outcome
+            .tree_merge
+            .tree
+            .write()
+            .map_err(fault("write the merged files"))?;
+        let mut time = gix::date::parse::TimeBuf::default();
+        let landfall = landfall();
+        let landfall = landfall.to_ref(&mut time);
+        let message = format!("Land {work}");
+        let merged = repo
+            .new_commit_as(landfall, landfall, message, tree, [onto, work])
+            .map_err(fault("write the merge commit"))?;
+        Ok(Merge::Merged(CommitId(merged.id.to_string())))
+    }
+
+    fn content(&self, at: &CommitId, path: &str) -> Result<Option<String>, Fault> {
+        let repo = self.repo();
+        let tree = repo
+            .find_commit(id(&repo, at)?)
+            .map_err(fault("find the commit"))?
+            .tree()
+            .map_err(fault("read the commit's files"))?;
+        let entry = if path.is_empty() {
+            None
+        } else {
+            match tree
+                .lookup_entry_by_path(path)
+                .map_err(fault("find the path"))?
+            {
+                Some(entry) => Some(entry),
+                None => return Ok(None),
+            }
+        };
+        let folder = match entry {
+            Some(entry) if !entry.mode().is_tree() => {
+                return Ok(Some(entry.object_id().to_string()));
+            }
+            Some(entry) => entry
+                .object()
+                .map_err(fault("read the folder"))?
+                .into_tree(),
+            None => tree,
+        };
+        Ok(Some(listing_id(&folder)?.to_string()))
+    }
+
+    fn move_shared(&self, from: &CommitId, to: &CommitId) -> Result<Move, Fault> {
+        let repo = self.repo();
+        let (from, to) = (id(&repo, from)?, id(&repo, to)?);
+        let edit = RefEdit {
+            change: Change::Update {
+                log: LogChange::default(),
+                expected: PreviousValue::MustExistAndMatch(Target::Object(from)),
+                new: Target::Object(to),
+            },
+            name: self.shared.clone(),
+            deref: false,
+        };
+        let mut time = gix::date::parse::TimeBuf::default();
+        let landfall = landfall();
+        match repo.edit_references_as([edit], Some(landfall.to_ref(&mut time))) {
+            Ok(_) => Ok(Move::Moved),
+            // The edit is refused when the branch no longer points at `from`; anything else is a real fault.
+            Err(refused) => match id(&repo, &self.tip()?)? {
+                tip if tip != from => Ok(Move::SomeoneMovedIt),
+                _ => Err(fault("move the shared branch")(refused)),
+            },
+        }
+    }
+
+    fn take_in(&self, pack: &[u8]) -> Result<(), Fault> {
+        let repo = self.repo();
+        let interrupt = AtomicBool::new(false);
+        gix_pack::Bundle::write_to_directory(
+            &mut &*pack,
+            Some(&repo.objects.store_ref().path().join("pack")),
+            &mut gix::progress::Discard,
+            &interrupt,
+            Some(&repo.objects),
+            repo.object_hash(),
+            Default::default(),
+        )
+        .map_err(fault("take in the agent's commits"))?;
+        Ok(())
+    }
+}
+
+/// The id of a folder's listing: the id git would give a file holding the
+/// folder's names, one a line, sorted, with a slash after each folder. It
+/// changes when a name in the folder does, and not when a file's content does.
+fn listing_id(folder: &gix::Tree<'_>) -> Result<ObjectId, Fault> {
+    let mut names: Vec<String> = folder
+        .iter()
+        .map(|entry| {
+            entry.map(|entry| {
+                let slash = if entry.mode().is_tree() { "/" } else { "" };
+                format!("{}{slash}", entry.filename().to_str_lossy())
+            })
+        })
+        .collect::<Result<_, _>>()
+        .map_err(fault("read the folder"))?;
+    names.sort();
+    gix::objs::compute_hash(
+        folder.repo().object_hash(),
+        gix::objs::Kind::Blob,
+        names.join("\n").as_bytes(),
+    )
+    .map_err(fault("name the folder's listing"))
+}
+
+fn id(repo: &gix::Repository, commit: &CommitId) -> Result<ObjectId, Fault> {
+    let id = ObjectId::from_hex(commit.0.as_bytes()).map_err(fault("read a commit id"))?;
+    if id.kind() != repo.object_hash() {
+        return Err(Fault(format!(
+            "commit id {} is not a {} id",
+            commit.0,
+            repo.object_hash()
+        )));
+    }
+    Ok(id)
+}
+
+/// Who Landfall's merge commits are made by.
+fn landfall() -> gix::actor::Signature {
+    gix::actor::Signature {
+        name: "Landfall".into(),
+        email: "landfall@localhost".into(),
+        time: gix::date::Time::now_local_or_utc(),
+    }
+}
+
+/// Turns a library error into a fault that says what Landfall was doing.
+fn fault<E: std::fmt::Display>(doing: &'static str) -> impl Fn(E) -> Fault {
+    move |error| Fault(format!("could not {doing}: {error}"))
+}

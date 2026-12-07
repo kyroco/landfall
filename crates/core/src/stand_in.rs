@@ -212,6 +212,11 @@ impl GitWork for StandInGit {
         *shared = to.clone();
         Ok(Move::Moved)
     }
+
+    fn take_in(&self, _pack: &[u8]) -> Result<(), Fault> {
+        // A stand-in agent commits straight into this repository, so its commits are already here.
+        Ok(())
+    }
 }
 
 /// Copies out to a list in memory.

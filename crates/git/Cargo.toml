@@ -1,0 +1,14 @@
+[package]
+name = "landfall-git"
+version = "0.1.0"
+description = "Landfall's git part: does the git work with a built-in git library, on SHA-1 and SHA-256 repositories."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+landfall-core = { path = "../core" }
+# The parallel feature makes a repository safe to share between threads, as the core asks of a part.
+gix = { version = "0.91", default-features = false, features = ["sha1", "sha256", "merge", "parallel"] }
+# The pack calls that make and read a git pack are in gix-pack's own features.
+gix-pack = { version = "0.78", default-features = false, features = ["generate", "streaming-input"] }

@@ -96,6 +96,8 @@ pub trait GitWork: Send + Sync {
     fn content(&self, at: &CommitId, path: &str) -> Result<Option<String>, Fault>;
     /// Moves the shared branch from `from` to `to`, only if it still points at `from`.
     fn move_shared(&self, from: &CommitId, to: &CommitId) -> Result<Move, Fault>;
+    /// Stores an agent's commits, handed in as a git pack, and moves no branch.
+    fn take_in(&self, pack: &[u8]) -> Result<(), Fault>;
 }
 
 /// Copying landed work out, so people and CI can see it.

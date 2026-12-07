@@ -20,3 +20,4 @@ Each decision about Landfall is one short record in this folder, named
 | Record | Title | Status |
 |---|---|---|
 | [ADR-0001](ADR-0001-core-and-points.md) | The core knows only the flow, and every part plugs in through a declared point | Accepted |
+| [ADR-0002](ADR-0002-git-part.md) | The git part uses gitoxide and takes an agent's work in as a git pack | Accepted |

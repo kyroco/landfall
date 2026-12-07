@@ -67,7 +67,7 @@ core.
 
 | Body of data | Its door | What it hands back |
 |---|---|---|
-| The repository's files, commits and branches | `GitWork` | Commit ids, content ids, a merge or a clash, a move or "someone moved it" |
+| The repository's files, commits and branches | `GitWork` | Commit ids, content ids, a merge or a clash, a move or "someone moved it"; it takes an agent's commits in as a git pack |
 | The results of checks | `ResultStore` | Passed, failed or unknown for a check and its inputs |
 
 No other part reads or writes these. The results part never reads a file of
@@ -106,7 +106,10 @@ content of a path in the merged commit.
 
 ## Where the code is behind this page
 
-- Every point has only its stand-in. The real parts are LAND-2 to LAND-9.
+- Only `GitWork` has a real part, `crates/git` (ADR-0002). The other real
+  parts are LAND-2 and LAND-4 to LAND-9.
+- The flow does not take an agent's commits in yet: carrying the pack to the
+  server is LAND-13, and calling `take_in` before the merge is LAND-6.
 - The flow tells only the agent that said it was done about a clash or a
   failed check. Telling both agents whose work met is LAND-6 and LAND-8.
 - "What is the state" answers the shared branch's newest commit and where the

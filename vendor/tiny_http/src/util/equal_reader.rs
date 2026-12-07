@@ -64,9 +64,12 @@ where
     R: Read,
 {
     fn drop(&mut self) {
-        let mut remaining_to_read = self.size;
         // Landfall's one change to tiny_http 0.12.0: the size left is the request's own claim, so a
-        // buffer that size let one request with no token stop the server; a small fixed one is used.
+        // buffer that size let one request with no token stop the server. A small fixed buffer is used,
+        // and past 8 MB (more than an agent's refused request carries) nothing more is read: what follows
+        // is then taken as the next request, which does not parse, so the connection closes instead of
+        // reading a huge body to its end.
+        let mut remaining_to_read = self.size.min(8 << 20);
         let mut buf = [0u8; 4096];
 
         while remaining_to_read > 0 {

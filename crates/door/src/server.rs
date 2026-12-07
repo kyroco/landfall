@@ -45,13 +45,9 @@ impl WebDoor {
     fn handle(&self, flow: &Flow, mut request: tiny_http::Request) {
         let (status, body) = self.answer(flow, &mut request);
         let json = Header::from_bytes("Content-Type", "application/json").expect("a valid header");
-        let mut response = Response::from_data(body)
+        let response = Response::from_data(body)
             .with_status_code(status)
             .with_header(json);
-        // A body too large to take is never read, so the connection it came on is closed.
-        if status == 413 {
-            response.add_header(Header::from_bytes("Connection", "close").expect("a valid header"));
-        }
         // An agent that hung up gets no answer, and nothing else is lost.
         let _ = request.respond(response);
     }

@@ -60,7 +60,10 @@ container cannot be reached from outside, so the server cannot call it.
    tiny_http throws away an unread body by first allocating a buffer the
    size the request claims, so one request with no token and a huge
    claimed size stopped the whole server; the change drains it with a
-   small fixed buffer. The maintained fork `tiny_http_dh` (one publisher,
+   small fixed buffer, and reads no more than 8 MB of it, so a refused huge
+   body is not read to its end: what follows does not parse as a request,
+   and the connection closes. (A `Connection: close` set on the response
+   is ignored by tiny_http, so it cannot do this.) The maintained fork `tiny_http_dh` (one publisher,
    Danny Heijl) has the same fix, but at 0.12.4 it also changes about 1,100
    lines (a new thread pool, TLS, logging on by default), too much to read
    and vouch for in a program that faces the network and holds the tokens.

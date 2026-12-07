@@ -493,8 +493,13 @@ fn tokens_and_problems(format: &str) {
     // The server reads no more of that body: what the sender goes on sending ends the connection.
     huge.set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
-    let _ = huge.write_all(&[b'x'; 1 << 20]);
-    let _ = huge.write_all(b"\r\n\r\n");
+    let mut line = vec![b'x'; 1022];
+    line.extend_from_slice(b"\r\n");
+    for _ in 0..(9 << 10) {
+        if huge.write_all(&line).is_err() {
+            break;
+        }
+    }
     let mut rest = Vec::new();
     std::io::Read::read_to_end(&mut huge, &mut rest)
         .expect("the server should close the connection");

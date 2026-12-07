@@ -32,18 +32,21 @@ pub struct Input {
     pub content: Option<String>,
 }
 
-/// What one run of a check gave: whether it passed, and everything it read.
+/// What one run of a check gave: whether it passed, everything it read, and
+/// the end of what it printed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckRun {
     pub passed: bool,
     pub inputs: Vec<Input>,
+    pub printed_last: String,
 }
 
 /// What the results part knows about a check with the inputs it was shown.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Known {
     Passed,
-    Failed,
+    /// The check failed, and this is the end of what it printed.
+    Failed(String),
     Unknown,
 }
 

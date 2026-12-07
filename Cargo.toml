@@ -6,3 +6,7 @@ members = ["crates/*"]
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/kyroco/landfall"
+
+# SQLite is C code that runs far slower unoptimized, so it is optimized even in test builds.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3

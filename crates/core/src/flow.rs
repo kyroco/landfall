@@ -134,7 +134,7 @@ impl Flow {
                 .lookup(&check, &mut |path| git.content(merged, path))?;
             let passed = match known {
                 Known::Passed => true,
-                Known::Failed => false,
+                Known::Failed(_) => false,
                 Known::Unknown => {
                     let run = self.parts.runner.run_on(agent, &check, merged)?;
                     self.parts.results.keep(&check, &run)?;

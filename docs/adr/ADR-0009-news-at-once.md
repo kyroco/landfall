@@ -50,10 +50,10 @@ files that one check reads are told of each other when either runs it.
 4. When an agent's own run of a check read a file it changed, every other
    agent with open work whose folder changed a file that run read is named,
    and both sides are told `News::Nearby { check, with }`, once for each
-   check and pair of agents while the work stays open. An agent changed a
-   file when its folder holds neither what its work started from nor what
-   the shared branch holds now, so an agent that merged the shared branch in
-   is not named for what others landed. A check answered from kept results
+   check and pair of agents while both works stay open. An agent changed a
+   file when its folder holds none of what the shared branch held at any
+   point since its work started, so an agent that merged the shared branch
+   in is not named for what others landed. A check answered from kept results
    ran nothing, so it tells no one.
 5. The news part (`crates/news`) keeps news in one SQLite file, one row per
    piece of news, taken and deleted in one transaction.
@@ -61,9 +61,10 @@ files that one check reads are told of each other when either runs it.
 ## Rationale
 
 Waiting is part of the flow, not of how news is stored, so it lives once in
-the core. Comparing an agent's folder with the commit its work started from
-and with the shared branch is what "changing a file" means, and all three
-are already reachable through `AgentFiles` and `GitWork`.
+the core. Comparing an agent's folder with every commit the shared branch
+held since its work started is what "changing a file" means; the flow
+already keeps those landings, and reads both sides through `AgentFiles` and
+`GitWork`.
 
 ## Architecture Alignment
 

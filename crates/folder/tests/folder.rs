@@ -147,6 +147,11 @@ fn every_file_reads_as_git_holds_it_and_git_works(format: &str) {
     fs::rename(folder.join("new.txt"), folder.join("made/moved.txt")).unwrap();
     fs::set_permissions(folder.join("a.txt"), fs::Permissions::from_mode(0o755)).unwrap();
     std::os::unix::fs::symlink("made/moved.txt", folder.join("link2")).unwrap();
+    // A second name that comes and goes must leave the first one working, as a local clone does to git's objects.
+    fs::hard_link(folder.join("a.txt"), folder.join("hard.txt")).unwrap();
+    fs::remove_file(folder.join("hard.txt")).unwrap();
+    git(&folder, &["clone", "-q", ".", "copy"]);
+    fs::remove_dir_all(folder.join("copy")).unwrap();
     let changed = git(&folder, &["status", "--porcelain"]);
     assert!(
         changed.contains("a.txt")
@@ -204,7 +209,7 @@ fn a_run_holds_every_file_opened_folder_listed_and_path_missing() {
         .run(
             &agent,
             &mut sh(
-                "cat a.txt > /dev/null; ls nested > /dev/null; test -e nope; \
+                "ln a.txt hard.txt; cat a.txt > /dev/null; ls nested > /dev/null; test -e nope; \
                      sh -c 'cat nested/deep/file.txt > /dev/null; ./bin/run.sh > /dev/null'; \
                      python3 -c 'import os; os.path.exists(\"gone/away\")'; exit 3",
             ),

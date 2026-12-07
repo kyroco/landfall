@@ -191,7 +191,14 @@ fn with_ignores<T>(
         )
         .map_err(|e| failed("read the ignore rules", e))?;
     let mut first_ignored = |path: &str| -> Result<Option<String>, Fault> {
-        if path.is_empty() || index.entry_by_path(path.into()).is_some() {
+        // A tracked file, or a folder holding one, is never ignored, as in git.
+        let folder = format!("{path}/");
+        if path.is_empty()
+            || index.entry_by_path(path.into()).is_some()
+            || index
+                .prefixed_entries(folder.as_str().into())
+                .is_some_and(|e| !e.is_empty())
+        {
             return Ok(None);
         }
         let mut excluded = |part: &str, mode: Mode| -> Result<bool, Fault> {

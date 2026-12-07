@@ -45,7 +45,8 @@ Eastern: "yes to both".
    is left out of its inputs when git ignores it in that checkout: the
    `.gitignore` files in the folder, `.git/info/exclude` and the user's
    global excludes file, read with gitoxide. A path under a folder git
-   ignores is ignored. A path git tracks is never ignored, as in git. A
+   ignores is ignored. A path git tracks, or a folder holding one, is never
+   ignored, as in git. A
    missing path is left out when git would ignore it as a file or a folder,
    since the run may make either there.
 2. When a run leaves any path out, the `.gitignore` file in each folder above
@@ -64,7 +65,9 @@ Git already knows which files are build output or local to one machine, in
 every language, so asking it needs no knowledge of the language. Adding the
 deciding `.gitignore` files keeps a result honest when the rules change, and
 costs one input per folder on the way to an ignored path, usually just the
-top `.gitignore`.
+top `.gitignore`. Rules from `.git/info/exclude` and the global excludes
+file live only on one machine, never in a commit, so they are trusted like
+the ignored files themselves and are not inputs.
 
 ## Architecture Alignment
 

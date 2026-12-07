@@ -1,0 +1,98 @@
+# Landfall architecture
+
+Landfall is a landing service over any git repository, used only by agents.
+This page is the shape every decision record and change is checked against.
+The rules for every change are in `CLAUDE.md` at the top of the repository;
+this page cites its design rules by number (R1 to R4) and never copies them.
+Decisions are in `docs/adr`. Written December 7, 2026 for LAND-1.
+
+## The flow
+
+1. An agent asks to **start work**. It gets a folder holding the files of the
+   shared branch.
+2. The agent **runs a check** through Landfall, with any command, in any
+   language. Landfall notes every file the check opened, every folder it
+   listed, and every path it asked for that was not there, and keeps the
+   result under the check's name and the exact content of those inputs.
+3. The agent says **I am done**. Landfall merges the work onto the newest
+   shared branch without a checkout. For every check it looks up whether a
+   result is kept for that check with exactly the inputs the merged files
+   give. Only a check with no kept result runs, on the merged files, on the
+   machine of the agent that said it was done.
+4. When every check is known and passing, the shared branch moves, only if
+   nobody moved it in between (if someone did, Landfall merges onto their work
+   and looks again). The landing is a merge commit, so the agent's own commits
+   keep their ids. When the work clashes or a check fails, the shared branch
+   does not move and the agent is told.
+5. Each landed change is copied out to GitHub.
+
+The agent can also ask **what is the state** and **wait for news**. The five
+requests are `Request` in `crates/core/src/flow.rs`, and `Flow::handle`
+answers each one.
+
+## Two programs, one code base
+
+- **The server** keeps the repository and the results of checks, and is the
+  only thing that moves the shared branch.
+- **The helper** runs beside each agent, on the agent's own machine. It serves
+  the agent's folder, runs the agent's checks there, and tells the server what
+  each check read and whether it passed.
+
+Both are built from the crates under `crates/`. Neither exists yet: the front
+door issue (LAND-9) makes them.
+
+## The core and its points
+
+The core is `crates/core`. It knows only the flow and names no part (R1). Each
+job it hands out is a point, a trait in `crates/core/src/points.rs`, and each
+point has a stand-in in `crates/core/src/stand_in.rs` that keeps everything in
+memory (R2). The flow takes its parts as one `Parts` value, so whatever builds
+the program chooses each part, and the core never does.
+
+| Job | Point | First real part | Its issue |
+|---|---|---|---|
+| Doing the git work | `GitWork` | A Rust git library (gitoxide), on SHA-1 and SHA-256 | LAND-3 |
+| Copying landed work out | `CopyOut` | A push to GitHub | LAND-7 |
+| Keeping the results of checks | `ResultStore` | One SQLite file on the server | LAND-4 |
+| Giving an agent its files | `AgentFiles` | A folder on Linux that the helper serves file by file | LAND-2 |
+| Running a check | `CheckRunner` | On the agent's own machine, through the helper | LAND-5 |
+| Telling an agent news | `NewsDesk` | The answer to its open "wait for news" request | LAND-8 |
+| Taking requests from agents | `FrontDoor` | Five requests, as MCP tools and on a command line | LAND-9 |
+
+A real part is a crate of its own under `crates/`. It depends on the core and
+fills one point. Adding, removing or swapping a part changes no line of the
+core.
+
+## One way in and out of each body of data
+
+| Body of data | Its door | What it hands back |
+|---|---|---|
+| The repository's files, commits and branches | `GitWork` | Commit ids, content ids, a merge or a clash, a move or "someone moved it" |
+| The results of checks | `ResultStore` | Passed, failed or unknown for a check and its inputs |
+
+No other part reads or writes these. The results part never reads a file of
+the repository itself: the flow hands it a way to ask the git part for the
+content of a path in the merged commit.
+
+## The rules the architecture review holds
+
+- **Direction.** The core names no part, in code, tests or settings. Parts
+  depend on the core, never the reverse, and one part never names another.
+  Held by `crates/core/tests/core_names_no_part.rs` and the compiler (R1).
+- **Points.** A job the core hands out is declared as a trait in
+  `points.rs`, with a stand-in. A part reaches another only through a point
+  (R2).
+- **One way in and out.** Each body of data above is reached only through its
+  door, by a named call that hands back a plain value (R3).
+- **Simplest thing.** A point exists only for a job in the brief. No machinery
+  for a case that has not happened (R4).
+
+## Where the code is behind this page
+
+- Every point has only its stand-in. The real parts are LAND-2 to LAND-9.
+- The flow tells only the agent that said it was done about a clash or a
+  failed check. Telling both agents whose work met is LAND-6 and LAND-8.
+- "What is the state" answers the shared branch's newest commit and where the
+  asker's own work started. The other agents nearby and whether GitHub's copy
+  is behind come with LAND-8 and LAND-7.
+- Agents have names but no tokens yet. That is LAND-9.

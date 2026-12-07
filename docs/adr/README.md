@@ -1,0 +1,22 @@
+# Decision records
+
+Each decision about Landfall is one short record in this folder, named
+`ADR-NNNN-short-name.md`. A record lands like any other change.
+
+## Writing or changing a record
+
+1. A new record takes the next unused number and follows the shape of
+   ADR-0001: Status, Principle Alignment, Context, Options Considered,
+   Decision, Rationale, Architecture Alignment, Acceptance Criteria, You Are
+   Done When, and Falsifiability.
+2. When its status changes, change the Status line and its row below. The
+   file never moves or changes its name, so links hold.
+3. A record can be revised in place. Add a line under its Status saying what
+   changed and when.
+4. Numbers are never reused.
+
+## Records
+
+| Record | Title | Status |
+|---|---|---|
+| [ADR-0001](ADR-0001-core-and-points.md) | The core knows only the flow, and every part plugs in through a declared point | Accepted |

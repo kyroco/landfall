@@ -232,6 +232,50 @@ fn scenario_3_two_agents_changing_files_one_check_reads_are_told_of_each_other()
 }
 
 #[test]
+fn an_agent_that_merged_the_shared_branch_is_not_near_files_it_did_not_change() {
+    let s = setup();
+    let (ada, bob, cy) = (agent("ada"), agent("bob"), agent("cy"));
+    s.work(&ada, "a.txt", "a2");
+    s.work(&bob, "x.txt", "x2");
+    s.work(&cy, "b.txt", "b2");
+    s.landed(&ada);
+    // Bob brings Ada's a.txt into his folder, as an agent does to settle a clash.
+    s.stand_ins.files.merge_shared(&bob, "x2").unwrap();
+
+    let ran = s.ask(&cy, Request::RunCheck(Checks::One(check("both"))));
+
+    assert_eq!(ran.news, vec![]);
+    assert_eq!(s.ask(&bob, Request::State).news, vec![]);
+}
+
+#[test]
+fn agents_near_each_other_are_told_once_however_often_the_check_runs() {
+    let s = setup();
+    let (ada, bob) = (agent("ada"), agent("bob"));
+    s.work(&ada, "a.txt", "a2");
+    s.work(&bob, "b.txt", "b2");
+    // A failing check runs again each time it is asked for.
+    s.stand_ins.runner.fail("both");
+    let nearby = |with: &AgentName| News::Nearby {
+        check: check("both"),
+        with: vec![with.clone()],
+    };
+
+    let first = s.ask(&ada, Request::RunCheck(Checks::One(check("both"))));
+    let again = s.ask(&ada, Request::RunCheck(Checks::One(check("both"))));
+    let bobs = s.ask(&bob, Request::RunCheck(Checks::One(check("both"))));
+
+    assert_eq!(first.news, vec![nearby(&bob)]);
+    assert_eq!(again.news, vec![]);
+    assert_eq!(
+        bobs.news,
+        vec![nearby(&ada)],
+        "bob is told once, and ada not again"
+    );
+    assert_eq!(s.ask(&ada, Request::State).news, vec![]);
+}
+
+#[test]
 fn scenario_5_a_wait_with_nothing_to_tell_ends_with_no_news_and_can_be_asked_again() {
     let s = setup();
     let flow = Flow::new(s.stand_ins.parts.clone()).with_wait_limit(Duration::from_millis(20));

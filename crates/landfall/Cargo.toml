@@ -7,6 +7,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+# The server reads landfall.toml at start with the checks part's own reading of it.
+landfall-checks = { path = "../checks" }
 landfall-core = { path = "../core" }
 landfall-door = { path = "../door" }
 landfall-git = { path = "../git" }
@@ -15,10 +17,11 @@ landfall-github = { path = "../github" }
 landfall-news = { path = "../news" }
 landfall-results = { path = "../results" }
 landfall-work = { path = "../work" }
+# The server's own settings file.
+toml = "0.9"
 
 # The helper's parts: the agent's folder needs Linux, so only a Linux build carries them.
 [target.'cfg(target_os = "linux")'.dependencies]
-landfall-checks = { path = "../checks" }
 landfall-folder = { path = "../folder" }
 
 [dev-dependencies]

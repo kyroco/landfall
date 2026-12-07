@@ -1,8 +1,9 @@
 // An agent on another machine makes the five requests on the command line or
 // as MCP tools, through its helper, with its own name and token (LAND-13,
-// LAND-14). Each test runs a real server and real helpers as separate
-// programs, on real repositories in both formats, and each agent's requests go
-// one way on SHA-1 and the other on SHA-256, held to the same words.
+// LAND-14), on a server its owner started and gave agents to with the owner's
+// commands (LAND-15). Each test runs a real server and real helpers as
+// separate programs, on real repositories in both formats, and each agent's
+// requests go one way on SHA-1 and the other on SHA-256, held to the same words.
 #![cfg(target_os = "linux")]
 
 use std::collections::HashMap;
@@ -12,8 +13,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-
-use landfall_door::agents;
 
 const LANDFALL: &str = env!("CARGO_BIN_EXE_landfall");
 const SERVER: &str = env!("CARGO_BIN_EXE_landfall-server");
@@ -91,7 +90,8 @@ impl Stack {
         git(&source, &["commit", "-q", "-m", "first"]);
         let server = place.join("server");
         git(&place, &["clone", "-q", "--bare", "source", "server"]);
-        let data = place.join("data");
+        // Run in the repository, the server keeps its data in it.
+        let data = server.join("landfall");
         let (serving, address) = serve(&place, "127.0.0.1:0", "server");
         Stack {
             place,
@@ -136,9 +136,16 @@ impl Stack {
         helper.wait().unwrap();
     }
 
-    /// Adds an agent through the same door the owner's commands use, and hands back its token.
+    /// Adds an agent with the owner's command, and hands back the token it printed.
     fn add(&mut self, name: &str) -> String {
-        let token = agents::add(&self.data, name).unwrap();
+        let said = owner(&self.server, &["add-agent", name]);
+        assert_eq!(said.code, 0, "{}", said.text);
+        let token = said
+            .text
+            .split_whitespace()
+            .find(|word| word.starts_with("landfall_"))
+            .unwrap()
+            .to_string();
         self.tokens.push(token.clone());
         token
     }
@@ -234,25 +241,51 @@ fn log(place: &Path, name: &str) -> fs::File {
     fs::File::create(place.join(format!("{name}.log"))).unwrap()
 }
 
-/// Starts a server for the repository and data under `place`, listening at
-/// `listen` and logging to the file named `name`, and hands back its address.
+/// Starts a server with its defaults in the repository `place/server`,
+/// listening at `listen` and logging to the file named `name`, and hands back its address.
 fn serve(place: &Path, listen: &str, name: &str) -> (Child, String) {
+    let (serving, said) = serve_in(&place.join("server"), listen, log(place, name));
+    let address = said
+        .lines()
+        .next()
+        .unwrap()
+        .rsplit(' ')
+        .next()
+        .unwrap()
+        .to_string();
+    (serving, address)
+}
+
+/// Starts `landfall-server serve` in `folder`, and hands back the server and what it said on starting.
+fn serve_in(folder: &Path, listen: &str, log: fs::File) -> (Child, String) {
     let mut serving = Command::new(SERVER)
-        .args(["--branch", "main", "--listen", listen])
-        .arg("--repo")
-        .arg(place.join("server"))
-        .arg("--data")
-        .arg(place.join("data"))
+        .current_dir(folder)
+        .args(["serve", "--listen", listen])
         .stdout(Stdio::piped())
-        .stderr(log(place, name))
+        .stderr(log)
         .spawn()
         .unwrap();
-    let mut first = String::new();
-    BufReader::new(serving.stdout.take().unwrap())
-        .read_line(&mut first)
-        .unwrap();
-    let address = first.trim().rsplit(' ').next().unwrap().to_string();
-    (serving, address)
+    let mut said = String::new();
+    let mut out = BufReader::new(serving.stdout.take().unwrap());
+    // The server says how to connect an agent last.
+    while !said.contains("landfall helper") {
+        assert_ne!(
+            out.read_line(&mut said).unwrap(),
+            0,
+            "the server stopped: {said}"
+        );
+    }
+    (serving, said)
+}
+
+/// Runs one of the owner's commands in `folder`.
+fn owner(folder: &Path, args: &[&str]) -> Said {
+    Command::new(SERVER)
+        .current_dir(folder)
+        .args(args)
+        .output()
+        .unwrap()
+        .into()
 }
 
 /// One agent's way to make requests: the socket of its helper, and whether it
@@ -689,7 +722,9 @@ fn tokens_and_problems(format: &str) {
     // A token taken away is refused at once and changes nothing, and the other agent keeps working.
     let ada_folder = ada.start();
     commit(&ada_folder, "b.txt", "more\n");
-    assert!(agents::take_away(&stack.data, "ada").unwrap());
+    let said = owner(&stack.server, &["remove-agent", "ada"]);
+    assert_eq!(said.code, 0, "{}", said.text);
+    assert_problem(&owner(&stack.server, &["remove-agent", "ada"]));
     let said = ada.ask(&["done"]);
     assert!(
         said.text.contains("refused this agent's token"),
@@ -969,6 +1004,140 @@ fn open_work_outlives_a_restart(format: &str) {
     assert_logs_clean(&stack);
 }
 
+fn an_owner_starts_landfall_on_a_repository(format: &str) {
+    // A repository someone already works in, with no Landfall settings.
+    let place = scratch();
+    let repo = place.join("repo");
+    fs::create_dir_all(repo.join("docs")).unwrap();
+    git(
+        &repo,
+        &[
+            "init",
+            "-q",
+            "-b",
+            "main",
+            &format!("--object-format={format}"),
+        ],
+    );
+    commit(&repo, "a.txt", &format!("first {SECRET}\n"));
+
+    // The server starts with working defaults, run from any folder of the repository.
+    let (serving, said) = serve_in(&repo.join("docs"), "127.0.0.1:0", log(&place, "server"));
+    let address = said
+        .lines()
+        .next()
+        .unwrap()
+        .rsplit(' ')
+        .next()
+        .unwrap()
+        .to_string();
+    assert!(
+        said.starts_with("Landfall is listening at http://127.0.0.1:"),
+        "{said}"
+    );
+    assert!(said.contains("do not commit on main in "), "{said}");
+    assert!(
+        said.contains(&format!("landfall helper --server {address} --name <name>")),
+        "{said}"
+    );
+    let mut stack = Stack {
+        place: place.clone(),
+        server: repo.clone(),
+        data: repo.join(".git").join("landfall"),
+        address,
+        serving,
+        helpers: HashMap::new(),
+        tokens: vec![],
+    };
+
+    // Set up writes both settings files with every setting shown, and the owner fills in only the checks.
+    let said = owner(&repo, &["init"]);
+    assert_eq!(said.code, 0, "{}", said.text);
+    let checks = fs::read_to_string(repo.join("landfall.toml")).unwrap();
+    for setting in ["[checks]", "[checks_from]", "list =", "run ="] {
+        assert!(checks.contains(setting), "{checks}");
+    }
+    let server_settings = fs::read_to_string(stack.data.join("settings.toml")).unwrap();
+    for setting in ["branch = \"main\"", "listen =", "copy_to ="] {
+        assert!(server_settings.contains(setting), "{server_settings}");
+    }
+    assert_eq!(owner(&repo, &["init"]).code, 0);
+    assert_eq!(
+        fs::read_to_string(repo.join("landfall.toml")).unwrap(),
+        checks
+    );
+    commit(
+        &repo,
+        "landfall.toml",
+        &checks.replace("[checks]\n", "[checks]\ngood = \"cat a.txt\"\n"),
+    );
+
+    // One command adds an agent and prints its token once, and its helper works with it.
+    let said = owner(&repo, &["add-agent", "ada"]);
+    assert!(
+        said.text
+            .contains("landfall helper --server http://127.0.0.1:7777 --name ada"),
+        "{}",
+        said.text
+    );
+    let token = said
+        .text
+        .split_whitespace()
+        .find(|word| word.starts_with("landfall_"))
+        .unwrap()
+        .to_string();
+    stack.tokens.push(token.clone());
+    assert_problem(&owner(&repo, &["add-agent", "ada"]));
+    let ada = stack.helper("ada", &token).unwrap();
+    let said = ada.ask(&["start"]);
+    assert_eq!(said.code, 0, "{}", said.text);
+    assert!(ada.ask(&["check", "good"]).text.contains("passed good\n"));
+
+    // A mistake in the checks stops a server starting and the agent's start, naming the setting.
+    let bob_token = stack.add("bob");
+    let bob = stack.helper("bob", &bob_token).unwrap();
+    commit(&repo, "landfall.toml", "[check]\ngood = \"cat a.txt\"\n");
+    let said = bob.ask(&["start"]);
+    assert_problem(&said);
+    assert!(
+        said.text.contains("check is not a setting"),
+        "{}",
+        said.text
+    );
+    let said = owner(&repo, &["serve", "--listen", "127.0.0.1:0"]);
+    assert_problem(&said);
+    assert!(
+        said.text.contains("check is not a setting"),
+        "{}",
+        said.text
+    );
+    commit(&repo, "landfall.toml", &format!("[checks {SECRET}\n"));
+    let said = owner(&repo, &["serve", "--listen", "127.0.0.1:0"]);
+    assert_problem(&said);
+    assert!(said.text.contains("landfall.toml line 1"), "{}", said.text);
+    assert!(!said.text.contains(SECRET), "{}", said.text);
+    git(&repo, &["revert", "--no-edit", "HEAD", "HEAD~1"]);
+
+    // A mistake in the server's own settings stops it, naming the setting and a right value.
+    let settings = stack.data.join("settings.toml");
+    for (mistake, named) in [
+        (
+            "copy-to = \"kyroco/landfall\"\n",
+            "copy-to is not a setting",
+        ),
+        ("listen = \"here\"\n", "such as \"127.0.0.1:7777\""),
+        ("copy_to = \"landfall\"\n", "as owner/name"),
+        ("branch = \"no-such\"\n", "no branch named no-such"),
+    ] {
+        fs::write(&settings, mistake).unwrap();
+        let said = owner(&repo, &["serve"]);
+        assert_problem(&said);
+        assert!(said.text.contains(named), "{}", said.text);
+    }
+
+    assert_logs_clean(&stack);
+}
+
 #[test]
 fn open_work_outlives_a_restart_sha1() {
     open_work_outlives_a_restart("sha1");
@@ -977,4 +1146,14 @@ fn open_work_outlives_a_restart_sha1() {
 #[test]
 fn open_work_outlives_a_restart_sha256() {
     open_work_outlives_a_restart("sha256");
+}
+
+#[test]
+fn an_owner_starts_landfall_on_a_repository_sha1() {
+    an_owner_starts_landfall_on_a_repository("sha1");
+}
+
+#[test]
+fn an_owner_starts_landfall_on_a_repository_sha256() {
+    an_owner_starts_landfall_on_a_repository("sha256");
 }

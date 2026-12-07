@@ -1,21 +1,64 @@
 //! The `landfall-server` program, the one that keeps the repository. It picks
-//! each part the server uses once and hands them to the core.
+//! each part the server uses once and hands them to the core, and it holds
+//! the owner's commands: set up, add an agent, and take one away.
 
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
 use landfall_core::{Flow, FrontDoor, GitWork, Parts};
+use landfall_door::agents;
 use landfall_door::link::{HelperChecks, HelperFiles, HelperLink};
 
 const USAGE: &str = "\
-landfall-server --repo <path> --branch <name> --data <folder> [--listen <address>] [--copy-to <owner/name>]
+landfall-server serve [--branch <name>] [--listen <address>] [--copy-to <owner/name>]
+landfall-server init
+landfall-server add-agent <name>
+landfall-server remove-agent <name>
+    Run each in the repository. --repo <path> names another repository, and
+    --data <folder> another place for Landfall's data than <git folder>/landfall.
 ";
+
+/// The server's own settings file, in the data folder, so it is no check's input.
+const SERVER_SETTINGS: &str = "settings.toml";
+
+/// Where the server listens when nothing says otherwise.
+const LISTEN: &str = "127.0.0.1:7777";
+
+/// What `init` writes into the repository's working folder.
+const CHECKS_TEMPLATE: &str = r#"# Landfall's settings for this repository. Landfall reads this file from the
+# shared branch, so commit it there. Every check is run with sh at the top of
+# the agent's folder, and passes when its command ends with exit code 0.
+
+# Each check is a name and the command that runs it; remove the # and write yours.
+[checks]
+# test = "cargo test"
+# lint = "cargo clippy -- -D warnings"
+
+# Instead of listing each check, or as well, list prints one check name a line,
+# and run runs the check whose name it gets as $1.
+# [checks_from]
+# list = "cd tests && ls *.sh"
+# run = "sh \"tests/$1\""
+"#;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match serve(&args) {
+    let ended = match args.first().map(String::as_str) {
+        Some("serve") => serve(&args[1..]),
+        Some("init") => init(&args[1..]),
+        Some("add-agent") => add_agent(&args[1..]),
+        Some("remove-agent") => remove_agent(&args[1..]),
+        Some(other) => Err(format!(
+            "landfall-server has no command {other:?}; the commands are:\n{USAGE}"
+        )),
+        None => Err(format!(
+            "landfall-server needs a command; the commands are:\n{USAGE}"
+        )),
+    };
+    match ended {
         Ok(()) => ExitCode::SUCCESS,
         Err(sentence) => {
             eprintln!("{sentence}");
@@ -32,34 +75,186 @@ fn flag(args: &[String], flag: &str) -> Option<String> {
         .cloned()
 }
 
-fn needed(args: &[String], name: &str) -> Result<String, String> {
-    flag(args, name)
-        .ok_or_else(|| format!("{name} is needed; start the server like this:\n{USAGE}"))
+/// The repository the command is about and where its Landfall data lives.
+struct Place {
+    repo: landfall_git::Found,
+    data: PathBuf,
+}
+
+fn place(args: &[String]) -> Result<Place, String> {
+    let start = match flag(args, "--repo") {
+        Some(path) => PathBuf::from(path),
+        None => std::env::current_dir().map_err(|e| {
+            format!("Could not tell which folder this is ({e}); give --repo the repository's path.")
+        })?,
+    };
+    let repo = landfall_git::Git::find(&start).map_err(|_| {
+        format!(
+            "{} is not in a git repository; run this in the repository Landfall serves, or give --repo its path.",
+            start.display()
+        )
+    })?;
+    let data = flag(args, "--data")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| repo.git_folder.join("landfall"));
+    Ok(Place { repo, data })
+}
+
+/// The server's settings: a flag wins over the settings file, which wins over the default.
+struct ServerSettings {
+    branch: String,
+    listen: String,
+    copy_to: Option<String>,
+}
+
+fn server_settings(args: &[String], place: &Place) -> Result<ServerSettings, String> {
+    let file = place.data.join(SERVER_SETTINGS);
+    let mut settings = ServerSettings {
+        branch: String::new(),
+        listen: LISTEN.to_string(),
+        copy_to: None,
+    };
+    let mut branch = place.repo.branch.clone();
+    match std::fs::read_to_string(&file) {
+        Ok(text) => {
+            let wrong = |setting: &str, right: &str| {
+                format!(
+                    "{}: {setting} should be {right}; mend it, then start the server again.",
+                    file.display()
+                )
+            };
+            // The error's own words are left out, since they can quote the file.
+            let table: toml::Table = text.parse().map_err(|e: toml::de::Error| {
+                let line = e
+                    .span()
+                    .map_or(1, |span| text[..span.start].matches('\n').count() + 1);
+                format!(
+                    "{} line {line} is not a setting; a setting is written as name = \"value\", then start the server again.",
+                    file.display()
+                )
+            })?;
+            for (key, value) in table {
+                let value = value.as_str().map(str::to_string);
+                match key.as_str() {
+                    "branch" => {
+                        branch = Some(value.ok_or_else(|| {
+                            wrong("branch", "a branch name in quotes, such as \"main\"")
+                        })?)
+                    }
+                    "listen" => {
+                        settings.listen = value.ok_or_else(|| {
+                            wrong("listen", "an address in quotes, such as \"127.0.0.1:7777\"")
+                        })?
+                    }
+                    "copy_to" => {
+                        settings.copy_to = Some(value.ok_or_else(|| {
+                            wrong(
+                                "copy_to",
+                                "a GitHub repository in quotes, as \"owner/name\"",
+                            )
+                        })?)
+                    }
+                    other => {
+                        return Err(format!(
+                            "{}: {other} is not a setting; the settings are branch, listen and copy_to.",
+                            file.display()
+                        ));
+                    }
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            return Err(format!(
+                "Could not read {} ({e}); check who may read it, then start the server again.",
+                file.display()
+            ));
+        }
+    }
+    if let Some(given) = flag(args, "--branch") {
+        branch = Some(given);
+    }
+    if let Some(given) = flag(args, "--listen") {
+        settings.listen = given;
+    }
+    if let Some(given) = flag(args, "--copy-to") {
+        settings.copy_to = Some(given);
+    }
+    settings.branch = branch.ok_or_else(|| {
+        format!(
+            "HEAD names no branch, so Landfall cannot tell which branch agents land on; set branch in {} or give --branch.",
+            file.display()
+        )
+    })?;
+    if settings.listen.parse::<std::net::SocketAddr>().is_err() {
+        return Err(format!(
+            "listen should be an address with a port, such as \"{LISTEN}\"; mend it in {} or in --listen.",
+            file.display()
+        ));
+    }
+    if let Some(copy_to) = &settings.copy_to {
+        let parts: Vec<&str> = copy_to.split('/').collect();
+        if parts.len() != 2
+            || parts
+                .iter()
+                .any(|part| part.is_empty() || part.contains(char::is_whitespace))
+        {
+            return Err(format!(
+                "copy_to should be a GitHub repository as owner/name, such as \"kyroco/landfall\"; mend it in {} or in --copy-to.",
+                file.display()
+            ));
+        }
+    }
+    Ok(settings)
 }
 
 fn serve(args: &[String]) -> Result<(), String> {
-    let repo = PathBuf::from(needed(args, "--repo")?);
-    let branch = needed(args, "--branch")?;
-    let data = PathBuf::from(needed(args, "--data")?);
-    let listen = flag(args, "--listen").unwrap_or_else(|| "127.0.0.1:7777".to_string());
-    std::fs::create_dir_all(&data)
-        .map_err(|e| format!("could not make {}: {e}", data.display()))?;
-    let git: Arc<dyn GitWork> = Arc::new(landfall_git::Git::open(&repo, &branch).map_err(|f| f.0)?);
-    let copy_out = match flag(args, "--copy-to") {
+    let place = place(args)?;
+    let settings = server_settings(args, &place)?;
+    let data = place.data.clone();
+    std::fs::create_dir_all(&data).map_err(|e| {
+        format!(
+            "Could not make the data folder {} ({e}); give --data a folder Landfall may write.",
+            data.display()
+        )
+    })?;
+    let git: Arc<dyn GitWork> = Arc::new(
+        landfall_git::Git::open(&place.repo.git_folder, &settings.branch).map_err(|f| f.0)?,
+    );
+    let tip = git.tip().map_err(|_| {
+        format!(
+            "The repository has no branch named {}; set branch in {} or give --branch a branch it has.",
+            settings.branch,
+            data.join(SERVER_SETTINGS).display()
+        )
+    })?;
+    // A mistake in the checks is found now by the owner, not later by every agent.
+    if let Some(bytes) = git.read(&tip, landfall_checks::SETTINGS).map_err(|f| f.0)? {
+        landfall_checks::check_settings(&bytes).map_err(|f| {
+            format!(
+                "{} on the branch {}; mend it there, then start the server again.",
+                f.0, settings.branch
+            )
+        })?;
+    }
+    let copy_out = match &settings.copy_to {
         Some(repository) => {
-            let settings = landfall_github::Settings {
-                repository,
-                branch: branch.clone(),
-            };
-            let github =
-                landfall_github::GitHub::start(git.clone(), settings, Duration::from_secs(60))
-                    .map_err(|f| f.0)?;
+            let github = landfall_github::GitHub::start(
+                git.clone(),
+                landfall_github::Settings {
+                    repository: repository.clone(),
+                    branch: settings.branch.clone(),
+                },
+                Duration::from_secs(60),
+            )
+            .map_err(|f| f.0)?;
             Some(Arc::new(github) as Arc<dyn landfall_core::CopyOut>)
         }
         None => None,
     };
-    let link = HelperLink::new(&branch, git.clone());
-    let door = landfall_door::server::open(&listen, data.clone(), link.clone()).map_err(|f| f.0)?;
+    let link = HelperLink::new(&settings.branch, git.clone());
+    let door = landfall_door::server::open(&settings.listen, data.clone(), link.clone())
+        .map_err(|f| f.0)?;
     let parts = Parts {
         git,
         copy_out,
@@ -75,7 +270,165 @@ fn serve(args: &[String]) -> Result<(), String> {
             landfall_work::SqliteWork::open(&data.join("work.sqlite")).map_err(|f| f.0)?,
         ),
     };
-    println!("Landfall is listening at http://{}", door.address());
+    let address = format!("http://{}", door.address());
+    let mut said = format!("Landfall is listening at {address}\n");
+    said += &format!(
+        "It lands work on the branch {} of {}.\n",
+        settings.branch,
+        place.repo.git_folder.display()
+    );
+    match &settings.copy_to {
+        Some(repository) => said += &format!("Each landing is copied to GitHub's {repository}.\n"),
+        None => {
+            said += &format!(
+                "Landings are not copied to GitHub; set copy_to in {} to copy them.\n",
+                data.join(SERVER_SETTINGS).display()
+            )
+        }
+    }
+    if let Some(work) = &place.repo.work_folder
+        && place.repo.branch.as_deref() == Some(settings.branch.as_str())
+    {
+        said += &format!(
+            "Landfall moves {} as work lands, so do not commit on {} in {}; work in another clone, or on another branch.\n",
+            settings.branch,
+            settings.branch,
+            work.display()
+        );
+    }
+    said += &format!(
+        "To connect an agent, add it with: landfall-server add-agent <name>\n\
+         then run this on the agent's machine, with your tunnel's address in place of this one if it has one:\n    {}\n",
+        connect(&address, "<name>", "<its token>")
+    );
+    // Said in one write, so a reader that stops after the first line never cuts the rest off.
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(said.as_bytes()).and_then(|()| out.flush());
+    drop(out);
     door.serve(&Flow::new(parts).map_err(|f| f.0)?)
         .map_err(|f| f.0)
+}
+
+/// The command an agent's machine runs to reach the server at `address`.
+fn connect(address: &str, name: &str, token: &str) -> String {
+    format!("LANDFALL_TOKEN={token} landfall helper --server {address} --name {name}")
+}
+
+fn init(args: &[String]) -> Result<(), String> {
+    let place = place(args)?;
+    let mut said = String::new();
+    match &place.repo.work_folder {
+        Some(work) => {
+            let file = work.join(landfall_checks::SETTINGS);
+            if write_new(&file, CHECKS_TEMPLATE)? {
+                said += &format!(
+                    "Wrote {}: fill in your checks, then commit it on the branch agents land on.\n",
+                    file.display()
+                );
+            } else {
+                said += &format!(
+                    "{} is already there, so it was left as it is.\n",
+                    file.display()
+                );
+            }
+        }
+        None => {
+            said += &format!(
+                "This repository has no working folder, so {} was not written; run init in a clone, and commit it there.\n",
+                landfall_checks::SETTINGS
+            )
+        }
+    }
+    let file = place.data.join(SERVER_SETTINGS);
+    let branch = place.repo.branch.as_deref().unwrap_or("main");
+    let text = format!(
+        "# The Landfall server's own settings. A flag given to landfall-server serve\n\
+         # wins over this file. The key for GitHub is never kept here: it is read\n\
+         # from the machine setting LANDFALL_GITHUB_TOKEN.\n\
+         \n\
+         # The branch agents land their work on.\n\
+         branch = \"{branch}\"\n\
+         \n\
+         # The address the server listens at; a tunnel to agents points here.\n\
+         listen = \"{LISTEN}\"\n\
+         \n\
+         # The GitHub repository each landing is copied to, as owner/name; remove the # to copy.\n\
+         # copy_to = \"owner/name\"\n"
+    );
+    std::fs::create_dir_all(&place.data).map_err(|e| {
+        format!(
+            "Could not make the data folder {} ({e}); give --data a folder Landfall may write.",
+            place.data.display()
+        )
+    })?;
+    if write_new(&file, &text)? {
+        said += &format!(
+            "Wrote {}: the server's own settings, each with what it does.\n",
+            file.display()
+        );
+    } else {
+        said += &format!(
+            "{} is already there, so it was left as it is.\n",
+            file.display()
+        );
+    }
+    print!("{said}");
+    Ok(())
+}
+
+/// Writes `text` to `file` only when no such file is there, and says whether it wrote.
+fn write_new(file: &Path, text: &str) -> Result<bool, String> {
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(file)
+    {
+        Ok(mut new) => new.write_all(text.as_bytes()).map(|()| true).map_err(|e| {
+            format!(
+                "Could not write {} ({e}); check who may write there, then run init again.",
+                file.display()
+            )
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(format!(
+            "Could not write {} ({e}); check who may write there, then run init again.",
+            file.display()
+        )),
+    }
+}
+
+/// The agent's name, the first word after the command.
+fn agent_name(args: &[String], command: &str) -> Result<String, String> {
+    args.first()
+        .filter(|arg| !arg.starts_with("--"))
+        .cloned()
+        .ok_or_else(|| {
+            format!("{command} needs the agent's name; run landfall-server {command} <name>.")
+        })
+}
+
+fn add_agent(args: &[String]) -> Result<(), String> {
+    let name = agent_name(args, "add-agent")?;
+    let place = place(args)?;
+    let settings = server_settings(args, &place)?;
+    let token = agents::add(&place.data, &name).map_err(|f| format!("{}.", f.0))?;
+    print!(
+        "{name}'s token is shown only this once: {token}\n\
+         On {name}'s machine, run this, with your tunnel's address in place of this one if it has one:\n    {}\n",
+        connect(&format!("http://{}", settings.listen), &name, &token)
+    );
+    Ok(())
+}
+
+fn remove_agent(args: &[String]) -> Result<(), String> {
+    let name = agent_name(args, "remove-agent")?;
+    let place = place(args)?;
+    if agents::take_away(&place.data, &name).map_err(|f| format!("{}.", f.0))? {
+        println!("{name} can no longer reach Landfall, from this request on.");
+        Ok(())
+    } else {
+        Err(format!(
+            "There is no agent named {name}; check the name, as add-agent gave it."
+        ))
+    }
 }

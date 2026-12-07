@@ -78,12 +78,12 @@ core.
 
 | Body of data | Its door | What it hands back |
 |---|---|---|
-| The repository's files, commits and branches | `GitWork` | Commit ids, content ids, a merge or a clash, a move or "someone moved it", a git pack of commits, a count of landings, the commit the copy out last held; it takes an agent's commits in as a git pack |
+| The repository's files, commits and branches | `GitWork` | Commit ids, content ids, the bytes of a file at a commit, a merge or a clash, a move or "someone moved it", a git pack of commits, a count of landings, the commit the copy out last held; it takes an agent's commits in as a git pack |
 | The results of checks | `ResultStore` | Passed or failed with the paths that run read (and for a failure what it printed last), or unknown, for a check and its inputs |
 | The news kept for each agent | `NewsDesk` | The agent's news, oldest first, taken once |
 | Each agent's open work | `WorkBook` (`crates/work`) | Every agent's open work as last kept: where it started, the landings since, the checks it shares |
 | An agent's folder and the checkout behind it | `AgentFiles` (`crates/folder`) | The folder's path, the commit handed in, the content id and bytes of a path in it now, and what a run read; it takes a merge in as a git pack. The folder is a git repository, so the pack of an agent's new commits comes from the git part (`GitWork`) opened on it, not from here |
-| The agents and their tokens (the `agents` file in the server's data folder) | `crates/door/src/agents.rs` | Whose a token is; it adds an agent with a new token and takes one away |
+| The agents and their tokens (the `agents` file in the server's data folder) | `crates/door/src/agents.rs`, which the owner's `add-agent` and `remove-agent` call | Whose a token is; it adds an agent with a new token and takes one away |
 
 No other part reads or writes these. The results part never reads a file of
 the repository itself: the flow hands it a way to ask the git part for the
@@ -137,10 +137,15 @@ content of a path in the merged commit.
   helpers, which the front door is handed and does not own. The same five
   requests are MCP tools through `landfall mcp`, which hands each call to the
   helper as the command line does and answers in the same words (ADR-0013).
-- The GitHub part takes its repository and branch as a value, and reads its
-  key from the machine. `landfall-server` takes them as flags for now; the
-  settings file that names them, and the owner's commands to add and take
-  away an agent, are LAND-15.
+- Settings live in two files (ADR-0014). `landfall.toml`, at the top of the
+  repository and read from the shared branch, holds only the checks, and is
+  an input of every check. The server's own settings (the branch, the address
+  it listens at, the GitHub repository it copies to) live in `settings.toml`
+  in the server's data folder, `<git folder>/landfall` by default, so they are
+  no check's input; a flag wins over that file. The key for GitHub is only
+  ever read from the machine setting `LANDFALL_GITHUB_TOKEN`. The owner's
+  commands are on `landfall-server`: `serve`, `init`, `add-agent` and
+  `remove-agent`.
 - "I am done" carries the agent's commits as a git pack, which the helper
   asks the git part for, and the flow takes in before the merge (ADR-0005,
   ADR-0012).

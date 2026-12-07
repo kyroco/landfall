@@ -86,38 +86,76 @@ struct Settings {
 }
 
 fn settings(files: &dyn AgentFiles, agent: &AgentName) -> Result<Settings, Fault> {
-    let Some(bytes) = files.read(agent, SETTINGS)? else {
-        return Ok(Settings::default());
-    };
-    let text = String::from_utf8(bytes).map_err(|_| wrong("the file", "text in UTF-8"))?;
-    let table: toml::Table = text
-        .parse()
-        .map_err(|e| Fault(format!("{SETTINGS} is not valid TOML: {e}")))?;
-    let mut settings = Settings::default();
-    if let Some(checks) = table.get("checks") {
-        let checks = checks
-            .as_table()
-            .ok_or_else(|| wrong("[checks]", "a table of check names, each = \"a command\""))?;
-        for (name, command) in checks {
-            let command = command.as_str().ok_or_else(|| {
-                wrong(
-                    &format!("checks.{name}"),
-                    "a command in quotes, such as \"cargo test\"",
-                )
-            })?;
-            settings.each.insert(name.clone(), command.to_string());
-        }
+    match files.read(agent, SETTINGS)? {
+        Some(bytes) => parse(&bytes),
+        None => Ok(Settings::default()),
     }
-    if let Some(from) = table.get("checks_from") {
-        let command = |key: &str| {
-            from.get(key).and_then(|value| value.as_str()).ok_or_else(|| {
-                wrong(
-                    &format!("checks_from.{key}"),
-                    "a command in quotes; list prints one check name a line, and run gets the name as $1",
-                )
-            })
-        };
-        settings.from = Some((command("list")?.to_string(), command("run")?.to_string()));
+}
+
+/// Says whether `bytes`, the content of a `landfall.toml`, can be read, and
+/// when it cannot, which setting is wrong and what a right one looks like.
+pub fn check_settings(bytes: &[u8]) -> Result<(), Fault> {
+    parse(bytes).map(|_| ())
+}
+
+fn parse(bytes: &[u8]) -> Result<Settings, Fault> {
+    let text = std::str::from_utf8(bytes).map_err(|_| wrong("the file", "text in UTF-8"))?;
+    // The error's own words are left out, since they can quote the file.
+    let table: toml::Table = text.parse().map_err(|e: toml::de::Error| {
+        let line = e
+            .span()
+            .map_or(1, |span| text[..span.start].matches('\n').count() + 1);
+        Fault(format!(
+            "{SETTINGS} line {line} is not a setting; a check is written under [checks] as name = \"a command\""
+        ))
+    })?;
+    let mut settings = Settings::default();
+    for (key, value) in &table {
+        match key.as_str() {
+            "checks" => {
+                let checks = value.as_table().ok_or_else(|| {
+                    wrong("[checks]", "a table of check names, each = \"a command\"")
+                })?;
+                for (name, command) in checks {
+                    let command = command.as_str().ok_or_else(|| {
+                        wrong(
+                            &format!("checks.{name}"),
+                            "a command in quotes, such as \"cargo test\"",
+                        )
+                    })?;
+                    settings.each.insert(name.clone(), command.to_string());
+                }
+            }
+            "checks_from" => {
+                let from = value.as_table().ok_or_else(|| {
+                    wrong(
+                        "[checks_from]",
+                        "a table with list = \"a command\" and run = \"a command\"",
+                    )
+                })?;
+                if let Some(other) = from.keys().find(|key| *key != "list" && *key != "run") {
+                    return Err(wrong(
+                        &format!("checks_from.{other}"),
+                        "left out; [checks_from] holds only list and run",
+                    ));
+                }
+                let command = |key: &str| {
+                    from.get(key).and_then(|value| value.as_str()).ok_or_else(|| {
+                        wrong(
+                            &format!("checks_from.{key}"),
+                            "a command in quotes; list prints one check name a line, and run gets the name as $1",
+                        )
+                    })
+                };
+                settings.from = Some((command("list")?.to_string(), command("run")?.to_string()));
+            }
+            // An unknown name is most often a misspelled one, which would quietly run no check.
+            other => {
+                return Err(Fault(format!(
+                    "{SETTINGS}: {other} is not a setting; the settings are [checks] and [checks_from]"
+                )));
+            }
+        }
     }
     Ok(settings)
 }

@@ -1,11 +1,18 @@
-// The git part on real SHA-1 and SHA-256 repositories, with no `git` program (LAND-3).
+// The git part on real SHA-1 and SHA-256 repositories, with no `git` program
+// (LAND-3), and the lander running on it (LAND-6).
 
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use gix::hash::{Kind, ObjectId};
 use gix::objs::tree::EntryKind;
 use gix::refs::transaction::PreviousValue;
-use landfall_core::{CommitId, GitWork, Merge, Move};
+use landfall_core::stand_in::{StandInCopyOut, StandInNews, StandInResults, StandInRunner};
+use landfall_core::{
+    AgentFiles, AgentName, Answer, CommitId, Fault, Flow, Folder, GitWork, Merge, Move, Parts,
+    Request,
+};
 use landfall_git::Git;
 
 const LINES: &str = "1\n2\n3\n4\n5\n6\n7\n8\n9\n";
@@ -98,6 +105,7 @@ fn every_scenario_holds_on_sha1_and_sha256_with_no_git_program() {
         names_the_files_that_clash(&folder.join("three"), kind);
         moves_the_shared_branch_only_if_nobody_moved_it(&folder.join("four"), kind);
         gives_content_ids_with_no_checkout(&folder.join("five"), kind);
+        lands_work_handed_in_as_a_pack(&folder.join("six"), kind);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }
@@ -255,4 +263,89 @@ fn gives_content_ids_with_no_checkout(folder: &Path, kind: Kind) {
         git.content(&added, "src").unwrap(),
         git.content(&at, "src").unwrap()
     );
+}
+
+/// Each agent's folder is a repository of its own; this hands the flow the commit it holds.
+#[derive(Default)]
+struct AgentRepos {
+    heads: Mutex<HashMap<AgentName, CommitId>>,
+}
+
+impl AgentFiles for AgentRepos {
+    fn give(&self, agent: &AgentName, at: &CommitId) -> Result<Folder, Fault> {
+        self.heads.lock().unwrap().insert(agent.clone(), at.clone());
+        Ok(Folder(agent.0.clone()))
+    }
+
+    fn handed_in(&self, agent: &AgentName) -> Result<CommitId, Fault> {
+        Ok(self.heads.lock().unwrap()[agent].clone())
+    }
+
+    fn content(&self, _agent: &AgentName, _path: &str) -> Result<Option<String>, Fault> {
+        Err(Fault("no check runs in the folder here".to_string()))
+    }
+}
+
+/// LAND-6: work handed in as a pack is taken in, merged, checked and landed,
+/// and a clash with it names the files and the agent who landed first.
+fn lands_work_handed_in_as_a_pack(folder: &Path, kind: Kind) {
+    let (server, server_git) = repository(&folder.join("server"), kind);
+    let start = commit(&server, None, &[("a.txt", LINES), ("b.txt", "b\n")]);
+    set_main(&server, &start);
+    let git: Arc<dyn GitWork> = Arc::new(server_git);
+    let files = Arc::new(AgentRepos::default());
+    let runner = Arc::new(StandInRunner::new(
+        git.clone(),
+        files.clone(),
+        &["unit"],
+        &["a.txt", "b.txt"],
+    ));
+    let flow = Flow::new(Parts {
+        git: git.clone(),
+        copy_out: Arc::new(StandInCopyOut::default()),
+        results: Arc::new(StandInResults::default()),
+        files: files.clone(),
+        runner: runner.clone(),
+        news: Arc::new(StandInNews::default()),
+    });
+    let (ada, bob) = (AgentName("ada".to_string()), AgentName("bob".to_string()));
+    let mut hand_in = |agent: &AgentName, a_txt: &str| {
+        let (repo, agent_git) = repository(&folder.join(&agent.0), kind);
+        assert_eq!(
+            commit(&repo, None, &[("a.txt", LINES), ("b.txt", "b\n")]),
+            start
+        );
+        let work = commit(&repo, Some(&start), &[("a.txt", a_txt)]);
+        files
+            .heads
+            .lock()
+            .unwrap()
+            .insert(agent.clone(), work.clone());
+        (work.clone(), agent_git.pack(&work, &start).unwrap())
+    };
+    for agent in [&ada, &bob] {
+        assert!(matches!(
+            flow.handle(agent, Request::StartWork).unwrap(),
+            Answer::Started(_)
+        ));
+    }
+
+    let (ada_work, pack) = hand_in(&ada, "1\nada\n3\n4\n5\n6\n7\n8\n9\n");
+    let Answer::Landed { commit: landed, .. } = flow.handle(&ada, Request::Done(pack)).unwrap()
+    else {
+        panic!("ada's work did not land");
+    };
+    assert_eq!(git.tip().unwrap(), landed);
+    assert_eq!(parents(&server, &landed), vec![start.0.clone(), ada_work.0]);
+    assert_eq!(runner.runs().len(), 1);
+
+    let (_, pack) = hand_in(&bob, "1\nbob\n3\n4\n5\n6\n7\n8\n9\n");
+    assert_eq!(
+        flow.handle(&bob, Request::Done(pack)).unwrap(),
+        Answer::Clash {
+            files: vec!["a.txt".to_string()],
+            with: vec![ada],
+        }
+    );
+    assert_eq!(git.tip().unwrap(), landed);
 }

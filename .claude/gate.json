@@ -3,5 +3,11 @@
   "starts": [
     "workflow_call",
     "workflow_dispatch"
+  ],
+  "documents": [
+    "docs/*",
+    "CLAUDE.md",
+    "LICENSE",
+    "README.md"
   ]
 }

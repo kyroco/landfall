@@ -17,6 +17,7 @@ landfall-server serve [--branch <name>] [--listen <address>] [--copy-to <owner/n
 landfall-server init
 landfall-server add-agent <name>
 landfall-server remove-agent <name>
+landfall-server --version
     Run each in the repository. --repo <path> names another repository, and
     --data <folder> another place for Landfall's data than <git folder>/landfall.
 ";
@@ -54,6 +55,10 @@ fn main() -> ExitCode {
         Some("init") => init(&args[1..]),
         Some("add-agent") => add_agent(&args[1..]),
         Some("remove-agent") => remove_agent(&args[1..]),
+        Some("--version" | "version") => {
+            println!("landfall-server {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         Some(other) => Err(format!(
             "landfall-server has no command {other:?}; the commands are:\n{USAGE}"
         )),
@@ -353,9 +358,14 @@ fn serve(args: &[String]) -> Result<(), String> {
         .map_err(|f| f.0)
 }
 
-/// The command an agent's machine runs to reach the server at `address`.
+/// Where the newest release's install script is downloaded from.
+const INSTALL: &str = "https://github.com/kyroco/landfall/releases/latest/download/install.sh";
+
+/// The one command an agent's machine runs to install Landfall and reach the server at `address`.
 fn connect(address: &str, name: &str, token: &str) -> String {
-    format!("LANDFALL_TOKEN={token} landfall helper --server {address} --name {name}")
+    format!(
+        "curl -fsSL {INSTALL} | LANDFALL_TOKEN={token} sh -s -- connect --server {address} --name {name}"
+    )
 }
 
 fn init(args: &[String]) -> Result<(), String> {

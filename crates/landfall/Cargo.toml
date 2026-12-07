@@ -27,3 +27,5 @@ landfall-folder = { path = "../folder" }
 [dev-dependencies]
 # The tests speak MCP to `landfall mcp` as an agent's client does.
 serde_json = "1"
+# The tests lay out a release with its SHA256SUMS, as the release workflow does.
+sha2 = "0.10"

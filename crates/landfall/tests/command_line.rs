@@ -6,6 +6,8 @@
 // requests go one way on SHA-1 and the other on SHA-256, held to the same words.
 #![cfg(target_os = "linux")]
 
+mod released;
+
 use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -63,6 +65,8 @@ struct Stack {
     serving: Child,
     helpers: HashMap<String, Child>,
     tokens: Vec<String>,
+    /// The home folders of agents' machines connected with the one connect command.
+    connected: Vec<PathBuf>,
 }
 
 impl Stack {
@@ -101,6 +105,7 @@ impl Stack {
             serving,
             helpers: HashMap::new(),
             tokens: vec![],
+            connected: vec![],
         }
     }
 
@@ -220,6 +225,12 @@ impl Drop for Stack {
             let _ = child.kill();
             let _ = child.wait();
         }
+        // A helper the connect command started runs on by itself, so it is stopped by its process id.
+        for home in &self.connected {
+            if let Ok(pid) = fs::read_to_string(home.join(".landfall").join("helper.pid")) {
+                let _ = Command::new("kill").arg(pid.trim()).status();
+            }
+        }
         // A helper stopped this way leaves its folders mounted, so they are let go here.
         let mounts = fs::read_to_string("/proc/mounts").unwrap_or_default();
         let place = self.place.to_string_lossy().into_owned();
@@ -268,7 +279,7 @@ fn serve_in(folder: &Path, listen: &str, log: fs::File) -> (Child, String) {
     let mut said = String::new();
     let mut out = BufReader::new(serving.stdout.take().unwrap());
     // The server says how to connect an agent last.
-    while !said.contains("landfall helper") {
+    while !said.contains("sh -s -- connect") {
         assert_ne!(
             out.read_line(&mut said).unwrap(),
             0,
@@ -448,8 +459,15 @@ fn commit(folder: &Path, file: &str, text: &str) {
 
 /// No token and no file's content appears in any log the server or a helper wrote.
 fn assert_logs_clean(stack: &Stack) {
-    for entry in fs::read_dir(&stack.place).unwrap() {
-        let path = entry.unwrap().path();
+    let connected = stack
+        .connected
+        .iter()
+        .map(|home| home.join(".landfall").join("helper.log"));
+    for path in fs::read_dir(&stack.place)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .chain(connected)
+    {
         if path.extension().is_some_and(|ext| ext == "log") {
             let text = fs::read_to_string(&path).unwrap();
             assert!(
@@ -1039,7 +1057,9 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
     );
     assert!(said.contains("do not commit on main in "), "{said}");
     assert!(
-        said.contains(&format!("landfall helper --server {address} --name <name>")),
+        said.contains(&format!(
+            "curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | LANDFALL_TOKEN=<its token> sh -s -- connect --server {address} --name <name>"
+        )),
         "{said}"
     );
     let mut stack = Stack {
@@ -1050,6 +1070,7 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
         serving,
         helpers: HashMap::new(),
         tokens: vec![],
+        connected: vec![],
     };
 
     // Set up writes both settings files with every setting shown, and the owner fills in only the checks.
@@ -1076,14 +1097,6 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
 
     // One command adds an agent and prints its token once, and its helper works with it.
     let said = owner(&repo, &["add-agent", "ada"]);
-    assert!(
-        said.text.contains(&format!(
-            "landfall helper --server {} --name ada",
-            stack.address
-        )),
-        "{}",
-        said.text
-    );
     let token = said
         .text
         .split_whitespace()
@@ -1091,6 +1104,21 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
         .unwrap()
         .to_string();
     stack.tokens.push(token.clone());
+    let connect = said
+        .text
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("curl "))
+        .unwrap_or_else(|| panic!("add-agent printed no connect command: {}", said.text))
+        .to_string();
+    assert!(
+        connect.ends_with(&format!(
+            "| LANDFALL_TOKEN={token} sh -s -- connect --server {} --name ada",
+            stack.address
+        )),
+        "{}",
+        said.text
+    );
     assert_problem(&owner(&repo, &["add-agent", "ada"]));
     // Owner commands run side by side, as a script or an agent may run them, lose no agent.
     let adding: Vec<_> = (0..16)
@@ -1106,10 +1134,71 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
         let said = owner(&repo, &["remove-agent", &format!("crowd{n}")]);
         assert_eq!(said.code, 0, "{}", said.text);
     }
-    let ada = stack.helper("ada", &token).unwrap();
+    // Ada's machine runs the one command add-agent printed: it installs Landfall from the
+    // release, with no Rust and no git, starts the helper, and gives Claude Code the tools.
+    let home = place.join("ada-home");
+    fs::create_dir_all(&home).unwrap();
+    let claude = place.join("claude");
+    fs::write(
+        &claude,
+        "#!/bin/sh\necho \"$@\" >> \"$HOME/claude-was-told\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&claude, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    // The agent commits with git, and the helper's folder is cloned with git's upload-pack.
+    let path = released::bare_path(
+        &place.join("ada-tools"),
+        &[
+            ("claude", &claude),
+            ("git", Path::new("/usr/bin/git")),
+            ("git-upload-pack", Path::new("/usr/bin/git-upload-pack")),
+        ],
+    );
+    let download = released::release(&place.join("release"));
+    stack.connected.push(home.clone());
+    let said = Said::from(released::paste(&connect, &home, &path, &download));
+    assert_eq!(said.code, 0, "{}", said.text);
+    assert!(
+        said.text.contains(&format!(
+            "is connected to {} as ada, and its helper is running",
+            stack.address
+        )),
+        "{}",
+        said.text
+    );
+    assert!(
+        said.text.contains("MCP tools in Claude Code"),
+        "{}",
+        said.text
+    );
+    let installed = home.join("bin").join("landfall");
+    assert_eq!(
+        fs::read_to_string(home.join("claude-was-told")).unwrap(),
+        format!(
+            "mcp remove --scope user landfall\nmcp add --scope user landfall -- {} mcp\n",
+            installed.display()
+        )
+    );
+    // The tools Claude Code was given and the installed commands both reach the helper connect started.
+    let ada = Agent {
+        socket: home.join(".landfall").join("helper.sock"),
+        mcp: true,
+    };
     let said = ada.ask(&["start"]);
     assert_eq!(said.code, 0, "{}", said.text);
-    assert!(ada.ask(&["check", "good"]).text.contains("passed good\n"));
+    let mut check = Command::new(&installed);
+    check.args(["check", "good"]).env("HOME", &home);
+    let said = Said::from(check.output().unwrap());
+    assert!(said.text.contains("passed good\n"), "{}", said.text);
+
+    // Connecting again, as after a restart, replaces the helper the first connect started.
+    let said = Said::from(released::paste(&connect, &home, &path, &download));
+    assert_eq!(said.code, 0, "{}", said.text);
+    assert!(
+        state(&ada).contains("The shared branch is at commit"),
+        "{}",
+        state(&ada)
+    );
 
     // A mistake in the checks stops a server starting and the agent's start, naming
     // the setting by its line and a right value, and quoting nothing of the file.

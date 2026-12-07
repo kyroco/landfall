@@ -210,9 +210,9 @@ fn a_failed_check_is_answered_with_what_it_printed_until_it_passes() {
         Known::Failed {
             printed: "test add ... FAILED\n1 failed".to_string(),
             read: vec![
-                "src".to_string(),
-                "src/extra.rs".to_string(),
-                "src/lib.rs".to_string()
+                input("src", Some("listing-1")),
+                input("src/extra.rs", None),
+                input("src/lib.rs", Some("blob-1")),
             ],
         }
     );

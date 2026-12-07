@@ -8,7 +8,7 @@ use crate::flow::{Flow, Reply, Request};
 use crate::points::{
     AgentFiles, AgentName, CheckName, CheckRun, CheckRunner, CommitId, CopyOut, CopyState, Fault,
     Folder, FrontDoor, GitWork, Input, Known, Merge, Move, News, NewsDesk, Parts, ResultStore,
-    kind,
+    counted,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -314,12 +314,8 @@ impl ResultStore for StandInResults {
             let mut same = true;
             for input in &run.inputs {
                 let now = read(&input.path)?;
-                // A folder or link only looked at counts by its kind; anything else by its content.
-                let as_kept = |content: Option<&str>| match content {
-                    Some(c) if input.looked && kind(c) != "file" => Some(kind(c).to_string()),
-                    c => c.map(str::to_string),
-                };
-                let same_input = as_kept(now.as_deref()) == as_kept(input.content.as_deref());
+                let same_input = counted(now.as_deref(), input.looked)
+                    == counted(input.content.as_deref(), input.looked);
                 if !same_input {
                     same = false;
                     break;
@@ -331,7 +327,7 @@ impl ResultStore for StandInResults {
                 } else {
                     Known::Failed {
                         printed: run.printed_last.clone(),
-                        read: run.inputs.iter().map(|input| input.path.clone()).collect(),
+                        read: run.inputs.clone(),
                     }
                 });
             }

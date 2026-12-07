@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-use landfall_core::{CheckName, CheckRun, Fault, Input, Known, ResultStore, kind};
+use landfall_core::{CheckName, CheckRun, Fault, Input, Known, ResultStore, counted};
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
@@ -98,15 +98,6 @@ fn unpack_paths(set: &str) -> impl Iterator<Item = (&str, bool)> {
         .map(|entry| (&entry[LOOKED.len_utf8()..], entry.starts_with(LOOKED)))
 }
 
-/// What an input reads as for its key: its content, or for a folder or link only looked at, the kind alone.
-fn as_kept(content: Option<&str>, looked: bool) -> Option<&str> {
-    match content {
-        // Build tools judge their kept output by the sources they only look at, so a file's bytes always count.
-        Some(content) if looked && kind(content) != "file" => Some(kind(content)),
-        content => content,
-    }
-}
-
 impl ResultStore for SqliteResults {
     fn lookup(
         &self,
@@ -134,7 +125,7 @@ impl ResultStore for SqliteResults {
             }
             let key = inputs_key(
                 unpack_paths(set)
-                    .map(|(path, looked)| (path, as_kept(now[path].as_deref(), looked))),
+                    .map(|(path, looked)| (path, counted(now[path].as_deref(), looked))),
             );
             let found: Option<(i64, bool, String)> = db
                 .prepare_cached(
@@ -161,7 +152,11 @@ impl ResultStore for SqliteResults {
             Some((_, false, printed, set)) => Known::Failed {
                 printed,
                 read: unpack_paths(set)
-                    .map(|(path, _)| path.to_string())
+                    .map(|(path, looked)| Input {
+                        path: path.to_string(),
+                        content: now[path].clone(),
+                        looked,
+                    })
                     .collect(),
             },
         })
@@ -173,7 +168,7 @@ impl ResultStore for SqliteResults {
         inputs.sort_by(|a, b| (&a.path, a.looked).cmp(&(&b.path, b.looked)));
         inputs.dedup_by(|a, b| a.path == b.path);
         let key = inputs_key(inputs.iter().map(|input| {
-            let content = as_kept(input.content.as_deref(), input.looked);
+            let content = counted(input.content.as_deref(), input.looked);
             (input.path.as_str(), content)
         }));
         let paths = pack_paths(&inputs);

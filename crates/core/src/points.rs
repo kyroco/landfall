@@ -57,6 +57,16 @@ pub fn kind(content: &str) -> &str {
     content.split_once(':').map_or(content, |(kind, _)| kind)
 }
 
+/// What of `content` counts for an input: all of it, but for a folder or link
+/// only looked at, its kind alone. Every part that compares inputs asks this.
+pub fn counted(content: Option<&str>, looked: bool) -> Option<&str> {
+    match content {
+        // Build tools judge their kept output by the sources they only look at, so a file's bytes always count.
+        Some(content) if looked && kind(content) != "file" => Some(kind(content)),
+        content => content,
+    }
+}
+
 /// What a command run in an agent's folder gave: how it ended, and everything it
 /// read there.
 #[derive(Debug)]
@@ -78,10 +88,10 @@ pub struct CheckRun {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Known {
     Passed,
-    /// The check failed: the end of what it printed, and every path that run read.
+    /// The check failed: the end of what it printed, and everything that run read.
     Failed {
         printed: String,
-        read: Vec<String>,
+        read: Vec<Input>,
     },
     Unknown,
 }

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::points::{
     AgentName, CheckName, CommitId, CopyState, Fault, Folder, Input, Known, Merge, Move, News,
-    Parts,
+    Parts, counted,
 };
 
 /// The five things an agent can ask for.
@@ -105,8 +105,8 @@ struct Open {
 /// Why a landing stopped short of moving the shared branch.
 enum Stop {
     Clash(Vec<String>),
-    /// The check, what it printed last, and every path its failing run read.
-    Failed(CheckName, String, Vec<String>),
+    /// The check, what it printed last, and everything its failing run read.
+    Failed(CheckName, String, Vec<Input>),
 }
 
 /// The open "wait for news" requests: how many each agent has open, and the
@@ -327,7 +327,7 @@ impl Flow {
         };
         let mut changed_here = false;
         for input in inputs {
-            if self.changed(shared, &input.path, &input.content)? {
+            if self.changed(shared, input, &input.content)? {
                 changed_here = true;
                 break;
             }
@@ -394,24 +394,26 @@ impl Flow {
             let Ok(now) = self.parts.files.content(agent, &input.path) else {
                 return Ok(false);
             };
-            if self.changed(shared, &input.path, &now)? {
+            if self.changed(shared, input, &now)? {
                 return Ok(true);
             }
         }
         Ok(false)
     }
 
-    /// Whether `now`, the content at `path` in an agent's folder, is the agent's
-    /// own change: none of what the shared branch held since its work started,
-    /// since an agent that merged the shared branch in changed none of that.
+    /// Whether `now`, the content of `input`'s path in an agent's folder, is the
+    /// agent's own change: none of what the shared branch held since its work
+    /// started, since an agent that merged the shared branch in changed none of that.
     fn changed(
         &self,
         shared: &[CommitId],
-        path: &str,
+        input: &Input,
         now: &Option<String>,
     ) -> Result<bool, Fault> {
+        let now = counted(now.as_deref(), input.looked);
         for commit in shared {
-            if self.parts.git.content(commit, path)? == *now {
+            let then = self.parts.git.content(commit, &input.path)?;
+            if counted(then.as_deref(), input.looked) == now {
                 return Ok(false);
             }
         }
@@ -442,10 +444,17 @@ impl Flow {
     /// that agent's name, for every agent whose landed work it met.
     fn tell_both(&self, agent: &AgentName, tip: &CommitId, stop: Stop) -> Result<Answer, Fault> {
         let read = match &stop {
-            Stop::Clash(files) => files,
-            Stop::Failed(_, _, read) => read,
+            Stop::Clash(files) => files
+                .iter()
+                .map(|path| Input {
+                    path: path.clone(),
+                    content: None,
+                    looked: false,
+                })
+                .collect(),
+            Stop::Failed(_, _, read) => read.clone(),
         };
-        let with = self.met(agent, tip, read)?;
+        let with = self.met(agent, tip, &read)?;
         let news = |with: Vec<AgentName>| match &stop {
             Stop::Clash(files) => News::Clash {
                 files: files.clone(),
@@ -472,12 +481,12 @@ impl Flow {
     }
 
     /// The agents who landed after `agent` started and up to `tip`, the shared
-    /// commit its work was merged onto, and changed any of `paths`.
+    /// commit its work was merged onto, and changed any of `read` in a way that counts.
     fn met(
         &self,
         agent: &AgentName,
         tip: &CommitId,
-        paths: &[String],
+        read: &[Input],
     ) -> Result<Vec<AgentName>, Fault> {
         let mut landings = vec![];
         if let Some(open) = self.open_work().get(agent)
@@ -496,8 +505,12 @@ impl Flow {
             if with.contains(&landing.agent) {
                 continue;
             }
-            for path in paths {
-                if git.content(&landing.before, path)? != git.content(&landing.after, path)? {
+            for input in read {
+                let before = git.content(&landing.before, &input.path)?;
+                let after = git.content(&landing.after, &input.path)?;
+                if counted(before.as_deref(), input.looked)
+                    != counted(after.as_deref(), input.looked)
+                {
                     with.push(landing.agent.clone());
                     break;
                 }
@@ -513,7 +526,7 @@ impl Flow {
         agent: &AgentName,
         tip: &CommitId,
         merged: &CommitId,
-    ) -> Result<Option<(CheckName, String, Vec<String>)>, Fault> {
+    ) -> Result<Option<(CheckName, String, Vec<Input>)>, Fault> {
         let git = &self.parts.git;
         // The agent's machine holds the shared branch up to `tip` at least, so the merge's own commits are all it lacks.
         let pack = git.pack(merged, Some(tip))?;
@@ -531,8 +544,7 @@ impl Flow {
                     if run.passed {
                         continue;
                     }
-                    let read = run.inputs.into_iter().map(|input| input.path).collect();
-                    (run.printed_last, read)
+                    (run.printed_last, run.inputs)
                 }
             };
             return Ok(Some((check, printed, read)));

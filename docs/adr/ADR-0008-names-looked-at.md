@@ -64,6 +64,10 @@ kept looked-up names for a day, so a second run never asked the folder.
    file by its content id, a folder or link by its kind. So a file's new
    bytes, a change of kind or the name going away each run the check again,
    and a folder's new names or a link's new target do not.
+6. That rule is one function in the core, `counted`. The results part, the
+   stand-ins and the flow all use it, so the flow names another agent in news
+   (a failed check, or work nearby) only for a change that counts, and a
+   failed result hands back its inputs with their flag, not bare paths.
 
 ## Rationale
 

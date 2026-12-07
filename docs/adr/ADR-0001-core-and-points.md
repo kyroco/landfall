@@ -57,8 +57,8 @@ register through points the core declares.
    refuses any line of the core that names a part or a part's library. The
    test `crates/core/tests/core_names_no_part.rs` fails if Cargo resolves any
    dependency for the core (with every feature, on every machine, of every
-   kind), or if a core file pulls in another file with `#[path]` or
-   `include!`.
+   kind), or if the compiler read any file outside `crates/core/src` to
+   build the core (its own list of the files it read, with links followed).
 6. To look up a result, the flow hands the results part a way to ask the git
    part for a path's content in the merged commit, so the results part never
    reads the repository itself.

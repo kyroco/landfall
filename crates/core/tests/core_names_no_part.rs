@@ -50,25 +50,45 @@ fn the_core_depends_on_no_other_crate() {
 }
 
 #[test]
-fn the_core_pulls_in_no_file_from_outside_its_folder() {
-    // `#[path]` and `include!` bring in code with no dependency, so the core uses neither.
-    let mut found = vec![];
-    let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
-    while let Some(folder) = folders.pop() {
-        for entry in fs::read_dir(&folder).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                folders.push(path);
-            } else if path.extension().is_some_and(|extension| extension == "rs") {
-                let text = fs::read_to_string(&path).unwrap();
-                if text.contains("#[path") || text.contains("include!(") {
-                    found.push(path.display().to_string());
+fn the_core_is_built_only_from_its_own_files() {
+    // The compiler's own list of the files it read, with links followed, so no way of pulling in a file hides it.
+    let core = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let workspace = core.join("../..").canonicalize().unwrap();
+    let own = core.join("src").canonicalize().unwrap();
+    let deps = std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let mut lists = 0;
+    let mut outside = vec![];
+    for entry in fs::read_dir(&deps).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        if !(name.starts_with("landfall_core-") && name.ends_with(".d")) {
+            continue;
+        }
+        lists += 1;
+        for line in fs::read_to_string(&path).unwrap().lines() {
+            let Some(file) = line.strip_suffix(':').filter(|file| !file.contains(": ")) else {
+                continue;
+            };
+            let file = workspace.join(file.replace("\\ ", " "));
+            // A file listed by an older build and since deleted is no longer part of the core.
+            if let Ok(real) = file.canonicalize() {
+                if !real.starts_with(&own) {
+                    outside.push(real.display().to_string());
                 }
             }
         }
     }
     assert!(
-        found.is_empty(),
-        "the core must not pull in files with #[path] or include!: {found:?}"
+        lists > 0,
+        "found no list of the core's files in {}",
+        deps.display()
+    );
+    assert!(
+        outside.is_empty(),
+        "the core must be built only from crates/core/src, but it read: {outside:?}"
     );
 }

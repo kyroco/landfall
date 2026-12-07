@@ -305,7 +305,7 @@ fn looked(ran: &FolderRun) -> BTreeMap<String, Option<String>> {
 
 #[test]
 fn a_run_holds_each_name_it_looked_at_without_opening_with_its_kind() {
-    let (folders, agent, _folder, _) = serve("sha256");
+    let (folders, agent, folder, _) = serve("sha256");
     let script = "test -f a.txt; test -L link; test -e bin/run.sh/x; \
                   python3 -c 'import os; os.path.isfile(\"nested/deep/file.txt\")'; \
                   cat nested/deep/file.txt > /dev/null";
@@ -326,6 +326,14 @@ fn a_run_holds_each_name_it_looked_at_without_opening_with_its_kind() {
         .map(|(path, kind)| (path.to_string(), Some(kind.to_string())))
         .collect();
         assert_eq!(looked, expected);
+        // A file only looked at still carries its content id, since build tools judge their output by it.
+        let a_txt = ran
+            .inputs
+            .iter()
+            .find(|input| input.path == "a.txt")
+            .unwrap();
+        let id = git(&folder, &["rev-parse", "HEAD:a.txt"]);
+        assert_eq!(a_txt.content, Some(format!("file:{id}")));
         // A name that was also opened keeps its opened input, whose content counts.
         let opened = ran
             .inputs

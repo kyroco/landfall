@@ -1191,9 +1191,19 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
     let said = Said::from(check.output().unwrap());
     assert!(said.text.contains("passed good\n"), "{}", said.text);
 
-    // Connecting again, as after a restart, replaces the helper the first connect started.
+    // Connecting again, as after a restart, replaces the helper the first connect started,
+    // and a Claude Code that cannot add the tools is named as such, not as missing.
+    fs::write(&claude, "#!/bin/sh\n[ \"$2\" = add ] && exit 1\nexit 0\n").unwrap();
     let said = Said::from(released::paste(&connect, &home, &path, &download));
     assert_eq!(said.code, 0, "{}", said.text);
+    assert!(
+        said.text.contains(&format!(
+            "Claude Code could not add the tools; to add them, run: claude mcp add --scope user landfall -- {} mcp",
+            installed.display()
+        )),
+        "{}",
+        said.text
+    );
     assert!(
         state(&ada).contains("The shared branch is at commit"),
         "{}",

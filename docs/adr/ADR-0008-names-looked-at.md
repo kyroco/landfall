@@ -50,7 +50,9 @@ kept looked-up names for a day, so a second run never asked the folder.
 
 1. A content id is the kind of what is there, a colon, then the id as before:
    `file:<id>`, `folder:<id of its listing>`, `link:<id>`. A program file is a
-   `file`. `landfall_core::kind` reads the kind from an id.
+   `file`. A pipe, socket or device in a folder is `other:` with no bytes
+   read, since no commit holds one and reading a pipe can wait for ever.
+   `landfall_core::kind` reads the kind from an id.
 2. `Input` gains `looked`: true when the check only looked at the name. Its
    `content` is the content id as now, named by the folder when the run ends,
    not read by the check. A file counts by that content id; a folder or link

@@ -41,7 +41,8 @@ pub struct Folder(pub String);
 /// it listed, or a name it only looked at, with the id of its content as the
 /// git part names content, or `None` when the path was asked for and was not there.
 /// A content id starts with the kind of what is there, `file:`, `folder:` or
-/// `link:`, and a folder's content is its listing.
+/// `link:` (or `other:` for a pipe, socket or device in a folder, which no
+/// commit holds), and a folder's content is its listing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Input {
     pub path: String,

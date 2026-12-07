@@ -121,9 +121,12 @@ pub fn content(checkout: &Path, path: &str) -> Result<Option<String>, Fault> {
         }
         names.sort();
         ("folder", names.join("\n").into_bytes())
-    } else {
+    } else if meta.is_file() {
         let bytes = std::fs::read(&real).map_err(|e| failed("read the file", e))?;
         ("file", bytes)
+    } else {
+        // A pipe, socket or device has no bytes git could hold, and reading a pipe can wait for ever.
+        ("other", Vec::new())
     };
     let id = gix::objs::compute_hash(hash, gix::objs::Kind::Blob, &bytes)
         .map_err(|e| failed("name the content", e))?;

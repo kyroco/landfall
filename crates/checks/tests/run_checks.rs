@@ -80,7 +80,7 @@ impl Setup {
             source.join("landfall.toml"),
             format!(
                 "[checks]\n\
-                 good = \"echo good >> {note}; cat a.txt\"\n\
+                 good = \"echo good >> {note}; cat a.txt; cat fixed 2>/dev/null || true\"\n\
                  bad = \"echo bad >> {note}; cat fixed 2>/dev/null || {{ echo broken; exit 1; }}\"\n\
                  \n\
                  [checks_from]\n\
@@ -235,7 +235,7 @@ fn lands_with_checks_run_on_the_merged_files(setup: &Setup) {
     let (bob_folder, _) = setup.start(&bob);
 
     // Scenario 6: nothing is known for Bob's merge, so the helper runs every check on the files the server sent.
-    fs::write(bob_folder.join("fixed"), "").unwrap();
+    fs::write(bob_folder.join("fixed"), "bob\n").unwrap();
     fs::write(bob_folder.join("tests/three.sh"), "echo three\n").unwrap();
     assert!(matches!(
         setup.ask(&bob, Request::Done(hand_in(setup, &bob, &bob_folder))),
@@ -258,7 +258,7 @@ fn lands_with_checks_run_on_the_merged_files(setup: &Setup) {
     assert_eq!(fs::read_to_string(merged.join("a.txt")).unwrap(), "ada\n");
     assert!(merged.join("fixed").exists());
 
-    // Each of those results was kept the same way, so an agent on the landed files runs nothing.
+    // Good also read Bob's file, which only the merge holds, so this finds it known only if it ran on the merge.
     let carol = AgentName("carol".into());
     setup.start(&carol);
     assert_eq!(

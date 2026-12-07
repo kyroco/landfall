@@ -63,8 +63,10 @@ lines.
    GitHub was last seen to hold is kept in Landfall's repository as
    `refs/landfall/copied`, the way git keeps a remote's branches, so the count
    holds after a restart while GitHub is away. With no such mark yet, the
-   count starts when Landfall started; with nothing landed since, the state
-   says GitHub has not been reached.
+   part keeps the shared branch's newest commit as the mark when it first
+   starts, so the count starts there and holds after a restart even if GitHub
+   never answered; with nothing landed since, the state says GitHub has not
+   been reached.
 5. A copy out is optional in `Parts`. With none set, Landfall lands as before
    and the state says the copy is not set. The answer to "I am done" no longer
    says whether the copy went through; the state says how the copy stands.

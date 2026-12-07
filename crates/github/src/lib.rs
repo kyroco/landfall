@@ -50,9 +50,14 @@ impl GitHub {
         let token = std::env::var(TOKEN_SETTING)
             .ok()
             .filter(|token| !token.is_empty());
+        let started = git.tip()?;
         let seen = git.copy_mark()?;
+        if seen.is_none() {
+            // Keeping the first start as the mark lets the count of landings outlive a restart before GitHub ever answers.
+            git.set_copy_mark(&started)?;
+        }
         let copier = Arc::new(Copier {
-            started: git.tip()?,
+            started,
             git,
             remote: Remote::new(settings, token),
             seen: Mutex::new(seen),

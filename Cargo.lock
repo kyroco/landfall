@@ -1730,6 +1730,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "landfall-news"
+version = "0.1.0"
+dependencies = [
+ "landfall-core",
+ "rusqlite",
+]
+
+[[package]]
 name = "landfall-results"
 version = "0.1.0"
 dependencies = [

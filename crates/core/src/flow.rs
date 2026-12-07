@@ -2,10 +2,12 @@
 //! It knows each part only by the point it fills.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use crate::points::{
-    AgentName, CheckName, CommitId, CopyState, Fault, Folder, Known, Merge, Move, News, Parts,
+    AgentName, CheckName, CommitId, CopyState, Fault, Folder, Input, Known, Merge, Move, News,
+    Parts,
 };
 
 /// The five things an agent can ask for.
@@ -47,9 +49,7 @@ pub enum Answer {
     /// One answer for each check asked for, in the order they were asked.
     Checks(Vec<CheckAnswer>),
     /// The work is on the shared branch as `commit`.
-    Landed {
-        commit: CommitId,
-    },
+    Landed { commit: CommitId },
     /// The work changed the same lines as the agents in `with`, in these files.
     Clash {
         files: Vec<String>,
@@ -68,10 +68,23 @@ pub enum Answer {
         open_work: Option<CommitId>,
         copy: CopyState,
     },
-    News(Option<News>),
+    /// The news a "wait for news" was answered with, empty when the wait reached its limit.
+    News(Vec<News>),
     /// The request cannot be done as asked; the words say what to do instead.
     Refused(String),
 }
+
+/// The answer to one request, and the news kept for the agent until then, so
+/// news reaches an agent with whatever it asks next.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reply {
+    pub answer: Answer,
+    pub news: Vec<News>,
+}
+
+/// How long a "wait for news" stays open when nothing happens, unless the
+/// program that builds the flow sets another limit.
+pub const WAIT_LIMIT: Duration = Duration::from_secs(30);
 
 /// One landing: who landed, and the shared branch's commit before and after it.
 #[derive(Clone)]
@@ -94,10 +107,21 @@ enum Stop {
     Failed(CheckName, String, Vec<String>),
 }
 
-/// The core. It holds the parts and which agents have work open.
+/// The open "wait for news" requests: how many each agent has open, and the
+/// news about the agent's own work handed to them and to no one else.
+#[derive(Default)]
+struct Waits {
+    open: HashMap<AgentName, usize>,
+    handed: HashMap<AgentName, Vec<News>>,
+}
+
+/// The core. It holds the parts, which agents have work open, and who waits for news.
 pub struct Flow {
     parts: Parts,
     open: Mutex<HashMap<AgentName, Open>>,
+    waits: Mutex<Waits>,
+    news_came: Condvar,
+    wait_limit: Duration,
 }
 
 impl Flow {
@@ -105,17 +129,80 @@ impl Flow {
         Flow {
             parts,
             open: Mutex::new(HashMap::new()),
+            waits: Mutex::default(),
+            news_came: Condvar::new(),
+            wait_limit: WAIT_LIMIT,
         }
     }
 
-    /// Answers one request from `agent`.
-    pub fn handle(&self, agent: &AgentName, request: Request) -> Result<Answer, Fault> {
-        match request {
-            Request::StartWork => self.start_work(agent),
-            Request::RunCheck(checks) => self.run_checks(agent, checks),
-            Request::Done(pack) => self.done(agent, &pack),
-            Request::State => self.state(agent),
-            Request::WaitForNews => Ok(Answer::News(self.parts.news.wait(agent)?)),
+    /// The same flow, with "wait for news" open for `limit` when nothing happens.
+    pub fn with_wait_limit(self, limit: Duration) -> Self {
+        Flow {
+            wait_limit: limit,
+            ..self
+        }
+    }
+
+    /// Answers one request from `agent`, with every piece of news kept for it.
+    pub fn handle(&self, agent: &AgentName, request: Request) -> Result<Reply, Fault> {
+        let answer = match request {
+            Request::StartWork => self.start_work(agent)?,
+            Request::RunCheck(checks) => self.run_checks(agent, checks)?,
+            Request::Done(pack) => self.done(agent, &pack)?,
+            Request::State => self.state(agent)?,
+            Request::WaitForNews => Answer::News(self.wait_for_news(agent)?),
+        };
+        // The news is taken after the answer is made, so news this request made comes with it.
+        let news = self.parts.news.take(agent)?;
+        Ok(Reply { answer, news })
+    }
+
+    /// Hands back the agent's news as soon as there is any, or nothing once the wait reaches its limit.
+    fn wait_for_news(&self, agent: &AgentName) -> Result<Vec<News>, Fault> {
+        let deadline = Instant::now() + self.wait_limit;
+        let mut waits = self.waits();
+        *waits.open.entry(agent.clone()).or_default() += 1;
+        let news = loop {
+            let mut news = match self.parts.news.take(agent) {
+                Ok(kept) => kept,
+                Err(fault) => break Err(fault),
+            };
+            news.extend(waits.handed.remove(agent).unwrap_or_default());
+            let now = Instant::now();
+            if !news.is_empty() || now >= deadline {
+                break Ok(news);
+            }
+            waits = match self.news_came.wait_timeout(waits, deadline - now) {
+                Ok((waits, _)) => waits,
+                Err(poisoned) => poisoned.into_inner().0,
+            };
+        };
+        let open = waits.open.get_mut(agent).map(|count| {
+            *count -= 1;
+            *count
+        });
+        if open == Some(0) {
+            waits.open.remove(agent);
+            waits.handed.remove(agent);
+        }
+        news
+    }
+
+    /// Keeps news for `agent` until its next request, and answers its open wait at once.
+    fn tell(&self, agent: &AgentName, news: News) -> Result<(), Fault> {
+        let _waits = self.waits();
+        self.parts.news.keep(agent, news)?;
+        self.news_came.notify_all();
+        Ok(())
+    }
+
+    /// Hands news about the agent's own request to its open wait, and keeps it
+    /// nowhere else, since the answer to that request already says it.
+    fn tell_if_waiting(&self, agent: &AgentName, news: News) {
+        let mut waits = self.waits();
+        if waits.open.contains_key(agent) {
+            waits.handed.entry(agent.clone()).or_default().push(news);
+            self.news_came.notify_all();
         }
     }
 
@@ -164,6 +251,7 @@ impl Flow {
             } else {
                 let run = self.parts.runner.run_in_folder(agent, &check)?;
                 self.parts.results.keep(&check, &run)?;
+                self.tell_nearby(agent, &check, &run.inputs)?;
                 CheckAnswer {
                     check,
                     passed: run.passed,
@@ -202,8 +290,76 @@ impl Flow {
         if let Some(copy_out) = &self.parts.copy_out {
             copy_out.copy(&landed);
         }
-        self.parts.news.tell(agent, News::Landed(landed.clone()))?;
+        self.tell_if_waiting(agent, News::Landed(landed.clone()));
         Ok(Answer::Landed { commit: landed })
+    }
+
+    /// When `agent` changed a file that this run of `check` read, tells it and
+    /// every other agent that changed a file the run read about each other.
+    fn tell_nearby(
+        &self,
+        agent: &AgentName,
+        check: &CheckName,
+        inputs: &[Input],
+    ) -> Result<(), Fault> {
+        let starts: Vec<(AgentName, CommitId)> = self
+            .open_work()
+            .iter()
+            .map(|(who, open)| (who.clone(), open.started.clone()))
+            .collect();
+        let Some((_, started)) = starts.iter().find(|(who, _)| who == agent) else {
+            return Ok(());
+        };
+        let git = &self.parts.git;
+        let mut changed_here = false;
+        for input in inputs {
+            if git.content(started, &input.path)? != input.content {
+                changed_here = true;
+                break;
+            }
+        }
+        if !changed_here {
+            return Ok(());
+        }
+        let mut with = vec![];
+        for (other, started) in &starts {
+            if other != agent && self.changes_any(other, started, inputs)? {
+                with.push(other.clone());
+            }
+        }
+        if with.is_empty() {
+            return Ok(());
+        }
+        with.sort();
+        for other in &with {
+            let news = News::Nearby {
+                check: check.clone(),
+                with: vec![agent.clone()],
+            };
+            self.tell(other, news)?;
+        }
+        let check = check.clone();
+        self.tell(agent, News::Nearby { check, with })
+    }
+
+    /// Whether the folder of `agent`, whose work started at `started`, now holds
+    /// a change to any of `inputs`.
+    fn changes_any(
+        &self,
+        agent: &AgentName,
+        started: &CommitId,
+        inputs: &[Input],
+    ) -> Result<bool, Fault> {
+        for input in inputs {
+            // An agent whose folder is still being made has changed nothing yet.
+            let Ok(now) = self.parts.files.content(agent, &input.path) else {
+                return Ok(false);
+            };
+            if now != self.parts.git.content(started, &input.path)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Moves the shared branch to `merged`, and on success closes the agent's
@@ -245,9 +401,9 @@ impl Flow {
             },
         };
         for other in &with {
-            self.parts.news.tell(other, news(vec![agent.clone()]))?;
+            self.tell(other, news(vec![agent.clone()]))?;
         }
-        self.parts.news.tell(agent, news(with.clone()))?;
+        self.tell_if_waiting(agent, news(with.clone()));
         Ok(match stop {
             Stop::Clash(files) => Answer::Clash { files, with },
             Stop::Failed(check, printed, _) => Answer::CheckFailed {
@@ -341,9 +497,16 @@ impl Flow {
         })
     }
 
-    fn open_work(&self) -> std::sync::MutexGuard<'_, HashMap<AgentName, Open>> {
+    fn open_work(&self) -> MutexGuard<'_, HashMap<AgentName, Open>> {
         // A panic while the lock was held leaves the map whole, so keep using it.
         self.open
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn waits(&self) -> MutexGuard<'_, Waits> {
+        // A panic while the lock was held leaves the counts whole, so keep using it.
+        self.waits
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }

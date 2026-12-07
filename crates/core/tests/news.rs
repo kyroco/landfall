@@ -1,0 +1,263 @@
+// An agent hears news at once: its work landed, a clash or a failed check with
+// other work, or another agent changing files the same check reads (LAND-8).
+
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use landfall_core::stand_in::{StandInNews, StandIns};
+use landfall_core::{
+    AgentName, Answer, CheckName, Checks, CommitId, Fault, Flow, News, NewsDesk, Parts, Reply,
+    Request,
+};
+
+/// The stand-in news desk, except that it says whose news was asked for, so a
+/// test knows an agent's "wait for news" is open before it makes news happen.
+struct WatchedNews {
+    inner: StandInNews,
+    asked: Mutex<Sender<AgentName>>,
+}
+
+impl NewsDesk for WatchedNews {
+    fn keep(&self, agent: &AgentName, news: News) -> Result<(), Fault> {
+        self.inner.keep(agent, news)
+    }
+
+    fn take(&self, agent: &AgentName) -> Result<Vec<News>, Fault> {
+        let news = self.inner.take(agent)?;
+        let _ = self.asked.lock().unwrap().send(agent.clone());
+        Ok(news)
+    }
+}
+
+struct Setup {
+    stand_ins: StandIns,
+    flow: Flow,
+    asked: Mutex<Receiver<AgentName>>,
+}
+
+/// Files `a.txt`, `b.txt`, `c.txt` and `x.txt`, and the checks `c`, reading
+/// `c.txt`, and `both`, reading `a.txt` and `b.txt`.
+fn setup() -> Setup {
+    let stand_ins = StandIns::new(
+        &[
+            ("a.txt", "a"),
+            ("b.txt", "b"),
+            ("c.txt", "c"),
+            ("x.txt", "x"),
+        ],
+        &["c", "both"],
+    );
+    stand_ins.runner.reads("c", &["c.txt"]);
+    stand_ins.runner.reads("both", &["a.txt", "b.txt"]);
+    let (tx, asked) = channel();
+    let news = Arc::new(WatchedNews {
+        inner: StandInNews::default(),
+        asked: Mutex::new(tx),
+    });
+    let flow = Flow::new(Parts {
+        news,
+        ..stand_ins.parts.clone()
+    });
+    Setup {
+        stand_ins,
+        flow,
+        asked: Mutex::new(asked),
+    }
+}
+
+fn agent(name: &str) -> AgentName {
+    AgentName(name.to_string())
+}
+
+fn check(name: &str) -> CheckName {
+    CheckName(name.to_string())
+}
+
+impl Setup {
+    fn ask(&self, agent: &AgentName, request: Request) -> Reply {
+        self.flow.handle(agent, request).unwrap()
+    }
+
+    /// Starts work for `agent`, writes `content` at `path` and commits it.
+    fn work(&self, agent: &AgentName, path: &str, content: &str) {
+        assert!(matches!(
+            self.ask(agent, Request::StartWork).answer,
+            Answer::Started { .. }
+        ));
+        self.stand_ins
+            .files
+            .edit_and_commit(agent, path, content)
+            .unwrap();
+    }
+
+    fn landed(&self, agent: &AgentName) -> CommitId {
+        match self.ask(agent, Request::Done(vec![])).answer {
+            Answer::Landed { commit } => commit,
+            other => panic!("the work did not land: {other:?}"),
+        }
+    }
+
+    /// Opens a "wait for news" for `agent`, does `meanwhile` once it is open,
+    /// and gives what the wait was answered with and what `meanwhile` gave.
+    fn wait_while<T: Send>(
+        &self,
+        agent: &AgentName,
+        meanwhile: impl FnOnce() -> T + Send,
+    ) -> (Reply, T) {
+        let asked = self.asked.lock().unwrap();
+        while asked.try_recv().is_ok() {}
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| self.ask(agent, Request::WaitForNews));
+            // The wait asks for the agent's news first, so once it has, the wait is open.
+            while asked.recv().unwrap() != *agent {}
+            let done = meanwhile();
+            (waiting.join().unwrap(), done)
+        })
+    }
+}
+
+fn news(reply: Reply) -> Vec<News> {
+    match reply.answer {
+        Answer::News(news) => news,
+        other => panic!("a wait for news was answered with {other:?}"),
+    }
+}
+
+#[test]
+fn scenario_1_an_open_wait_hears_at_once_that_the_agents_work_landed() {
+    let s = setup();
+    let ada = agent("ada");
+    s.work(&ada, "x.txt", "x2");
+
+    let (waited, landed) = s.wait_while(&ada, || s.landed(&ada));
+
+    assert_eq!(news(waited), vec![News::Landed(landed)]);
+    assert_eq!(s.ask(&ada, Request::State).news, vec![], "told once");
+}
+
+#[test]
+fn scenario_2_an_open_wait_hears_at_once_of_a_check_that_failed_with_later_work() {
+    let s = setup();
+    let (ada, bob) = (agent("ada"), agent("bob"));
+    s.work(&ada, "a.txt", "a2");
+    s.work(&bob, "b.txt", "b2");
+    s.landed(&ada);
+    // Each change passes alone; together they fail.
+    s.stand_ins.runner.fail("both");
+
+    let (waited, bob_told) = s.wait_while(&ada, || s.ask(&bob, Request::Done(vec![])));
+
+    assert_eq!(
+        news(waited),
+        vec![News::CheckFailed {
+            check: check("both"),
+            printed: "both failed".to_string(),
+            with: vec![bob.clone()],
+        }]
+    );
+    assert_eq!(
+        bob_told.answer,
+        Answer::CheckFailed {
+            check: check("both"),
+            printed: "both failed".to_string(),
+            with: vec![ada.clone()],
+        }
+    );
+    assert_eq!(bob_told.news, vec![], "bob is told once, in his answer");
+}
+
+#[test]
+fn scenario_2_an_open_wait_hears_at_once_of_a_clash_with_later_work() {
+    let s = setup();
+    let (ada, bob) = (agent("ada"), agent("bob"));
+    s.work(&ada, "x.txt", "ada's x");
+    s.work(&bob, "x.txt", "bob's x");
+    s.landed(&ada);
+
+    let (waited, bob_told) = s.wait_while(&ada, || s.ask(&bob, Request::Done(vec![])));
+
+    assert_eq!(
+        news(waited),
+        vec![News::Clash {
+            files: vec!["x.txt".to_string()],
+            with: vec![bob.clone()],
+        }]
+    );
+    assert_eq!(
+        bob_told.answer,
+        Answer::Clash {
+            files: vec!["x.txt".to_string()],
+            with: vec![ada.clone()],
+        }
+    );
+}
+
+#[test]
+fn scenario_3_two_agents_changing_files_one_check_reads_are_told_of_each_other() {
+    let s = setup();
+    let (ada, bob, cy) = (agent("ada"), agent("bob"), agent("cy"));
+    s.work(&ada, "a.txt", "a2");
+    s.work(&bob, "b.txt", "b2");
+    s.work(&cy, "x.txt", "x2");
+
+    let ran = s.ask(&ada, Request::RunCheck(Checks::One(check("both"))));
+
+    assert_eq!(
+        ran.news,
+        vec![News::Nearby {
+            check: check("both"),
+            with: vec![bob.clone()],
+        }]
+    );
+    assert_eq!(
+        s.ask(&bob, Request::State).news,
+        vec![News::Nearby {
+            check: check("both"),
+            with: vec![ada.clone()],
+        }]
+    );
+    assert_eq!(
+        s.ask(&cy, Request::State).news,
+        vec![],
+        "cy's file is not read"
+    );
+
+    // A check that reads none of the files either agent changed tells no one.
+    let ran = s.ask(&bob, Request::RunCheck(Checks::One(check("c"))));
+    assert_eq!(ran.news, vec![]);
+    assert_eq!(s.ask(&ada, Request::State).news, vec![]);
+}
+
+#[test]
+fn scenario_5_a_wait_with_nothing_to_tell_ends_with_no_news_and_can_be_asked_again() {
+    let s = setup();
+    let flow = Flow::new(s.stand_ins.parts.clone()).with_wait_limit(Duration::from_millis(20));
+    let (ada, bob) = (agent("ada"), agent("bob"));
+
+    assert_eq!(
+        flow.handle(&ada, Request::WaitForNews).unwrap(),
+        Reply {
+            answer: Answer::News(vec![]),
+            news: vec![],
+        }
+    );
+
+    // Asked again once there is news, the wait is answered with it.
+    for who in [&ada, &bob] {
+        flow.handle(who, Request::StartWork).unwrap();
+        s.stand_ins
+            .files
+            .edit_and_commit(who, "x.txt", &who.0)
+            .unwrap();
+    }
+    flow.handle(&ada, Request::Done(vec![])).unwrap();
+    flow.handle(&bob, Request::Done(vec![])).unwrap();
+    assert_eq!(
+        flow.handle(&ada, Request::WaitForNews).unwrap().answer,
+        Answer::News(vec![News::Clash {
+            files: vec!["x.txt".to_string()],
+            with: vec![bob.clone()],
+        }])
+    );
+}

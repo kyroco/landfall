@@ -115,7 +115,7 @@ impl Setup {
     }
 
     fn ask(&self, agent: &AgentName, request: Request) -> Answer {
-        self.flow.handle(agent, request).unwrap()
+        self.flow.handle(agent, request).unwrap().answer
     }
 
     fn start(&self, agent: &AgentName) -> (PathBuf, Vec<CheckName>) {

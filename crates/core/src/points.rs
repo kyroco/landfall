@@ -124,6 +124,11 @@ pub enum News {
         printed: String,
         with: Vec<AgentName>,
     },
+    /// This agent and the agents in `with` are each changing files that this check reads.
+    Nearby {
+        check: CheckName,
+        with: Vec<AgentName>,
+    },
 }
 
 /// A part could not do its job. The words say why, and never hold a token or
@@ -245,11 +250,12 @@ pub trait CheckRunner: Send + Sync {
     ) -> Result<CheckRun, Fault>;
 }
 
-/// Telling an agent news.
+/// Keeping each agent's news until the agent next asks for anything.
 pub trait NewsDesk: Send + Sync {
-    fn tell(&self, agent: &AgentName, news: News) -> Result<(), Fault>;
-    /// The agent's next news, or `None` when there is none.
-    fn wait(&self, agent: &AgentName) -> Result<Option<News>, Fault>;
+    /// Keeps `news` for `agent`, after the news already kept for it.
+    fn keep(&self, agent: &AgentName, news: News) -> Result<(), Fault>;
+    /// Hands back the news kept for `agent`, oldest first, and keeps it no longer.
+    fn take(&self, agent: &AgentName) -> Result<Vec<News>, Fault>;
 }
 
 /// Taking requests from agents. A front door hands each request to the flow

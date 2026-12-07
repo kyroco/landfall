@@ -276,7 +276,7 @@ fn agent(name: &str) -> AgentName {
 
 fn start(flow: &Flow, agent: &AgentName) {
     assert!(matches!(
-        flow.handle(agent, Request::StartWork).unwrap(),
+        flow.handle(agent, Request::StartWork).unwrap().answer,
         Answer::Started { .. }
     ));
 }
@@ -350,7 +350,7 @@ impl Setup {
     fn done(&self, flow: &Flow, agent: &AgentName) -> CommitId {
         let (started, head) = self.files.work(agent);
         let pack = self.git.pack(&head, Some(&started)).unwrap();
-        match flow.handle(agent, Request::Done(pack)).unwrap() {
+        match flow.handle(agent, Request::Done(pack)).unwrap().answer {
             Answer::Landed { commit, .. } => commit,
             other => panic!("the work did not land: {other:?}"),
         }
@@ -364,7 +364,7 @@ impl Setup {
     }
 
     fn state(&self, flow: &Flow, agent: &AgentName) -> CopyState {
-        match flow.handle(agent, Request::State).unwrap() {
+        match flow.handle(agent, Request::State).unwrap().answer {
             Answer::State { copy, .. } => copy,
             other => panic!("no state: {other:?}"),
         }

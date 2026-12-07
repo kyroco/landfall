@@ -90,7 +90,8 @@ fn a_passed_check_is_found_again_from_any_commit_and_any_agent() {
     // Ada runs the check; Bob asks for it and then lands, and both times it is answered from the store with nothing run.
     assert_eq!(
         flow.handle(&ada, Request::RunCheck(Checks::One(unit())))
-            .unwrap(),
+            .unwrap()
+            .answer,
         Answer::Checks(vec![CheckAnswer {
             check: unit(),
             passed: true,
@@ -101,7 +102,8 @@ fn a_passed_check_is_found_again_from_any_commit_and_any_agent() {
     let runs_before = stand_ins.runner.runs().len();
     assert_eq!(
         flow.handle(&bob, Request::RunCheck(Checks::One(unit())))
-            .unwrap(),
+            .unwrap()
+            .answer,
         Answer::Checks(vec![CheckAnswer {
             check: unit(),
             passed: true,
@@ -111,7 +113,7 @@ fn a_passed_check_is_found_again_from_any_commit_and_any_agent() {
     );
     assert_eq!(stand_ins.runner.runs().len(), runs_before);
     assert!(matches!(
-        flow.handle(&bob, Request::Done(vec![])).unwrap(),
+        flow.handle(&bob, Request::Done(vec![])).unwrap().answer,
         Answer::Landed { .. }
     ));
     assert_eq!(stand_ins.runner.runs().len(), runs_before);

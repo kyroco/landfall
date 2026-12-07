@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::flow::{Answer, Flow, Request};
+use crate::flow::{Flow, Reply, Request};
 use crate::points::{
     AgentFiles, AgentName, CheckName, CheckRun, CheckRunner, CommitId, CopyOut, CopyState, Fault,
     Folder, FrontDoor, GitWork, Input, Known, Merge, Move, News, NewsDesk, Parts, ResultStore,
@@ -530,49 +530,47 @@ impl CheckRunner for StandInRunner {
 /// Keeps each agent's news in a queue in memory.
 #[derive(Default)]
 pub struct StandInNews {
-    queues: Mutex<HashMap<AgentName, VecDeque<News>>>,
+    queues: Mutex<HashMap<AgentName, Vec<News>>>,
 }
 
 impl NewsDesk for StandInNews {
-    fn tell(&self, agent: &AgentName, news: News) -> Result<(), Fault> {
+    fn keep(&self, agent: &AgentName, news: News) -> Result<(), Fault> {
         lock(&self.queues)
             .entry(agent.clone())
             .or_default()
-            .push_back(news);
+            .push(news);
         Ok(())
     }
 
-    fn wait(&self, agent: &AgentName) -> Result<Option<News>, Fault> {
-        Ok(lock(&self.queues)
-            .get_mut(agent)
-            .and_then(VecDeque::pop_front))
+    fn take(&self, agent: &AgentName) -> Result<Vec<News>, Fault> {
+        Ok(lock(&self.queues).remove(agent).unwrap_or_default())
     }
 }
 
-/// A front door that plays a list of requests and keeps every answer.
+/// A front door that plays a list of requests and keeps every reply.
 pub struct StandInFrontDoor {
     requests: Vec<(AgentName, Request)>,
-    answers: Mutex<Vec<Answer>>,
+    replies: Mutex<Vec<Reply>>,
 }
 
 impl StandInFrontDoor {
     pub fn new(requests: Vec<(AgentName, Request)>) -> Self {
         StandInFrontDoor {
             requests,
-            answers: Mutex::default(),
+            replies: Mutex::default(),
         }
     }
 
-    pub fn answers(&self) -> Vec<Answer> {
-        lock(&self.answers).clone()
+    pub fn replies(&self) -> Vec<Reply> {
+        lock(&self.replies).clone()
     }
 }
 
 impl FrontDoor for StandInFrontDoor {
     fn serve(&self, flow: &Flow) -> Result<(), Fault> {
         for (agent, request) in &self.requests {
-            let answer = flow.handle(agent, request.clone())?;
-            lock(&self.answers).push(answer);
+            let reply = flow.handle(agent, request.clone())?;
+            lock(&self.replies).push(reply);
         }
         Ok(())
     }

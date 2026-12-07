@@ -129,10 +129,12 @@ fn setup() -> Setup {
         holds: Mutex::default(),
         merges: Arc::default(),
     });
+    // A wait for news with nothing kept ends at once, so a test reads what is kept without waiting.
     let flow = Flow::new(Parts {
         git: git.clone(),
         ..stand_ins.parts.clone()
-    });
+    })
+    .with_wait_limit(Duration::ZERO);
     Setup {
         stand_ins,
         git,
@@ -150,7 +152,7 @@ fn check(name: &str) -> CheckName {
 
 impl Setup {
     fn ask(&self, agent: &AgentName, request: Request) -> Answer {
-        self.flow.handle(agent, request).unwrap()
+        self.flow.handle(agent, request).unwrap().answer
     }
 
     /// Starts work for `agent`, writes `content` at `path` and commits it.
@@ -193,11 +195,10 @@ impl Setup {
 
     /// Every piece of news kept for `agent`, oldest first.
     fn news(&self, agent: &AgentName) -> Vec<News> {
-        let mut all = vec![];
-        while let Answer::News(Some(news)) = self.ask(agent, Request::WaitForNews) {
-            all.push(news);
+        match self.ask(agent, Request::WaitForNews) {
+            Answer::News(news) => news,
+            other => panic!("a wait for news was answered with {other:?}"),
         }
-        all
     }
 }
 
@@ -286,23 +287,13 @@ fn scenarios_3_and_7_a_check_that_fails_together_stops_both_and_the_fix_lands() 
     assert_eq!(s.tip(), ada_landed);
     assert_eq!(
         s.news(&ada),
-        vec![
-            News::Landed(ada_landed.clone()),
-            News::CheckFailed {
-                check: check("both"),
-                printed: "both failed".to_string(),
-                with: vec![bob.clone()],
-            }
-        ]
-    );
-    assert_eq!(
-        s.news(&bob),
         vec![News::CheckFailed {
             check: check("both"),
             printed: "both failed".to_string(),
-            with: vec![ada.clone()],
+            with: vec![bob.clone()],
         }]
     );
+    assert_eq!(s.news(&bob), vec![], "bob was told in his answer");
 
     // Scenario 7: Bob fixes his file, says done again, and lands by the same rules.
     s.stand_ins
@@ -335,11 +326,11 @@ fn scenarios_4_and_7_a_clash_stops_both_and_the_fix_lands() {
     );
     assert_eq!(s.tip(), ada_landed);
     assert_eq!(
-        s.news(&ada)[1],
-        News::Clash {
+        s.news(&ada),
+        vec![News::Clash {
             files: vec!["x.txt".to_string()],
             with: vec![bob.clone()],
-        }
+        }]
     );
 
     // Scenario 7: Bob merges the shared branch into his folder, settles x.txt, and lands.
@@ -445,7 +436,7 @@ fn a_failure_names_only_agents_whose_landed_work_was_in_the_merge() {
         (bob_says.join().unwrap(), cy_says.join().unwrap())
     });
 
-    let cy_landed = s.landed(cy_answer);
+    s.landed(cy_answer);
     assert_eq!(
         bob_answer,
         Answer::CheckFailed {
@@ -454,7 +445,7 @@ fn a_failure_names_only_agents_whose_landed_work_was_in_the_merge() {
             with: vec![],
         }
     );
-    assert_eq!(s.news(&cy), vec![News::Landed(cy_landed)]);
+    assert_eq!(s.news(&cy), vec![], "cy hears nothing of bob's failure");
 }
 
 #[test]
@@ -482,5 +473,5 @@ fn a_failure_names_only_agents_who_changed_what_the_failing_run_read() {
             }
         );
     }
-    assert_eq!(s.news(&cy).len(), 1, "cy hears only that it landed");
+    assert_eq!(s.news(&cy), vec![], "cy hears nothing of bob's failure");
 }

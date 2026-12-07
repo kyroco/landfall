@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use landfall_core::stand_in::{StandInFrontDoor, StandInResults, StandIns};
 use landfall_core::{
     AgentName, Answer, CheckName, CheckRun, Checks, CopyState, Fault, Flow, FrontDoor, GitWork,
-    Known, News, Parts, Request, ResultStore,
+    Known, Parts, Request, ResultStore,
 };
 
 /// A results part the core has never seen: it counts lookups and hands the rest to the stand-in.
@@ -39,7 +39,10 @@ fn ask(flow: &Flow, agent: &AgentName, requests: Vec<Request>) -> Vec<Answer> {
             .collect(),
     );
     door.serve(flow).unwrap();
-    door.answers()
+    door.replies()
+        .into_iter()
+        .map(|reply| reply.answer)
+        .collect()
 }
 
 #[test]
@@ -77,17 +80,12 @@ fn two_agents_work_is_taken_in_merged_looked_up_and_landed() {
         vec![
             Request::RunCheck(Checks::One(unit.clone())),
             Request::Done(vec![]),
-            Request::WaitForNews,
         ],
     );
     assert!(matches!(&answers[0], Answer::Checks(ran) if ran.len() == 1 && ran[0].passed));
     let Answer::Landed { commit: ada_landed } = answers[1].clone() else {
         panic!("ada's work did not land: {:?}", answers[1]);
     };
-    assert_eq!(
-        answers[2],
-        Answer::News(Some(News::Landed(ada_landed.clone())))
-    );
     assert_eq!(
         stand_ins.git.parents(&ada_landed).unwrap(),
         vec![first, ada_work]

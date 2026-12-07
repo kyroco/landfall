@@ -325,13 +325,14 @@ fn lands_work_handed_in_as_a_pack(folder: &Path, kind: Kind) {
     };
     for agent in [&ada, &bob] {
         assert!(matches!(
-            flow.handle(agent, Request::StartWork).unwrap(),
+            flow.handle(agent, Request::StartWork).unwrap().answer,
             Answer::Started { .. }
         ));
     }
 
     let (ada_work, pack) = hand_in(&ada, "1\nada\n3\n4\n5\n6\n7\n8\n9\n");
-    let Answer::Landed { commit: landed, .. } = flow.handle(&ada, Request::Done(pack)).unwrap()
+    let Answer::Landed { commit: landed, .. } =
+        flow.handle(&ada, Request::Done(pack)).unwrap().answer
     else {
         panic!("ada's work did not land");
     };
@@ -341,7 +342,7 @@ fn lands_work_handed_in_as_a_pack(folder: &Path, kind: Kind) {
 
     let (_, pack) = hand_in(&bob, "1\nbob\n3\n4\n5\n6\n7\n8\n9\n");
     assert_eq!(
-        flow.handle(&bob, Request::Done(pack)).unwrap(),
+        flow.handle(&bob, Request::Done(pack)).unwrap().answer,
         Answer::Clash {
             files: vec!["a.txt".to_string()],
             with: vec![ada],

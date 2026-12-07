@@ -3,6 +3,9 @@
 ## Status
 
 Accepted, December 7, 2026 (LAND-4).
+
+Revised December 7, 2026 (LAND-8): the news part keeps its own SQLite file
+(ADR-0009), so AC-6 lets it reach SQLite too; every other crate still cannot.
 Revised the same day: runs are found by key through the sets of paths each check reads, so every run is kept; an agent's ask is answered from the store; the door check walks every crate.
 
 ## Principle Alignment

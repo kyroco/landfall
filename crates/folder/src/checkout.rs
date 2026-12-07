@@ -1,6 +1,7 @@
 //! The plain checkout a folder is served from, made with the git library so both
 //! SHA-1 and SHA-256 repositories work.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
@@ -106,19 +107,31 @@ pub fn content(checkout: &Path, path: &str) -> Result<Option<String>, Fault> {
         ("link", target.as_os_str().as_bytes().to_vec())
     } else if meta.is_dir() {
         let mut names = Vec::new();
-        for entry in std::fs::read_dir(&real).map_err(|e| failed("list the folder", e))? {
-            let entry = entry.map_err(|e| failed("list the folder", e))?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            // Git's own folder is never in a commit, so it is never in a listing the git part names.
-            if path.is_empty() && name == ".git" {
-                continue;
+        with_ignores(checkout, |first_ignored| {
+            for entry in std::fs::read_dir(&real).map_err(|e| failed("list the folder", e))? {
+                let entry = entry.map_err(|e| failed("list the folder", e))?;
+                let name = entry.file_name().to_string_lossy().into_owned();
+                // Git's own folder is never in a commit, so it is never in a listing the git part names.
+                if path.is_empty() && name == ".git" {
+                    continue;
+                }
+                // A name git ignores is not in any commit, so a fresh folder lists the folder without it.
+                let inner = if path.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{path}/{name}")
+                };
+                if first_ignored(&inner)?.is_some() {
+                    continue;
+                }
+                let folder = entry
+                    .file_type()
+                    .map_err(|e| failed("list the folder", e))?
+                    .is_dir();
+                names.push(if folder { format!("{name}/") } else { name });
             }
-            let folder = entry
-                .file_type()
-                .map_err(|e| failed("list the folder", e))?
-                .is_dir();
-            names.push(if folder { format!("{name}/") } else { name });
-        }
+            Ok(())
+        })?;
         names.sort();
         ("folder", names.join("\n").into_bytes())
     } else if meta.is_file() {
@@ -131,6 +144,83 @@ pub fn content(checkout: &Path, path: &str) -> Result<Option<String>, Fault> {
     let id = gix::objs::compute_hash(hash, gix::objs::Kind::Blob, &bytes)
         .map_err(|e| failed("name the content", e))?;
     Ok(Some(format!("{kind}:{id}")))
+}
+
+/// Which of `paths` git ignores in the checkout now, and the `.gitignore`
+/// files whose rules decided it: one in each folder above the first part of
+/// each path that git ignores.
+pub fn ignored<'a>(
+    checkout: &Path,
+    paths: impl IntoIterator<Item = &'a String>,
+) -> Result<(BTreeSet<String>, BTreeSet<String>), Fault> {
+    with_ignores(checkout, |first_ignored| {
+        let (mut ignored, mut rules) = (BTreeSet::new(), BTreeSet::new());
+        for path in paths {
+            if let Some(first) = first_ignored(path)? {
+                rules.insert(".gitignore".to_string());
+                let mut above = first.as_str();
+                while let Some((folder, _)) = above.rsplit_once('/') {
+                    rules.insert(format!("{folder}/.gitignore"));
+                    above = folder;
+                }
+                ignored.insert(path.clone());
+            }
+        }
+        Ok((ignored, rules))
+    })
+}
+
+/// Runs `work` with a question it can ask of any path: the first part of it
+/// that git ignores in the checkout now, or `None` when git does not ignore
+/// it. The rules are read once, as git itself reads them, and a path git
+/// tracks is never ignored, as in git.
+fn with_ignores<T>(
+    checkout: &Path,
+    work: impl FnOnce(&mut dyn FnMut(&str) -> Result<Option<String>, Fault>) -> Result<T, Fault>,
+) -> Result<T, Fault> {
+    use gix::index::entry::Mode;
+    let repo = gix::open(checkout).map_err(|e| failed("open the folder's repository", e))?;
+    let index = repo
+        .index_or_empty()
+        .map_err(|e| failed("read the index", e))?;
+    let mut stack = repo
+        .excludes(
+            &index,
+            None,
+            gix::worktree::stack::state::ignore::Source::WorktreeThenIdMappingIfNotSkipped,
+        )
+        .map_err(|e| failed("read the ignore rules", e))?;
+    let mut first_ignored = |path: &str| -> Result<Option<String>, Fault> {
+        if path.is_empty() || index.entry_by_path(path.into()).is_some() {
+            return Ok(None);
+        }
+        let mut excluded = |part: &str, mode: Mode| -> Result<bool, Fault> {
+            Ok(stack
+                .at_entry(part, Some(mode))
+                .map_err(|e| failed("read the ignore rules", e))?
+                .is_excluded())
+        };
+        let parts: Vec<&str> = path.split('/').collect();
+        for end in 1..parts.len() {
+            let folder = parts[..end].join("/");
+            if excluded(&folder, Mode::DIR)? {
+                return Ok(Some(folder));
+            }
+        }
+        let modes = match std::fs::symlink_metadata(checkout.join(path)) {
+            Ok(meta) if meta.is_dir() => vec![Mode::DIR],
+            Ok(_) => vec![Mode::FILE],
+            // A missing path is left out when git would ignore whatever the run makes there.
+            Err(_) => vec![Mode::DIR, Mode::FILE],
+        };
+        for mode in modes {
+            if excluded(path, mode)? {
+                return Ok(Some(path.to_string()));
+            }
+        }
+        Ok(None)
+    };
+    work(&mut first_ignored)
 }
 
 fn inside(path: &str) -> Result<(), Fault> {

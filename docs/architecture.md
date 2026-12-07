@@ -16,6 +16,7 @@ Decisions are in `docs/adr`. Written December 7, 2026 for LAND-1.
    listed, every name it only looked at, and every path it asked for that was
    not there, and keeps the result under the check's name and the exact
    content of those inputs (for a folder or link only looked at, its kind).
+   A path git ignores, such as build output, is not an input (ADR-0011).
 3. The agent says **I am done**. Landfall merges the work onto the newest
    shared branch without a checkout. For every check it looks up whether a
    result is kept for that check with exactly the inputs the merged files

@@ -130,10 +130,18 @@ impl AgentFiles for LinuxFolders {
         // The lock is let go so other agents' folders keep working while this command runs.
         drop(served);
         let (status, reads) = folder.run(command)?;
+        let (_, checkout) = self.places(agent)?;
+        let every = reads.opened.iter().chain(&reads.listed);
+        let every = every.chain(&reads.looked).chain(&reads.missing);
+        // A path git ignores is build output or local to this machine, which a fresh folder lacks, so it is no input (ADR-0011).
+        let (ignored, rules) = checkout::ignored(&checkout, every)?;
         let mut inputs = Vec::new();
         let read = reads.opened.union(&reads.listed).map(|path| (path, false));
         let looked = reads.looked.iter().map(|path| (path, true));
         for (path, only_looked) in read.chain(looked) {
+            if ignored.contains(path) {
+                continue;
+            }
             // A path the run found missing at first is kept as missing, even if the run then made it.
             if reads.missing.contains(path) {
                 continue;
@@ -149,11 +157,28 @@ impl AgentFiles for LinuxFolders {
                 looked: only_looked,
             });
         }
-        inputs.extend(reads.missing.into_iter().map(|path| Input {
-            path,
-            content: None,
-            looked: false,
-        }));
+        inputs.extend(
+            reads
+                .missing
+                .into_iter()
+                .filter(|path| !ignored.contains(path))
+                .map(|path| Input {
+                    path,
+                    content: None,
+                    looked: false,
+                }),
+        );
+        // The rules that left a path out count as read, so a change to them finds the result no longer known.
+        for rule in rules {
+            if !inputs.iter().any(|input| input.path == rule) {
+                let content = self.content(agent, &rule)?;
+                inputs.push(Input {
+                    path: rule,
+                    content,
+                    looked: false,
+                });
+            }
+        }
         Ok(FolderRun { status, inputs })
     }
 }

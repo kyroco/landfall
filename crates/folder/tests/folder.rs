@@ -373,16 +373,36 @@ fn a_run_holds_what_it_changed_as_it_was_when_the_run_started(format: &str) {
         )
         .unwrap();
     assert!(ran.status.success());
-    let read = read(&ran);
+    let reads = read(&ran);
     for path in ["a.txt", "nested/deep/file.txt", "bin/run.sh"] {
         assert_eq!(
-            read.get(path),
+            reads.get(path),
             Some(&Some(head(path))),
-            "{path} in {read:?}"
+            "{path} in {reads:?}"
         );
     }
-    assert_eq!(read.get("nested/deep"), Some(&deep_listing), "{read:?}");
+    assert_eq!(reads.get("nested/deep"), Some(&deep_listing), "{reads:?}");
     assert_eq!(fs::read_to_string(folder.join("a.txt")).unwrap(), "tidy\n");
+
+    // A change from outside the run, made before the run reads the file, is what the run reads.
+    let signals = scratch();
+    let (started, go) = (signals.join("started"), signals.join("go"));
+    let script = format!(
+        "touch {}; while [ ! -e {} ]; do sleep 0.05; done; cat a.txt > /dev/null",
+        started.display(),
+        go.display()
+    );
+    let ran = std::thread::scope(|s| {
+        let run = s.spawn(|| folders.run(&agent, &mut sh(&script)).unwrap());
+        while !started.exists() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        fs::write(folder.join("a.txt"), "edited\n").unwrap();
+        fs::write(&go, "").unwrap();
+        run.join().unwrap()
+    });
+    let edited = format!("file:{}", git(&folder, &["hash-object", "a.txt"]));
+    assert_eq!(read(&ran).get("a.txt"), Some(&Some(edited)));
 }
 
 #[test]

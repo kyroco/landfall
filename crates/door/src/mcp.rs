@@ -1,0 +1,155 @@
+//! The five requests as MCP tools: `landfall mcp` speaks MCP over its standard
+//! input and output to the agent, and hands each tool call to the helper the
+//! same way the command line does, so a tool answers in the same words.
+
+use std::io::{BufRead, Write};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Value, json};
+
+use crate::client;
+use crate::wire::Ask;
+
+/// The MCP versions this speaks; the last is the newest.
+const VERSIONS: [&str; 4] = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
+
+/// Reads MCP messages, one JSON object per line, from `input` until it ends,
+/// and writes each answer to `output`. Each tool call runs on a thread of its
+/// own, so a wait for news does not hold up the agent's other calls.
+pub fn serve(socket: &Path, input: impl BufRead, output: impl Write + Send + 'static) {
+    let output = Arc::new(Mutex::new(output));
+    let mut calls = vec![];
+    for line in input.lines() {
+        let Ok(line) = line else { break };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Ok(message) = serde_json::from_str::<Value>(&line) else {
+            send(
+                &output,
+                &json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "This line is not JSON."}}),
+            );
+            continue;
+        };
+        // A message with no id is a notification and gets no answer.
+        let Some(id) = message.get("id").cloned() else {
+            continue;
+        };
+        let params = message.get("params").cloned().unwrap_or(Value::Null);
+        match message.get("method").and_then(Value::as_str) {
+            Some("tools/call") => {
+                let (socket, output) = (socket.to_path_buf(), output.clone());
+                calls.push(std::thread::spawn(move || {
+                    send(&output, &answer(id, call(&socket, &params)));
+                }));
+            }
+            method => send(&output, &answer(id, reply(method, &params))),
+        }
+    }
+    for call in calls {
+        let _ = call.join();
+    }
+}
+
+fn send(output: &Mutex<impl Write>, message: &Value) {
+    let mut output = output.lock().unwrap_or_else(|e| e.into_inner());
+    let mut line = serde_json::to_vec(message).expect("plain values");
+    line.push(b'\n');
+    let _ = output.write_all(&line).and_then(|()| output.flush());
+}
+
+fn answer(id: Value, result: Result<Value, (i64, String)>) -> Value {
+    match result {
+        Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+        Err((code, message)) => {
+            json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+        }
+    }
+}
+
+fn reply(method: Option<&str>, params: &Value) -> Result<Value, (i64, String)> {
+    match method {
+        Some("initialize") => {
+            let asked = params.get("protocolVersion").and_then(Value::as_str);
+            let version = asked
+                .filter(|asked| VERSIONS.contains(asked))
+                .unwrap_or(VERSIONS[VERSIONS.len() - 1]);
+            Ok(json!({
+                "protocolVersion": version,
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "landfall", "version": env!("CARGO_PKG_VERSION")},
+                "instructions": "Landfall lands your work on the shared branch. Call start_work for a folder, commit your change there, run_check as you go, and call done to land it; state and wait_for_news tell you what other agents are doing."
+            }))
+        }
+        Some("ping") => Ok(json!({})),
+        Some("tools/list") => Ok(json!({"tools": tools()})),
+        _ => Err((
+            -32601,
+            "Landfall offers only its five tools; list them with tools/list.".to_string(),
+        )),
+    }
+}
+
+fn tools() -> Value {
+    let none = json!({"type": "object", "properties": {}});
+    json!([
+        {
+            "name": "start_work",
+            "description": "Start work: get a folder holding the newest shared branch, and the names of the repository's checks. Make and commit your change in that folder.",
+            "inputSchema": none,
+        },
+        {
+            "name": "run_check",
+            "description": "Run one check by name, or every check when no name is given, in your folder. A check that already passed on exactly these files is not run again.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"name": {"type": "string", "description": "The check to run; leave it out to run every check."}},
+            },
+        },
+        {
+            "name": "done",
+            "description": "I am done: hand in the commits in your folder. Landfall merges them onto the newest shared branch, runs only the checks it has no result for, and lands them, or says why not.",
+            "inputSchema": none,
+        },
+        {
+            "name": "state",
+            "description": "What is the state: the shared branch's newest commit, your open work and how many landings came since, the other agents with open work and the checks you share, and GitHub's copy.",
+            "inputSchema": none,
+        },
+        {
+            "name": "wait_for_news",
+            "description": "Wait for news: answers as soon as your work lands, clashes, or another agent changes files your checks read, or after about 30 seconds with no news.",
+            "inputSchema": none,
+        },
+    ])
+}
+
+/// One tool call: the same request and the same words as the command line,
+/// marked as an error whenever the command line would end with a code other than 0.
+fn call(socket: &Path, params: &Value) -> Result<Value, (i64, String)> {
+    let arguments = params.get("arguments");
+    let ask = match params.get("name").and_then(Value::as_str) {
+        Some("start_work") => Ask::StartWork,
+        Some("run_check") => Ask::RunCheck {
+            check: arguments
+                .and_then(|arguments| arguments.get("name"))
+                .and_then(Value::as_str)
+                .map(str::to_string),
+        },
+        Some("done") => Ask::Done,
+        Some("state") => Ask::State,
+        Some("wait_for_news") => Ask::WaitForNews,
+        _ => {
+            return Err((
+                -32602,
+                "Landfall has no such tool; the tools are start_work, run_check, done, state and wait_for_news.".to_string(),
+            ));
+        }
+    };
+    let (text, code) = client::render(&client::ask(socket, &ask));
+    Ok(json!({
+        "content": [{"type": "text", "text": text}],
+        "isError": code != 0,
+    }))
+}

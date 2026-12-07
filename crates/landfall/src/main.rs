@@ -1,7 +1,7 @@
 //! The `landfall` program, the one on the agent's machine. `landfall helper`
 //! runs beside the agent with the parts it uses, and the five requests are
-//! `landfall start`, `check`, `done`, `state` and `wait`. The server is the
-//! program `landfall-server`.
+//! `landfall start`, `check`, `done`, `state` and `wait`, or the same five as
+//! MCP tools with `landfall mcp`. The server is the program `landfall-server`.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -13,6 +13,8 @@ const USAGE: &str = "\
 landfall helper --server <address> --name <agent> [--folders <folder>] [--socket <path>]
     The token is read from LANDFALL_TOKEN, or from the file --token-file names.
 landfall start | check [<name>] | done | state | wait  [--socket <path>]
+landfall mcp [--socket <path>]
+    The five requests as MCP tools over standard input and output, for the agent to start.
     The helper's socket is --socket, or LANDFALL_HELPER, or ~/.landfall/helper.sock.
 ";
 
@@ -25,6 +27,11 @@ fn main() -> ExitCode {
     let ended = match command.as_str() {
         "helper" => helper(&args[1..]),
         "start" | "check" | "done" | "state" | "wait" => return request(command, &args[1..]),
+        "mcp" => {
+            let stdin = std::io::stdin().lock();
+            landfall_door::mcp::serve(&socket(&args[1..]), stdin, std::io::stdout());
+            Ok(())
+        }
         _ => Err(format!(
             "landfall has no command {command:?}; the commands are:\n{USAGE}"
         )),

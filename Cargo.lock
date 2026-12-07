@@ -1714,6 +1714,7 @@ dependencies = [
  "landfall-github",
  "landfall-news",
  "landfall-results",
+ "serde_json",
 ]
 
 [[package]]

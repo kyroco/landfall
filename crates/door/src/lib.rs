@@ -4,11 +4,13 @@
 //! server reaches an agent's folder and checks only through that agent's
 //! helper, which asks the server for calls and is never reached from outside.
 //! On the agent's machine, `helper` carries the agent's requests and answers
-//! those calls, and `client` is the command line's side.
+//! those calls, `client` is the command line's side, and `mcp` offers the
+//! same five requests as MCP tools through `client`.
 
 pub mod agents;
 pub mod client;
 pub mod helper;
 pub mod link;
+pub mod mcp;
 pub mod server;
 pub mod wire;

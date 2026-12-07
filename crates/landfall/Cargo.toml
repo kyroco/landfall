@@ -19,3 +19,7 @@ landfall-results = { path = "../results" }
 [target.'cfg(target_os = "linux")'.dependencies]
 landfall-checks = { path = "../checks" }
 landfall-folder = { path = "../folder" }
+
+[dev-dependencies]
+# The tests speak MCP to `landfall mcp` as an agent's client does.
+serde_json = "1"

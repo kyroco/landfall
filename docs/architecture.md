@@ -46,6 +46,8 @@ as two programs that each carry only the parts they use: `landfall-server`
 is the server, and `landfall` is the agent's side, where `landfall helper` is
 the helper and the five requests are `landfall start`, `check`, `done`,
 `state` and `wait`, which talk to the helper on the same machine (ADR-0012).
+`landfall mcp` offers the same five as MCP tools to an agent that starts it
+(ADR-0013).
 The helper asks the server for calls with a request that waits, so the
 agent's machine is never reached from outside.
 
@@ -65,7 +67,7 @@ the program chooses each part, and the core never does.
 | Giving an agent its files | `AgentFiles` | A folder on Linux that the helper serves file by file: `crates/folder` (ADR-0004) | LAND-2 |
 | Running a check | `CheckRunner` | On the agent's own machine, through the helper: `crates/checks` (ADR-0007) | LAND-5 |
 | Keeping an agent's news | `NewsDesk` | One SQLite file on the server; the core answers open waits | LAND-8 |
-| Taking requests from agents | `FrontDoor` | Five requests over HTTP, each with an agent's name and token, carried by the helper from the command line: `WebDoor` in `crates/door` (ADR-0012); as MCP tools next | LAND-13, LAND-14 |
+| Taking requests from agents | `FrontDoor` | Five requests over HTTP, each with an agent's name and token, carried by the helper from the command line or from MCP tools: `WebDoor` in `crates/door` (ADR-0012, ADR-0013) | LAND-13, LAND-14 |
 
 A real part is a crate of its own under `crates/`. It depends on the core and
 fills one point. Adding, removing or swapping a part changes no line of the
@@ -129,8 +131,9 @@ content of a path in the merged commit.
   `crates/door` (ADR-0012). On the server, `HelperFiles` fills `AgentFiles`
   and `HelperChecks` fills `CheckRunner` in the same crate, one type each,
   by handing each call to the agent's helper through the link to the
-  helpers, which the front door is handed and does not own. The MCP tools
-  are LAND-14.
+  helpers, which the front door is handed and does not own. The same five
+  requests are MCP tools through `landfall mcp`, which hands each call to the
+  helper as the command line does and answers in the same words (ADR-0013).
 - The GitHub part takes its repository and branch as a value, and reads its
   key from the machine. `landfall-server` takes them as flags for now; the
   settings file that names them, and the owner's commands to add and take

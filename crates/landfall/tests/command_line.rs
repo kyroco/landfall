@@ -1,7 +1,8 @@
-// An agent on another machine makes the five requests on the command line,
-// through its helper, with its own name and token (LAND-13). Each test runs a
-// real server and real helpers as separate programs, on real repositories in
-// both formats.
+// An agent on another machine makes the five requests on the command line or
+// as MCP tools, through its helper, with its own name and token (LAND-13,
+// LAND-14). Each test runs a real server and real helpers as separate
+// programs, on real repositories in both formats, and each agent's requests go
+// one way on SHA-1 and the other on SHA-256, held to the same words.
 #![cfg(target_os = "linux")]
 
 use std::collections::HashMap;
@@ -198,7 +199,7 @@ impl Stack {
                 std::thread::sleep(Duration::from_millis(20));
             }
         }
-        Ok(Agent { socket })
+        Ok(Agent { socket, mcp: false })
     }
 
     fn tip(&self) -> String {
@@ -254,9 +255,12 @@ fn serve(place: &Path, listen: &str, name: &str) -> (Child, String) {
     (serving, address)
 }
 
-/// One agent's way to make requests: the socket of its helper.
+/// One agent's way to make requests: the socket of its helper, and whether it
+/// asks with `landfall mcp` as an MCP client would, in place of the command line.
+#[derive(Clone)]
 struct Agent {
     socket: PathBuf,
+    mcp: bool,
 }
 
 /// What one command printed, on either stream, and how it ended.
@@ -279,7 +283,33 @@ impl From<Output> for Said {
 }
 
 impl Agent {
+    fn by_mcp(self, mcp: bool) -> Self {
+        Agent { mcp, ..self }
+    }
+
     fn ask(&self, args: &[&str]) -> Said {
+        if self.mcp {
+            let (tool, arguments) = match args {
+                ["start"] => ("start_work", serde_json::json!({})),
+                ["check"] => ("run_check", serde_json::json!({})),
+                ["check", name] => ("run_check", serde_json::json!({"name": name})),
+                ["done"] => ("done", serde_json::json!({})),
+                ["state"] => ("state", serde_json::json!({})),
+                ["wait"] => ("wait_for_news", serde_json::json!({})),
+                _ => panic!("no tool for {args:?}"),
+            };
+            let result = self.mcp(
+                "tools/call",
+                serde_json::json!({"name": tool, "arguments": arguments}),
+            );
+            let content = &result["content"];
+            assert_eq!(content.as_array().unwrap().len(), 1, "{result}");
+            assert_eq!(content[0]["type"], "text", "{result}");
+            return Said {
+                text: content[0]["text"].as_str().unwrap().to_string(),
+                code: i32::from(result["isError"].as_bool().unwrap()),
+            };
+        }
         Command::new(LANDFALL)
             .args(args)
             .arg("--socket")
@@ -287,6 +317,45 @@ impl Agent {
             .output()
             .unwrap()
             .into()
+    }
+
+    /// Starts `landfall mcp`, opens an MCP session as a client does, sends one
+    /// request, and hands back its result.
+    fn mcp(&self, method: &str, params: serde_json::Value) -> serde_json::Value {
+        let mut mcp = Command::new(LANDFALL)
+            .arg("mcp")
+            .arg("--socket")
+            .arg(&self.socket)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut to = mcp.stdin.take().unwrap();
+        let mut from = BufReader::new(mcp.stdout.take().unwrap());
+        let mut send = |message: serde_json::Value| writeln!(to, "{message}").unwrap();
+        send(
+            serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-11-25", "capabilities": {},
+            "clientInfo": {"name": "test", "version": "1"}}}),
+        );
+        let mut line = String::new();
+        from.read_line(&mut line).unwrap();
+        let hello: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(hello["result"]["protocolVersion"], "2025-11-25", "{hello}");
+        assert!(
+            hello["result"]["capabilities"]["tools"].is_object(),
+            "{hello}"
+        );
+        send(serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+        send(serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": method, "params": params}));
+        drop(send);
+        line.clear();
+        from.read_line(&mut line).unwrap();
+        drop(to);
+        assert!(mcp.wait().unwrap().success());
+        let answer: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(answer["id"], 2, "{answer}");
+        answer["result"].clone()
     }
 
     /// Starts work and hands back the folder the answer names.
@@ -347,9 +416,27 @@ fn assert_logs_clean(stack: &Stack) {
 fn five_requests(format: &str) {
     let mut stack = Stack::new(format);
     let (ada_token, bob_token) = (stack.add("ada"), stack.add("bob"));
-    let ada = stack.helper("ada", &ada_token).unwrap();
-    let bob = stack.helper("bob", &bob_token).unwrap();
+    // Ada makes every request as MCP tools on SHA-256 and on the command line on SHA-1, and bob the other way.
+    let ada_mcp = format == "sha256";
+    let ada = stack.helper("ada", &ada_token).unwrap().by_mcp(ada_mcp);
+    let bob = stack.helper("bob", &bob_token).unwrap().by_mcp(!ada_mcp);
     let first = stack.tip();
+
+    // The five requests are the five tools.
+    let listed = ada
+        .clone()
+        .by_mcp(true)
+        .mcp("tools/list", serde_json::json!({}));
+    let names: Vec<&str> = listed["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["start_work", "run_check", "done", "state", "wait_for_news"]
+    );
 
     // Start work gives a folder holding the newest shared branch, and names the checks.
     let said = ada.ask(&["start"]);
@@ -376,8 +463,8 @@ fn five_requests(format: &str) {
     let bob_folder = bob.start();
     commit(&bob_folder, "fixed", "bob\n");
     let waiting = {
-        let socket = ada.socket.clone();
-        std::thread::spawn(move || Agent { socket }.ask(&["wait"]))
+        let ada = ada.clone();
+        std::thread::spawn(move || ada.ask(&["wait"]))
     };
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(bob.ask(&["check", "good"]).code, 0);
@@ -453,6 +540,9 @@ fn five_requests(format: &str) {
         "{}",
         said.text
     );
+    // The same request both ways, with nothing changed between, gives the same answer.
+    let other = bob.clone().by_mcp(ada_mcp).ask(&["state"]);
+    assert_eq!((other.text, other.code), (said.text, said.code));
 
     assert_logs_clean(&stack);
 }
@@ -518,14 +608,21 @@ fn tokens_and_problems(format: &str) {
         );
     }
 
-    // A request with no helper behind it says how to start one.
+    // A request with no helper behind it says how to start one, as a tool the same as on the command line.
     let nobody = Agent {
         socket: stack.place.join("nobody.sock"),
+        mcp: false,
     };
-    assert_problem(&nobody.ask(&["state"]));
+    let said = nobody.ask(&["state"]);
+    assert_problem(&said);
+    let other = nobody.by_mcp(true).ask(&["state"]);
+    assert_eq!(other.text, said.text);
+    assert_ne!(other.code, 0);
 
-    let ada = stack.helper("ada", &ada_token).unwrap();
-    let bob = stack.helper("bob", &bob_token).unwrap();
+    // Ada makes every request as MCP tools on SHA-256 and on the command line on SHA-1, and bob the other way.
+    let ada_mcp = format == "sha256";
+    let ada = stack.helper("ada", &ada_token).unwrap().by_mcp(ada_mcp);
+    let bob = stack.helper("bob", &bob_token).unwrap().by_mcp(!ada_mcp);
     assert_problem(&ada.ask(&["check"]));
     let ada_folder = ada.start();
     assert_problem(&ada.ask(&["done"]));
@@ -650,8 +747,8 @@ fn helpers_and_servers_start_again(format: &str) {
     let bob = stack.helper("bob", &bob_token).unwrap();
     // Two agents on one machine start work at the same moment, and each gets its folder.
     let starting = {
-        let socket = bob.socket.clone();
-        std::thread::spawn(move || Agent { socket }.start())
+        let bob = bob.clone();
+        std::thread::spawn(move || bob.start())
     };
     let ada_folder = ada.start();
     let bob_folder = starting.join().unwrap();
@@ -693,8 +790,8 @@ fn helpers_and_servers_start_again(format: &str) {
 
     // A helper lost while the agent waits says so, and one started again still hands in the folder's commits.
     let waiting = {
-        let socket = ada.socket.clone();
-        std::thread::spawn(move || Agent { socket }.ask(&["wait"]))
+        let ada = ada.clone();
+        std::thread::spawn(move || ada.ask(&["wait"]))
     };
     std::thread::sleep(Duration::from_millis(500));
     stack.kill("ada");

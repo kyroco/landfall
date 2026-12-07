@@ -4,6 +4,7 @@
 // both formats.
 #![cfg(target_os = "linux")]
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -57,7 +58,8 @@ struct Stack {
     server: PathBuf,
     data: PathBuf,
     address: String,
-    running: Vec<Child>,
+    serving: Child,
+    helpers: HashMap<String, Child>,
     tokens: Vec<String>,
 }
 
@@ -87,29 +89,48 @@ impl Stack {
         let server = place.join("server");
         git(&place, &["clone", "-q", "--bare", "source", "server"]);
         let data = place.join("data");
-        let mut serving = Command::new(LANDFALL)
-            .args(["serve", "--branch", "main", "--listen", "127.0.0.1:0"])
-            .arg("--repo")
-            .arg(&server)
-            .arg("--data")
-            .arg(&data)
-            .stdout(Stdio::piped())
-            .stderr(log(&place, "server"))
-            .spawn()
-            .unwrap();
-        let mut first = String::new();
-        BufReader::new(serving.stdout.take().unwrap())
-            .read_line(&mut first)
-            .unwrap();
-        let address = first.trim().rsplit(' ').next().unwrap().to_string();
+        let (serving, address) = serve(&place, "127.0.0.1:0", "server");
         Stack {
             place,
             server,
             data,
             address,
-            running: vec![serving],
+            serving,
+            helpers: HashMap::new(),
             tokens: vec![],
         }
+    }
+
+    /// Stops the server and starts it again at the same address with the same
+    /// data, and waits until the helpers of `agents` have found it.
+    fn restart_server(&mut self, agents: &[&str]) {
+        let _ = self.serving.kill();
+        let _ = self.serving.wait();
+        let listen = self.address.trim_start_matches("http://").to_string();
+        let (serving, _) = serve(&self.place, &listen, "server-again");
+        self.serving = serving;
+        let started = Instant::now();
+        loop {
+            let log = fs::read_to_string(self.place.join("server-again.log")).unwrap_or_default();
+            if agents
+                .iter()
+                .all(|agent| log.contains(&format!("{agent}'s helper started")))
+            {
+                break;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "the helpers never found the server again: {log}"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// Stops the helper of `name` at once, as a machine that lost it would.
+    fn kill(&mut self, name: &str) {
+        let mut helper = self.helpers.remove(name).unwrap();
+        helper.kill().unwrap();
+        helper.wait().unwrap();
     }
 
     /// Adds an agent through the same door the owner's commands use, and hands back its token.
@@ -123,10 +144,13 @@ impl Stack {
     /// socket once the helper listens, or the helper's own output when it stopped.
     fn helper(&mut self, name: &str, token: &str) -> Result<Agent, Output> {
         let socket = self.place.join(format!("{name}.sock"));
+        // A helper killed before leaves its socket behind, and the new one is waited for.
+        let _ = fs::remove_file(&socket);
+        // The folders' root is given relative to where the helper starts, as a person types it.
         let mut helper = Command::new(LANDFALL)
+            .current_dir(&self.place)
             .args(["helper", "--server", &self.address, "--name", name])
-            .arg("--folders")
-            .arg(self.place.join(format!("folders-{name}")))
+            .args(["--folders", &format!("folders-{name}")])
             .arg("--socket")
             .arg(&socket)
             .env("LANDFALL_TOKEN", token)
@@ -147,9 +171,16 @@ impl Stack {
         }
         // From here on the helper's log goes to a file, read with the server's at the end.
         let mut stderr = helper.stderr.take().unwrap();
-        let mut file = fs::File::create(self.place.join(format!("helper-{name}.log"))).unwrap();
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.place.join(format!("helper-{name}.log")))
+            .unwrap();
         std::thread::spawn(move || std::io::copy(&mut stderr, &mut file));
-        self.running.push(helper);
+        if let Some(mut old) = self.helpers.insert(name.to_string(), helper) {
+            let _ = old.kill();
+            let _ = old.wait();
+        }
         Ok(Agent { socket })
     }
 
@@ -160,7 +191,7 @@ impl Stack {
 
 impl Drop for Stack {
     fn drop(&mut self) {
-        for child in &mut self.running {
+        for child in self.helpers.values_mut().chain([&mut self.serving]) {
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -185,6 +216,27 @@ fn log(place: &Path, name: &str) -> fs::File {
     fs::File::create(place.join(format!("{name}.log"))).unwrap()
 }
 
+/// Starts a server for the repository and data under `place`, listening at
+/// `listen` and logging to the file named `name`, and hands back its address.
+fn serve(place: &Path, listen: &str, name: &str) -> (Child, String) {
+    let mut serving = Command::new(LANDFALL)
+        .args(["serve", "--branch", "main", "--listen", listen])
+        .arg("--repo")
+        .arg(place.join("server"))
+        .arg("--data")
+        .arg(place.join("data"))
+        .stdout(Stdio::piped())
+        .stderr(log(place, name))
+        .spawn()
+        .unwrap();
+    let mut first = String::new();
+    BufReader::new(serving.stdout.take().unwrap())
+        .read_line(&mut first)
+        .unwrap();
+    let address = first.trim().rsplit(' ').next().unwrap().to_string();
+    (serving, address)
+}
+
 /// One agent's way to make requests: the socket of its helper.
 struct Agent {
     socket: PathBuf,
@@ -196,14 +248,8 @@ struct Said {
     code: i32,
 }
 
-impl Agent {
-    fn ask(&self, args: &[&str]) -> Said {
-        let out = Command::new(LANDFALL)
-            .args(args)
-            .arg("--socket")
-            .arg(&self.socket)
-            .output()
-            .unwrap();
+impl From<Output> for Said {
+    fn from(out: Output) -> Self {
         Said {
             text: format!(
                 "{}{}",
@@ -212,6 +258,18 @@ impl Agent {
             ),
             code: out.status.code().unwrap(),
         }
+    }
+}
+
+impl Agent {
+    fn ask(&self, args: &[&str]) -> Said {
+        Command::new(LANDFALL)
+            .args(args)
+            .arg("--socket")
+            .arg(&self.socket)
+            .output()
+            .unwrap()
+            .into()
     }
 
     /// Starts work and hands back the folder the answer names.
@@ -223,6 +281,7 @@ impl Agent {
             .strip_prefix("Your folder is ")
             .and_then(|rest| rest.split(". It holds").next())
             .unwrap_or_else(|| panic!("start named no folder: {}", said.text));
+        assert!(Path::new(folder).is_absolute(), "{}", said.text);
         PathBuf::from(folder)
     }
 }
@@ -345,6 +404,16 @@ fn five_requests(format: &str) {
         format!("ada {SECRET}")
     );
 
+    // Bob sees that ada's work landed since his started.
+    let said = bob.ask(&["state"]);
+    assert!(
+        said.text.contains(&format!(
+            "Your work started from commit {first}, and 1 landing came since."
+        )),
+        "{}",
+        said.text
+    );
+
     // Bob's helper started before ada landed, so its check runs on a merge it was sent the commits of.
     let said = bob.ask(&["done"]);
     assert_eq!(said.code, 0, "{}", said.text);
@@ -387,14 +456,11 @@ fn tokens_and_problems(format: &str) {
 
     // No token, a wrong token, and the other agent's token are all refused before anything starts.
     for token in ["", "landfall_wrong", bob_token.as_str()] {
-        let stopped = stack
+        let said: Said = stack
             .helper("ada", token)
             .err()
-            .expect("the helper should be refused");
-        let said = Said {
-            text: String::from_utf8_lossy(&stopped.stderr).into_owned(),
-            code: stopped.status.code().unwrap(),
-        };
+            .expect("the helper should be refused")
+            .into();
         assert!(
             said.text.contains("refused this agent's token"),
             "{}",
@@ -426,6 +492,15 @@ fn tokens_and_problems(format: &str) {
     assert!(said.text.contains("in a.txt"), "{}", said.text);
     assert_problem(&said);
     assert_eq!(stack.tip(), ada_landed);
+    // Ada hears of bob's work, which did not land, and is not told it landed.
+    let said = ada.ask(&["state"]);
+    assert!(
+        said.text
+            .contains("the work of bob changed the same lines in a.txt")
+            && !said.text.contains("landed work of bob"),
+        "{}",
+        said.text
+    );
 
     // A token taken away is refused at once and changes nothing, and the other agent keeps working.
     let ada_folder = ada.start();
@@ -456,4 +531,94 @@ fn tokens_are_each_agents_own_and_problems_say_what_to_do_sha1() {
 #[test]
 fn tokens_are_each_agents_own_and_problems_say_what_to_do_sha256() {
     tokens_and_problems("sha256");
+}
+
+fn helpers_and_servers_start_again(format: &str) {
+    let mut stack = Stack::new(format);
+    let (ada_token, bob_token) = (stack.add("ada"), stack.add("bob"));
+
+    // A token file that cannot be read is a problem that says what to do.
+    let said: Said = Command::new(LANDFALL)
+        .args(["helper", "--server", &stack.address, "--name", "ada"])
+        .arg("--token-file")
+        .arg(stack.place.join("no-such-token"))
+        .output()
+        .unwrap()
+        .into();
+    assert_problem(&said);
+
+    let mut ada = stack.helper("ada", &ada_token).unwrap();
+    let bob = stack.helper("bob", &bob_token).unwrap();
+    let ada_folder = ada.start();
+    let bob_folder = bob.start();
+
+    // A landfall.toml that cannot be read is a problem that says what to do, and no log quotes it.
+    fs::write(
+        ada_folder.join("landfall.toml"),
+        format!("[checks {SECRET}\n"),
+    )
+    .unwrap();
+    assert_problem(&ada.ask(&["check"]));
+    git(&ada_folder, &["checkout", "landfall.toml"]);
+
+    // Bob changes no file the check reads, so ada shares no check with him.
+    commit(&bob_folder, "c.txt", "bob\n");
+    assert_eq!(bob.ask(&["check", "good"]).code, 0);
+    let said = ada.ask(&["state"]);
+    assert!(
+        said.text
+            .contains("bob has open work, and shares no check with you."),
+        "{}",
+        said.text
+    );
+
+    // Both make the same change: bob's check is answered from ada's pass, and they still hear of each other.
+    commit(&ada_folder, "a.txt", "same\n");
+    assert!(ada.ask(&["check", "good"]).text.contains("passed good\n"));
+    commit(&bob_folder, "a.txt", "same\n");
+    let said = bob.ask(&["check", "good"]);
+    assert!(said.text.contains("already known"), "{}", said.text);
+    let said = ada.ask(&["state"]);
+    assert!(
+        said.text.contains(
+            "bob has open work, and you are both changing files these checks read: good."
+        ),
+        "{}",
+        said.text
+    );
+
+    // A helper lost while the agent waits says so, and one started again still hands in the folder's commits.
+    let waiting = {
+        let socket = ada.socket.clone();
+        std::thread::spawn(move || Agent { socket }.ask(&["wait"]))
+    };
+    std::thread::sleep(Duration::from_millis(500));
+    stack.kill("ada");
+    assert_problem(&waiting.join().unwrap());
+    ada = stack.helper("ada", &ada_token).unwrap();
+    let said = ada.ask(&["done"]);
+    assert_eq!(said.code, 0, "{}", said.text);
+    assert_eq!(
+        git(&stack.server, &["show", &format!("{}:a.txt", stack.tip())]),
+        "same"
+    );
+
+    // The server started again: the helpers find it, and work starts over and lands.
+    stack.restart_server(&["ada", "bob"]);
+    let ada_folder = ada.start();
+    commit(&ada_folder, "d.txt", "after\n");
+    let said = ada.ask(&["done"]);
+    assert_eq!(said.code, 0, "{}", said.text);
+
+    assert_logs_clean(&stack);
+}
+
+#[test]
+fn helpers_and_servers_start_again_sha1() {
+    helpers_and_servers_start_again("sha1");
+}
+
+#[test]
+fn helpers_and_servers_start_again_sha256() {
+    helpers_and_servers_start_again("sha256");
 }

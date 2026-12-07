@@ -42,6 +42,18 @@ pub struct Reads {
     pub before: HashMap<String, Option<String>>,
 }
 
+impl Reads {
+    /// Whether the run read `path` and has not yet noted what it held, since a
+    /// change before the run reads a path is what the run then reads.
+    fn wants_before(&self, path: &str) -> bool {
+        !self.before.contains_key(path)
+            && (self.opened.contains(path)
+                || self.listed.contains(path)
+                || self.looked.contains(path)
+                || self.missing.contains(path))
+    }
+}
+
 // Nothing outside the folder changes the checkout, so the kernel may keep what it was told.
 const TTL: Duration = Duration::from_secs(24 * 60 * 60);
 // The kernel keeps no name, so every look at one reaches the folder and is noted for the run that asked.
@@ -371,7 +383,8 @@ impl Fs {
     }
 
     /// Notes what `paths` hold now, just before a change to them, for every run
-    /// that has not noted them yet, so a run's inputs are named as it found them.
+    /// that has read them and not noted them yet, so a run's inputs are named as
+    /// it found them.
     fn before(&self, paths: &[PathBuf]) {
         let wanted: BTreeSet<&str> = {
             let notes = lock(&self.notes);
@@ -379,7 +392,7 @@ impl Fs {
             paths
                 .iter()
                 .filter_map(|path| path.to_str())
-                .filter(|path| runs.iter().any(|run| !run.reads.before.contains_key(*path)))
+                .filter(|path| runs.iter().any(|run| run.reads.wants_before(path)))
                 .collect()
         };
         for path in wanted {
@@ -390,10 +403,9 @@ impl Fs {
             let mut notes = lock(&self.notes);
             let Notes { active, early, .. } = &mut *notes;
             for run in active.values_mut().chain(early.values_mut()) {
-                run.reads
-                    .before
-                    .entry(path.to_owned())
-                    .or_insert_with(|| content.clone());
+                if run.reads.wants_before(path) {
+                    run.reads.before.insert(path.to_owned(), content.clone());
+                }
             }
         }
     }

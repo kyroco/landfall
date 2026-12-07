@@ -22,9 +22,10 @@ pub struct CheckName(pub String);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Folder(pub String);
 
-/// One thing a check read: a path inside the agent's folder, and the id of its
-/// content as the git part names content, or `None` when the path was asked
-/// for and was not there.
+/// One thing a check read: a file it opened or a folder it listed, inside the
+/// agent's folder, and the id of its content as the git part names content
+/// (for a folder, the id of its listing), or `None` when the path was asked for
+/// and was not there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Input {
     pub path: String,
@@ -90,7 +91,8 @@ pub trait GitWork: Send + Sync {
     fn tip(&self) -> Result<CommitId, Fault>;
     /// Merges `work` onto `onto`, without a checkout.
     fn merge(&self, onto: &CommitId, work: &CommitId) -> Result<Merge, Fault>;
-    /// The id of the content at `path` in commit `at`, or `None` when nothing is there.
+    /// The id of the content at `path` in commit `at`, or `None` when nothing is
+    /// there. A folder's content is its listing, so its id changes when a name in it does.
     fn content(&self, at: &CommitId, path: &str) -> Result<Option<String>, Fault>;
     /// Moves the shared branch from `from` to `to`, only if it still points at `from`.
     fn move_shared(&self, from: &CommitId, to: &CommitId) -> Result<Move, Fault>;

@@ -1,7 +1,7 @@
 //! A stand-in for every point, kept in memory, so the flow runs with no real part.
 //! A real part replaces any one of these without a change to the core.
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::flow::{Answer, Flow, Request};
@@ -183,7 +183,25 @@ impl GitWork for StandInGit {
     }
 
     fn content(&self, at: &CommitId, path: &str) -> Result<Option<String>, Fault> {
-        Ok(self.files(at)?.get(path).cloned())
+        let files = self.files(at)?;
+        if let Some(content) = files.get(path) {
+            return Ok(Some(content.clone()));
+        }
+        // A folder's content is its listing, one name a line, with a slash after each folder.
+        let prefix = if path.is_empty() {
+            String::new()
+        } else {
+            format!("{path}/")
+        };
+        let names: BTreeSet<String> = files
+            .keys()
+            .filter_map(|file| file.strip_prefix(&prefix))
+            .map(|rest| match rest.split_once('/') {
+                Some((folder, _)) => format!("{folder}/"),
+                None => rest.to_string(),
+            })
+            .collect();
+        Ok((!names.is_empty()).then(|| names.into_iter().collect::<Vec<_>>().join("\n")))
     }
 
     fn move_shared(&self, from: &CommitId, to: &CommitId) -> Result<Move, Fault> {
@@ -303,17 +321,18 @@ impl AgentFiles for StandInFiles {
     }
 }
 
-/// Runs a check by reading every file, and passes unless told to fail it.
+/// Runs a check by listing every folder and reading every file, through the
+/// git and agent's files points only, and passes unless told to fail it.
 pub struct StandInRunner {
-    git: Arc<StandInGit>,
-    files: Arc<StandInFiles>,
+    git: Arc<dyn GitWork>,
+    files: Arc<dyn AgentFiles>,
     checks: Vec<CheckName>,
     failing: Mutex<HashSet<CheckName>>,
     runs: Mutex<Vec<(CheckName, CommitId)>>,
 }
 
 impl StandInRunner {
-    fn new(git: Arc<StandInGit>, files: Arc<StandInFiles>, checks: &[&str]) -> Self {
+    pub fn new(git: Arc<dyn GitWork>, files: Arc<dyn AgentFiles>, checks: &[&str]) -> Self {
         let checks = checks
             .iter()
             .map(|name| CheckName(name.to_string()))
@@ -339,15 +358,29 @@ impl StandInRunner {
 
     fn run(&self, check: &CheckName, at: &CommitId) -> Result<CheckRun, Fault> {
         lock(&self.runs).push((check.clone(), at.clone()));
-        let inputs = self
-            .git
-            .files(at)?
-            .into_iter()
-            .map(|(path, content)| Input {
-                path,
-                content: Some(content),
-            })
-            .collect();
+        let mut inputs = vec![];
+        let mut folders = vec![String::new()];
+        while let Some(folder) = folders.pop() {
+            let listing = self.git.content(at, &folder)?;
+            for name in listing.iter().flat_map(|listing| listing.lines()) {
+                let path = if folder.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{folder}/{name}")
+                };
+                match path.strip_suffix('/') {
+                    Some(sub) => folders.push(sub.to_string()),
+                    None => {
+                        let content = self.git.content(at, &path)?;
+                        inputs.push(Input { path, content });
+                    }
+                }
+            }
+            inputs.push(Input {
+                path: folder,
+                content: listing,
+            });
+        }
         Ok(CheckRun {
             passed: !lock(&self.failing).contains(check),
             inputs,

@@ -263,7 +263,7 @@ impl ResultStore for StandInResults {
                 return Ok(if run.passed {
                     Known::Passed
                 } else {
-                    Known::Failed
+                    Known::Failed(run.printed_last.clone())
                 });
             }
         }
@@ -381,9 +381,16 @@ impl StandInRunner {
                 content: listing,
             });
         }
+        let passed = !lock(&self.failing).contains(check);
+        let printed_last = if passed {
+            String::new()
+        } else {
+            format!("{} failed", check.0)
+        };
         Ok(CheckRun {
-            passed: !lock(&self.failing).contains(check),
+            passed,
             inputs,
+            printed_last,
         })
     }
 }

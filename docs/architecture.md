@@ -68,7 +68,7 @@ core.
 | Body of data | Its door | What it hands back |
 |---|---|---|
 | The repository's files, commits and branches | `GitWork` | Commit ids, content ids, a merge or a clash, a move or "someone moved it" |
-| The results of checks | `ResultStore` | Passed, failed or unknown for a check and its inputs |
+| The results of checks | `ResultStore` | Passed, failed with what the check printed last, or unknown, for a check and its inputs |
 
 No other part reads or writes these. The results part never reads a file of
 the repository itself: the flow hands it a way to ask the git part for the
@@ -89,7 +89,9 @@ content of a path in the merged commit.
 
 ## Where the code is behind this page
 
-- Every point has only its stand-in. The real parts are LAND-2 to LAND-9.
+- The results part is built: one SQLite file, in `crates/results` (ADR-0002).
+  Every other point has only its stand-in; those real parts are LAND-2, LAND-3
+  and LAND-5 to LAND-9.
 - The flow tells only the agent that said it was done about a clash or a
   failed check. Telling both agents whose work met is LAND-6 and LAND-8.
 - "What is the state" answers the shared branch's newest commit and where the

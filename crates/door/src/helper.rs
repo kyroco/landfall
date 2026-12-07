@@ -436,6 +436,14 @@ fn in_use(given: &Given) -> Option<String> {
     // Only Linux has /proc, and only Linux serves the folder, so elsewhere nothing is found.
     let programs = std::fs::read_dir("/proc").ok()?;
     let held = programs.flatten().any(|program| {
+        // Only numbered entries are programs, and the helper itself may have been started inside the folder but never needs to leave it.
+        let number = program
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse().ok());
+        if number.is_none_or(|number: u32| number == std::process::id()) {
+            return false;
+        }
         let at = program.path();
         let open = std::fs::read_dir(at.join("fd"))
             .into_iter()

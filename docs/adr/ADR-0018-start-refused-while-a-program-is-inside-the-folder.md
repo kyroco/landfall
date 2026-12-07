@@ -34,6 +34,8 @@ shell still sees the old files. The agent is told nothing it can act on.
 1. Before the helper asks the server to start work, it looks for a running
    program whose working folder, or one of whose open files, is inside the
    folder it last gave the agent. It matches the folder by its real path.
+   It leaves itself out, since it may have been started from inside the
+   folder and it never needs to leave.
 2. When it finds one, it does not ask the server. It answers in one
    sentence that the folder is in use by a program inside it, such as a
    shell whose working folder is there, so it was kept as it is, and that the

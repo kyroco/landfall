@@ -109,7 +109,12 @@ impl GitWork for Git {
         };
         let folder = match entry {
             Some(entry) if !entry.mode().is_tree() => {
-                return Ok(Some(entry.object_id().to_string()));
+                let kind = if entry.mode().is_link() {
+                    "link"
+                } else {
+                    "file"
+                };
+                return Ok(Some(format!("{kind}:{}", entry.object_id())));
             }
             Some(entry) => entry
                 .object()
@@ -117,7 +122,7 @@ impl GitWork for Git {
                 .into_tree(),
             None => tree,
         };
-        Ok(Some(listing_id(&folder)?.to_string()))
+        Ok(Some(format!("folder:{}", listing_id(&folder)?)))
     }
 
     fn move_shared(&self, from: &CommitId, to: &CommitId) -> Result<Move, Fault> {

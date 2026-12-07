@@ -4,6 +4,10 @@
 
 Accepted, December 7, 2026 (LAND-2).
 
+Revised December 7, 2026 (LAND-17, ADR-0007): names looked at without opening
+are now noted, the kernel no longer keeps looked-up names (decision 5), and
+content ids start with their kind (decision 7).
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The folder is its own crate, `crates/folder`, and the core does not name it.
@@ -67,23 +71,22 @@ the agents run on Linux as root, on one cloud machine image.
    Opening a file notes every name it has, since the kernel says which file
    and not by which name. A run that read a name that is not text is refused,
    since an input names its path as text.
-5. The kernel may keep names and attributes for a day, because nothing but the
-   folder changes the checkout. It never keeps a missing name, so every ask
-   for one reaches the helper and is noted.
+5. The kernel may keep attributes for a day, because nothing but the folder
+   changes the checkout. It keeps no name, found or missing, so every look at
+   one reaches the helper and is noted (ADR-0007).
 6. File contents use FUSE passthrough when the kernel and the helper's rights
    allow it, and otherwise come through the helper.
 7. The content of a path in the folder is named the way the git part names
-   it: a file or link by the id git would give its bytes, a folder by the id
-   of its listing. Git's own `.git` folder is left out of the top listing,
+   it: its kind (ADR-0007), then for a file or link the id git would give its
+   bytes, for a folder the id of its listing. Git's own `.git` folder is left out of the top listing,
    since no commit holds it.
 
 Not noted, by design: reads by a process that leaves the run's session or is
 still running after the run's first process ends.
 
-Not noted yet, a known gap that LAND-17 closes: looking at an existing file
-without opening it (such as `test -f`), and a path through a file (such as
-`a.txt/x`), which the kernel answers itself. Both are left out of the brief's
-inputs today, so a result could be reused after such a name changes kind.
+Looking at an existing name without opening it (such as `test -f`), and a
+path through a file (such as `a.txt/x`), were a known gap here, closed by
+ADR-0007.
 
 ## Rationale
 

@@ -86,9 +86,9 @@ pub fn read(checkout: &Path, path: &str) -> Result<Option<Vec<u8>>, Fault> {
 }
 
 /// The id of what is at `path` in the checkout now, named as the git part names
-/// content: a file or link is the id git would give its bytes, and a folder is
-/// the id of its listing, its names sorted one a line with a slash after each
-/// folder. `None` when nothing is there.
+/// content: its kind, then for a file or link the id git would give its bytes,
+/// and for a folder the id of its listing, its names sorted one a line with a
+/// slash after each folder. `None` when nothing is there.
 pub fn content(checkout: &Path, path: &str) -> Result<Option<String>, Fault> {
     let hash = gix::open(checkout)
         .map_err(|e| failed("open the folder's repository", e))?
@@ -100,10 +100,10 @@ pub fn content(checkout: &Path, path: &str) -> Result<Option<String>, Fault> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(failed("read the path", e)),
     };
-    let bytes = if meta.file_type().is_symlink() {
+    let (kind, bytes) = if meta.file_type().is_symlink() {
         use std::os::unix::ffi::OsStrExt;
         let target = std::fs::read_link(&real).map_err(|e| failed("read the link", e))?;
-        target.as_os_str().as_bytes().to_vec()
+        ("link", target.as_os_str().as_bytes().to_vec())
     } else if meta.is_dir() {
         let mut names = Vec::new();
         for entry in std::fs::read_dir(&real).map_err(|e| failed("list the folder", e))? {
@@ -120,13 +120,14 @@ pub fn content(checkout: &Path, path: &str) -> Result<Option<String>, Fault> {
             names.push(if folder { format!("{name}/") } else { name });
         }
         names.sort();
-        names.join("\n").into_bytes()
+        ("folder", names.join("\n").into_bytes())
     } else {
-        std::fs::read(&real).map_err(|e| failed("read the file", e))?
+        let bytes = std::fs::read(&real).map_err(|e| failed("read the file", e))?;
+        ("file", bytes)
     };
     let id = gix::objs::compute_hash(hash, gix::objs::Kind::Blob, &bytes)
         .map_err(|e| failed("name the content", e))?;
-    Ok(Some(id.to_string()))
+    Ok(Some(format!("{kind}:{id}")))
 }
 
 fn inside(path: &str) -> Result<(), Fault> {

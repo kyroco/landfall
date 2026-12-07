@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use landfall_core::{AgentFiles, AgentName, CommitId, FolderRun};
+use landfall_core::{AgentFiles, AgentName, CommitId, FolderRun, kind};
 use landfall_folder::LinuxFolders;
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -111,9 +111,13 @@ fn every_file_reads_as_git_holds_it_and_git_works(format: &str) {
     // Content is named as git names it, so an unchanged path matches the commit's own ids.
     let id = |path: &str| folders.content(&agent, path).unwrap();
     for path in ["a.txt", "link", "bin/run.sh", "nested/deep/file.txt"] {
+        let kind = if path == "link" { "link" } else { "file" };
         assert_eq!(
             id(path),
-            Some(git(&folder, &["rev-parse", &format!("HEAD:{path}")])),
+            Some(format!(
+                "{kind}:{}",
+                git(&folder, &["rev-parse", &format!("HEAD:{path}")])
+            )),
             "{path}"
         );
     }
@@ -127,10 +131,8 @@ fn every_file_reads_as_git_holds_it_and_git_works(format: &str) {
             .spawn()
             .unwrap();
         std::io::Write::write_all(&mut out.stdin.take().unwrap(), names.as_bytes()).unwrap();
-        String::from_utf8(out.wait_with_output().unwrap().stdout)
-            .unwrap()
-            .trim()
-            .to_string()
+        let id = String::from_utf8(out.wait_with_output().unwrap().stdout).unwrap();
+        format!("folder:{}", id.trim())
     };
     assert_eq!(id(""), Some(listing("a.txt\nbin/\nlink\nnested/")));
     assert_eq!(id("nested"), Some(listing("deep/")));
@@ -184,7 +186,10 @@ fn every_file_reads_as_git_holds_it_and_git_works(format: &str) {
     assert_eq!(folders.handed_in(&agent).unwrap(), work);
     assert_eq!(
         id("a.txt"),
-        Some(git(&folder, &["rev-parse", "HEAD:a.txt"]))
+        Some(format!(
+            "file:{}",
+            git(&folder, &["rev-parse", "HEAD:a.txt"])
+        ))
     );
     assert_eq!(id("nested/deep/file.txt"), None);
     let tree = git(&folder, &["ls-tree", "-r", "--name-only", "HEAD"]);
@@ -239,7 +244,10 @@ fn a_run_holds_every_file_opened_folder_listed_and_path_missing() {
     for path in ["a.txt", "nested/deep/file.txt", "bin/run.sh"] {
         assert_eq!(
             read.get(path),
-            Some(&Some(git(&folder, &["rev-parse", &format!("HEAD:{path}")]))),
+            Some(&Some(format!(
+                "file:{}",
+                git(&folder, &["rev-parse", &format!("HEAD:{path}")])
+            ))),
             "{path} in {read:?}"
         );
     }
@@ -279,6 +287,60 @@ fn runs_at_the_same_time_each_hold_only_their_own_reads() {
         two.contains_key("link") && two.contains_key("bin"),
         "{two:?}"
     );
+}
+
+/// The names a run only looked at, each with the kind of what was there.
+fn looked(ran: &FolderRun) -> BTreeMap<String, Option<String>> {
+    ran.inputs
+        .iter()
+        .filter(|input| input.looked)
+        .map(|input| {
+            (
+                input.path.clone(),
+                input.content.as_deref().map(|c| kind(c).to_string()),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_run_holds_each_name_it_looked_at_without_opening_with_its_kind() {
+    let (folders, agent, _folder, _) = serve("sha256");
+    let script = "test -f a.txt; test -L link; test -e bin/run.sh/x; \
+                  python3 -c 'import os; os.path.isfile(\"nested/deep/file.txt\")'; \
+                  cat nested/deep/file.txt > /dev/null";
+    // The second run looks at the same names, so the kernel must not have kept them from the first.
+    for _ in 0..2 {
+        let ran = folders.run(&agent, &mut sh(script)).unwrap();
+        let looked = looked(&ran);
+        let expected: BTreeMap<String, Option<String>> = [
+            ("a.txt", "file"),
+            ("link", "link"),
+            ("bin", "folder"),
+            // A path through a file is answered by the kernel, so the file on the way is what was looked at.
+            ("bin/run.sh", "file"),
+            ("nested", "folder"),
+            ("nested/deep", "folder"),
+        ]
+        .into_iter()
+        .map(|(path, kind)| (path.to_string(), Some(kind.to_string())))
+        .collect();
+        assert_eq!(looked, expected);
+        // A name that was also opened keeps its opened input, whose content counts.
+        let opened = ran
+            .inputs
+            .iter()
+            .find(|input| input.path == "nested/deep/file.txt")
+            .unwrap();
+        assert!(
+            !opened.looked
+                && opened
+                    .content
+                    .as_deref()
+                    .is_some_and(|c| c.starts_with("file:"))
+        );
+        assert!(!read(&ran).contains_key("bin/run.sh/x"), "{:?}", ran.inputs);
+    }
 }
 
 #[test]

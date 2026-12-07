@@ -130,7 +130,7 @@ fn two_agents_work_is_taken_in_merged_looked_up_and_landed() {
     );
     assert_eq!(
         stand_ins.git.content(&bob_landed, "src/new.rs").unwrap(),
-        Some("two".to_string())
+        Some("file:two".to_string())
     );
     assert_eq!(stand_ins.runner.runs().len(), 3);
     assert_eq!(stand_ins.runner.runs()[2], (unit, bob_landed.clone()));

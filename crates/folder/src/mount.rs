@@ -33,10 +33,14 @@ pub struct Reads {
     pub listed: BTreeSet<String>,
     /// Paths it asked for that were not there.
     pub missing: BTreeSet<String>,
+    /// Names it found there without opening them, such as with `test -f` or on the way to a path.
+    pub looked: BTreeSet<String>,
 }
 
 // Nothing outside the folder changes the checkout, so the kernel may keep what it was told.
 const TTL: Duration = Duration::from_secs(24 * 60 * 60);
+// The kernel keeps no name, so every look at one reaches the folder and is noted for the run that asked.
+const NAME_TTL: Duration = Duration::ZERO;
 
 /// Runs in progress, keyed by the session id each run's processes share.
 #[derive(Default)]
@@ -60,6 +64,7 @@ enum Kind {
     Opened,
     Listed,
     Missing,
+    Looked,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -351,6 +356,7 @@ impl Fs {
                 Kind::Opened => reads.opened.insert(path),
                 Kind::Listed => reads.listed.insert(path),
                 Kind::Missing => reads.missing.insert(path),
+                Kind::Looked => reads.looked.insert(path),
             };
         }
     }
@@ -510,7 +516,13 @@ impl Filesystem for Fs {
             Err(e) => return reply.error(e),
         };
         match self.entry(path.clone()) {
-            Ok(attr) => reply.entry(&TTL, &attr, Generation(0)),
+            Ok(attr) => {
+                // Git's own folder is in every served folder and in no commit, so looking at it says nothing about the files.
+                if !path.starts_with(".git") {
+                    self.note(req, Kind::Looked, &path);
+                }
+                reply.entry_with_ttls(&TTL, &NAME_TTL, &attr, Generation(0))
+            }
             Err(e) => {
                 if e == Errno::ENOENT {
                     self.note(req, Kind::Missing, &path);
@@ -645,7 +657,7 @@ impl Filesystem for Fs {
             self.entry(path)
         })();
         match result {
-            Ok(attr) => reply.entry(&TTL, &attr, Generation(0)),
+            Ok(attr) => reply.entry_with_ttls(&TTL, &NAME_TTL, &attr, Generation(0)),
             Err(e) => reply.error(e),
         }
     }
@@ -667,7 +679,7 @@ impl Filesystem for Fs {
             self.entry(path)
         })();
         match result {
-            Ok(attr) => reply.entry(&TTL, &attr, Generation(0)),
+            Ok(attr) => reply.entry_with_ttls(&TTL, &NAME_TTL, &attr, Generation(0)),
             Err(e) => reply.error(e),
         }
     }
@@ -711,7 +723,7 @@ impl Filesystem for Fs {
             self.entry(path)
         })();
         match result {
-            Ok(attr) => reply.entry(&TTL, &attr, Generation(0)),
+            Ok(attr) => reply.entry_with_ttls(&TTL, &NAME_TTL, &attr, Generation(0)),
             Err(e) => reply.error(e),
         }
     }
@@ -778,7 +790,7 @@ impl Filesystem for Fs {
             self.entry(to)
         })();
         match result {
-            Ok(attr) => reply.entry(&TTL, &attr, Generation(0)),
+            Ok(attr) => reply.entry_with_ttls(&TTL, &NAME_TTL, &attr, Generation(0)),
             Err(e) => reply.error(e),
         }
     }
@@ -1060,7 +1072,8 @@ impl Filesystem for Fs {
                     _backing: Some(id.clone()),
                 });
                 reply.created_passthrough(
-                    &TTL,
+                    // A created reply has one time for the name and its attributes, and the name must not be kept.
+                    &NAME_TTL,
                     &attr,
                     Generation(0),
                     FileHandle(fh),
@@ -1075,7 +1088,8 @@ impl Filesystem for Fs {
                     _backing: None,
                 });
                 reply.created(
-                    &TTL,
+                    // A created reply has one time for the name and its attributes, and the name must not be kept.
+                    &NAME_TTL,
                     &attr,
                     Generation(0),
                     FileHandle(fh),

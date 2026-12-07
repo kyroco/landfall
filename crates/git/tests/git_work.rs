@@ -72,14 +72,14 @@ fn set_main(repo: &gix::Repository, to: &CommitId) {
         .unwrap();
 }
 
-/// The id git gives a file holding `content`.
-fn content_id(repo: &gix::Repository, content: &str) -> Option<String> {
+/// The content id of a `kind` whose bytes are `content`: the kind, then the id git gives those bytes.
+fn content_id(repo: &gix::Repository, kind: &str, content: &str) -> Option<String> {
     let id = gix::objs::compute_hash(
         repo.object_hash(),
         gix::objs::Kind::Blob,
         content.as_bytes(),
     );
-    Some(id.unwrap().to_string())
+    Some(format!("{kind}:{}", id.unwrap()))
 }
 
 fn parents(repo: &gix::Repository, of: &CommitId) -> Vec<String> {
@@ -129,11 +129,11 @@ fn takes_commits_in_and_leaves_the_shared_branch(folder: &Path, kind: Kind) {
     assert_eq!(parents(&server, &work), vec![first.0.clone()]);
     assert_eq!(
         server_git.content(&work, "src/d.txt").unwrap(),
-        content_id(&server, "d\n")
+        content_id(&server, "file", "d\n")
     );
     assert_eq!(
         server_git.content(&first, "c.txt").unwrap(),
-        content_id(&server, "c\n")
+        content_id(&server, "file", "c\n")
     );
 }
 
@@ -162,11 +162,11 @@ fn merges_changes_to_different_files_and_lines(folder: &Path, kind: Kind) {
     let both = "ONE\n2\n3\n4\n5\n6\n7\n8\nNINE\n";
     assert_eq!(
         git.content(&merged, "a.txt").unwrap(),
-        content_id(&repo, both)
+        content_id(&repo, "file", both)
     );
     assert_eq!(
         git.content(&merged, "b.txt").unwrap(),
-        content_id(&repo, "bee\n")
+        content_id(&repo, "file", "bee\n")
     );
 }
 
@@ -239,17 +239,17 @@ fn gives_content_ids_with_no_checkout(folder: &Path, kind: Kind) {
 
     assert_eq!(
         git.content(&at, "src/lib.rs").unwrap(),
-        content_id(&repo, "one\n")
+        content_id(&repo, "file", "one\n")
     );
     assert_eq!(git.content(&at, "src/gone.rs").unwrap(), None);
     assert_eq!(git.content(&at, "nowhere/at/all").unwrap(), None);
     assert_eq!(
         git.content(&at, "src").unwrap(),
-        content_id(&repo, "lib.rs\nmain.rs")
+        content_id(&repo, "folder", "lib.rs\nmain.rs")
     );
     assert_eq!(
         git.content(&at, "").unwrap(),
-        content_id(&repo, "README.md\nsrc/")
+        content_id(&repo, "folder", "README.md\nsrc/")
     );
 
     // A folder's id follows the names in it, not the content of its files.

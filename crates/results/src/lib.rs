@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-use landfall_core::{CheckName, CheckRun, Fault, Input, Known, ResultStore};
+use landfall_core::{CheckName, CheckRun, Fault, Input, Known, ResultStore, kind};
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
@@ -77,9 +77,30 @@ fn inputs_key<'a>(inputs: impl Iterator<Item = (&'a str, Option<&'a str>)>) -> V
     hash.finalize().to_vec()
 }
 
-/// Each path ended by a zero byte, which no path can hold, so a set of paths is one value.
-fn pack_paths(paths: &[&str]) -> String {
-    paths.iter().map(|path| format!("{path}\0")).collect()
+// A path only looked at is marked in its read set, since only its kind counts and not its content.
+const OPENED: char = '=';
+const LOOKED: char = '~';
+
+/// Each path after its mark and ended by a zero byte, which no path can hold, so a set of paths is one value.
+fn pack_paths(inputs: &[&Input]) -> String {
+    inputs
+        .iter()
+        .map(|input| {
+            let mark = if input.looked { LOOKED } else { OPENED };
+            format!("{mark}{}\0", input.path)
+        })
+        .collect()
+}
+
+/// The paths of a packed read set, each with whether it was only looked at.
+fn unpack_paths(set: &str) -> impl Iterator<Item = (&str, bool)> {
+    set.split_terminator('\0')
+        .map(|entry| (&entry[LOOKED.len_utf8()..], entry.starts_with(LOOKED)))
+}
+
+/// What an input reads as for its key: its content, or for a name only looked at, the kind alone.
+fn as_kept(content: Option<&str>, looked: bool) -> Option<&str> {
+    if looked { content.map(kind) } else { content }
 }
 
 impl ResultStore for SqliteResults {
@@ -100,15 +121,17 @@ impl ResultStore for SqliteResults {
         // Read sets share most paths, so each path is read once per lookup.
         let mut now: HashMap<String, Option<String>> = HashMap::new();
         let mut newest: Option<(i64, bool, String, &str)> = None;
-        for paths in &read_sets {
-            let set = paths.as_str();
-            let paths: Vec<&str> = set.split_terminator('\0').collect();
-            for path in &paths {
-                if !now.contains_key(*path) {
+        for set in &read_sets {
+            let set = set.as_str();
+            for (path, _) in unpack_paths(set) {
+                if !now.contains_key(path) {
                     now.insert(path.to_string(), read(path)?);
                 }
             }
-            let key = inputs_key(paths.iter().map(|path| (*path, now[*path].as_deref())));
+            let key = inputs_key(
+                unpack_paths(set)
+                    .map(|(path, looked)| (path, as_kept(now[path].as_deref(), looked))),
+            );
             let found: Option<(i64, bool, String)> = db
                 .prepare_cached(
                     "SELECT id, passed, printed_last FROM runs
@@ -133,22 +156,23 @@ impl ResultStore for SqliteResults {
             Some((_, true, _, _)) => Known::Passed,
             Some((_, false, printed, set)) => Known::Failed {
                 printed,
-                read: set.split_terminator('\0').map(String::from).collect(),
+                read: unpack_paths(set)
+                    .map(|(path, _)| path.to_string())
+                    .collect(),
             },
         })
     }
 
     fn keep(&self, check: &CheckName, run: &CheckRun) -> Result<(), Fault> {
         let mut inputs: Vec<&Input> = run.inputs.iter().collect();
-        inputs.sort_by(|a, b| a.path.cmp(&b.path));
+        // A path both opened and looked at keeps the opened input, which sorts first.
+        inputs.sort_by(|a, b| (&a.path, a.looked).cmp(&(&b.path, b.looked)));
         inputs.dedup_by(|a, b| a.path == b.path);
-        let paths: Vec<&str> = inputs.iter().map(|input| input.path.as_str()).collect();
-        let key = inputs_key(
-            inputs
-                .iter()
-                .map(|input| (input.path.as_str(), input.content.as_deref())),
-        );
-        let paths = pack_paths(&paths);
+        let key = inputs_key(inputs.iter().map(|input| {
+            let content = as_kept(input.content.as_deref(), input.looked);
+            (input.path.as_str(), content)
+        }));
+        let paths = pack_paths(&inputs);
         let paths_key = Sha256::digest(paths.as_bytes()).to_vec();
         let mut db = self.db();
         let write = |e| fault("write the results file", e);

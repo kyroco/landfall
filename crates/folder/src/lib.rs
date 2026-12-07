@@ -1,7 +1,7 @@
 //! Giving an agent its files on Linux. The agent gets a folder holding a commit's
 //! files, and every command run through `AgentFiles::run` comes back with the
 //! list of what it read inside the folder: each file it opened, each folder it
-//! listed, and each path it asked for that was not there.
+//! listed, each name it only looked at, and each path it asked for that was not there.
 //!
 //! The folder is a FUSE mount over a plain git checkout kept beside it. Reads and
 //! writes of file contents go straight to the checkout through the kernel, so only
@@ -131,19 +131,28 @@ impl AgentFiles for LinuxFolders {
         drop(served);
         let (status, reads) = folder.run(command)?;
         let mut inputs = Vec::new();
-        for path in reads.opened.union(&reads.listed) {
+        let read = reads.opened.union(&reads.listed).map(|path| (path, false));
+        let looked = reads.looked.iter().map(|path| (path, true));
+        for (path, only_looked) in read.chain(looked) {
             // A path the run found missing at first is kept as missing, even if the run then made it.
-            if !reads.missing.contains(path) {
-                let content = self.content(agent, path)?;
-                inputs.push(Input {
-                    path: path.clone(),
-                    content,
-                });
+            if reads.missing.contains(path) {
+                continue;
             }
+            // A path opened or listed counts by its content, so looking at it too adds nothing.
+            if only_looked && (reads.opened.contains(path) || reads.listed.contains(path)) {
+                continue;
+            }
+            let content = self.content(agent, path)?;
+            inputs.push(Input {
+                path: path.clone(),
+                content,
+                looked: only_looked,
+            });
         }
         inputs.extend(reads.missing.into_iter().map(|path| Input {
             path,
             content: None,
+            looked: false,
         }));
         Ok(FolderRun { status, inputs })
     }

@@ -27,3 +27,4 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0006](ADR-0006-copy-out-to-github.md) | Each landing is copied out by pushing the newest landed commit to GitHub, forward only | Accepted |
 | [ADR-0007](ADR-0007-checks-run-through-the-helper.md) | Checks are listed in landfall.toml and run with sh in a folder, and at landing in a second folder made from a pack | Accepted |
 | [ADR-0009](ADR-0009-news-at-once.md) | News reaches an agent at once, with its open wait or its next request, and is kept in one SQLite file | Accepted |
+| [ADR-0007](ADR-0007-names-looked-at.md) | A name a check only looked at is an input, kept by its kind | Accepted |

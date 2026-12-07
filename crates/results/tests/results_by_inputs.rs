@@ -25,6 +25,7 @@ fn input(path: &str, content: Option<&str>) -> Input {
     Input {
         path: path.to_string(),
         content: content.map(str::to_string),
+        looked: false,
     }
 }
 
@@ -153,6 +154,31 @@ fn one_input_that_differs_makes_the_result_not_known() {
         ask(&store, &CheckName("lint".to_string()), &as_first_ran()),
         Known::Unknown
     );
+}
+
+#[test]
+fn a_name_only_looked_at_counts_by_its_kind_and_not_its_bytes() {
+    let store = SqliteResults::open(&results_file("looked_at")).unwrap();
+    let looked = Input {
+        looked: true,
+        ..input("config.toml", Some("file:blob-1"))
+    };
+    let inputs = vec![input("src/lib.rs", Some("file:blob-2")), looked];
+    store.keep(&unit(), &run(true, inputs, "")).unwrap();
+    let mut now = HashMap::from([
+        ("src/lib.rs", "file:blob-2"),
+        ("config.toml", "file:blob-1"),
+    ]);
+    assert_eq!(ask(&store, &unit(), &now), Known::Passed);
+
+    // Only its bytes changed, so the check never saw a difference and the pass holds.
+    now.insert("config.toml", "file:blob-3");
+    assert_eq!(ask(&store, &unit(), &now), Known::Passed);
+    // It became a folder, or it is gone, so the check must run again.
+    now.insert("config.toml", "folder:listing-1");
+    assert_eq!(ask(&store, &unit(), &now), Known::Unknown);
+    now.remove("config.toml");
+    assert_eq!(ask(&store, &unit(), &now), Known::Unknown);
 }
 
 #[test]

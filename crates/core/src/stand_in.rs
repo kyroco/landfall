@@ -8,6 +8,7 @@ use crate::flow::{Flow, Reply, Request};
 use crate::points::{
     AgentFiles, AgentName, CheckName, CheckRun, CheckRunner, CommitId, CopyOut, CopyState, Fault,
     Folder, FrontDoor, GitWork, Input, Known, Merge, Move, News, NewsDesk, Parts, ResultStore,
+    kind,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -203,7 +204,7 @@ impl GitWork for StandInGit {
     fn content(&self, at: &CommitId, path: &str) -> Result<Option<String>, Fault> {
         let files = self.files(at)?;
         if let Some(content) = files.get(path) {
-            return Ok(Some(content.clone()));
+            return Ok(Some(format!("file:{content}")));
         }
         // A folder's content is its listing, one name a line, with a slash after each folder.
         let prefix = if path.is_empty() {
@@ -219,7 +220,12 @@ impl GitWork for StandInGit {
                 None => rest.to_string(),
             })
             .collect();
-        Ok((!names.is_empty()).then(|| names.into_iter().collect::<Vec<_>>().join("\n")))
+        Ok((!names.is_empty()).then(|| {
+            format!(
+                "folder:{}",
+                names.into_iter().collect::<Vec<_>>().join("\n")
+            )
+        }))
     }
 
     fn move_shared(&self, from: &CommitId, to: &CommitId) -> Result<Move, Fault> {
@@ -307,7 +313,12 @@ impl ResultStore for StandInResults {
         {
             let mut same = true;
             for input in &run.inputs {
-                if read(&input.path)? != input.content {
+                let now = read(&input.path)?;
+                let same_input = match input.looked {
+                    true => now.as_deref().map(kind) == input.content.as_deref().map(kind),
+                    false => now == input.content,
+                };
+                if !same_input {
                     same = false;
                     break;
                 }
@@ -468,6 +479,7 @@ impl StandInRunner {
             inputs.push(Input {
                 path: path.clone(),
                 content,
+                looked: false,
             });
         }
         let passed = !lock(&self.failing).contains(check);

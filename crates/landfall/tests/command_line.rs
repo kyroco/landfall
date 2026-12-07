@@ -71,6 +71,13 @@ struct Stack {
 
 impl Stack {
     fn new(format: &str) -> Self {
+        Stack::with_checks(format, |_| {
+            "[checks]\ngood = \"cat a.txt; cat fixed 2>/dev/null || true; ! { test -e p && test -e q; }\"\n".to_string()
+        })
+    }
+
+    /// A server for a repository in `format` whose landfall.toml `checks` writes, given the test's own folder.
+    fn with_checks(format: &str, checks: impl Fn(&Path) -> String) -> Self {
         let place = scratch();
         let source = place.join("source");
         fs::create_dir_all(&source).unwrap();
@@ -84,11 +91,7 @@ impl Stack {
                 &format!("--object-format={format}"),
             ],
         );
-        fs::write(
-            source.join("landfall.toml"),
-            "[checks]\ngood = \"cat a.txt; cat fixed 2>/dev/null || true; ! { test -e p && test -e q; }\"\n",
-        )
-        .unwrap();
+        fs::write(source.join("landfall.toml"), checks(&place)).unwrap();
         fs::write(source.join("a.txt"), format!("first {SECRET}\n")).unwrap();
         git(&source, &["add", "-A"]);
         git(&source, &["commit", "-q", "-m", "first"]);
@@ -170,6 +173,24 @@ impl Stack {
         dir: &Path,
         folders: &Path,
     ) -> Result<Agent, Output> {
+        let address = self.address.clone();
+        self.helper_with(name, token, dir, folders, &address)
+    }
+
+    /// Starts a helper for `name` that reaches the server at `address`.
+    fn helper_at(&mut self, name: &str, token: &str, address: &str) -> Result<Agent, Output> {
+        let place = self.place.clone();
+        self.helper_with(name, token, &place, Path::new("folders"), address)
+    }
+
+    fn helper_with(
+        &mut self,
+        name: &str,
+        token: &str,
+        dir: &Path,
+        folders: &Path,
+        address: &str,
+    ) -> Result<Agent, Output> {
         let socket = self.place.join(format!("{name}.sock"));
         // A helper killed before leaves its socket behind, and the new one is waited for.
         let _ = fs::remove_file(&socket);
@@ -177,7 +198,7 @@ impl Stack {
         // relative to where the helper starts, as a person types it.
         let mut helper = Command::new(LANDFALL)
             .current_dir(dir)
-            .args(["helper", "--server", &self.address, "--name", name])
+            .args(["helper", "--server", address, "--name", name])
             .arg("--folders")
             .arg(folders)
             .arg("--socket")
@@ -1350,4 +1371,233 @@ fn an_owner_starts_landfall_on_a_repository_sha1() {
 #[test]
 fn an_owner_starts_landfall_on_a_repository_sha256() {
     an_owner_starts_landfall_on_a_repository("sha256");
+}
+
+/// Stands in for Cloudflare between an agent's helper and the server: it cuts
+/// off a request the server has not begun to answer within `limit`, and can
+/// lose every connection for a while, as an agent's machine losing its own.
+struct Cloudflare {
+    address: String,
+    /// How many requests it cut off for waiting too long.
+    cut: std::sync::Arc<AtomicUsize>,
+    lost_until: std::sync::Arc<std::sync::Mutex<Instant>>,
+}
+
+/// One connection through the stand-in: both ends, and since when its request has waited for an answer.
+type Through = (
+    std::net::TcpStream,
+    std::net::TcpStream,
+    std::sync::Arc<std::sync::Mutex<Option<Instant>>>,
+);
+
+impl Cloudflare {
+    fn new(server: &str, limit: Duration) -> Self {
+        use std::net::{Shutdown, TcpListener, TcpStream};
+        use std::sync::{Arc, Mutex};
+        let server = server.trim_start_matches("http://").to_string();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let cut = Arc::new(AtomicUsize::new(0));
+        let lost_until = Arc::new(Mutex::new(Instant::now()));
+        let open: Arc<Mutex<Vec<Through>>> = Arc::default();
+        let lost = |until: &Mutex<Instant>| Instant::now() < *until.lock().unwrap();
+        {
+            let (cut, lost_until, open) = (cut.clone(), lost_until.clone(), open.clone());
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(Duration::from_millis(100));
+                    let lost_now = lost(&lost_until);
+                    open.lock().unwrap().retain(|(agent, server, waiting)| {
+                        let late = waiting.lock().unwrap().is_some_and(|since| since.elapsed() > limit);
+                        if late {
+                            cut.fetch_add(1, Ordering::SeqCst);
+                        }
+                        if late || lost_now {
+                            let _ = agent.shutdown(Shutdown::Both);
+                            let _ = server.shutdown(Shutdown::Both);
+                            return false;
+                        }
+                        true
+                    });
+                }
+            });
+        }
+        {
+            let lost_until = lost_until.clone();
+            std::thread::spawn(move || {
+                for agent in listener.incoming().flatten() {
+                    if lost(&lost_until) {
+                        continue;
+                    }
+                    let Ok(server) = TcpStream::connect(&server) else {
+                        continue;
+                    };
+                    let waiting = Arc::new(Mutex::new(None));
+                    let pump = |mut from: TcpStream, mut to: TcpStream, asking: bool| {
+                        let waiting = waiting.clone();
+                        std::thread::spawn(move || {
+                            let mut buffer = [0; 64 * 1024];
+                            while let Ok(read) = std::io::Read::read(&mut from, &mut buffer) {
+                                if read == 0 || to.write_all(&buffer[..read]).is_err() {
+                                    break;
+                                }
+                                let mut waiting = waiting.lock().unwrap();
+                                // The wait starts with the first byte of a request and ends with the first byte back.
+                                if !asking {
+                                    *waiting = None;
+                                } else if waiting.is_none() {
+                                    *waiting = Some(Instant::now());
+                                }
+                            }
+                            let _ = to.shutdown(Shutdown::Write);
+                        });
+                    };
+                    pump(agent.try_clone().unwrap(), server.try_clone().unwrap(), true);
+                    pump(server.try_clone().unwrap(), agent.try_clone().unwrap(), false);
+                    open.lock().unwrap().push((agent, server, waiting));
+                }
+            });
+        }
+        Cloudflare {
+            address,
+            cut,
+            lost_until,
+        }
+    }
+
+    /// Loses every connection, and takes no new one, from `after` from now for `lasting`.
+    fn lose_after(&self, after: Duration, lasting: Duration) {
+        let lost_until = self.lost_until.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(after);
+            *lost_until.lock().unwrap() = Instant::now() + lasting;
+        });
+    }
+}
+
+/// Seconds a slow check sleeps: longer than the stand-in lets a request wait.
+const SLOW: u64 = 27;
+
+fn slow_checks_answer_through_cloudflare(format: &str) {
+    let mut stack = Stack::with_checks(format, |place| {
+        format!(
+            "[checks]\nslow = \"cat a.txt; echo ran >> {}; sleep {SLOW}\"\n",
+            place.join("runs").display()
+        )
+    });
+    let place = stack.place.clone();
+    let runs = || {
+        fs::read_to_string(place.join("runs"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    let token = stack.add("ada");
+    // Cloudflare cuts a request off at 100 seconds; this one cuts it at 25, so no request here may wait that long.
+    let cloudflare = Cloudflare::new(&stack.address, Duration::from_secs(25));
+    let ada = stack
+        .helper_at("ada", &token, &cloudflare.address)
+        .unwrap()
+        .by_mcp(format == "sha256");
+    let folder = ada.start();
+
+    // The check outlasts any one request, and the connection is lost as it ends.
+    commit(&folder, "a.txt", "second\n");
+    cloudflare.lose_after(Duration::from_secs(20), Duration::from_secs(10));
+    let said = ada.ask(&["check"]);
+    assert_eq!(said.code, 0, "{}", said.text);
+    assert_eq!(said.text, "passed slow\n");
+    assert_eq!(runs(), 1, "the check ran again after the connection came back");
+
+    // Landing needs the check run on the merge, since its input changed again, and the connection is lost meanwhile.
+    commit(&folder, "a.txt", "third\n");
+    cloudflare.lose_after(Duration::from_secs(20), Duration::from_secs(10));
+    let said = ada.ask(&["done"]);
+    assert_eq!(said.code, 0, "{}", said.text);
+    let landed = stack.tip();
+    assert_eq!(
+        said.text,
+        format!(
+            "Landed: your work is on the shared branch as commit {landed}. Start work again for your next change.\n"
+        )
+    );
+    assert_eq!(runs(), 2, "the landing ran its check again after the connection came back");
+    assert_eq!(
+        cloudflare.cut.load(Ordering::SeqCst),
+        0,
+        "a request waited longer than Cloudflare lets it"
+    );
+    assert_logs_clean(&stack);
+}
+
+#[test]
+fn a_check_longer_than_any_request_answers_through_cloudflare_sha1() {
+    slow_checks_answer_through_cloudflare("sha1");
+}
+
+#[test]
+fn a_check_longer_than_any_request_answers_through_cloudflare_sha256() {
+    slow_checks_answer_through_cloudflare("sha256");
+}
+
+/// Masthead's number of checks, reading about as many paths as its full run does.
+const CHECKS: usize = 57;
+const FILES_EACH: usize = 14;
+
+fn known_checks_answer_in_a_few_calls(format: &str) {
+    let mut stack = Stack::with_checks(format, |place| {
+        let mut toml = "[checks]\n".to_string();
+        for check in 0..CHECKS {
+            let part = place.join("source").join(format!("part{check}"));
+            fs::create_dir_all(&part).unwrap();
+            for file in 0..FILES_EACH {
+                fs::write(part.join(format!("f{file}")), format!("{check} {file}\n")).unwrap();
+            }
+            toml.push_str(&format!("c{check} = \"cat part{check}/*\"\n"));
+        }
+        toml
+    });
+    let token = stack.add("ada");
+    let ada = stack.helper("ada", &token).unwrap();
+    ada.start();
+    let first = ada.ask(&["check"]);
+    assert_eq!(first.code, 0, "{}", first.text);
+    assert!(!first.text.contains("already known"), "{}", first.text);
+
+    let calls = || {
+        // The helper's log reaches its file a moment after the helper writes it.
+        std::thread::sleep(Duration::from_millis(500));
+        fs::read_to_string(stack.place.join("helper-ada.log"))
+            .unwrap()
+            .matches("the server asked to")
+            .count()
+    };
+    let before = calls();
+    let started = Instant::now();
+    let known = ada.ask(&["check"]);
+    let took = started.elapsed();
+    assert_eq!(known.code, 0, "{}", known.text);
+    assert_eq!(
+        known.text.matches("(already known, nothing ran)").count(),
+        CHECKS,
+        "{}",
+        known.text
+    );
+    assert!(took < Duration::from_secs(10), "it took {took:?}");
+    let asked = calls() - before;
+    assert!(
+        asked <= 3,
+        "the helper was asked {asked} times for {} paths",
+        CHECKS * FILES_EACH
+    );
+}
+
+#[test]
+fn known_checks_answer_in_a_few_calls_sha1() {
+    known_checks_answer_in_a_few_calls("sha1");
+}
+
+#[test]
+fn known_checks_answer_in_a_few_calls_sha256() {
+    known_checks_answer_in_a_few_calls("sha256");
 }

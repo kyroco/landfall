@@ -1580,12 +1580,18 @@ fn known_checks_answer_in_a_few_calls(format: &str) {
         }
         toml
     });
-    let token = stack.add("ada");
+    let (token, bob_token) = (stack.add("ada"), stack.add("bob"));
     let ada = stack.helper("ada", &token).unwrap();
-    ada.start();
+    let bob = stack.helper("bob", &bob_token).unwrap();
+    let folder = ada.start();
+    bob.start();
+    // Ada changes a file a check reads, so each run asks whether bob changes it too.
+    fs::write(folder.join("part0").join("f0"), "changed\n").unwrap();
     let first = ada.ask(&["check"]);
     assert_eq!(first.code, 0, "{}", first.text);
     assert!(!first.text.contains("already known"), "{}", first.text);
+    // Bob's machine drops off with his work open, and his quiet helper must not slow ada down.
+    stack.kill("bob");
 
     let calls = || {
         // The helper's log reaches its file a moment after the helper writes it.

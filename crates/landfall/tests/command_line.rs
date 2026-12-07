@@ -618,20 +618,21 @@ fn helpers_and_servers_start_again(format: &str) {
         .into();
     assert_problem(&said);
 
-    // A socket that cannot be opened is a problem that says what to do.
-    let cy_token = stack.add("cy");
+    let mut ada = stack.helper("ada", &ada_token).unwrap();
+
+    // A second helper whose socket cannot be opened says what to do, and leaves the working one alone.
     fs::write(stack.place.join("a-file"), "").unwrap();
     let said: Said = Command::new(LANDFALL)
         .current_dir(&stack.place)
-        .args(["helper", "--server", &stack.address, "--name", "cy"])
-        .args(["--folders", "folders", "--socket", "a-file/cy.sock"])
-        .env("LANDFALL_TOKEN", &cy_token)
+        .args(["helper", "--server", &stack.address, "--name", "ada"])
+        .args(["--folders", "folders", "--socket", "a-file/ada.sock"])
+        .env("LANDFALL_TOKEN", &ada_token)
         .output()
         .unwrap()
         .into();
     assert_problem(&said);
-
-    let mut ada = stack.helper("ada", &ada_token).unwrap();
+    let said = ada.ask(&["start"]);
+    assert_eq!(said.code, 0, "{}", said.text);
     let bob = stack.helper("bob", &bob_token).unwrap();
     // Two agents on one machine start work at the same moment, and each gets its folder.
     let starting = {

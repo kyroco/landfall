@@ -19,8 +19,12 @@ use crate::wire::{self, Call, Done};
 
 /// How long a helper's request for calls stays open when there is none.
 pub const POLL: Duration = Duration::from_secs(20);
-/// A helper that has not asked for calls for this long is taken to be gone.
-const GONE: Duration = Duration::from_secs(45);
+/// A helper that has not asked for calls for this long is taken to be gone;
+/// it is longer than a helper keeps trying through a lost connection, so its answer is still taken.
+const GONE: Duration = Duration::from_secs(150);
+/// The form of the calls between helper and server, which a helper names in its
+/// hello, so one that cannot read the calls is refused instead of handed them.
+pub const WIRE: u32 = 2;
 /// How often a waiting call looks again whether its helper is still there.
 const LOOK_AGAIN: Duration = Duration::from_secs(5);
 
@@ -30,6 +34,12 @@ const LOOK_AGAIN: Duration = Duration::from_secs(5);
 pub struct Hello {
     pub branch: String,
     pub session: u64,
+}
+
+/// What a helper says when it starts: the form of the calls it reads.
+#[derive(Serialize, Deserialize)]
+pub struct Hi {
+    pub wire: u32,
 }
 
 /// A call handed to a helper, with the number its answer comes back under.

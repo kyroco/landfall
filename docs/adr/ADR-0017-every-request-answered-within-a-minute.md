@@ -60,7 +60,16 @@ work twice.
    lost with a connection is handed out again and a call the helper holds is
    never run twice. The helper tries an answer again through a lost
    connection the same way as a request, and an answer that comes twice is
-   dropped the second time.
+   dropped the second time. The server waits 150 seconds for a helper that
+   stopped asking for calls before it gives a call up, longer than the
+   helper's two minutes of trying, so an answer that comes back within them
+   is still taken.
+6. A helper names the form of the calls it reads (`WIRE`) when it says hello,
+   and the server refuses one that names another, as every helper of the
+   release before this one does, in one sentence saying to install the same
+   version on both. A helper that cannot read a call would otherwise be
+   handed it again and again, and the request waiting on it would never
+   answer.
 4. Every request the agent's machine makes is now answered within 30 seconds:
    asks for an answer and for a call within 20, and a wait for news within 30.
    The helper treats 60 seconds with no answer as a lost connection.
@@ -91,7 +100,7 @@ tunnel is the number of trips, not the number of paths.
 - **The rules the architecture review holds**: conforms. Tests go through the
   command line and MCP tools, against a real server, real helpers and a
   stand-in for Cloudflare that cuts off any request waiting longer than 25
-  seconds and loses every connection for 10 seconds, on SHA-1 and SHA-256
+  seconds and loses every connection for a while, on SHA-1 and SHA-256
   repositories.
 
 Builds: Linux x86_64 and Mac arm64, unchanged.
@@ -103,15 +112,18 @@ Builds: Linux x86_64 and Mac arm64, unchanged.
   request.
 - AC-2: "I am done" with work whose landing runs that check lands, and the
   stand-in cut off no request.
-- AC-3: With the connection lost for 10 seconds while the check runs and
-  while the landing is decided, the agent still gets its answer, and the
+- AC-3: With the connection lost while the check runs and while the landing
+  is decided, the agent still gets its answer, and the
   check ran once each time.
 - AC-4: With 57 checks reading 798 paths all already known, "run every check"
   answers in under 10 seconds with at most three calls to the helper.
+- AC-5: A helper that loses its connection for over a minute as a check
+  ends still hands its result back, and the check is not run again.
+- AC-6: A helper of the earlier release is refused at hello in plain words.
 
 ## You Are Done When
 
-- AC-1 to AC-4: `crates/landfall/tests/command_line.rs` passes on Linux.
+- AC-1 to AC-6: `crates/landfall/tests/command_line.rs` passes on Linux.
 
 ## Falsifiability
 

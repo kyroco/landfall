@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime};
 use landfall_core::{AgentFiles, AgentName, CheckName, CheckRunner, CommitId, Fault, GitWork};
 use ureq::tls::{RootCerts, TlsConfig};
 
-use crate::link::{Answered, Hello, Next, Numbered, POLL};
+use crate::link::{Answered, Hello, Hi, Next, Numbered, POLL, WIRE};
 use crate::server::{AGENT_HEADER, HOLD};
 use crate::wire::{self, Ask, Back, Call, Done, Said, Sent, Ticket, Told};
 
@@ -109,7 +109,8 @@ impl Helper {
 
     /// Says hello to the server, keeps the session it numbers, and hands back the shared branch's name.
     fn hello(&self) -> Result<String, String> {
-        let hello: Hello = serde_json::from_slice(&self.post("/helper/hello", b"{}")?)
+        let hi = serde_json::to_vec(&Hi { wire: WIRE }).expect("plain values");
+        let hello: Hello = serde_json::from_slice(&self.post("/helper/hello", &hi)?)
             .map_err(|_| self.garbled())?;
         self.session.store(hello.session, Ordering::SeqCst);
         // A new session starts with no calls, and the server may number them afresh.

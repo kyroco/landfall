@@ -13,7 +13,7 @@ use landfall_core::{AgentName, Fault, Flow, FrontDoor};
 use tiny_http::{Header, Method, Response};
 
 use crate::agents;
-use crate::link::{HelperLink, Next, Waited};
+use crate::link::{HelperLink, Hi, Next, WIRE, Waited};
 use crate::wire::{Said, Sent, Ticket};
 
 /// The header naming the agent a request is from; its token must be that agent's.
@@ -221,7 +221,7 @@ impl WebDoor {
                 Ok(Ticket { ticket }) => self.asked.wait(&agent, &ticket),
                 Err(_) => problem(400, "the request for an answer names no ticket"),
             },
-            "/helper/hello" => self.hello(&agent),
+            "/helper/hello" => self.hello(&agent, &body),
             "/helper/next" => self.next(&agent, &body),
             "/helper/answer" => self.answered(&agent, &body),
             _ => problem(404, "the front door has no such address"),
@@ -252,7 +252,14 @@ impl WebDoor {
         }
     }
 
-    fn hello(&self, agent: &AgentName) -> (u16, Vec<u8>) {
+    fn hello(&self, agent: &AgentName, body: &[u8]) -> (u16, Vec<u8>) {
+        if !serde_json::from_slice::<Hi>(body).is_ok_and(|hi| hi.wire == WIRE) {
+            eprintln!("landfall: refused {}'s helper of another version", agent.0);
+            return problem(
+                426,
+                "this helper is of another version than the server; install the same version of Landfall on both, then start the helper again",
+            );
+        }
         let hello = self.link.hello(agent);
         (200, serde_json::to_vec(&hello).expect("plain values"))
     }

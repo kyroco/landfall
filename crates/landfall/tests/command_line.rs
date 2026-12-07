@@ -739,6 +739,24 @@ fn tokens_and_problems(format: &str) {
         said.text
     );
 
+    // Starting work while a program sits inside the folder says to leave it, keeps the folder, and works once it has left.
+    let mut shell = Command::new("sleep")
+        .arg("120")
+        .current_dir(&ada_folder)
+        .spawn()
+        .unwrap();
+    let said = ada.ask(&["start"]);
+    assert!(
+        said.text.contains("in use by a program inside it")
+            && said.text.contains("leave the folder"),
+        "{}",
+        said.text
+    );
+    assert_problem(&said);
+    assert_eq!(fs::read_to_string(ada_folder.join("p")).unwrap(), "ada\n");
+    shell.kill().unwrap();
+    shell.wait().unwrap();
+
     // A token taken away is refused at once and changes nothing, and the other agent keeps working.
     let ada_folder = ada.start();
     commit(&ada_folder, "b.txt", "more\n");

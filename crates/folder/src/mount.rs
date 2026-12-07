@@ -8,6 +8,7 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirEntryExt, FileExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::io::AsRawFd;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
@@ -191,10 +192,26 @@ fn session_of(pid: u32) -> Option<i32> {
 enum Handle {
     File {
         file: File,
+        /// The inode it is open on, so the file stays reachable once its last name is gone.
+        ino: u64,
         // Held so the kernel keeps reading and writing the checkout's file directly until the last close.
         _backing: Option<Arc<BackingId>>,
     },
     Dir(Vec<(u64, FileType, OsString)>),
+}
+
+enum Target {
+    Name(PathBuf),
+    Open(File),
+}
+
+impl Target {
+    fn metadata(&self) -> io::Result<std::fs::Metadata> {
+        match self {
+            Target::Name(real) => std::fs::symlink_metadata(real),
+            Target::Open(file) => file.metadata(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -358,6 +375,25 @@ impl Fs {
         }
     }
 
+    /// Where to look at or change `ino`: by a name it has, or, once it has none,
+    /// through a handle a program still holds open on it.
+    fn target(&self, ino: INodeNo) -> Result<Target, Errno> {
+        if let Ok(path) = self.path(ino) {
+            return Ok(Target::Name(self.real(&path)));
+        }
+        lock(&self.tables)
+            .handles
+            .values()
+            .find_map(|handle| match handle {
+                Handle::File {
+                    file, ino: open, ..
+                } if *open == ino.0 => file.try_clone().ok(),
+                _ => None,
+            })
+            .map(Target::Open)
+            .ok_or(Errno::ENOENT)
+    }
+
     /// A backing id for the checkout's file, shared by every open of the same inode.
     fn backing(
         &self,
@@ -489,8 +525,8 @@ impl Filesystem for Fs {
         let meta = match fh.map(|fh| self.with_file(fh, |f| f.metadata())) {
             Some(Ok(meta)) => Ok(meta),
             _ => self
-                .path(ino)
-                .and_then(|p| std::fs::symlink_metadata(self.real(&p)).map_err(Errno::from)),
+                .target(ino)
+                .and_then(|t| t.metadata().map_err(Errno::from)),
         };
         match meta.and_then(|m| self.attr(&m)) {
             Ok(attr) => reply.attr(&TTL, &attr),
@@ -518,40 +554,56 @@ impl Filesystem for Fs {
         reply: ReplyAttr,
     ) {
         let result = (|| -> Result<FileAttr, Errno> {
-            let path = self.path(ino)?;
-            let real = self.real(&path);
+            let target = self.target(ino)?;
             if let Some(mode) = mode {
-                std::fs::set_permissions(&real, std::fs::Permissions::from_mode(mode & 0o7777))
-                    .map_err(Errno::from)?;
+                let mode = std::fs::Permissions::from_mode(mode & 0o7777);
+                match &target {
+                    Target::Name(real) => std::fs::set_permissions(real, mode),
+                    Target::Open(file) => file.set_permissions(mode),
+                }
+                .map_err(Errno::from)?;
             }
             if uid.is_some() || gid.is_some() {
-                std::os::unix::fs::lchown(&real, uid, gid).map_err(Errno::from)?;
+                match &target {
+                    Target::Name(real) => std::os::unix::fs::lchown(real, uid, gid),
+                    Target::Open(file) => std::os::unix::fs::fchown(file, uid, gid),
+                }
+                .map_err(Errno::from)?;
             }
             if let Some(size) = size {
                 let through_handle = fh.map(|fh| self.with_file(fh, |f| f.set_len(size)));
-                match through_handle {
-                    Some(Ok(())) => {}
-                    _ => OpenOptions::new()
+                match (through_handle, &target) {
+                    (Some(Ok(())), _) => {}
+                    (_, Target::Name(real)) => OpenOptions::new()
                         .write(true)
-                        .open(&real)
+                        .open(real)
                         .and_then(|f| f.set_len(size))
                         .map_err(Errno::from)?,
+                    (_, Target::Open(file)) => file.set_len(size).map_err(Errno::from)?,
                 }
             }
             if atime.is_some() || mtime.is_some() {
                 let times = [timespec(atime), timespec(mtime)];
-                let c = c_path(&real)?;
-                // SAFETY: the path is a valid C string and the times array lives for the call.
-                check(unsafe {
-                    libc::utimensat(
-                        libc::AT_FDCWD,
-                        c.as_ptr(),
-                        times.as_ptr(),
-                        libc::AT_SYMLINK_NOFOLLOW,
-                    )
-                })?;
+                match &target {
+                    Target::Name(real) => {
+                        let c = c_path(real)?;
+                        // SAFETY: the path is a valid C string and the times array lives for the call.
+                        check(unsafe {
+                            libc::utimensat(
+                                libc::AT_FDCWD,
+                                c.as_ptr(),
+                                times.as_ptr(),
+                                libc::AT_SYMLINK_NOFOLLOW,
+                            )
+                        })?;
+                    }
+                    Target::Open(file) => {
+                        // SAFETY: the file is open and the times array lives for the call.
+                        check(unsafe { libc::futimens(file.as_raw_fd(), times.as_ptr()) })?;
+                    }
+                }
             }
-            let meta = std::fs::symlink_metadata(&real).map_err(Errno::from)?;
+            let meta = target.metadata().map_err(Errno::from)?;
             self.attr(&meta)
         })();
         match result {
@@ -755,6 +807,7 @@ impl Filesystem for Fs {
             Some(id) => {
                 let fh = self.keep(Handle::File {
                     file,
+                    ino: ino.0,
                     _backing: Some(id.clone()),
                 });
                 reply.opened_passthrough(FileHandle(fh), FopenFlags::empty(), &id);
@@ -762,6 +815,7 @@ impl Filesystem for Fs {
             None => {
                 let fh = self.keep(Handle::File {
                     file,
+                    ino: ino.0,
                     _backing: None,
                 });
                 reply.opened(FileHandle(fh), FopenFlags::empty());
@@ -1002,6 +1056,7 @@ impl Filesystem for Fs {
             Some(id) => {
                 let fh = self.keep(Handle::File {
                     file,
+                    ino: attr.ino.0,
                     _backing: Some(id.clone()),
                 });
                 reply.created_passthrough(
@@ -1016,6 +1071,7 @@ impl Filesystem for Fs {
             None => {
                 let fh = self.keep(Handle::File {
                     file,
+                    ino: attr.ino.0,
                     _backing: None,
                 });
                 reply.created(

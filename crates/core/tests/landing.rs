@@ -402,3 +402,61 @@ fn scenario_6_work_merged_on_a_branch_that_moved_is_merged_again_by_landfall() {
     assert_eq!(s.runs(), runs + 1);
     assert_eq!(s.stand_ins.runner.runs()[runs], (check("both"), ada_landed));
 }
+
+#[test]
+fn a_failure_names_only_agents_whose_landed_work_was_in_the_merge() {
+    let s = setup();
+    let (bob, cy) = (agent("bob"), agent("cy"));
+    let bob_work = s.work(&bob, "a.txt", "a2");
+    s.work(&cy, "b.txt", "b2");
+    s.run_checks(&cy, &["a", "b", "c", "both"]);
+    s.stand_ins.runner.fail("both");
+
+    // Cy lands while Bob's merge, made before Cy's landing, is being checked.
+    let copy_out = s.stand_ins.copy_out.clone();
+    s.git.hold(&bob_work, move || copy_out.copied().len() == 1);
+    let (bob_answer, cy_answer) = std::thread::scope(|scope| {
+        let bob_says = scope.spawn(|| s.ask(&bob, done()));
+        let cy_says = scope.spawn(|| s.ask(&cy, done()));
+        (bob_says.join().unwrap(), cy_says.join().unwrap())
+    });
+
+    let cy_landed = s.landed(cy_answer);
+    assert_eq!(
+        bob_answer,
+        Answer::CheckFailed {
+            check: check("both"),
+            printed: "both failed".to_string(),
+            with: vec![],
+        }
+    );
+    assert_eq!(s.news(&cy), vec![News::Landed(cy_landed)]);
+}
+
+#[test]
+fn a_failure_names_only_agents_who_changed_what_the_failing_run_read() {
+    let s = setup();
+    let (bob, cy) = (agent("bob"), agent("cy"));
+    // Check `c` once read `b.txt` too, and no longer does.
+    s.stand_ins.runner.reads("c", &["b.txt", "c.txt"]);
+    s.work(&bob, "c.txt", "c2");
+    s.run_checks(&bob, &["c"]);
+    s.stand_ins.runner.reads("c", &["c.txt"]);
+    s.work(&cy, "b.txt", "b2");
+    s.landed(s.ask(&cy, done()));
+    s.stand_ins.runner.fail("c");
+
+    // Cy changed only a file that the failing run of `c` did not read, whether
+    // the failure is found by a run or, the second time, in the kept results.
+    for _ in 0..2 {
+        assert_eq!(
+            s.ask(&bob, done()),
+            Answer::CheckFailed {
+                check: check("c"),
+                printed: "c failed".to_string(),
+                with: vec![],
+            }
+        );
+    }
+    assert_eq!(s.news(&cy).len(), 1, "cy hears only that it landed");
+}

@@ -862,3 +862,99 @@ fn helpers_and_servers_start_again_sha1() {
 fn helpers_and_servers_start_again_sha256() {
     helpers_and_servers_start_again("sha256");
 }
+
+/// What "what is the state" says, without the news that came with it.
+fn state(agent: &Agent) -> String {
+    let said = agent.ask(&["state"]);
+    assert_eq!(said.code, 0, "{}", said.text);
+    said.text
+        .lines()
+        .take_while(|line| !line.starts_with("News:"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn open_work_outlives_a_restart(format: &str) {
+    let mut stack = Stack::new(format);
+    let (ada_token, bob_token, cy_token) = (stack.add("ada"), stack.add("bob"), stack.add("cy"));
+    let ada = stack.helper("ada", &ada_token).unwrap();
+    let bob = stack.helper("bob", &bob_token).unwrap();
+    let cy = stack.helper("cy", &cy_token).unwrap();
+
+    // Ada and bob each change a file that check good reads, so they share it.
+    let ada_folder = ada.start();
+    let bob_folder = bob.start();
+    commit(&ada_folder, "a.txt", &format!("ada {SECRET}\n"));
+    commit(&bob_folder, "fixed", "bob\n");
+    assert_eq!(ada.ask(&["check", "good"]).code, 0);
+    assert_eq!(bob.ask(&["check", "good"]).code, 0);
+
+    // Other work lands after they started.
+    let cy_folder = cy.start();
+    commit(&cy_folder, "c.txt", "cy\n");
+    let said = cy.ask(&["done"]);
+    assert_eq!(said.code, 0, "{}", said.text);
+
+    // Start work again with commits not handed in keeps the folder, and says so in one sentence.
+    let head = git(&ada_folder, &["rev-parse", "HEAD"]);
+    let said = ada.ask(&["start"]);
+    assert_problem(&said);
+    assert!(
+        said.text.contains("not handed in") && !said.text.contains("Your new folder"),
+        "{}",
+        said.text
+    );
+    assert_eq!(git(&ada_folder, &["rev-parse", "HEAD"]), head);
+    assert_eq!(
+        fs::read_to_string(ada_folder.join("a.txt")).unwrap(),
+        format!("ada {SECRET}\n")
+    );
+
+    // The state each agent sees is the same after the server starts again.
+    let (ada_before, bob_before) = (state(&ada), state(&bob));
+    assert!(
+        ada_before.contains("1 landing came since")
+            && ada_before.contains(
+                "bob has open work, and you are both changing files these checks read: good."
+            ),
+        "{ada_before}"
+    );
+    stack.restart_server(&["ada", "bob", "cy"]);
+    assert_eq!(state(&ada), ada_before);
+    assert_eq!(state(&bob), bob_before);
+
+    // Each agent's work lands after the restart, by the same rules as before it.
+    let said = ada.ask(&["done"]);
+    assert_eq!(said.code, 0, "{}", said.text);
+    let ada_landed = stack.tip();
+    assert_eq!(
+        git(&stack.server, &["show", &format!("{ada_landed}:a.txt")]),
+        format!("ada {SECRET}")
+    );
+    assert_eq!(
+        git(&stack.server, &["show", &format!("{ada_landed}:c.txt")]),
+        "cy"
+    );
+    let said = bob.ask(&["done"]);
+    assert_eq!(said.code, 0, "{}", said.text);
+    assert_eq!(
+        git(&stack.server, &["show", &format!("{}:fixed", stack.tip())]),
+        "bob"
+    );
+
+    // Work that landed is handed in, so start work gives a new folder.
+    let said = ada.ask(&["start"]);
+    assert_eq!(said.code, 0, "{}", said.text);
+
+    assert_logs_clean(&stack);
+}
+
+#[test]
+fn open_work_outlives_a_restart_sha1() {
+    open_work_outlives_a_restart("sha1");
+}
+
+#[test]
+fn open_work_outlives_a_restart_sha256() {
+    open_work_outlives_a_restart("sha256");
+}

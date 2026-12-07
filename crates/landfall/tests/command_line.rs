@@ -1486,8 +1486,9 @@ impl Cloudflare {
     }
 }
 
-/// Seconds a slow check sleeps: longer than the stand-in lets a request wait.
-const SLOW: u64 = 27;
+/// Seconds a slow check sleeps: long enough that a request of the agent's waits
+/// longer than the stand-in allows, between two losses of the connection.
+const SLOW: u64 = 40;
 
 fn slow_checks_answer_through_cloudflare(format: &str) {
     let mut stack = Stack::with_checks(format, |place| {
@@ -1512,9 +1513,11 @@ fn slow_checks_answer_through_cloudflare(format: &str) {
         .by_mcp(format == "sha256");
     let folder = ada.start();
 
-    // The check outlasts any one request, and the connection is lost as it ends.
+    // The check outlasts any one request, with 30 seconds unbroken between a short loss at
+    // its start and a loss of over a minute as it ends, longer than the server once waited for a helper.
     commit(&folder, "a.txt", "second\n");
-    cloudflare.lose_after(Duration::from_secs(20), Duration::from_secs(10));
+    cloudflare.lose_after(Duration::from_secs(2), Duration::from_secs(5));
+    cloudflare.lose_after(Duration::from_secs(37), Duration::from_secs(70));
     let said = ada.ask(&["check"]);
     assert_eq!(said.code, 0, "{}", said.text);
     assert_eq!(said.text, "passed slow\n");
@@ -1526,7 +1529,8 @@ fn slow_checks_answer_through_cloudflare(format: &str) {
 
     // Landing needs the check run on the merge, since its input changed again, and the connection is lost meanwhile.
     commit(&folder, "a.txt", "third\n");
-    cloudflare.lose_after(Duration::from_secs(20), Duration::from_secs(10));
+    cloudflare.lose_after(Duration::from_secs(2), Duration::from_secs(5));
+    cloudflare.lose_after(Duration::from_secs(37), Duration::from_secs(10));
     let said = ada.ask(&["done"]);
     assert_eq!(said.code, 0, "{}", said.text);
     let landed = stack.tip();
@@ -1619,4 +1623,37 @@ fn known_checks_answer_in_a_few_calls_sha1() {
 #[test]
 fn known_checks_answer_in_a_few_calls_sha256() {
     known_checks_answer_in_a_few_calls("sha256");
+}
+
+/// A helper of an earlier release, which says hello with nothing, is refused in
+/// plain words, so it never takes calls it cannot read.
+fn an_earlier_helper_is_refused(format: &str) {
+    let mut stack = Stack::new(format);
+    let token = stack.add("ada");
+    let address = stack.address.trim_start_matches("http://").to_string();
+    let mut http = std::net::TcpStream::connect(&address).unwrap();
+    write!(
+        http,
+        "POST /helper/hello HTTP/1.1\r\nHost: {address}\r\nLandfall-Agent: ada\r\nAuthorization: Bearer {token}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+    )
+    .unwrap();
+    let mut answer = String::new();
+    std::io::Read::read_to_string(&mut http, &mut answer).unwrap();
+    let status = answer.split(' ').nth(1).unwrap_or_default();
+    assert_ne!(status, "200", "{answer}");
+    assert!(
+        answer.contains("install the same version of Landfall"),
+        "{answer}"
+    );
+    assert_logs_clean(&stack);
+}
+
+#[test]
+fn an_earlier_helper_is_refused_sha1() {
+    an_earlier_helper_is_refused("sha1");
+}
+
+#[test]
+fn an_earlier_helper_is_refused_sha256() {
+    an_earlier_helper_is_refused("sha256");
 }

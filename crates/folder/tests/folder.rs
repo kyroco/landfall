@@ -151,6 +151,20 @@ fn every_file_reads_as_git_holds_it_and_git_works(format: &str) {
     // A second name that comes and goes must leave the first one working, as a local clone does to git's objects.
     fs::hard_link(folder.join("a.txt"), folder.join("hard.txt")).unwrap();
     fs::remove_file(folder.join("hard.txt")).unwrap();
+    // A file still held open keeps working after its name is gone, as a temporary file does.
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(folder.join("held.txt"))
+        .unwrap();
+    fs::remove_file(folder.join("held.txt")).unwrap();
+    held.set_len(3).unwrap();
+    held.set_permissions(fs::Permissions::from_mode(0o600))
+        .unwrap();
+    assert_eq!(held.metadata().unwrap().len(), 3);
+    drop(held);
     git(&folder, &["clone", "-q", ".", "copy"]);
     fs::remove_dir_all(folder.join("copy")).unwrap();
     let changed = git(&folder, &["status", "--porcelain"]);

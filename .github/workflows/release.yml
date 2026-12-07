@@ -1,0 +1,69 @@
+# Release: when a version tag is pushed, builds Landfall once on each machine we
+# ship to, runs every test on that very build, and publishes those files.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        # Linux x86_64 for the cloud agents, Mac arm64 for the server, and no other machine.
+        # The oldest Ubuntu runner, so the Linux programs need glibc 2.35 and run on more machines.
+        include:
+          - runner: ubuntu-22.04
+            machine: linux-x86_64
+          - runner: macos-latest
+            machine: mac-arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      # A plain clone, because actions/checkout makes a SHA-1 repository and this one is SHA-256.
+      - name: Check out
+        run: |
+          git clone --quiet --no-checkout --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+          git fetch --quiet --depth=1 origin "$GITHUB_SHA"
+          git checkout --quiet --detach FETCH_HEAD
+      - name: The tag names the version the programs print
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/landfall/Cargo.toml)"
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "The tag $GITHUB_REF_NAME does not match version $version in crates/landfall/Cargo.toml."; exit 1; }
+      # In release mode, so the programs the tests run are the very files shipped below.
+      - run: cargo test --workspace --locked --release
+      - name: Name the tested programs for this machine
+        env:
+          MACHINE: ${{ matrix.machine }}
+        run: |
+          mkdir out
+          cp target/release/landfall "out/landfall-$MACHINE"
+          cp target/release/landfall-server "out/landfall-server-$MACHINE"
+          if [ "$MACHINE" = linux-x86_64 ]; then cp install.sh out/; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.machine }}
+          path: out/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Publish the tested files as the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          sha256sum landfall-* > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --title "Landfall $GITHUB_REF_NAME" \
+            --notes "Install: curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh" \
+            landfall-* install.sh SHA256SUMS

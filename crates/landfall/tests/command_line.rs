@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -53,7 +53,8 @@ fn scratch() -> PathBuf {
 }
 
 /// A server for a repository in `format` that lists one check reading a.txt
-/// and a file named `fixed`, and the programs started over it.
+/// and a file named `fixed`, which fails only when files `p` and `q` are both
+/// there, and the programs started over it.
 struct Stack {
     place: PathBuf,
     server: PathBuf,
@@ -81,7 +82,7 @@ impl Stack {
         );
         fs::write(
             source.join("landfall.toml"),
-            "[checks]\ngood = \"cat a.txt; cat fixed 2>/dev/null || true\"\n",
+            "[checks]\ngood = \"cat a.txt; cat fixed 2>/dev/null || true; ! { test -e p && test -e q; }\"\n",
         )
         .unwrap();
         fs::write(source.join("a.txt"), format!("first {SECRET}\n")).unwrap();
@@ -147,11 +148,12 @@ impl Stack {
         let socket = self.place.join(format!("{name}.sock"));
         // A helper killed before leaves its socket behind, and the new one is waited for.
         let _ = fs::remove_file(&socket);
-        // The folders' root is given relative to where the helper starts, as a person types it.
+        // Every helper shares one folders' root, as agents on one machine do by default, given
+        // relative to where the helper starts, as a person types it.
         let mut helper = Command::new(LANDFALL)
             .current_dir(&self.place)
             .args(["helper", "--server", &self.address, "--name", name])
-            .args(["--folders", &format!("folders-{name}")])
+            .args(["--folders", "folders"])
             .arg("--socket")
             .arg(&socket)
             .env("LANDFALL_TOKEN", token)
@@ -178,9 +180,16 @@ impl Stack {
             .open(self.place.join(format!("helper-{name}.log")))
             .unwrap();
         std::thread::spawn(move || std::io::copy(&mut stderr, &mut file));
+        // A helper already running for this agent must stop by itself once the new one has started.
         if let Some(mut old) = self.helpers.insert(name.to_string(), helper) {
-            let _ = old.kill();
-            let _ = old.wait();
+            let started = Instant::now();
+            while old.try_wait().unwrap().is_none() {
+                assert!(
+                    started.elapsed() < Duration::from_secs(30),
+                    "the old helper of {name} kept running after a new one started"
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            }
         }
         Ok(Agent { socket })
     }
@@ -469,7 +478,19 @@ fn tokens_and_problems(format: &str) {
         );
         assert_problem(&said);
     }
-    assert!(!stack.place.join("folders-ada").exists());
+    assert!(!stack.place.join("folders").exists());
+
+    // A request with no token that claims a huge body is refused, and the server keeps answering.
+    let mut huge =
+        std::net::TcpStream::connect(stack.address.trim_start_matches("http://")).unwrap();
+    huge.write_all(
+        b"POST /ask HTTP/1.1\r\nHost: landfall\r\nContent-Length: 4611686018427387904\r\n\r\n",
+    )
+    .unwrap();
+    let mut status = String::new();
+    BufReader::new(&huge).read_line(&mut status).unwrap();
+    assert!(status.starts_with("HTTP/1.1 4"), "{status}");
+    drop(huge);
 
     // A request with no helper behind it says how to start one.
     let nobody = Agent {
@@ -503,10 +524,47 @@ fn tokens_and_problems(format: &str) {
         said.text
     );
 
+    // A check that fails only on both works together keeps bob's off, and ada is not told bob's landed.
+    let ada_folder = ada.start();
+    let bob_folder = bob.start();
+    commit(&ada_folder, "p", "ada\n");
+    commit(&bob_folder, "q", "bob\n");
+    assert_eq!(ada.ask(&["done"]).code, 0);
+    let ada_landed = stack.tip();
+    let said = bob.ask(&["done"]);
+    assert!(said.text.contains("check good failed"), "{}", said.text);
+    assert_problem(&said);
+    let said = ada.ask(&["state"]);
+    assert!(
+        said.text
+            .contains("check good failed on your work together with the work of bob")
+            && !said.text.contains("landed work of bob"),
+        "{}",
+        said.text
+    );
+
     // A token taken away is refused at once and changes nothing, and the other agent keeps working.
     let ada_folder = ada.start();
     commit(&ada_folder, "b.txt", "more\n");
     assert!(agents::take_away(&stack.data, "ada").unwrap());
+    let said = ada.ask(&["done"]);
+    assert!(
+        said.text.contains("refused this agent's token"),
+        "{}",
+        said.text
+    );
+    // Once the helper has heard the refusal itself, it stays, so the agent is still told what to do.
+    let started = Instant::now();
+    while !fs::read_to_string(stack.place.join("helper-ada.log"))
+        .unwrap()
+        .contains("the server refused this agent's token")
+    {
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "the helper never heard the refusal"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
     let said = ada.ask(&["done"]);
     assert!(
         said.text.contains("refused this agent's token"),
@@ -548,10 +606,28 @@ fn helpers_and_servers_start_again(format: &str) {
         .into();
     assert_problem(&said);
 
+    // A socket that cannot be opened is a problem that says what to do.
+    let cy_token = stack.add("cy");
+    fs::write(stack.place.join("a-file"), "").unwrap();
+    let said: Said = Command::new(LANDFALL)
+        .current_dir(&stack.place)
+        .args(["helper", "--server", &stack.address, "--name", "cy"])
+        .args(["--folders", "folders", "--socket", "a-file/cy.sock"])
+        .env("LANDFALL_TOKEN", &cy_token)
+        .output()
+        .unwrap()
+        .into();
+    assert_problem(&said);
+
     let mut ada = stack.helper("ada", &ada_token).unwrap();
     let bob = stack.helper("bob", &bob_token).unwrap();
+    // Two agents on one machine start work at the same moment, and each gets its folder.
+    let starting = {
+        let socket = bob.socket.clone();
+        std::thread::spawn(move || Agent { socket }.start())
+    };
     let ada_folder = ada.start();
-    let bob_folder = bob.start();
+    let bob_folder = starting.join().unwrap();
 
     // A landfall.toml that cannot be read is a problem that says what to do, and no log quotes it.
     fs::write(
@@ -604,12 +680,51 @@ fn helpers_and_servers_start_again(format: &str) {
         "same"
     );
 
+    // A second helper for bob takes over, and the first stops saying what to do.
+    let bob = stack.helper("bob", &bob_token).unwrap();
+    let started = Instant::now();
+    let stopped = loop {
+        let log = fs::read_to_string(stack.place.join("helper-bob.log")).unwrap();
+        if let Some(line) = log.lines().find(|line| line.starts_with("Another helper")) {
+            break line.to_string();
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the first helper did not say why it stopped: {log}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_problem(&Said {
+        text: stopped,
+        code: 2,
+    });
+
     // The server started again: the helpers find it, and work starts over and lands.
     stack.restart_server(&["ada", "bob"]);
     let ada_folder = ada.start();
     commit(&ada_folder, "d.txt", "after\n");
     let said = ada.ask(&["done"]);
     assert_eq!(said.code, 0, "{}", said.text);
+    assert_eq!(bob.ask(&["state"]).code, 0);
+
+    // A start that fails after the folder is made names the folder each time, with the server's reason on lines of its own.
+    let edit = stack.place.join("edit");
+    git(&stack.place, &["clone", "-q", "server", "edit"]);
+    commit(&edit, "landfall.toml", &format!("[checks {SECRET}\n"));
+    git(&edit, &["push", "-q", "origin", "HEAD:main"]);
+    for _ in 0..2 {
+        let said = ada.ask(&["start"]);
+        assert_problem(&said);
+        assert!(
+            said.text
+                .lines()
+                .nth(1)
+                .is_some_and(|line| line.starts_with("    "))
+                && said.text.contains("Your new folder is "),
+            "{}",
+            said.text
+        );
+    }
 
     assert_logs_clean(&stack);
 }

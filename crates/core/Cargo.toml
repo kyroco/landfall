@@ -1,0 +1,10 @@
+[package]
+name = "landfall-core"
+version = "0.1.0"
+description = "Landfall's core: the flow of landing work, and the points each part plugs into."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# The core depends on nothing but Rust's standard library, so it can never name a part (docs/adr/ADR-0001).
+[dependencies]

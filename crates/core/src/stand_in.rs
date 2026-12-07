@@ -35,7 +35,13 @@ impl StandIns {
         let copy_out = Arc::new(StandInCopyOut::default());
         let results = Arc::new(StandInResults::default());
         let agent_files = Arc::new(StandInFiles::new(git.clone()));
-        let runner = Arc::new(StandInRunner::new(git.clone(), agent_files.clone(), checks));
+        let paths: Vec<&str> = files.iter().map(|(path, _)| *path).collect();
+        let runner = Arc::new(StandInRunner::new(
+            git.clone(),
+            agent_files.clone(),
+            checks,
+            &paths,
+        ));
         let news = Arc::new(StandInNews::default());
         let parts = Parts {
             git: git.clone(),
@@ -326,26 +332,45 @@ impl AgentFiles for StandInFiles {
     }
 }
 
-/// Runs a check by listing every folder and reading every file, through the
-/// git and agent's files points only, and passes unless told to fail it.
+/// Runs a check by reading a set list of files and listing every folder they
+/// sit in, through the git and agent's files points only, and passes unless
+/// told to fail it.
 pub struct StandInRunner {
     git: Arc<dyn GitWork>,
     files: Arc<dyn AgentFiles>,
     checks: Vec<CheckName>,
+    reads: BTreeSet<String>,
     failing: Mutex<HashSet<CheckName>>,
     runs: Mutex<Vec<(CheckName, CommitId)>>,
 }
 
 impl StandInRunner {
-    pub fn new(git: Arc<dyn GitWork>, files: Arc<dyn AgentFiles>, checks: &[&str]) -> Self {
+    /// A runner whose every check reads the files at `paths` and lists each folder they sit in.
+    pub fn new(
+        git: Arc<dyn GitWork>,
+        files: Arc<dyn AgentFiles>,
+        checks: &[&str],
+        paths: &[&str],
+    ) -> Self {
         let checks = checks
             .iter()
             .map(|name| CheckName(name.to_string()))
             .collect();
+        let mut reads = BTreeSet::new();
+        for path in paths {
+            reads.insert(path.to_string());
+            let mut folder = *path;
+            while let Some((up, _)) = folder.rsplit_once('/') {
+                reads.insert(up.to_string());
+                folder = up;
+            }
+        }
+        reads.insert(String::new());
         StandInRunner {
             git,
             files,
             checks,
+            reads,
             failing: Mutex::default(),
             runs: Mutex::default(),
         }
@@ -363,27 +388,13 @@ impl StandInRunner {
 
     fn run(&self, check: &CheckName, at: &CommitId) -> Result<CheckRun, Fault> {
         lock(&self.runs).push((check.clone(), at.clone()));
+        // Only ids are asked for, so this runs beside any git part, whatever its ids look like.
         let mut inputs = vec![];
-        let mut folders = vec![String::new()];
-        while let Some(folder) = folders.pop() {
-            let listing = self.git.content(at, &folder)?;
-            for name in listing.iter().flat_map(|listing| listing.lines()) {
-                let path = if folder.is_empty() {
-                    name.to_string()
-                } else {
-                    format!("{folder}/{name}")
-                };
-                match path.strip_suffix('/') {
-                    Some(sub) => folders.push(sub.to_string()),
-                    None => {
-                        let content = self.git.content(at, &path)?;
-                        inputs.push(Input { path, content });
-                    }
-                }
-            }
+        for path in &self.reads {
+            let content = self.git.content(at, path)?;
             inputs.push(Input {
-                path: folder,
-                content: listing,
+                path: path.clone(),
+                content,
             });
         }
         Ok(CheckRun {

@@ -68,7 +68,7 @@ core.
 
 | Body of data | Its door | What it hands back |
 |---|---|---|
-| The repository's files, commits and branches | `GitWork` | Commit ids, content ids, a merge or a clash, a move or "someone moved it"; it takes an agent's commits in as a git pack |
+| The repository's files, commits and branches | `GitWork` | Commit ids, content ids, a merge or a clash, a move or "someone moved it", a git pack of commits, a count of landings; it takes an agent's commits in as a git pack |
 | The results of checks | `ResultStore` | Passed, failed with what the check printed last and the paths that run read, or unknown, for a check and its inputs |
 
 No other part reads or writes these. The results part never reads a file of
@@ -107,16 +107,18 @@ content of a path in the merged commit.
 
 ## Where the code is behind this page
 
-- `GitWork` has a real part, `crates/git` (ADR-0002), and `ResultStore` has
-  one, `crates/results` (ADR-0003). The other real parts are LAND-2 and
-  LAND-5 to LAND-9.
+- `GitWork` has a real part, `crates/git` (ADR-0002), `ResultStore` has
+  one, `crates/results` (ADR-0003), and `CopyOut` has one, `crates/github`
+  (ADR-0006). The other real parts are LAND-2, LAND-5, LAND-8 and LAND-9.
+- The GitHub part takes its repository and branch as a value, and reads its
+  key from the machine. The settings file that names them is LAND-15.
 - "I am done" carries the agent's commits as a git pack, and the flow takes
   it in before the merge (ADR-0005). Carrying the pack from the agent's
   machine to the server is LAND-13.
 - On a clash or a failed check, both agents are told, each with the other's
   name (ADR-0005). The other agent hears it at its next "wait for news";
   hearing it at once is LAND-8.
-- "What is the state" answers the shared branch's newest commit and where the
-  asker's own work started. The other agents nearby and whether GitHub's copy
-  is behind come with LAND-8 and LAND-7.
+- "What is the state" answers the shared branch's newest commit, where the
+  asker's own work started, and how GitHub's copy stands. The other agents
+  nearby come with LAND-8.
 - Agents have names but no tokens yet. That is LAND-9.

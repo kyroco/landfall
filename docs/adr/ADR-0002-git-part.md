@@ -3,7 +3,7 @@
 ## Status
 
 Accepted, December 7, 2026 (LAND-3).
-Revised the same day (LAND-7, ADR-0004): `pack` is a call on `GitWork`, so the GitHub part can ask for one.
+Revised the same day (LAND-7, ADR-0006): `pack` is a call on `GitWork`, so the GitHub part can ask for one.
 
 ## Principle Alignment
 

@@ -1,0 +1,17 @@
+[package]
+name = "landfall-github"
+version = "0.1.0"
+description = "Landfall's GitHub part: copies each landed change out to a branch on GitHub."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+landfall-core = { path = "../core" }
+base64 = "0.22"
+# The platform's own trust store, so a Mac or a Linux machine behind its own certificate is trusted as it is.
+ureq = { version = "3", features = ["platform-verifier"] }
+
+[dev-dependencies]
+landfall-git = { path = "../git" }
+gix = { version = "0.91", default-features = false, features = ["sha1", "sha256"] }

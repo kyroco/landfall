@@ -33,6 +33,7 @@ fn every_scenario_holds_on_sha1_and_sha256() {
         github_ends_at_the_newest_landing_and_never_moves_backward(&folder.join("two"), kind);
         a_landing_succeeds_while_github_is_away_and_is_copied_later(&folder.join("three"), kind);
         github_away_since_start_is_counted_from_the_start(&folder.join("three-start"), kind);
+        a_restart_while_github_is_away_keeps_the_count(&folder.join("three-restart"), kind);
         a_landing_does_not_wait_on_a_github_that_hangs(&folder.join("three-hang"), kind);
         a_direct_push_on_github_is_left_alone_and_shown(&folder.join("four"), kind);
         a_direct_push_after_a_copy_is_shown_with_no_new_landing(&folder.join("four-later"), kind);
@@ -149,6 +150,29 @@ fn github_away_since_start_is_counted_from_the_start(folder: &Path, kind: Kind) 
         setup.github.tip() == Some(second.clone())
             && setup.state(&flow, &ada) == CopyState::UpToDate
     });
+}
+
+/// Scenario 3, when Landfall starts again while GitHub is behind and still away.
+fn a_restart_while_github_is_away_keeps_the_count(folder: &Path, kind: Kind) {
+    let setup = Setup::new(folder, kind, true);
+    let (ada, bob) = (agent("ada"), agent("bob"));
+    {
+        let (flow, _copy) = setup.flow_copying();
+        setup.land(&flow, &ada, "a.txt");
+        eventually("the first landing is copied", || {
+            setup.state(&flow, &ada) == CopyState::UpToDate
+        });
+        setup.github.go_away();
+        setup.land(&flow, &ada, "b.txt");
+        setup.land(&flow, &bob, "c.txt");
+        assert_eq!(setup.state(&flow, &ada), CopyState::Behind(2));
+    }
+
+    let (flow, _copy) = setup.flow_copying();
+
+    assert_eq!(setup.state(&flow, &ada), CopyState::Behind(2));
+    setup.land(&flow, &ada, "d.txt");
+    assert_eq!(setup.state(&flow, &ada), CopyState::Behind(3));
 }
 
 /// Scenario 3, when GitHub takes the connection and never answers.

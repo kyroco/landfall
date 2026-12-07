@@ -87,12 +87,17 @@ fn a_passed_check_is_found_again_from_any_commit_and_any_agent() {
         .unwrap();
     assert_ne!(ada_work, bob_work);
 
-    // Ada runs the check; Bob lands, and the check is answered from the store with nothing run.
+    // Ada runs the check; Bob asks for it and then lands, and both times it is answered from the store with nothing run.
     assert_eq!(
         flow.handle(&ada, Request::RunCheck(unit())).unwrap(),
         Answer::CheckRan { passed: true }
     );
     let runs_before = stand_ins.runner.runs().len();
+    assert_eq!(
+        flow.handle(&bob, Request::RunCheck(unit())).unwrap(),
+        Answer::CheckRan { passed: true }
+    );
+    assert_eq!(stand_ins.runner.runs().len(), runs_before);
     assert!(matches!(
         flow.handle(&bob, Request::Done).unwrap(),
         Answer::Landed { .. }
@@ -160,17 +165,44 @@ fn a_failed_check_is_answered_with_what_it_printed_until_it_passes() {
 }
 
 #[test]
+fn only_the_newest_runs_of_a_check_are_kept_so_a_lookup_stays_quick() {
+    let store = SqliteResults::open(&results_file("newest_kept")).unwrap();
+    let kept_run = |n: usize| {
+        run(
+            true,
+            vec![input("src/lib.rs", Some(&format!("blob-{n}")))],
+            "",
+        )
+    };
+    let reads_as = |n: usize| HashMap::from([("src/lib.rs", format!("blob-{n}"))]);
+    let ask_n = |n: usize| {
+        let now = reads_as(n);
+        store
+            .lookup(&unit(), &mut |path| Ok(now.get(path).cloned()))
+            .unwrap()
+    };
+    for n in 0..=KEPT_PER_CHECK {
+        store.keep(&unit(), &kept_run(n)).unwrap();
+    }
+    assert_eq!(ask_n(0), Known::Unknown);
+    assert_eq!(ask_n(1), Known::Passed);
+    assert_eq!(ask_n(KEPT_PER_CHECK), Known::Passed);
+}
+
+/// The most runs the results part keeps for one check.
+const KEPT_PER_CHECK: usize = 200;
+
+#[test]
 fn every_check_of_a_new_commit_is_answered_in_under_one_second() {
     // Masthead has 57 checks; each reads at most 43 files, plus the folders it lists.
     const CHECKS: usize = 57;
     const INPUTS: usize = 50;
-    const KEPT_PER_CHECK: usize = 200;
     let store = SqliteResults::open(&results_file("new_commit_timing")).unwrap();
     let checks: Vec<CheckName> = (0..CHECKS)
         .map(|n| CheckName(format!("tests/suite-{n}.sh")))
         .collect();
     let paths: Vec<String> = (0..INPUTS).map(|n| format!("src/file-{n}.rs")).collect();
-    // Every kept run differs from the new commit only in its last input, so each is read to the end.
+    // As many runs as are ever kept, each differing from the new commit only in its last input, so each is read to the end.
     for check in &checks {
         for kept in 0..KEPT_PER_CHECK {
             let inputs = paths

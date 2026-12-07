@@ -384,11 +384,11 @@ fn a_run_holds_what_it_changed_as_it_was_when_the_run_started(format: &str) {
     assert_eq!(reads.get("nested/deep"), Some(&deep_listing), "{reads:?}");
     assert_eq!(fs::read_to_string(folder.join("a.txt")).unwrap(), "tidy\n");
 
-    // A change from outside the run, made before the run reads the file, is what the run reads.
+    // A change from outside the run, made after the run only looked at the file and before it opens it, is what the run reads.
     let signals = scratch();
     let (started, go) = (signals.join("started"), signals.join("go"));
     let script = format!(
-        "touch {}; while [ ! -e {} ]; do sleep 0.05; done; cat a.txt > /dev/null",
+        "test -f a.txt; touch {}; while [ ! -e {} ]; do sleep 0.05; done; cat a.txt > /dev/null",
         started.display(),
         go.display()
     );

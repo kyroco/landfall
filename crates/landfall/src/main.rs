@@ -228,21 +228,22 @@ fn connect(args: &[String]) -> Result<(), String> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
-    let added = removed.is_ok()
-        && Command::new("claude")
+    let added = removed.is_ok().then(|| {
+        Command::new("claude")
             .args(["mcp", "add", "--scope", "user", "landfall", "--"])
             .arg(&me)
             .arg("mcp")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
-            .is_ok_and(|status| status.success());
-    said += &if added {
-        "The five requests are MCP tools in Claude Code from its next session: start_work, run_check, done, state and wait_for_news.\n".to_string()
-    } else {
-        format!(
+            .is_ok_and(|status| status.success())
+    });
+    said += &match added {
+        Some(true) => "The five requests are MCP tools in Claude Code from its next session: start_work, run_check, done, state and wait_for_news.\n".to_string(),
+        Some(false) => format!("Claude Code could not add the tools; to add them, run: {add}\n"),
+        None => format!(
             "Claude Code was not found, so no MCP tools were added; to add them later, run: {add}\n"
-        )
+        ),
     };
     said += "They are also commands: landfall start, check, done, state and wait. Run this connect command again after this machine restarts.\n";
     print!("{said}");

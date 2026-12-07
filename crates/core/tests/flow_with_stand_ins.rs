@@ -101,7 +101,7 @@ fn two_agents_work_is_taken_in_merged_looked_up_and_landed() {
             stand_ins.runner.runs().len(),
             results.lookups.load(Ordering::SeqCst)
         ),
-        (1, 1)
+        (1, 2)
     );
 
     // Bob's check ran before Ada's new file existed, so his landing must run it again on the merged files.
@@ -143,6 +143,6 @@ fn two_agents_work_is_taken_in_merged_looked_up_and_landed() {
     );
     assert_eq!(stand_ins.runner.runs().len(), 3);
     assert_eq!(stand_ins.runner.runs()[2], (unit, bob_landed.clone()));
-    assert_eq!(results.lookups.load(Ordering::SeqCst), 2);
+    assert_eq!(results.lookups.load(Ordering::SeqCst), 4);
     assert_eq!(stand_ins.copy_out.copied(), vec![ada_landed, bob_landed]);
 }

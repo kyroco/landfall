@@ -127,6 +127,9 @@ pub trait AgentFiles: Send + Sync {
     fn give(&self, agent: &AgentName, at: &CommitId) -> Result<Folder, Fault>;
     /// The commit the agent's folder now holds, which is the work it hands in.
     fn handed_in(&self, agent: &AgentName) -> Result<CommitId, Fault>;
+    /// The id of the content at `path` in the agent's folder as it is now, named
+    /// as `GitWork::content` names it, or `None` when nothing is there.
+    fn content(&self, agent: &AgentName, path: &str) -> Result<Option<String>, Fault>;
 }
 
 /// Running a check, on the agent's own machine.

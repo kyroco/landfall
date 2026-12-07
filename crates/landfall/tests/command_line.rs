@@ -1088,6 +1088,20 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
         .to_string();
     stack.tokens.push(token.clone());
     assert_problem(&owner(&repo, &["add-agent", "ada"]));
+    // Owner commands run side by side, as a script or an agent may run them, lose no agent.
+    let adding: Vec<_> = (0..16)
+        .map(|n| {
+            let repo = repo.clone();
+            std::thread::spawn(move || owner(&repo, &["add-agent", &format!("crowd{n}")]))
+        })
+        .collect();
+    for added in adding {
+        assert_eq!(added.join().unwrap().code, 0);
+    }
+    for n in 0..16 {
+        let said = owner(&repo, &["remove-agent", &format!("crowd{n}")]);
+        assert_eq!(said.code, 0, "{}", said.text);
+    }
     let ada = stack.helper("ada", &token).unwrap();
     let said = ada.ask(&["start"]);
     assert_eq!(said.code, 0, "{}", said.text);

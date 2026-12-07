@@ -1,0 +1,57 @@
+# The Gate: builds Landfall once on each machine we ship to and runs every test on that build.
+# It runs on a pull request to main, and when started by hand or by Masthead's batch run on landing.
+name: Gate
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: diff
+        env:
+          # A pull request compares with its base; a run by hand or a batch compares with main.
+          BASE: ${{ github.event.pull_request.base.sha || 'main' }}
+        run: |
+          git fetch --quiet --depth=1 origin "$BASE"
+          changed="$(git diff --name-only FETCH_HEAD HEAD)"
+          echo "Files that differ from $BASE:"
+          echo "$changed"
+          # Documents are anything under docs/, any Markdown file, and the license.
+          code="$(echo "$changed" | grep -v -E '^(docs/.*|.*\.md|LICENSE)$' | grep -c . || true)"
+          if [ "$code" -gt 0 ]; then echo "code=true" >> "$GITHUB_OUTPUT"; else echo "code=false" >> "$GITHUB_OUTPUT"; fi
+
+  build:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    strategy:
+      matrix:
+        # Linux x86_64 for the cloud agents, Mac arm64 for the server.
+        runner: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked
+
+  gate:
+    needs: [changes, build]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          CHANGES: ${{ needs.changes.result }}
+          BUILD: ${{ needs.build.result }}
+        run: |
+          echo "changes: $CHANGES, build: $BUILD"
+          [ "$CHANGES" = "success" ] && { [ "$BUILD" = "success" ] || [ "$BUILD" = "skipped" ]; }

@@ -77,6 +77,10 @@ impl GitWork for HeldGit {
         self.inner.content(at, path)
     }
 
+    fn read(&self, at: &CommitId, path: &str) -> Result<Option<Vec<u8>>, Fault> {
+        self.inner.read(at, path)
+    }
+
     fn move_shared(&self, from: &CommitId, to: &CommitId) -> Result<Move, Fault> {
         self.inner.move_shared(from, to)
     }

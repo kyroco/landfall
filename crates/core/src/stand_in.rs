@@ -229,6 +229,13 @@ impl GitWork for StandInGit {
         }))
     }
 
+    fn read(&self, at: &CommitId, path: &str) -> Result<Option<Vec<u8>>, Fault> {
+        Ok(self
+            .files(at)?
+            .get(path)
+            .map(|content| content.clone().into_bytes()))
+    }
+
     fn move_shared(&self, from: &CommitId, to: &CommitId) -> Result<Move, Fault> {
         let mut shared = lock(&self.shared);
         if *shared != *from {

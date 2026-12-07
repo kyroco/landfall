@@ -2,7 +2,7 @@
 //! library built into Landfall, so no `git` program is needed, and it works on
 //! SHA-1 and SHA-256 repositories alike.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use gix::bstr::ByteSlice;
@@ -32,12 +32,41 @@ impl Git {
         })
     }
 
+    /// The repository that holds the folder `start`, found as git finds it
+    /// from inside any of its folders.
+    pub fn find(start: &Path) -> Result<Found, Fault> {
+        let repo = gix::discover(start).map_err(fault("find a git repository here"))?;
+        let branch = repo
+            .head_name()
+            .map_err(fault("read HEAD"))?
+            .and_then(|name| {
+                name.as_bstr()
+                    .strip_prefix(b"refs/heads/")
+                    .map(|short| short.to_str_lossy().into_owned())
+            });
+        Ok(Found {
+            git_folder: repo.git_dir().to_path_buf(),
+            work_folder: repo.workdir().map(Path::to_path_buf),
+            branch,
+        })
+    }
+
     fn repo(&self) -> gix::Repository {
         let mut repo = self.repo.to_thread_local();
         // A merge reads the same files many times, so keep them in memory once read.
         repo.object_cache_size_if_unset(64 << 20);
         repo
     }
+}
+
+/// Where a repository found from a folder keeps its things.
+pub struct Found {
+    /// The folder git keeps the repository in, which `Git::open` opens.
+    pub git_folder: PathBuf,
+    /// The folder of files a person edits, or `None` for a bare repository.
+    pub work_folder: Option<PathBuf>,
+    /// The branch HEAD names, or `None` when HEAD names no branch.
+    pub branch: Option<String>,
 }
 
 impl GitWork for Git {
@@ -123,6 +152,28 @@ impl GitWork for Git {
             None => tree,
         };
         Ok(Some(format!("folder:{}", listing_id(&folder)?)))
+    }
+
+    fn read(&self, at: &CommitId, path: &str) -> Result<Option<Vec<u8>>, Fault> {
+        let repo = self.repo();
+        let tree = repo
+            .find_commit(id(&repo, at)?)
+            .map_err(fault("find the commit"))?
+            .tree()
+            .map_err(fault("read the commit's files"))?;
+        match tree
+            .lookup_entry_by_path(path)
+            .map_err(fault("find the path"))?
+        {
+            Some(entry) if entry.mode().is_blob() => Ok(Some(
+                entry
+                    .object()
+                    .map_err(fault("read the file"))?
+                    .detach()
+                    .data,
+            )),
+            _ => Ok(None),
+        }
     }
 
     fn move_shared(&self, from: &CommitId, to: &CommitId) -> Result<Move, Fault> {

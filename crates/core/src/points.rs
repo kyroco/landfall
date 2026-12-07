@@ -179,6 +179,8 @@ pub trait GitWork: Send + Sync {
     /// `Input` says, or `None` when nothing is there. A folder's content is its
     /// listing, so its id changes when a name in it does.
     fn content(&self, at: &CommitId, path: &str) -> Result<Option<String>, Fault>;
+    /// The bytes of the file at `path` in commit `at`, or `None` when no file is there.
+    fn read(&self, at: &CommitId, path: &str) -> Result<Option<Vec<u8>>, Fault>;
     /// Moves the shared branch from `from` to `to`, only if it still points at `from`.
     fn move_shared(&self, from: &CommitId, to: &CommitId) -> Result<Move, Fault>;
     /// Stores an agent's commits, handed in as a git pack, and moves no branch.

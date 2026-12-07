@@ -34,3 +34,4 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0013](ADR-0013-five-requests-as-mcp-tools.md) | The five requests are MCP tools through `landfall mcp`, which talks to the helper as the command line does | Accepted |
 | [ADR-0014](ADR-0014-owner-commands-and-settings.md) | The owner starts Landfall in a repository with one command, adds and takes away agents with one more, and settings live in two files | Accepted |
 | [ADR-0015](ADR-0015-open-work-kept-across-a-restart.md) | Each agent's open work is kept in one SQLite file, and a start that would replace commits not handed in is refused | Accepted |
+| [ADR-0016](ADR-0016-install-from-a-release.md) | Landfall installs from a released download with one command, and an agent's machine connects with one more | Accepted |

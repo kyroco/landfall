@@ -32,6 +32,14 @@ pub struct Input {
     pub content: Option<String>,
 }
 
+/// What a command run in an agent's folder gave: how it ended, and everything it
+/// read there.
+#[derive(Debug)]
+pub struct FolderRun {
+    pub status: std::process::ExitStatus,
+    pub inputs: Vec<Input>,
+}
+
 /// What one run of a check gave: whether it passed, everything it read, and
 /// the end of what it printed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -173,6 +181,16 @@ pub trait AgentFiles: Send + Sync {
     /// The id of the content at `path` in the agent's folder as it is now, named
     /// as `GitWork::content` names it, or `None` when nothing is there.
     fn content(&self, agent: &AgentName, path: &str) -> Result<Option<String>, Fault>;
+    /// Runs `command` in the agent's folder and hands back everything it and the
+    /// processes it starts read there, each named as `content` names it now.
+    fn run(
+        &self,
+        agent: &AgentName,
+        _command: &mut std::process::Command,
+    ) -> Result<FolderRun, Fault> {
+        // Only a folder that can see what a command reads can run one.
+        Err(Fault(format!("{}'s folder cannot run a command", agent.0)))
+    }
 }
 
 /// Running a check, on the agent's own machine.

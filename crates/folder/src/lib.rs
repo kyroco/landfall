@@ -1,5 +1,5 @@
 //! Giving an agent its files on Linux. The agent gets a folder holding a commit's
-//! files, and every command run through [`LinuxFolders::run`] comes back with the
+//! files, and every command run through `AgentFiles::run` comes back with the
 //! list of what it read inside the folder: each file it opened, each folder it
 //! listed, and each path it asked for that was not there.
 //!
@@ -15,25 +15,16 @@ mod mount;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus};
+use std::process::Command;
 use std::sync::{Mutex, MutexGuard};
 
-use landfall_core::{AgentFiles, AgentName, CommitId, Fault, Folder};
-
-pub use mount::Reads;
+use landfall_core::{AgentFiles, AgentName, CommitId, Fault, Folder, FolderRun, Input};
 
 /// Folders for the agents on this machine, each holding a commit of one repository.
 pub struct LinuxFolders {
     source: String,
     root: PathBuf,
     served: Mutex<HashMap<AgentName, mount::Served>>,
-}
-
-/// What one command run in a folder gave.
-#[derive(Debug)]
-pub struct Ran {
-    pub status: ExitStatus,
-    pub reads: Reads,
 }
 
 impl LinuxFolders {
@@ -45,19 +36,6 @@ impl LinuxFolders {
             root: root.into(),
             served: Mutex::new(HashMap::new()),
         }
-    }
-
-    /// Runs `command` in `agent`'s folder and notes everything it read there,
-    /// including what the processes it starts read.
-    pub fn run(&self, agent: &AgentName, command: &mut Command) -> Result<Ran, Fault> {
-        let served = self.served();
-        let folder = served
-            .get(agent)
-            .ok_or_else(|| no_folder(agent))?
-            .clone_handle();
-        // The lock is let go so other agents' folders keep working while this command runs.
-        drop(served);
-        folder.run(command)
     }
 
     fn served(&self) -> MutexGuard<'_, HashMap<AgentName, mount::Served>> {
@@ -113,6 +91,33 @@ impl AgentFiles for LinuxFolders {
         }
         let (_, checkout) = self.places(agent)?;
         checkout::content(&checkout, path)
+    }
+
+    fn run(&self, agent: &AgentName, command: &mut Command) -> Result<FolderRun, Fault> {
+        let served = self.served();
+        let folder = served
+            .get(agent)
+            .ok_or_else(|| no_folder(agent))?
+            .clone_handle();
+        // The lock is let go so other agents' folders keep working while this command runs.
+        drop(served);
+        let (status, reads) = folder.run(command)?;
+        let mut inputs = Vec::new();
+        for path in reads.opened.union(&reads.listed) {
+            // A path the run found missing at first is kept as missing, even if the run then made it.
+            if !reads.missing.contains(path) {
+                let content = self.content(agent, path)?;
+                inputs.push(Input {
+                    path: path.clone(),
+                    content,
+                });
+            }
+        }
+        inputs.extend(reads.missing.into_iter().map(|path| Input {
+            path,
+            content: None,
+        }));
+        Ok(FolderRun { status, inputs })
     }
 }
 

@@ -1,13 +1,14 @@
 // An agent's folder on Linux, served from real git repositories in both formats (LAND-2).
 #![cfg(target_os = "linux")]
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use landfall_core::{AgentFiles, AgentName, CommitId};
+use landfall_core::{AgentFiles, AgentName, CommitId, FolderRun};
 use landfall_folder::LinuxFolders;
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -197,13 +198,17 @@ fn sh(script: &str) -> Command {
     command
 }
 
-fn set(paths: &[&str]) -> std::collections::BTreeSet<String> {
-    paths.iter().map(|p| p.to_string()).collect()
+/// What a run read, each path with the id of its content, or `None` when it was not there.
+fn read(ran: &FolderRun) -> BTreeMap<String, Option<String>> {
+    ran.inputs
+        .iter()
+        .map(|input| (input.path.clone(), input.content.clone()))
+        .collect()
 }
 
 #[test]
 fn a_run_holds_every_file_opened_folder_listed_and_path_missing() {
-    let (folders, agent, _folder, _) = serve("sha256");
+    let (folders, agent, folder, _) = serve("sha256");
     // The work is spread over processes the command starts, in more than one program.
     let ran = folders
         .run(
@@ -216,20 +221,18 @@ fn a_run_holds_every_file_opened_folder_listed_and_path_missing() {
         )
         .unwrap();
     assert_eq!(ran.status.code(), Some(3));
-    assert!(
-        ran.reads
-            .opened
-            .is_superset(&set(&["a.txt", "nested/deep/file.txt", "bin/run.sh"])),
-        "{:?}",
-        ran.reads
-    );
-    assert!(ran.reads.listed.contains("nested"), "{:?}", ran.reads);
-    assert!(
-        ran.reads.missing.is_superset(&set(&["nope", "gone"])),
-        "{:?}",
-        ran.reads
-    );
-    assert!(!ran.reads.opened.contains("link"), "{:?}", ran.reads);
+    let read = read(&ran);
+    for path in ["a.txt", "nested/deep/file.txt", "bin/run.sh"] {
+        assert_eq!(
+            read.get(path),
+            Some(&Some(git(&folder, &["rev-parse", &format!("HEAD:{path}")]))),
+            "{path} in {read:?}"
+        );
+    }
+    assert!(matches!(read.get("nested"), Some(Some(_))), "{read:?}");
+    assert_eq!(read.get("nope"), Some(&None), "{read:?}");
+    assert_eq!(read.get("gone"), Some(&None), "{read:?}");
+    assert!(!read.contains_key("link"), "{read:?}");
     // A name that is not text cannot be kept as an input, so the run says so instead of keeping a changed name.
     assert!(
         folders
@@ -252,17 +255,14 @@ fn runs_at_the_same_time_each_hold_only_their_own_reads() {
                 .run(&agent, &mut sh("cat link; sleep 1; ls bin"))
                 .unwrap()
         });
-        (one.join().unwrap(), two.join().unwrap())
+        (read(&one.join().unwrap()), read(&two.join().unwrap()))
     });
     assert!(
-        one.reads.opened.contains("a.txt") && !one.reads.opened.contains("link"),
-        "{:?}",
-        one.reads
+        one.contains_key("a.txt") && !one.contains_key("link") && !one.contains_key("bin"),
+        "{one:?}"
     );
-    assert!(one.reads.listed.is_empty(), "{:?}", one.reads);
     assert!(
-        two.reads.opened.contains("link") && two.reads.listed.contains("bin"),
-        "{:?}",
-        two.reads
+        two.contains_key("link") && two.contains_key("bin"),
+        "{two:?}"
     );
 }

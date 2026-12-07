@@ -46,6 +46,7 @@ fn serve(
 
 #[cfg(target_os = "linux")]
 mod timing {
+    use landfall_core::AgentFiles;
     use std::process::Command;
     use std::time::Instant;
 
@@ -72,12 +73,10 @@ mod timing {
                 .unwrap();
             let served_secs = started.elapsed().as_secs_f64();
             println!(
-                "round {round}: plain {plain_secs:.1}s ({status}), served {served_secs:.1}s ({}), served/plain {:.3}, noted {} opened {} listed {} missing",
+                "round {round}: plain {plain_secs:.1}s ({status}), served {served_secs:.1}s ({}), served/plain {:.3}, read {} paths",
                 ran.status,
                 served_secs / plain_secs,
-                ran.reads.opened.len(),
-                ran.reads.listed.len(),
-                ran.reads.missing.len()
+                ran.inputs.len()
             );
         }
     }
@@ -85,6 +84,7 @@ mod timing {
 
 #[cfg(target_os = "linux")]
 mod trace {
+    use landfall_core::AgentFiles;
     use std::collections::BTreeSet;
     use std::path::{Component, Path, PathBuf};
     use std::process::Command;
@@ -111,21 +111,28 @@ mod trace {
         let ran = folders.run(&agent, &mut strace).unwrap();
         println!("status {}", ran.status);
         let seen = read_traces(&traces, Path::new(&folder));
-        let notes = &ran.reads;
+        let there: BTreeSet<String> = ran
+            .inputs
+            .iter()
+            .filter(|i| i.content.is_some())
+            .map(|i| i.path.clone())
+            .collect();
+        let gone: BTreeSet<String> = ran
+            .inputs
+            .iter()
+            .filter(|i| i.content.is_none())
+            .map(|i| i.path.clone())
+            .collect();
         let mut missed = Vec::new();
-        for path in &seen.opened {
-            if !notes.opened.contains(path) && !notes.listed.contains(path) {
-                missed.push(format!("opened {path}"));
-            }
-        }
-        for path in &seen.listed {
-            if !notes.listed.contains(path) {
-                missed.push(format!("listed {path}"));
+        for path in seen.opened.iter().chain(&seen.listed) {
+            // A path the run made after finding it missing is kept as missing.
+            if !there.contains(path) && !gone.contains(path) {
+                missed.push(format!("read {path}"));
             }
         }
         for path in &seen.missing {
             // A missing folder hides everything under it, so the first missing name covers the rest.
-            let covered = ancestors(path).any(|p| notes.missing.contains(&p));
+            let covered = ancestors(path).any(|p| gone.contains(&p));
             if !covered {
                 missed.push(format!("missing {path}"));
             }
@@ -139,10 +146,9 @@ mod trace {
             seen.path_only
         );
         println!(
-            "notes hold {} opened, {} listed, {} missing",
-            notes.opened.len(),
-            notes.listed.len(),
-            notes.missing.len()
+            "notes hold {} paths there and {} missing",
+            there.len(),
+            gone.len()
         );
         println!("missed: {}", missed.len());
         for line in &missed {

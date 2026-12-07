@@ -10,7 +10,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirEntryExt, FileExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, ExitStatus};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -22,11 +22,9 @@ use fuser::{
 };
 use landfall_core::Fault;
 
-use crate::Ran;
-
 /// Everything one run read inside the folder, as paths relative to the folder,
 /// with `/` between names and the folder itself written as "".
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Default)]
 pub struct Reads {
     /// Files it opened, links it read, and programs it started from the folder.
     pub opened: BTreeSet<String>,
@@ -129,7 +127,7 @@ impl Served {
 }
 
 impl Runner {
-    pub fn run(&self, command: &mut Command) -> Result<Ran, Fault> {
+    pub fn run(&self, command: &mut Command) -> Result<(ExitStatus, Reads), Fault> {
         command.current_dir(&self.folder);
         // SAFETY: setsid is async-signal-safe and touches no memory of the parent.
         unsafe {
@@ -176,10 +174,7 @@ impl Runner {
                 odd.display()
             )));
         }
-        Ok(Ran {
-            status,
-            reads: noted.reads,
-        })
+        Ok((status, noted.reads))
     }
 }
 
@@ -626,30 +621,24 @@ impl Filesystem for Fs {
     }
 
     fn unlink(&self, _req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
-        match self
-            .child(parent, name)
-            .and_then(|p| {
-                let ino = self.named(&p);
-                std::fs::remove_file(self.real(&p)).map_err(Errno::from)?;
-                self.forget(ino, &p);
-                Ok(())
-            })
-        {
+        match self.child(parent, name).and_then(|p| {
+            let ino = self.named(&p);
+            std::fs::remove_file(self.real(&p)).map_err(Errno::from)?;
+            self.forget(ino, &p);
+            Ok(())
+        }) {
             Ok(()) => reply.ok(),
             Err(e) => reply.error(e),
         }
     }
 
     fn rmdir(&self, _req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
-        match self
-            .child(parent, name)
-            .and_then(|p| {
-                let ino = self.named(&p);
-                std::fs::remove_dir(self.real(&p)).map_err(Errno::from)?;
-                self.forget(ino, &p);
-                Ok(())
-            })
-        {
+        match self.child(parent, name).and_then(|p| {
+            let ino = self.named(&p);
+            std::fs::remove_dir(self.real(&p)).map_err(Errno::from)?;
+            self.forget(ino, &p);
+            Ok(())
+        }) {
             Ok(()) => reply.ok(),
             Err(e) => reply.error(e),
         }

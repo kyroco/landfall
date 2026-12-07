@@ -7,7 +7,7 @@ Accepted, December 7, 2026 (LAND-2).
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The folder is its own crate, `crates/folder`, and the core does not name it.
-- **R2 (every job is a declared point with a stand-in)**: conforms. It fills `AgentFiles`, which keeps its stand-in.
+- **R2 (every job is a declared point with a stand-in)**: conforms. It fills `AgentFiles`, which keeps its stand-in, and a run's reads come back through the point's own `run` call.
 - **R3 (one way in and out of each body of data)**: conforms. The agent's folder is a new body of data, and only this crate serves it. It does not touch the server's repository, which stays behind `GitWork`.
 - **R4 (the simplest thing that meets the results)**: conforms. One mount, one note per open, listing or missing name, and nothing kept between runs.
 
@@ -51,14 +51,20 @@ the agents run on Linux as root, on one cloud machine image.
    mount of that checkout, so the agent works on that branch with git as it
    always does. Cloning from a path on the same machine makes gix start
    `git-upload-pack`, as `git clone` itself does.
-3. `LinuxFolders::run` runs a command in the folder in a new session, and
-   hands back its exit status and what it read. A read belongs to a run when
+3. `AgentFiles` gains `run`, so a command's reads come back through the point.
+   It runs the command in the folder in a new session, and hands back its exit
+   status and what it read, each path with its content id as `content` names
+   it after the run, or none when it was missing. A read belongs to a run when
    the process asking has that run's session id, so the processes a command
-   starts count, and two runs at once each get only their own reads.
+   starts count, and two runs at once each get only their own reads. Other
+   folders refuse `run` unless they can see what a command reads.
 4. What is noted: an open, a create or a link read is "opened"; opening a
    folder is "listed"; a name that is looked up and not there is "missing".
    When a path is missing from a folder that is itself missing, only the first
    missing name is noted, since nothing under it can be there without it.
+   Opening a file notes every name it has, since the kernel says which file
+   and not by which name. A run that read a name that is not text is refused,
+   since an input names its path as text.
 5. The kernel may keep names and attributes for a day, because nothing but the
    folder changes the checkout. It never keeps a missing name, so every ask
    for one reaches the helper and is noted.
@@ -69,9 +75,13 @@ the agents run on Linux as root, on one cloud machine image.
    of its listing. Git's own `.git` folder is left out of the top listing,
    since no commit holds it.
 
-Not noted, by design: looking at an existing file without opening it, which
-is not an input in the brief, and reads by a process that leaves the run's
-session or is still running after the run's first process ends.
+Not noted, by design: reads by a process that leaves the run's session or is
+still running after the run's first process ends.
+
+Not noted yet, a known gap that LAND-17 closes: looking at an existing file
+without opening it (such as `test -f`), and a path through a file (such as
+`a.txt/x`), which the kernel answers itself. Both are left out of the brief's
+inputs today, so a result could be reused after such a name changes kind.
 
 ## Rationale
 
@@ -88,8 +98,9 @@ kernel's FUSE module is there and the helper runs as root.
 - **One way in and out of each body of data**: conforms. Only this crate
   reads and writes the agent's checkout, and the agent reaches it only through
   the folder.
-- **The rules the architecture review holds**: conforms. The core is
-  unchanged.
+- **The rules the architecture review holds**: conforms. The core gains one
+  call on its point, `AgentFiles::run`, which refuses by default, so every
+  other folder and the stand-in work unchanged, and it names no part.
 
 Builds: Linux x86_64 and Mac arm64 (empty on the Mac).
 

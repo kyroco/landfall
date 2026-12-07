@@ -363,10 +363,32 @@ impl Flow {
         if !changed_here {
             return Ok(());
         }
+        // Each other agent is asked at once, so one whose machine dropped off delays the rest by no more than its own wait.
+        let asked: Vec<(AgentName, Result<bool, Fault>)> = std::thread::scope(|threads| {
+            let asking: Vec<_> = works
+                .iter()
+                .filter(|(other, _)| other != agent)
+                .map(|(other, shared)| {
+                    (
+                        other.clone(),
+                        threads.spawn(move || self.changes_any(other, shared, inputs)),
+                    )
+                })
+                .collect();
+            asking
+                .into_iter()
+                .map(|(other, asked)| {
+                    let changed = asked.join().unwrap_or_else(|_| {
+                        Err(Fault("a look at another agent's folder failed".to_string()))
+                    });
+                    (other, changed)
+                })
+                .collect()
+        });
         let mut near = vec![];
-        for (other, shared) in &works {
-            if other != agent && self.changes_any(other, shared, inputs)? {
-                near.push(other.clone());
+        for (other, changed) in asked {
+            if changed? {
+                near.push(other);
             }
         }
         near.sort();

@@ -24,7 +24,7 @@ pub const POLL: Duration = Duration::from_secs(20);
 const GONE: Duration = Duration::from_secs(150);
 /// A folder names its paths' contents in well under a second, so a helper that
 /// has not done so in this long is not answering now, as when its machine just
-/// dropped off, and one agent's quiet helper never slows another's request.
+/// dropped off; it is asked no more such calls until it asks for calls again.
 const NAMED_WITHIN: Duration = Duration::from_secs(5);
 /// The form of the calls between helper and server, which a helper names in its
 /// hello, so one that cannot read the calls is refused instead of handed them.
@@ -90,6 +90,8 @@ struct Joined {
     answers: HashMap<u64, Done>,
     /// The newest commit whose whole history this helper was sent, so a pack holds only what it lacks.
     held: Option<CommitId>,
+    /// A call with a time limit went unanswered, so the next ones fail at once until the helper asks for calls again.
+    missed: bool,
 }
 
 /// The link to every agent's helper.
@@ -132,6 +134,7 @@ impl HelperLink {
                 calls: VecDeque::new(),
                 answers: HashMap::new(),
                 held: None,
+                missed: false,
             },
         );
         self.changed.notify_all();
@@ -147,6 +150,10 @@ impl HelperLink {
     pub fn next(&self, agent: &AgentName, session: u64, holds: &[u64]) -> Waited {
         let deadline = Instant::now() + POLL;
         let mut joined = self.lock();
+        // A helper that asks for calls is answering again.
+        if let Some(link) = joined.get_mut(agent).filter(|link| link.session == session) {
+            link.missed = false;
+        }
         loop {
             let Some(link) = joined.get_mut(agent) else {
                 return Waited::Unknown;
@@ -210,7 +217,7 @@ impl HelperLink {
         let mut joined = self.lock();
         let Some(link) = joined
             .get_mut(agent)
-            .filter(|link| link.seen.elapsed() < GONE)
+            .filter(|link| link.seen.elapsed() < GONE && !(within.is_some() && link.missed))
         else {
             return Err(Fault(format!("{}'s helper is not connected", agent.0)));
         };
@@ -232,6 +239,7 @@ impl HelperLink {
             let now = Instant::now();
             if deadline.is_some_and(|deadline| now >= deadline) {
                 link.calls.retain(|(waiting, _)| *waiting != id);
+                link.missed = true;
                 return Err(Fault(format!(
                     "{}'s helper did not answer in time; try again",
                     agent.0

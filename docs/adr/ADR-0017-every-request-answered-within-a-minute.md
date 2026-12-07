@@ -64,8 +64,11 @@ work twice.
    stopped asking for calls before it gives a call up, longer than the
    helper's two minutes of trying, so an answer that comes back within them
    is still taken. A call that names many paths' contents waits only 5
-   seconds, since a folder answers it in well under one, so another agent's
-   machine that just dropped off delays a lookup by at most that.
+   seconds, since a folder answers it in well under one. A helper that let
+   one pass unanswered is asked no more such calls until it asks for calls
+   again, and the flow asks every other agent's folder at once, so other
+   agents' machines that just dropped off delay one request by about 5
+   seconds in all, and the requests after it not at all.
 6. A helper names the form of the calls it reads (`WIRE`) when it says hello,
    and the server refuses one that names another, as every helper of the
    release before this one does, in one sentence saying to install the same

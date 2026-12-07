@@ -158,15 +158,28 @@ impl Stack {
     /// Starts a helper for `name` with `token`, and hands back the agent's
     /// socket once the helper listens, or the helper's own output when it stopped.
     fn helper(&mut self, name: &str, token: &str) -> Result<Agent, Output> {
+        let place = self.place.clone();
+        self.helper_in(name, token, &place, Path::new("folders"))
+    }
+
+    /// Starts a helper whose working folder is `dir`, as when an agent connects from a shell there.
+    fn helper_in(
+        &mut self,
+        name: &str,
+        token: &str,
+        dir: &Path,
+        folders: &Path,
+    ) -> Result<Agent, Output> {
         let socket = self.place.join(format!("{name}.sock"));
         // A helper killed before leaves its socket behind, and the new one is waited for.
         let _ = fs::remove_file(&socket);
         // Every helper shares one folders' root, as agents on one machine do by default, given
         // relative to where the helper starts, as a person types it.
         let mut helper = Command::new(LANDFALL)
-            .current_dir(&self.place)
+            .current_dir(dir)
             .args(["helper", "--server", &self.address, "--name", name])
-            .args(["--folders", "folders"])
+            .arg("--folders")
+            .arg(folders)
             .arg("--socket")
             .arg(&socket)
             .env("LANDFALL_TOKEN", token)
@@ -889,7 +902,19 @@ fn helpers_and_servers_start_again(format: &str) {
     std::thread::sleep(Duration::from_millis(500));
     stack.kill("ada");
     assert_problem(&waiting.join().unwrap());
-    ada = stack.helper("ada", &ada_token).unwrap();
+    // As after a restart, the folder is a plain empty folder, and the new helper starts from a shell sitting in it.
+    assert!(
+        Command::new("umount")
+            .arg("-l")
+            .arg(&ada_folder)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let folders = stack.place.join("folders");
+    ada = stack
+        .helper_in("ada", &ada_token, &ada_folder, &folders)
+        .unwrap();
     let said = ada.ask(&["done"]);
     assert_eq!(said.code, 0, "{}", said.text);
     assert_eq!(

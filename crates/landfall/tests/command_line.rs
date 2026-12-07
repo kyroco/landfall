@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use landfall_door::agents;
 
 const LANDFALL: &str = env!("CARGO_BIN_EXE_landfall");
+const SERVER: &str = env!("CARGO_BIN_EXE_landfall-server");
 /// Written in a file the checks read and print, so a log that holds it holds a file's content.
 const SECRET: &str = "content-only-the-folder-may-hold";
 
@@ -219,8 +220,8 @@ fn log(place: &Path, name: &str) -> fs::File {
 /// Starts a server for the repository and data under `place`, listening at
 /// `listen` and logging to the file named `name`, and hands back its address.
 fn serve(place: &Path, listen: &str, name: &str) -> (Child, String) {
-    let mut serving = Command::new(LANDFALL)
-        .args(["serve", "--branch", "main", "--listen", listen])
+    let mut serving = Command::new(SERVER)
+        .args(["--branch", "main", "--listen", listen])
         .arg("--repo")
         .arg(place.join("server"))
         .arg("--data")

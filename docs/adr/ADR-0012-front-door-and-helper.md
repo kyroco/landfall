@@ -7,9 +7,9 @@ Accepted, December 7, 2026 (LAND-13).
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core still depends on nothing but Rust's standard library. Its state answer gains the asker's landings since it started and the other agents with open work, which the flow already kept.
-- **R2 (every job is a declared point with a stand-in)**: conforms. The front door fills `FrontDoor`. On the server, the agents' helpers fill `AgentFiles` and `CheckRunner` by handing each call to the right helper. No point is added.
-- **R3 (one way in and out of each body of data)**: conforms. The agents and their tokens are a new body of data, one file, reached only through `crates/door/src/agents.rs`. The helper's copy of the repository is the folder part's, reached only through `AgentFiles`.
-- **R4 (the simplest thing that meets the results)**: conforms. Plain HTTP and JSON, one request that waits for calls, one program with five commands, and no new point.
+- **R2 (every job is a declared point with a stand-in)**: conforms. One type fills each point: `WebDoor` fills `FrontDoor`, and on the server `HelperFiles` fills `AgentFiles` and `HelperChecks` fills `CheckRunner`, each by handing calls to the agent's helper through the link to the helpers, a piece of its own that the front door is handed and does not own. No point is added.
+- **R3 (one way in and out of each body of data)**: conforms. The agents and their tokens are a new body of data, one file, reached only through `crates/door/src/agents.rs`. The helper's copy of the repository is the folder part's, reached only through `AgentFiles`. The agent's folder is a git repository, so the pack of its new commits is made by the git part, the only part that touches a repository's files; `AgentFiles` is not a second way to it.
+- **R4 (the simplest thing that meets the results)**: conforms. Plain HTTP and JSON, one request that waits for calls, two programs, and no new point.
 
 ## Context
 
@@ -39,12 +39,14 @@ container cannot be reached from outside, so the server cannot call it.
 
 ## Decision
 
-1. One program, `landfall`, built from `crates/landfall`. `landfall serve`
-   is the server, `landfall helper` runs beside an agent, and the five
+1. Two programs, built from `crates/landfall`, each carrying only the parts it
+   uses. `landfall-server` is the server. `landfall` is the program on the
+   agent's machine: `landfall helper` runs beside an agent, and the five
    requests are `landfall start`, `landfall check [<name>]`, `landfall done`,
    `landfall state` and `landfall wait`. That crate is the only one that
-   names the parts; it picks each part once. The helper needs the folder
-   part, so it is in the Linux build only; on a Mac it says so in one sentence.
+   names the parts; each program picks its parts once. The helper needs the
+   folder part, so it is in the Linux build only; on a Mac it says so in one
+   sentence.
 2. The front door is `crates/door`. The server listens for HTTP (the tunnel
    gives HTTPS). Every request carries the header `Landfall-Agent` with the
    agent's name and `Authorization: Bearer` with its token; the server
@@ -59,20 +61,34 @@ container cannot be reached from outside, so the server cannot call it.
    1 means the answer reports a problem with the work (a failed check, a
    clash, a refusal), and 2 means the request did not get through. Every
    problem opens with one sentence saying what happened and, after a
-   semicolon, what to do next.
-5. "I am done": the helper packs the commits the folder holds since the
-   commit the server gave it, with the git part opened on the folder, and
-   sends the pack with the request. A folder with no new commits is refused
-   on the agent's machine.
-6. The server's `Helpers` fill `AgentFiles` (give, handed in, content) and
-   `CheckRunner` by handing each call to the helper of the agent it names.
-   A helper that has not asked for calls in 45 seconds is gone, and a call to
-   it fails at once. A new helper for the same agent takes over, and the old
-   one stops.
+   semicolon, what to do next. When the server could not do a request, the
+   reason it gives (such as a landfall.toml that cannot be read) follows on
+   lines of its own, and a start that failed after the folder was made names
+   the folder.
+5. "I am done": the helper asks the git part, opened on the folder, for the
+   pack of the commits the folder holds since the commit the server gave it,
+   and sends the pack with the request. A folder with no new commits is
+   refused on the agent's machine. The helper notes the folder it gave and
+   that commit in the file `.given-<agent>` under the folders' root, so a
+   helper started again can still hand the work in; the folder part serves
+   a checkout an earlier helper left again, first letting go of a mount
+   nobody serves.
+6. The link to the helpers (`crates/door/src/link.rs`) queues each call for
+   the helper of the agent it names. `HelperFiles` fills `AgentFiles` (give,
+   handed in, content) and `HelperChecks` fills `CheckRunner` through it. The
+   front door only passes the helpers' requests to it, after the same check
+   of name and token. A helper that has not asked for calls in 45 seconds is
+   gone, and a call to it fails at once. A new helper for the same agent
+   takes over, and the old one stops and says so. When the server started
+   again and knows no helper, it answers so, and the helper says hello again
+   and goes on; the server keeps open work only in memory, so after it
+   starts again each agent starts work again. A helper whose token was taken
+   away keeps running, so each request the agent makes is told why it is
+   refused and what to do.
 7. The agent's machine cannot clone the server's repository, so the folder
    part gains `LinuxFolders::from_packs`: its folders are cloned from a bare
-   copy of the repository under the folders' root, fed only by the packs the
-   server sends. The server remembers, for each helper, the newest commit
+   copy of the repository under the folders' root, one copy per agent, fed
+   only by the packs the server sends. The server remembers, for each helper, the newest commit
    whose history it sent, and sends only what that helper lacks. At landing
    it sends its own pack instead of the flow's, because the flow's pack
    assumes the helper holds the shared commit the work was merged onto, which
@@ -82,8 +98,13 @@ container cannot be reached from outside, so the server cannot call it.
    since), every other agent with open work and the checks the asker was told
    it shares with it, and how GitHub's copy stands.
 9. The server and the helper log one line per request and per call: who,
-   what kind, and how it ended. No token, no path, nothing a check printed
-   and no file's content goes into a log.
+   what kind, and how it ended. No token, no path, nothing a check printed,
+   no fault's words (they can quote a file) and no file's content goes into
+   a log.
+10. An agent with a token is trusted to report check results, and results
+    are shared by every agent, so a token is given only to an agent its
+    owner trusts, and taken away to stop one. Nothing checks a result a
+    helper reports (foreman ruling, LAND-13).
 
 ## Rationale
 
@@ -96,9 +117,9 @@ repository is built from them with nothing new to carry.
 
 ## Architecture Alignment
 
-- **The core and its points**: conforms. `FrontDoor` gets its first real part, `crates/door`; `AgentFiles` and `CheckRunner` get a server-side part in the same crate.
-- **One way in and out of each body of data**: conforms. The agents file is reached only through `agents.rs`; the helper's copy of the repository only through the folder part.
-- **The rules the architecture review holds**: conforms. `crates/door` names no part: the helper gets its parts as trait objects and a way to open the git part from `crates/landfall`. Tests go through the command line, against a real server and real helpers, on SHA-1 and SHA-256 repositories.
+- **The core and its points**: conforms. `FrontDoor` gets its first real part, `WebDoor` in `crates/door`; `AgentFiles` and `CheckRunner` get a server-side fill each in the same crate, beside the link to the helpers they share, so a second front door (MCP tools, LAND-14) can stand beside or replace the web door without them.
+- **One way in and out of each body of data**: conforms. The agents file is reached only through `agents.rs`; the helper's copy of the repository only through the folder part; the agent's commits only through the git part.
+- **The rules the architecture review holds**: conforms. `crates/door` names no part: the helper gets its parts as trait objects and a way to open the git part from `crates/landfall`. Each of the two programs carries only the parts it uses. Tests go through the command line, against a real server and real helpers, on SHA-1 and SHA-256 repositories.
 
 Builds: Linux x86_64 and Mac arm64. The server and the five commands build
 on both; the helper runs on Linux only, as the folder does.
@@ -108,7 +129,9 @@ on both; the helper runs on Linux only, as the folder does.
 - AC-1: On a SHA-1 and a SHA-256 repository, an agent with its own helper
   starts work, runs a check, waits for news, sees the state, and lands, all
   on the command line; a second agent whose helper started before that
-  landing lands after it, with its check run on the merge.
+  landing lands after it, with its check run on the merge. A helper started
+  again hands in the work of the one before it, and helpers go on after the
+  server starts again.
 - AC-2: No token, a wrong token, the other agent's token and a token taken
   away are refused and change nothing, and the other agent keeps working.
 - AC-3: Each problem answer opens with one sentence saying what happened and

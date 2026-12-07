@@ -102,17 +102,80 @@ impl LinuxFolders {
         match &self.source {
             Source::Clone(source) => checkout::clone_at(source, &checkout, at, pack)?,
             Source::Packs(branch) => {
+                // One copy per agent, so two helpers sharing a root never write one copy at once.
+                let owner = agent.landing_of().unwrap_or_else(|| agent.clone());
                 // Names starting with a dot are never an agent's, so the copy never meets a folder.
-                let copy = self.root.join(".landfall").join(".copy");
+                let copy = self
+                    .root
+                    .join(".landfall")
+                    .join(format!(".copy-{}", owner.0));
                 checkout::keep(&copy, branch, at, pack.unwrap_or_default())?;
                 checkout::clone_at(&copy.to_string_lossy(), &checkout, at, None)?;
             }
         }
-        std::fs::create_dir_all(&folder)
-            .map_err(|e| fault("could not make the folder", &folder, e))?;
-        let mounted = mount::Served::start(&checkout, &folder)?;
-        served.insert(agent.clone(), mounted);
+        self.serve(&mut served, agent, &checkout, &folder)?;
         Ok(Folder(folder.to_string_lossy().into_owned()))
+    }
+
+    fn serve(
+        &self,
+        served: &mut HashMap<AgentName, mount::Served>,
+        agent: &AgentName,
+        checkout: &Path,
+        folder: &Path,
+    ) -> Result<(), Fault> {
+        // A helper that stopped without taking its folder down leaves a mount nobody serves, which blocks a new one.
+        let_go(folder);
+        std::fs::create_dir_all(folder)
+            .map_err(|e| fault("could not make the folder", folder, e))?;
+        let mounted = mount::Served::start(checkout, folder)?;
+        served.insert(agent.clone(), mounted);
+        Ok(())
+    }
+
+    /// The agent's checkout, serving its folder again first when a helper
+    /// started again finds the checkout an earlier one left.
+    fn checkout(&self, agent: &AgentName) -> Result<PathBuf, Fault> {
+        let (folder, checkout) = self.places(agent)?;
+        let mut served = self.served();
+        if !served.contains_key(agent) {
+            if !checkout.join(".git").exists() {
+                return Err(no_folder(agent));
+            }
+            self.serve(&mut served, agent, &checkout, &folder)?;
+        }
+        Ok(checkout)
+    }
+}
+
+/// Takes down a mount at `folder` that no running program serves.
+fn let_go(folder: &Path) {
+    let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
+    let point = folder.to_string_lossy();
+    if !mounts
+        .lines()
+        .any(|line| line.split(' ').nth(1) == Some(&*point))
+    {
+        return;
+    }
+    // Whichever way this machine allows; a mount left in place makes the next step fail and say so.
+    let Ok(c_point) = std::ffi::CString::new(point.as_bytes()) else {
+        return;
+    };
+    // SAFETY: umount2 reads only the path it is given, which lives until the call returns.
+    if unsafe { libc::umount2(c_point.as_ptr(), libc::MNT_DETACH) } == 0 {
+        return;
+    }
+    for program in ["fusermount3", "fusermount"] {
+        let released = Command::new(program)
+            .args(["-u", "-z"])
+            .arg(folder)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        if released.is_ok_and(|status| status.success()) {
+            return;
+        }
     }
 }
 
@@ -126,30 +189,19 @@ impl AgentFiles for LinuxFolders {
     }
 
     fn handed_in(&self, agent: &AgentName) -> Result<CommitId, Fault> {
-        if !self.served().contains_key(agent) {
-            return Err(no_folder(agent));
-        }
-        let (_, checkout) = self.places(agent)?;
-        checkout::head(&checkout)
+        checkout::head(&self.checkout(agent)?)
     }
 
     fn content(&self, agent: &AgentName, path: &str) -> Result<Option<String>, Fault> {
-        if !self.served().contains_key(agent) {
-            return Err(no_folder(agent));
-        }
-        let (_, checkout) = self.places(agent)?;
-        checkout::content(&checkout, path)
+        checkout::content(&self.checkout(agent)?, path)
     }
 
     fn read(&self, agent: &AgentName, path: &str) -> Result<Option<Vec<u8>>, Fault> {
-        if !self.served().contains_key(agent) {
-            return Err(no_folder(agent));
-        }
-        let (_, checkout) = self.places(agent)?;
-        checkout::read(&checkout, path)
+        checkout::read(&self.checkout(agent)?, path)
     }
 
     fn run(&self, agent: &AgentName, command: &mut Command) -> Result<FolderRun, Fault> {
+        self.checkout(agent)?;
         let served = self.served();
         let folder = served
             .get(agent)

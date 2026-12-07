@@ -1,12 +1,14 @@
-//! Landfall's front door. It fills the core's `FrontDoor` point: the server
-//! takes the five requests over HTTP, each with the token of one agent, and the
-//! helper on each agent's machine carries the requests the agent makes on the
-//! command line. The server reaches an agent's folder and checks only through
-//! that agent's helper, which asks the server for calls, so the agent's machine
-//! is never reached from outside.
+//! Landfall's front door. On the server, `server` is the web front door that
+//! fills the core's `FrontDoor` point, and `link` is the link to the agents'
+//! helpers, with one fill for `AgentFiles` and one for `CheckRunner`, so the
+//! server reaches an agent's folder and checks only through that agent's
+//! helper, which asks the server for calls and is never reached from outside.
+//! On the agent's machine, `helper` carries the agent's requests and answers
+//! those calls, and `client` is the command line's side.
 
 pub mod agents;
 pub mod client;
 pub mod helper;
+pub mod link;
 pub mod server;
 pub mod wire;

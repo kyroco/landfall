@@ -1,7 +1,7 @@
 [package]
 name = "landfall"
 version = "0.1.0"
-description = "Landfall: a landing service over any git repository, for agents. One program is the server, the helper beside each agent, and the command line for the five requests."
+description = "Landfall: a landing service over any git repository, for agents. Two programs: landfall-server keeps the repository, and landfall is the helper beside each agent and the command line for the five requests."
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -10,11 +10,12 @@ repository.workspace = true
 landfall-core = { path = "../core" }
 landfall-door = { path = "../door" }
 landfall-git = { path = "../git" }
+# The server's parts; the landfall program links none of them.
 landfall-github = { path = "../github" }
 landfall-news = { path = "../news" }
 landfall-results = { path = "../results" }
 
-# The helper serves the agent's folder, which needs Linux, so only a Linux build carries it.
+# The helper's parts: the agent's folder needs Linux, so only a Linux build carries them.
 [target.'cfg(target_os = "linux")'.dependencies]
 landfall-checks = { path = "../checks" }
 landfall-folder = { path = "../folder" }

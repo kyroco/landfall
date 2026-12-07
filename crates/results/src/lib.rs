@@ -146,19 +146,20 @@ impl ResultStore for SqliteResults {
                 newest = Some((id, passed, printed, set));
             }
         }
-        Ok(match newest {
-            None => Known::Unknown,
-            Some((_, true, _, _)) => Known::Passed,
-            Some((_, false, printed, set)) => Known::Failed {
-                printed,
-                read: unpack_paths(set)
-                    .map(|(path, looked)| Input {
-                        path: path.to_string(),
-                        content: now[path].clone(),
-                        looked,
-                    })
-                    .collect(),
-            },
+        let Some((_, passed, printed, set)) = newest else {
+            return Ok(Known::Unknown);
+        };
+        let read = unpack_paths(set)
+            .map(|(path, looked)| Input {
+                path: path.to_string(),
+                content: now[path].clone(),
+                looked,
+            })
+            .collect();
+        Ok(if passed {
+            Known::Passed { read }
+        } else {
+            Known::Failed { printed, read }
         })
     }
 

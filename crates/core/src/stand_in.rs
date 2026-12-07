@@ -323,7 +323,9 @@ impl ResultStore for StandInResults {
             }
             if same {
                 return Ok(if run.passed {
-                    Known::Passed
+                    Known::Passed {
+                        read: run.inputs.clone(),
+                    }
                 } else {
                     Known::Failed {
                         printed: run.printed_last.clone(),

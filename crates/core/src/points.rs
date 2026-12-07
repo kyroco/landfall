@@ -88,7 +88,10 @@ pub struct CheckRun {
 /// What the results part knows about a check with the inputs it was shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Known {
-    Passed,
+    /// The check passed, and everything that run read, as it is now.
+    Passed {
+        read: Vec<Input>,
+    },
     /// The check failed: the end of what it printed, and everything that run read.
     Failed {
         printed: String,

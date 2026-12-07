@@ -41,9 +41,10 @@ answers each one.
   the agent's folder, runs the agent's checks there, and tells the server what
   each check read and whether it passed.
 
-Both are the one program `landfall`, built from `crates/landfall`, the only
-crate that names the parts: `landfall serve` is the server, `landfall helper`
-is the helper, and the five requests are `landfall start`, `check`, `done`,
+Both are built from `crates/landfall`, the only crate that names the parts,
+as two programs that each carry only the parts they use: `landfall-server`
+is the server, and `landfall` is the agent's side, where `landfall helper` is
+the helper and the five requests are `landfall start`, `check`, `done`,
 `state` and `wait`, which talk to the helper on the same machine (ADR-0012).
 The helper asks the server for calls with a request that waits, so the
 agent's machine is never reached from outside.
@@ -64,7 +65,7 @@ the program chooses each part, and the core never does.
 | Giving an agent its files | `AgentFiles` | A folder on Linux that the helper serves file by file: `crates/folder` (ADR-0004) | LAND-2 |
 | Running a check | `CheckRunner` | On the agent's own machine, through the helper: `crates/checks` (ADR-0007) | LAND-5 |
 | Keeping an agent's news | `NewsDesk` | One SQLite file on the server; the core answers open waits | LAND-8 |
-| Taking requests from agents | `FrontDoor` | Five requests over HTTP, each with an agent's name and token, carried by the helper from the command line: `crates/door` (ADR-0012); as MCP tools next | LAND-13, LAND-14 |
+| Taking requests from agents | `FrontDoor` | Five requests over HTTP, each with an agent's name and token, carried by the helper from the command line: `WebDoor` in `crates/door` (ADR-0012); as MCP tools next | LAND-13, LAND-14 |
 
 A real part is a crate of its own under `crates/`. It depends on the core and
 fills one point. Adding, removing or swapping a part changes no line of the
@@ -75,9 +76,9 @@ core.
 | Body of data | Its door | What it hands back |
 |---|---|---|
 | The repository's files, commits and branches | `GitWork` | Commit ids, content ids, a merge or a clash, a move or "someone moved it", a git pack of commits, a count of landings, the commit the copy out last held; it takes an agent's commits in as a git pack |
-| The results of checks | `ResultStore` | Passed, failed with what the check printed last and the paths that run read, or unknown, for a check and its inputs |
+| The results of checks | `ResultStore` | Passed or failed with the paths that run read (and for a failure what it printed last), or unknown, for a check and its inputs |
 | The news kept for each agent | `NewsDesk` | The agent's news, oldest first, taken once |
-| An agent's folder and the checkout behind it | `AgentFiles` (`crates/folder`) | The folder's path, the commit handed in, the content id and bytes of a path in it now, and what a run read; it takes a merge in as a git pack |
+| An agent's folder and the checkout behind it | `AgentFiles` (`crates/folder`) | The folder's path, the commit handed in, the content id and bytes of a path in it now, and what a run read; it takes a merge in as a git pack. The folder is a git repository, so the pack of an agent's new commits comes from the git part (`GitWork`) opened on it, not from here |
 | The agents and their tokens (the `agents` file in the server's data folder) | `crates/door/src/agents.rs` | Whose a token is; it adds an agent with a new token and takes one away |
 
 No other part reads or writes these. The results part never reads a file of
@@ -124,15 +125,21 @@ content of a path in the merged commit.
   one, `crates/results` (ADR-0003), `AgentFiles` has one, `crates/folder`
   (ADR-0004), `CopyOut` has one, `crates/github` (ADR-0006), and
   `CheckRunner` has one, `crates/checks` (ADR-0007), and `NewsDesk` has
-  one, `crates/news` (ADR-0009). `FrontDoor` has one, `crates/door`
-  (ADR-0012), which also fills `AgentFiles` and `CheckRunner` on the server
-  by handing each call to the agent's helper. The MCP tools are LAND-14.
+  one, `crates/news` (ADR-0009). `FrontDoor` has one, `WebDoor` in
+  `crates/door` (ADR-0012). On the server, `HelperFiles` fills `AgentFiles`
+  and `HelperChecks` fills `CheckRunner` in the same crate, one type each,
+  by handing each call to the agent's helper through the link to the
+  helpers, which the front door is handed and does not own. The MCP tools
+  are LAND-14.
 - The GitHub part takes its repository and branch as a value, and reads its
-  key from the machine. `landfall serve` takes them as flags for now; the
+  key from the machine. `landfall-server` takes them as flags for now; the
   settings file that names them, and the owner's commands to add and take
   away an agent, are LAND-15.
-- "I am done" carries the agent's commits as a git pack, made by the helper
-  and taken in by the flow before the merge (ADR-0005, ADR-0012).
+- "I am done" carries the agent's commits as a git pack, which the helper
+  asks the git part for, and the flow takes in before the merge (ADR-0005,
+  ADR-0012).
 - An agent's folder on its own machine is made from packs the server sends
   (`LinuxFolders::from_packs`). Bringing newer shared commits into a folder
   that is already open is not built: after a clash, the agent starts work again.
+- The server keeps open work only in memory, so after it starts again each
+  agent starts work again (ADR-0012).

@@ -6,13 +6,15 @@
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use landfall_core::{AgentFiles, AgentName, CheckName, CheckRunner, CommitId, Fault, GitWork};
 use ureq::tls::{RootCerts, TlsConfig};
 
-use crate::server::{AGENT_HEADER, Answered, Hello, Next, Numbered, POLL};
+use crate::link::{Answered, Hello, Next, Numbered, POLL};
+use crate::server::AGENT_HEADER;
 use crate::wire::{self, Ask, Back, Call, Done, Said, Sent};
 
 /// Opens the git part on a folder, so the helper can pack the agent's new commits.
@@ -25,7 +27,8 @@ pub struct Helper {
     http: ureq::Agent,
     agent: AgentName,
     branch: String,
-    session: u64,
+    /// The server numbers each hello, and a server started again needs a new one.
+    session: AtomicU64,
 }
 
 /// The parts the helper answers the server's calls with.
@@ -33,6 +36,9 @@ pub struct Local {
     pub files: Arc<dyn AgentFiles>,
     pub runner: Arc<dyn CheckRunner>,
     pub open_git: OpenGit,
+    /// Where the helper keeps the folder it last gave and that folder's first
+    /// commit, so a helper started again can still hand the agent's work in.
+    pub given_at: PathBuf,
 }
 
 /// The folder the server last gave the agent, and the commit it held then.
@@ -58,13 +64,18 @@ impl Helper {
             http,
             agent: AgentName(name.to_string()),
             branch: String::new(),
-            session: 0,
+            session: AtomicU64::new(0),
         };
-        let hello: Hello = serde_json::from_slice(&helper.post("/helper/hello", b"{}")?)
-            .map_err(|_| helper.garbled())?;
-        helper.branch = hello.branch;
-        helper.session = hello.session;
+        helper.branch = helper.hello()?;
         Ok(helper)
+    }
+
+    /// Says hello to the server, keeps the session it numbers, and hands back the shared branch's name.
+    fn hello(&self) -> Result<String, String> {
+        let hello: Hello = serde_json::from_slice(&self.post("/helper/hello", b"{}")?)
+            .map_err(|_| self.garbled())?;
+        self.session.store(hello.session, Ordering::SeqCst);
+        Ok(hello.branch)
     }
 
     /// The agent this helper serves.
@@ -78,23 +89,24 @@ impl Helper {
     }
 
     /// Answers the server's calls with `local`, and the agent's requests made on
-    /// the command line through the socket at `socket`, until the server says
-    /// this helper's token was taken away or another helper took over.
-    pub fn serve(self, local: Local, socket: &Path) -> Result<(), Fault> {
+    /// the command line through the socket at `socket`, until another helper
+    /// for the same agent takes over. The error is one sentence for the agent.
+    pub fn serve(self, local: Local, socket: &Path) -> Result<(), String> {
         let _ = std::fs::remove_file(socket);
-        if let Some(folder) = socket.parent() {
-            std::fs::create_dir_all(folder)
-                .map_err(|e| Fault(format!("could not make the socket's folder: {e}")))?;
-        }
-        let listener = UnixListener::bind(socket).map_err(|e| {
-            Fault(format!(
-                "could not open the socket at {}: {e}",
-                socket.display()
-            ))
-        })?;
+        let listener = socket
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| UnixListener::bind(socket))
+            .map_err(|e| {
+                format!(
+                    "The helper could not open its socket at {} ({e}); give --socket a path in a folder you can write to, then start the helper again.",
+                    socket.display()
+                )
+            })?;
         let helper = Arc::new(self);
+        // A helper started again picks up the folder the last one gave, so its work can still be handed in.
+        let given: Arc<Given> = Arc::new(Mutex::new(read_given(&local.given_at)));
         let local = Arc::new(local);
-        let given: Arc<Given> = Arc::default();
         {
             let (helper, local, given) = (helper.clone(), local.clone(), given.clone());
             std::thread::spawn(move || {
@@ -110,12 +122,17 @@ impl Helper {
 
     /// Asks the server for calls, and answers each on a thread of its own, so a
     /// long check never holds up a quick call.
-    fn answer_calls(self: &Arc<Self>, local: &Arc<Local>, given: &Arc<Given>) -> Result<(), Fault> {
-        let next = serde_json::to_vec(&Next {
-            session: self.session,
-        })
-        .expect("plain values");
+    fn answer_calls(
+        self: &Arc<Self>,
+        local: &Arc<Local>,
+        given: &Arc<Given>,
+    ) -> Result<(), String> {
+        let mut refused = false;
         loop {
+            let next = serde_json::to_vec(&Next {
+                session: self.session.load(Ordering::SeqCst),
+            })
+            .expect("plain values");
             let response = self
                 .http
                 .post(format!("{}/helper/next", self.server))
@@ -134,17 +151,31 @@ impl Helper {
                 }
             };
             match response.status().as_u16() {
-                200 => {}
+                200 => refused = false,
                 204 => continue,
+                // The helper stays, so each request the agent makes is told why it is refused and what to do.
                 401 => {
-                    return Err(Fault(
-                        "the server refused this agent's token, so the helper stops".to_string(),
-                    ));
+                    if !refused {
+                        eprintln!("landfall helper: the server refused this agent's token");
+                        refused = true;
+                    }
+                    std::thread::sleep(POLL);
+                    continue;
                 }
                 409 => {
-                    return Err(Fault(
-                        "another helper for this agent started, so this one stops".to_string(),
-                    ));
+                    return Err(
+                        "Another helper for this agent started, so this one stopped; use that helper, or stop it and start this one again.".to_string(),
+                    );
+                }
+                // The server started again and knows no helper, so this one says hello again.
+                410 => {
+                    eprintln!(
+                        "landfall helper: the server started again, so the helper says hello again"
+                    );
+                    if self.hello().is_err() {
+                        std::thread::sleep(Duration::from_secs(2));
+                    }
+                    continue;
                 }
                 status => {
                     eprintln!("landfall helper: the server answered {status}, trying again");
@@ -170,13 +201,13 @@ impl Helper {
                 };
                 eprintln!("landfall helper: the server asked to {kind}: {ended}");
                 let answered = Answered {
-                    session: helper.session,
+                    session: helper.session.load(Ordering::SeqCst),
                     id,
                     done,
                 };
                 let body = serde_json::to_vec(&answered).expect("plain values");
-                if let Err(problem) = helper.post("/helper/answer", &body) {
-                    eprintln!("landfall helper: could not hand an answer back: {problem}");
+                if helper.post("/helper/answer", &body).is_err() {
+                    eprintln!("landfall helper: could not hand an answer back");
                 }
             });
         }
@@ -191,7 +222,9 @@ impl Helper {
                 let folder =
                     unpacked(&pack).and_then(|pack| local.files.give_with(agent, &at, &pack));
                 if let Ok(folder) = &folder {
-                    *lock(given) = Some((PathBuf::from(&folder.0), at));
+                    let folder = PathBuf::from(&folder.0);
+                    write_given(&local.given_at, &folder, &at);
+                    *lock(given) = Some((folder, at));
                 }
                 Done::folder(folder)
             }
@@ -240,6 +273,8 @@ impl Helper {
             Ask::State => "see the state",
             Ask::WaitForNews => "wait for news",
         };
+        let before = lock(given).clone();
+        let starting = matches!(ask, Ask::StartWork);
         let pack = match ask {
             Ask::Done => match self.new_commits(local, given) {
                 Ok(pack) => Some(wire::pack(&pack)),
@@ -253,7 +288,16 @@ impl Helper {
                 Ok(said) => Back::Reply(said),
                 Err(_) => Back::Problem(self.garbled()),
             },
-            Err(problem) => Back::Problem(problem),
+            // A start that failed after the folder was made names it, so the agent can mend what broke there.
+            Err(problem) => match lock(given).clone() {
+                Some((folder, _)) if starting && lock(given).clone() != before => {
+                    Back::Problem(format!(
+                        "{problem}\nYour new folder is {}, holding the newest shared branch.",
+                        folder.display()
+                    ))
+                }
+                _ => Back::Problem(problem),
+            },
         };
         let ended = if matches!(back, Back::Problem(_)) {
             "a problem"
@@ -312,8 +356,12 @@ impl Helper {
                 "The server refused this agent's token because it is missing, is not this agent's, or was taken away; ask the person who runs Landfall for this agent's token and start the helper with it.".to_string(),
             ),
             _ => Err(format!(
-                "The server could not do that: {}; try again, and if it fails the same way, tell the person who runs Landfall.",
-                String::from_utf8_lossy(&body).trim_end_matches('.')
+                "The server could not do that, for the reason below; mend what it names if it is in your folder, such as landfall.toml or a check's name, or else try again, and if it fails the same way, tell the person who runs Landfall.\n{}",
+                String::from_utf8_lossy(&body)
+                    .lines()
+                    .map(|line| format!("    {line}\n"))
+                    .collect::<String>()
+                    .trim_end_matches('\n')
             )),
         }
     }
@@ -323,6 +371,26 @@ impl Helper {
             "The server at {} answered in a form this helper cannot read; check that the helper and the server are the same version of Landfall.",
             self.server
         )
+    }
+}
+
+/// The folder a helper last gave and its first commit, as kept at `at`, if any.
+fn read_given(at: &Path) -> Option<(PathBuf, CommitId)> {
+    let kept = std::fs::read_to_string(at).ok()?;
+    let (commit, folder) = kept.trim_end().split_once('\n')?;
+    Some((PathBuf::from(folder), CommitId(commit.to_string())))
+}
+
+fn write_given(at: &Path, folder: &Path, commit: &CommitId) {
+    let kept = format!("{}\n{}\n", commit.0, folder.display());
+    // Without the note a helper started again cannot hand this folder in, so the agent starts work again.
+    if at
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(at, kept))
+        .is_err()
+    {
+        eprintln!("landfall helper: could not note the folder it gave");
     }
 }
 

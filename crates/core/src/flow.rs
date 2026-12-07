@@ -262,7 +262,9 @@ impl Flow {
                 .parts
                 .results
                 .lookup(&check, &mut |path| files.content(agent, path))?;
-            let answer = if known == Known::Passed {
+            let answer = if let Known::Passed { read } = known {
+                // A pass already kept says what the check reads, so agents changing those files still hear of each other.
+                self.tell_nearby(agent, &check, &read)?;
                 CheckAnswer {
                     check,
                     passed: true,
@@ -553,7 +555,7 @@ impl Flow {
                 .results
                 .lookup(&check, &mut |path| git.content(merged, path))?;
             let (printed, read) = match known {
-                Known::Passed => continue,
+                Known::Passed { .. } => continue,
                 Known::Failed { printed, read } => (printed, read),
                 Known::Unknown => {
                     let run = self.parts.runner.run_on(agent, &check, merged, &pack)?;

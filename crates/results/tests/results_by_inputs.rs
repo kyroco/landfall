@@ -124,14 +124,17 @@ fn a_passed_check_is_found_again_from_any_commit_and_any_agent() {
     let known = results
         .lookup(&unit(), &mut |path| stand_ins.git.content(&landed, path))
         .unwrap();
-    assert_eq!(known, Known::Passed);
+    assert!(matches!(known, Known::Passed { .. }));
 }
 
 #[test]
 fn one_input_that_differs_makes_the_result_not_known() {
     let store = SqliteResults::open(&results_file("one_input_differs")).unwrap();
     store.keep(&unit(), &run(true, first_run(), "")).unwrap();
-    assert_eq!(ask(&store, &unit(), &as_first_ran()), Known::Passed);
+    assert!(matches!(
+        ask(&store, &unit(), &as_first_ran()),
+        Known::Passed { .. }
+    ));
 
     let mut file_changed = as_first_ran();
     file_changed.insert("src/lib.rs", "blob-2");
@@ -174,13 +177,19 @@ fn a_name_only_looked_at_counts_by_its_content_when_a_file_and_by_its_kind_other
         ("src", "folder:listing-1"),
         ("current", "link:blob-2"),
     ]);
-    assert_eq!(ask(&store, &unit(), &as_ran), Known::Passed);
+    assert!(matches!(
+        ask(&store, &unit(), &as_ran),
+        Known::Passed { .. }
+    ));
 
     // A folder whose names changed, or a link pointing elsewhere, is still the same kind, so the pass holds.
     let mut same_kinds = as_ran.clone();
     same_kinds.insert("src", "folder:listing-2");
     same_kinds.insert("current", "link:blob-3");
-    assert_eq!(ask(&store, &unit(), &same_kinds), Known::Passed);
+    assert!(matches!(
+        ask(&store, &unit(), &same_kinds),
+        Known::Passed { .. }
+    ));
 
     // A file whose bytes changed, a name that changed kind, or a name now gone, runs the check again.
     let mut bytes_changed = as_ran.clone();
@@ -223,7 +232,10 @@ fn a_failed_check_is_answered_with_what_it_printed_until_it_passes() {
     store
         .keep(&unit(), &run(true, same_inputs_other_order, ""))
         .unwrap();
-    assert_eq!(ask(&store, &unit(), &as_first_ran()), Known::Passed);
+    assert!(matches!(
+        ask(&store, &unit(), &as_first_ran()),
+        Known::Passed { .. }
+    ));
 }
 
 #[test]
@@ -234,7 +246,7 @@ fn a_pass_is_found_however_many_runs_come_after_it() {
         store.keep(&unit(), &run(true, inputs, "")).unwrap();
     }
     let now = HashMap::from([("src/lib.rs", "blob-0")]);
-    assert_eq!(ask(&store, &unit(), &now), Known::Passed);
+    assert!(matches!(ask(&store, &unit(), &now), Known::Passed { .. }));
 }
 
 /// How many runs of each check the tests keep after the one they ask about.
@@ -297,5 +309,8 @@ fn a_result_is_still_there_after_the_server_restarts() {
         store.keep(&unit(), &run(true, first_run(), "")).unwrap();
     }
     let store = SqliteResults::open(&path).unwrap();
-    assert_eq!(ask(&store, &unit(), &as_first_ran()), Known::Passed);
+    assert!(matches!(
+        ask(&store, &unit(), &as_first_ran()),
+        Known::Passed { .. }
+    ));
 }

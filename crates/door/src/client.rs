@@ -19,6 +19,9 @@ pub fn ask(socket: &Path, ask: &Ask) -> Back {
         Ok::<_, std::io::Error>(answer)
     })();
     match carried {
+        Ok(answer) if answer.is_empty() => Back::Problem(
+            "The helper stopped before it answered; start it again with `landfall helper --server <address> --name <agent>`, then try again.".to_string(),
+        ),
         Ok(answer) => serde_json::from_str(&answer).unwrap_or_else(|_| {
             Back::Problem(
                 "The helper answered in a form this command cannot read; check that the helper and this command are the same version of Landfall.".to_string(),
@@ -138,6 +141,9 @@ fn render_state(
         Some((started, 0)) => {
             format!("Your work started from commit {started}, and nothing has landed since.\n")
         }
+        Some((started, 1)) => {
+            format!("Your work started from commit {started}, and 1 landing came since.\n")
+        }
         Some((started, landings)) => format!(
             "Your work started from commit {started}, and {landings} landings came since.\n"
         ),
@@ -175,17 +181,19 @@ fn render_news(heard: &Heard) -> String {
     match heard {
         Heard::Landed { commit } => format!("News: your work landed as commit {commit}.\n"),
         Heard::Clash { files, with } => format!(
-            "News: {} and your landed work changed the same lines in {}.\n",
-            whose(with),
-            files.join(", ")
+            "News: your work and {} changed the same lines in {}, {}.\n",
+            met(with),
+            files.join(", "),
+            not_landed(with)
         ),
         Heard::CheckFailed {
             check,
             printed,
             with,
         } => format!(
-            "News: check {check} failed on {} together with your landed work. It printed:\n{}",
-            whose(with),
+            "News: check {check} failed on your work together with {}, {}. It printed:\n{}",
+            met(with),
+            not_landed(with),
             indent(printed)
         ),
         Heard::Nearby { check, with } => format!(
@@ -200,6 +208,24 @@ fn whose(with: &[String]) -> String {
         "the shared branch".to_string()
     } else {
         format!("the landed work of {}", with.join(", "))
+    }
+}
+
+/// The other side a piece of news is about, which may not have landed.
+fn met(with: &[String]) -> String {
+    if with.is_empty() {
+        "the shared branch".to_string()
+    } else {
+        format!("the work of {}", with.join(", "))
+    }
+}
+
+/// Which side the news kept off the shared branch.
+fn not_landed(with: &[String]) -> &'static str {
+    if with.is_empty() {
+        "so your work was not landed"
+    } else {
+        "and the later of the two was not landed"
     }
 }
 

@@ -294,4 +294,12 @@ fn a_repository_with_submodules_is_refused_in_plain_words() {
     let refused = folders.give(&agent, &with).unwrap_err();
     assert!(refused.0.contains("submodule"), "{}", refused.0);
     assert!(folders.give(&agent, &first).is_ok());
+    // Removing the submodule leaves an empty .gitmodules behind, and that repository is served.
+    fs::write(source.join(".gitmodules"), "").unwrap();
+    git(&source, &["add", ".gitmodules"]);
+    git(&source, &["rm", "-q", "--cached", "sub"]);
+    git(&source, &["commit", "-q", "-am", "no submodule"]);
+    let without = CommitId(git(&source, &["rev-parse", "HEAD"]));
+    let folder = PathBuf::from(folders.give(&agent, &without).unwrap().0);
+    assert_eq!(git(&folder, &["status", "--porcelain"]), "");
 }

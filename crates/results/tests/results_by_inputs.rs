@@ -165,64 +165,49 @@ fn a_failed_check_is_answered_with_what_it_printed_until_it_passes() {
 }
 
 #[test]
-fn only_the_newest_runs_of_a_check_are_kept_so_a_lookup_stays_quick() {
-    let store = SqliteResults::open(&results_file("newest_kept")).unwrap();
-    let kept_run = |n: usize| {
-        run(
-            true,
-            vec![input("src/lib.rs", Some(&format!("blob-{n}")))],
-            "",
-        )
-    };
-    let reads_as = |n: usize| HashMap::from([("src/lib.rs", format!("blob-{n}"))]);
-    let ask_n = |n: usize| {
-        let now = reads_as(n);
-        store
-            .lookup(&unit(), &mut |path| Ok(now.get(path).cloned()))
-            .unwrap()
-    };
-    for n in 0..=KEPT_PER_CHECK {
-        store.keep(&unit(), &kept_run(n)).unwrap();
+fn a_pass_is_found_however_many_runs_come_after_it() {
+    let store = SqliteResults::open(&results_file("pass_found_later")).unwrap();
+    for n in 0..=LATER_RUNS {
+        let inputs = vec![input("src/lib.rs", Some(&format!("blob-{n}")))];
+        store.keep(&unit(), &run(true, inputs, "")).unwrap();
     }
-    assert_eq!(ask_n(0), Known::Unknown);
-    assert_eq!(ask_n(1), Known::Passed);
-    assert_eq!(ask_n(KEPT_PER_CHECK), Known::Passed);
+    let now = HashMap::from([("src/lib.rs", "blob-0")]);
+    assert_eq!(ask(&store, &unit(), &now), Known::Passed);
 }
 
-/// The most runs the results part keeps for one check.
-const KEPT_PER_CHECK: usize = 200;
+/// How many runs of each check the tests keep after the one they ask about.
+const LATER_RUNS: usize = 400;
 
 #[test]
 fn every_check_of_a_new_commit_is_answered_in_under_one_second() {
     // Masthead has 57 checks; each reads at most 43 files, plus the folders it lists.
+    // A check reads a slightly different set of files as the code changes, so its runs fall into a few sets.
     const CHECKS: usize = 57;
     const INPUTS: usize = 50;
+    const READ_SETS: usize = 20;
     let store = SqliteResults::open(&results_file("new_commit_timing")).unwrap();
     let checks: Vec<CheckName> = (0..CHECKS)
         .map(|n| CheckName(format!("tests/suite-{n}.sh")))
         .collect();
     let paths: Vec<String> = (0..INPUTS).map(|n| format!("src/file-{n}.rs")).collect();
-    // As many runs as are ever kept, each differing from the new commit only in its last input, so each is read to the end.
+    // Every kept run differs from the new commit in one input, so none answers.
     for check in &checks {
-        for kept in 0..KEPT_PER_CHECK {
-            let inputs = paths
+        for kept in 0..LATER_RUNS {
+            let mut inputs: Vec<Input> = paths[..INPUTS - 1]
                 .iter()
-                .enumerate()
-                .map(|(n, path)| {
-                    let content = if n + 1 == INPUTS {
-                        format!("old-{kept}")
-                    } else {
-                        "same".to_string()
-                    };
-                    input(path, Some(&content))
-                })
+                .map(|path| input(path, Some("same")))
                 .collect();
+            inputs.push(input(
+                &format!("src/extra-{}.rs", kept % READ_SETS),
+                Some(&format!("old-{kept}")),
+            ));
             store.keep(check, &run(true, inputs, "")).unwrap();
         }
     }
     let now: HashMap<String, String> = paths
         .iter()
         .map(|path| (path.clone(), "same".to_string()))
+        .chain((0..READ_SETS).map(|n| (format!("src/extra-{n}.rs"), "new".to_string())))
         .collect();
     let mut read = |path: &str| -> Result<Option<String>, Fault> { Ok(now.get(path).cloned()) };
 

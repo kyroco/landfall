@@ -5,7 +5,6 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 use landfall_core::{AgentName, Fault};
 use sha2::{Digest, Sha256};
@@ -13,15 +12,26 @@ use sha2::{Digest, Sha256};
 /// The file's name in the server's data folder.
 pub const FILE: &str = "agents";
 
-/// Adding and taking away rewrite the file, so two at once on one server must not interleave.
-static WRITING: Mutex<()> = Mutex::new(());
+/// Adding and taking away rewrite the file, so two at once must not interleave,
+/// even from two owner commands run side by side, so the lock is a file's.
+fn writing(data: &Path) -> Result<std::fs::File, Fault> {
+    std::fs::create_dir_all(data)
+        .map_err(|e| Fault(format!("could not make the data folder: {e}")))?;
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(data.join(format!("{FILE}.lock")))
+        .map_err(|e| Fault(format!("could not open the agents file's lock: {e}")))?;
+    lock.lock()
+        .map_err(|e| Fault(format!("could not lock the agents file: {e}")))?;
+    Ok(lock)
+}
 
 /// Adds an agent named `name` to the server whose data folder is `data`, and
 /// hands back its new token, which is shown this once and kept nowhere in plain form.
 pub fn add(data: &Path, name: &str) -> Result<String, Fault> {
-    let _writing = WRITING
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _writing = writing(data)?;
     if !fits(name) {
         return Err(Fault(format!(
             "{name:?} cannot be an agent's name; use letters, digits, - and _, starting with a letter or digit"
@@ -42,9 +52,7 @@ pub fn add(data: &Path, name: &str) -> Result<String, Fault> {
 /// Takes away the token of the agent named `name`, so its requests are
 /// refused from now on, and says whether there was such an agent.
 pub fn take_away(data: &Path, name: &str) -> Result<bool, Fault> {
-    let _writing = WRITING
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _writing = writing(data)?;
     let mut lines = read(data)?;
     let before = lines.len();
     lines.retain(|(held, _)| held != name);

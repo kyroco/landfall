@@ -46,8 +46,9 @@ pub struct Folder(pub String);
 pub struct Input {
     pub path: String,
     pub content: Option<String>,
-    /// The check only looked at the name without opening it (such as `test -f`),
-    /// so only the kind of what is there counts, not its content.
+    /// The check only looked at the name without opening it (such as `test -f`).
+    /// A file still counts by its content, since build tools judge their kept
+    /// output that way, but a folder or link counts only by its kind.
     pub looked: bool,
 }
 

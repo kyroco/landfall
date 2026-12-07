@@ -77,7 +77,7 @@ fn inputs_key<'a>(inputs: impl Iterator<Item = (&'a str, Option<&'a str>)>) -> V
     hash.finalize().to_vec()
 }
 
-// A path only looked at is marked in its read set, since only its kind counts and not its content.
+// A path only looked at is marked in its read set, since for a folder or link only its kind counts.
 const OPENED: char = '=';
 const LOOKED: char = '~';
 
@@ -98,9 +98,13 @@ fn unpack_paths(set: &str) -> impl Iterator<Item = (&str, bool)> {
         .map(|entry| (&entry[LOOKED.len_utf8()..], entry.starts_with(LOOKED)))
 }
 
-/// What an input reads as for its key: its content, or for a name only looked at, the kind alone.
+/// What an input reads as for its key: its content, or for a folder or link only looked at, the kind alone.
 fn as_kept(content: Option<&str>, looked: bool) -> Option<&str> {
-    if looked { content.map(kind) } else { content }
+    match content {
+        // Build tools judge their kept output by the sources they only look at, so a file's bytes always count.
+        Some(content) if looked && kind(content) != "file" => Some(kind(content)),
+        content => content,
+    }
 }
 
 impl ResultStore for SqliteResults {

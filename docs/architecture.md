@@ -15,7 +15,7 @@ Decisions are in `docs/adr`. Written December 7, 2026 for LAND-1.
    folder gives is answered from the kept results and not run again. Landfall notes every file the check opened, every folder it
    listed, every name it only looked at, and every path it asked for that was
    not there, and keeps the result under the check's name and the exact
-   content of those inputs (for a name only looked at, its kind).
+   content of those inputs (for a folder or link only looked at, its kind).
 3. The agent says **I am done**. Landfall merges the work onto the newest
    shared branch without a checkout. For every check it looks up whether a
    result is kept for that check with exactly the inputs the merged files

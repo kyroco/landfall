@@ -314,10 +314,12 @@ impl ResultStore for StandInResults {
             let mut same = true;
             for input in &run.inputs {
                 let now = read(&input.path)?;
-                let same_input = match input.looked {
-                    true => now.as_deref().map(kind) == input.content.as_deref().map(kind),
-                    false => now == input.content,
+                // A folder or link only looked at counts by its kind; anything else by its content.
+                let as_kept = |content: Option<&str>| match content {
+                    Some(c) if input.looked && kind(c) != "file" => Some(kind(c).to_string()),
+                    c => c.map(str::to_string),
                 };
+                let same_input = as_kept(now.as_deref()) == as_kept(input.content.as_deref());
                 if !same_input {
                     same = false;
                     break;

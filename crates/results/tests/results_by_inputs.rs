@@ -157,28 +157,43 @@ fn one_input_that_differs_makes_the_result_not_known() {
 }
 
 #[test]
-fn a_name_only_looked_at_counts_by_its_kind_and_not_its_bytes() {
+fn a_name_only_looked_at_counts_by_its_content_when_a_file_and_by_its_kind_otherwise() {
     let store = SqliteResults::open(&results_file("looked_at")).unwrap();
-    let looked = Input {
+    let looked = |path: &str, content: &str| Input {
         looked: true,
-        ..input("config.toml", Some("file:blob-1"))
+        ..input(path, Some(content))
     };
-    let inputs = vec![input("src/lib.rs", Some("file:blob-2")), looked];
+    let inputs = vec![
+        looked("config.toml", "file:blob-1"),
+        looked("src", "folder:listing-1"),
+        looked("current", "link:blob-2"),
+    ];
     store.keep(&unit(), &run(true, inputs, "")).unwrap();
-    let mut now = HashMap::from([
-        ("src/lib.rs", "file:blob-2"),
+    let as_ran = HashMap::from([
         ("config.toml", "file:blob-1"),
+        ("src", "folder:listing-1"),
+        ("current", "link:blob-2"),
     ]);
-    assert_eq!(ask(&store, &unit(), &now), Known::Passed);
+    assert_eq!(ask(&store, &unit(), &as_ran), Known::Passed);
 
-    // Only its bytes changed, so the check never saw a difference and the pass holds.
-    now.insert("config.toml", "file:blob-3");
-    assert_eq!(ask(&store, &unit(), &now), Known::Passed);
-    // It became a folder, or it is gone, so the check must run again.
-    now.insert("config.toml", "folder:listing-1");
-    assert_eq!(ask(&store, &unit(), &now), Known::Unknown);
-    now.remove("config.toml");
-    assert_eq!(ask(&store, &unit(), &now), Known::Unknown);
+    // A folder whose names changed, or a link pointing elsewhere, is still the same kind, so the pass holds.
+    let mut same_kinds = as_ran.clone();
+    same_kinds.insert("src", "folder:listing-2");
+    same_kinds.insert("current", "link:blob-3");
+    assert_eq!(ask(&store, &unit(), &same_kinds), Known::Passed);
+
+    // A file whose bytes changed, a name that changed kind, or a name now gone, runs the check again.
+    let mut bytes_changed = as_ran.clone();
+    bytes_changed.insert("config.toml", "file:blob-4");
+    let mut became_folder = as_ran.clone();
+    became_folder.insert("config.toml", "folder:listing-3");
+    let mut became_file = as_ran.clone();
+    became_file.insert("src", "file:blob-5");
+    let mut gone = as_ran.clone();
+    gone.remove("current");
+    for now in [bytes_changed, became_folder, became_file, gone] {
+        assert_eq!(ask(&store, &unit(), &now), Known::Unknown, "{now:?}");
+    }
 }
 
 #[test]

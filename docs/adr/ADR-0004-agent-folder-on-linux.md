@@ -4,7 +4,7 @@
 
 Accepted, December 7, 2026 (LAND-2).
 
-Revised December 7, 2026 (LAND-17, ADR-0007): names looked at without opening
+Revised December 7, 2026 (LAND-17, ADR-0008): names looked at without opening
 are now noted, the kernel no longer keeps looked-up names (decision 5), and
 content ids start with their kind (decision 7).
 
@@ -73,11 +73,11 @@ the agents run on Linux as root, on one cloud machine image.
    since an input names its path as text.
 5. The kernel may keep attributes for a day, because nothing but the folder
    changes the checkout. It keeps no name, found or missing, so every look at
-   one reaches the helper and is noted (ADR-0007).
+   one reaches the helper and is noted (ADR-0008).
 6. File contents use FUSE passthrough when the kernel and the helper's rights
    allow it, and otherwise come through the helper.
 7. The content of a path in the folder is named the way the git part names
-   it: its kind (ADR-0007), then for a file or link the id git would give its
+   it: its kind (ADR-0008), then for a file or link the id git would give its
    bytes, for a folder the id of its listing. Git's own `.git` folder is left out of the top listing,
    since no commit holds it.
 
@@ -86,7 +86,7 @@ still running after the run's first process ends.
 
 Looking at an existing name without opening it (such as `test -f`), and a
 path through a file (such as `a.txt/x`), were a known gap here, closed by
-ADR-0007.
+ADR-0008.
 
 ## Rationale
 

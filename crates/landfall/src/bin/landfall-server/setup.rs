@@ -434,15 +434,15 @@ fn copy(
         ));
         return Ok(());
     }
-    if let Some(ahead) = repo.landings_between(&github, &tip).map_err(faulted)? {
-        say(&format!(
-            "Landfall's {branch} holds {ahead} landing(s) GitHub does not have yet; the server copies them to GitHub."
-        ));
-        return Ok(());
-    }
     // The copy's mark is where GitHub was last seen holding every landing, so a tip still there means nothing landed since.
     match repo.copy_mark().map_err(faulted)? {
         Some(mark) if mark != tip => {
+            if let Some(ahead) = repo.landings_between(&github, &tip).map_err(faulted)? {
+                say(&format!(
+                    "Landfall's {branch} holds {ahead} landing(s) GitHub does not have yet; the server copies them to GitHub."
+                ));
+                return Ok(());
+            }
             let landed = repo
                 .landings_between(&mark, &tip)
                 .map_err(faulted)?
@@ -742,10 +742,11 @@ fn check(asked: &Asked, log: &Path) -> Result<(), String> {
         let said = std::fs::read_to_string(log).unwrap_or_default();
         let lines: Vec<&str> = said.lines().collect();
         return Err(format!(
-            "The server did not answer on this Mac. Its log, {}, says:\n{}\nIf another program uses {}, give setup a free address, such as --listen 127.0.0.1:7778.",
+            "The server did not answer on this Mac. Its log, {}, says:\n{}\nIf another program uses {}, give setup a free address, such as --listen {}.",
             log.display(),
             indent(&lines[lines.len().saturating_sub(5)..].join("\n")),
-            asked.listen
+            asked.listen,
+            next_address(&asked.listen)
         ));
     }
     let public = format!("https://{}", asked.address);
@@ -765,6 +766,16 @@ fn check(asked: &Asked, log: &Path) -> Result<(), String> {
         asked.repository
     );
     Ok(())
+}
+
+/// The address one port above `listen`, to suggest when `listen` is taken.
+fn next_address(listen: &str) -> String {
+    listen
+        .parse::<std::net::SocketAddr>()
+        .map_or(listen.to_string(), |mut address| {
+            address.set_port(address.port().wrapping_add(1));
+            address.to_string()
+        })
 }
 
 /// Whether `url` refuses a request with no token within `wait`: the answer a

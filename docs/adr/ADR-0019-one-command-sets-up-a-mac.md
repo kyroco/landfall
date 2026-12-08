@@ -8,7 +8,7 @@ Accepted, December 8, 2026 (LAND-23).
 
 - **R1 (the core names no part)**: conforms. The core does not change.
 - **R2 (every job is a declared point with a stand-in)**: conforms. No point changes. Setup is an owner's command of the server program, beside `init` and `add-agent`.
-- **R3 (one way in and out of each body of data)**: conforms. Agents are read, added and taken away only through `crates/door/src/agents.rs`, which gains `names`. The git part has no network, so `git` makes the server's bare copy and fetches GitHub's commits into it, as the owner's own clone did; setup reads and moves the shared branch and the copy's mark only through the git part.
+- **R3 (one way in and out of each body of data)**: conforms, with one exception stated here. Agents are read, added and taken away only through `crates/door/src/agents.rs`, which gains `names`. The git part has no network, so `git` makes the server's bare copy and fetches GitHub's commits into it, as the owner's own clone did (a fetch makes the shared branch only when the copy has none). Teaching the git part to fetch over the network would be machinery for one owner's command. Setup reads and moves the shared branch and the copy's mark only through the git part.
 - **R4 (the simplest thing that meets the results)**: conforms. One command that runs the tools the owner would have run by hand, in order, and checks the result. No new service. The tunnel's own settings, `tunnel.yml`, sit in Landfall's data folder; they are cloudflared's, not Landfall's.
 
 ## Context
@@ -36,7 +36,7 @@ into the cloud environment's settings.
    that the account may push to the repository; keeps the server's bare copy
    in `~/landfall/<name>.git`, bringing the branch level with GitHub's when
    nothing landed through Landfall since GitHub last held every landing (the
-   copy out's mark), leaving it when GitHub is on Landfall's line, and saying
+   copy out's mark), leaving it when landings since are on a line GitHub is on, and saying
    plainly that the copy to GitHub is stopped when each holds commits the
    other lacks; it stops the server only to move its branch; writes
    `settings.toml` (branch, listen, copy_to); starts the server

@@ -354,6 +354,12 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
             clipboard
         );
         assert_ne!(status(&listen, Some(tokens[0])), "401");
+        // Neither the GitHub key nor a token is ever written to the running server's log.
+        let log = fs::read_to_string(&server_log).unwrap();
+        assert!(!log.contains("stand-in-github-key"), "{log}");
+        for token in clipboard.lines().chain(unpasted.lines()) {
+            assert!(token.is_empty() || !log.contains(token), "{log}");
+        }
 
         // GitHub's branch rewritten while nothing landed: setup follows it.
         let first_commit = git(&origin, &["rev-list", "--max-parents=0", "main"]);
@@ -371,6 +377,19 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
         );
         assert_eq!(git(&copy, &["rev-parse", "landing"]), rewritten);
 
+        // GitHub's branch rewound to an older commit on Landfall's own line, with nothing landed: setup follows it too.
+        git(
+            &origin,
+            &["update-ref", "refs/heads/landing", &first_commit],
+        );
+        let out = released::paste(&one_line, &home, &path, &download, &wait);
+        let rewound = said(&out);
+        assert!(
+            rewound.contains("was brought level with GitHub's commit"),
+            "{rewound}"
+        );
+        assert_eq!(git(&copy, &["rev-parse", "landing"]), first_commit);
+
         // A landing GitHub does not have yet is kept, never thrown away.
         let tree = git(&copy, &["rev-parse", "landing^{tree}"]);
         let tip = git(&copy, &["rev-parse", "landing"]);
@@ -387,7 +406,7 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
         // GitHub took a commit Landfall lacks after that landing: setup says so and keeps both.
         let hotfix = git(
             &origin,
-            &["commit-tree", &tree, "-p", &rewritten, "-m", "Hotfix"],
+            &["commit-tree", &tree, "-p", &first_commit, "-m", "Hotfix"],
         );
         git(&origin, &["update-ref", "refs/heads/landing", &hotfix]);
         let out = released::paste(&one_line, &home, &path, &download, &wait);
@@ -422,16 +441,22 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
             clash.contains("The server did not answer on this Mac"),
             "{clash}"
         );
-        assert!(clash.contains("--listen 127.0.0.1:7778"), "{clash}");
+        let port: u16 = busy.rsplit(':').next().unwrap().parse().unwrap();
+        assert!(
+            clash.contains(&format!("--listen 127.0.0.1:{}", port + 1)),
+            "{clash}"
+        );
+        assert!(clash.contains("could not listen at"), "{clash}");
         drop(taken);
 
-        // Neither the GitHub key nor a token is ever written to the server's log.
-        let log = fs::read_to_string(&server_log).unwrap();
-        assert!(!log.contains("stand-in-github-key"), "{log}");
-        let clipboard = fs::read_to_string(home.join("clipboard")).unwrap();
-        for token in clipboard.lines().chain(unpasted.lines()) {
-            assert!(token.is_empty() || !log.contains(token), "{log}");
-        }
+        // Signed in and given the workflow scope once, setup never asks for either again.
+        assert_eq!(
+            fs::read_to_string(home.join("gh-asked"))
+                .unwrap()
+                .lines()
+                .count(),
+            2
+        );
 
         Command::new(path.join("launchctl"))
             .args(["bootout", "gui/0/landfall.none"])

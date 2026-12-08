@@ -1,9 +1,11 @@
 #!/bin/sh
 # Installs Landfall's two programs, landfall and landfall-server, from a released
-# download, and with "connect ..." after it also connects this machine's agent.
+# download, and with "connect ..." after it also connects this machine's agent,
+# or with "setup ..." makes this Mac serve a GitHub repository to cloud agents.
 #
 #   curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh
 #   curl -fsSL .../install.sh | LANDFALL_TOKEN=<token> sh -s -- connect --server <address> --name <agent>
+#   curl -fsSL .../install.sh | sh -s -- setup <owner/name> --address <host name> [--branch <name>] [--agents <count>]
 #
 # LANDFALL_DOWNLOAD is where the release's files are, the newest release by default.
 # LANDFALL_INSTALL_DIR is where the programs go: /usr/local/bin when this user may
@@ -76,4 +78,7 @@ esac
 
 if [ "${1:-}" = connect ]; then
   exec "$into/landfall" "$@"
+fi
+if [ "${1:-}" = setup ]; then
+  exec "$into/landfall-server" "$@"
 fi

@@ -1,6 +1,7 @@
 //! The `landfall-server` program, the one that keeps the repository. It picks
 //! each part the server uses once and hands them to the core, and it holds
-//! the owner's commands: set up, add an agent, and take one away.
+//! the owner's commands: set up, add an agent, and take one away, and the
+//! setup of a Mac that serves a GitHub repository (setup.rs).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -12,14 +13,19 @@ use landfall_core::{Flow, FrontDoor, GitWork, Parts};
 use landfall_door::agents;
 use landfall_door::link::{HelperChecks, HelperFiles, HelperLink};
 
+mod setup;
+
 const USAGE: &str = "\
 landfall-server serve [--branch <name>] [--listen <address>] [--copy-to <owner/name>]
 landfall-server init
+landfall-server setup <owner/name> --address <host name> [--branch <name>] [--agents <count>]
 landfall-server add-agent <name>
 landfall-server remove-agent <name>
 landfall-server --version
-    Run each in the repository. --repo <path> names another repository, and
-    --data <folder> another place for Landfall's data than <git folder>/landfall.
+    Run each but setup in the repository. --repo <path> names another repository,
+    and --data <folder> another place for Landfall's data than <git folder>/landfall.
+    setup makes a Mac serve a GitHub repository to cloud agents through a
+    Cloudflare Tunnel at that host name, starting at each login.
 ";
 
 /// The server's own settings file, in the data folder, so it is no check's input.
@@ -53,6 +59,7 @@ fn main() -> ExitCode {
     let ended = match args.first().map(String::as_str) {
         Some("serve") => serve(&args[1..]),
         Some("init") => init(&args[1..]),
+        Some("setup") => setup::setup(&args[1..]),
         Some("add-agent") => add_agent(&args[1..]),
         Some("remove-agent") => remove_agent(&args[1..]),
         Some("--version" | "version") => {

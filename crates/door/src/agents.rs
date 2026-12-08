@@ -49,6 +49,11 @@ pub fn add(data: &Path, name: &str) -> Result<String, Fault> {
     Ok(token)
 }
 
+/// The names of the agents that have a token, so setup can keep each one it finds.
+pub fn names(data: &Path) -> Result<Vec<String>, Fault> {
+    Ok(read(data)?.into_iter().map(|(name, _)| name).collect())
+}
+
 /// Takes away the token of the agent named `name`, so its requests are
 /// refused from now on, and says whether there was such an agent.
 pub fn take_away(data: &Path, name: &str) -> Result<bool, Fault> {

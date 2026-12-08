@@ -1220,7 +1220,7 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
     );
     let download = released::release(&place.join("release"));
     stack.connected.push(home.clone());
-    let said = Said::from(released::paste(&connect, &home, &path, &download));
+    let said = Said::from(released::paste(&connect, &home, &path, &download, &[]));
     assert_eq!(said.code, 0, "{}", said.text);
     assert!(
         said.text.contains(&format!(
@@ -1258,7 +1258,7 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
     // Connecting again, as after a restart, replaces the helper the first connect started,
     // and a Claude Code that cannot add the tools is named as such, not as missing.
     fs::write(&claude, "#!/bin/sh\n[ \"$2\" = add ] && exit 1\nexit 0\n").unwrap();
-    let said = Said::from(released::paste(&connect, &home, &path, &download));
+    let said = Said::from(released::paste(&connect, &home, &path, &download, &[]));
     assert_eq!(said.code, 0, "{}", said.text);
     assert!(
         said.text.contains(&format!(

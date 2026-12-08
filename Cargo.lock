@@ -1704,7 +1704,7 @@ dependencies = [
 
 [[package]]
 name = "landfall"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "landfall-checks",
  "landfall-core",
@@ -1718,6 +1718,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "toml",
+ "ureq",
 ]
 
 [[package]]

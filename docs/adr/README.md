@@ -37,3 +37,4 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0016](ADR-0016-install-from-a-release.md) | Landfall installs from a released download with one command, and an agent's machine connects with one more | Accepted |
 | [ADR-0017](ADR-0017-every-request-answered-within-a-minute.md) | The server answers every request within 20 seconds, the helper asks again until the answer comes, and a lookup reads its paths in one call | Accepted |
 | [ADR-0018](ADR-0018-start-refused-while-a-program-is-inside-the-folder.md) | "Start work" is refused while a program sits inside the agent's folder, and the answer says to leave it | Accepted |
+| [ADR-0019](ADR-0019-one-command-sets-up-a-mac.md) | One command makes a Mac serve a GitHub repository to cloud agents, and stops only where the owner's own hands are needed | Accepted |

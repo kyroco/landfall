@@ -78,8 +78,15 @@ pub fn bare_path(folder: &Path, more: &[(&str, &Path)]) -> PathBuf {
 }
 
 /// Runs `command` as a person pastes it, with `home` as their home folder,
-/// `path` as their PATH, and the release at `download` in place of GitHub's.
-pub fn paste(command: &str, home: &Path, path: &Path, download: &str) -> Output {
+/// `path` as their PATH, the release at `download` in place of GitHub's, and
+/// `settings` set as well, such as a shorter wait for a test.
+pub fn paste(
+    command: &str,
+    home: &Path,
+    path: &Path,
+    download: &str,
+    settings: &[(&str, &str)],
+) -> Output {
     let command = command.replace(
         "https://github.com/kyroco/landfall/releases/latest/download",
         download,
@@ -91,6 +98,7 @@ pub fn paste(command: &str, home: &Path, path: &Path, download: &str) -> Output 
         .env("PATH", path)
         .env("LANDFALL_DOWNLOAD", download)
         .env("LANDFALL_INSTALL_DIR", home.join("bin"))
+        .envs(settings.iter().copied())
         .output()
         .unwrap()
 }

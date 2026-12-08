@@ -1,6 +1,6 @@
 [package]
 name = "landfall"
-version = "0.1.1"
+version = "0.1.2"
 description = "Landfall: a landing service over any git repository, for agents. Two programs: landfall-server keeps the repository, and landfall is the helper beside each agent and the command line for the five requests."
 edition.workspace = true
 license.workspace = true
@@ -19,13 +19,14 @@ landfall-results = { path = "../results" }
 landfall-work = { path = "../work" }
 # The server's own settings file.
 toml = "0.9"
+# setup reads cloudflared's list of tunnels, and checks the server answers at its addresses.
+serde_json = "1"
+ureq = { version = "3", features = ["platform-verifier"] }
 
 # The helper's parts: the agent's folder needs Linux, so only a Linux build carries them.
 [target.'cfg(target_os = "linux")'.dependencies]
 landfall-folder = { path = "../folder" }
 
 [dev-dependencies]
-# The tests speak MCP to `landfall mcp` as an agent's client does.
-serde_json = "1"
 # The tests lay out a release with its SHA256SUMS, as the release workflow does.
 sha2 = "0.10"

@@ -21,6 +21,7 @@ fn the_install_command_installs_both_programs_from_a_release() {
         &home,
         &path,
         &download,
+        &[],
     );
     let said = format!(
         "{}{}",
@@ -46,6 +47,7 @@ fn the_install_command_installs_both_programs_from_a_release() {
         &home,
         &path,
         &download,
+        &[],
     );
     assert!(
         again.status.success(),
@@ -95,6 +97,7 @@ fn a_machine_that_cannot_run_the_programs_is_told_so_and_keeps_what_it_had() {
         &home,
         &path,
         &download,
+        &[],
     );
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{said}");

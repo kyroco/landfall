@@ -8,7 +8,7 @@ Accepted, December 8, 2026 (LAND-23).
 
 - **R1 (the core names no part)**: conforms. The core does not change.
 - **R2 (every job is a declared point with a stand-in)**: conforms. No point changes. Setup is an owner's command of the server program, beside `init` and `add-agent`.
-- **R3 (one way in and out of each body of data)**: conforms, with one exception stated here. Agents are read, added and taken away only through `crates/door/src/agents.rs`, which gains `names`. The git part has no network, so `git` makes the server's bare copy and fetches GitHub's commits into it, as the owner's own clone did (a fetch makes the shared branch only when the copy has none). Teaching the git part to fetch over the network would be machinery for one owner's command. Setup reads and moves the shared branch and the copy's mark only through the git part.
+- **R3 (one way in and out of each body of data)**: conforms but for one place, which waits on Robert's word (LAND-24). Agents are read, added and taken away only through `crates/door/src/agents.rs`, which gains `names`. `gh repo clone` makes the server's bare copy before Landfall holds anything there. Setup reads and moves the shared branch and the copy's mark only through the git part. The one place: `git fetch` still brings GitHub's newest commits into the copy, since the git part has no network; LAND-24 moves that fetch into Landfall's GitHub part.
 - **R4 (the simplest thing that meets the results)**: conforms. One command that runs the tools the owner would have run by hand, in order, and checks the result. No new service. The tunnel's own settings, `tunnel.yml`, sit in Landfall's data folder; they are cloudflared's, not Landfall's.
 
 ## Context

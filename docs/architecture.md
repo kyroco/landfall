@@ -86,7 +86,7 @@ core.
 | The news kept for each agent | `NewsDesk` | The agent's news, oldest first, taken once |
 | Each agent's open work | `WorkBook` (`crates/work`) | Every agent's open work as last kept: where it started, the landings since, the checks it shares |
 | An agent's folder and the checkout behind it | `AgentFiles` (`crates/folder`) | The folder's path, the commit handed in, the content id and bytes of a path in it now, and what a run read; it takes a merge in as a git pack. The folder is a git repository, so the pack of an agent's new commits comes from the git part (`GitWork`) opened on it, not from here |
-| The agents and their tokens (the `agents` file in the server's data folder) | `crates/door/src/agents.rs`, which the owner's `add-agent` and `remove-agent` call | Whose a token is; it adds an agent with a new token and takes one away |
+| The agents and their tokens (the `agents` file in the server's data folder) | `crates/door/src/agents.rs`, which the owner's `add-agent`, `remove-agent` and `setup` call | Whose a token is; it adds an agent with a new token and takes one away |
 
 No other part reads or writes these. The results part never reads a file of
 the repository itself: the flow hands it a way to ask the git part for the
@@ -147,8 +147,9 @@ content of a path in the merged commit.
   in the server's data folder, `<git folder>/landfall` by default, so they are
   no check's input; a flag wins over that file. The key for GitHub is only
   ever read from the machine setting `LANDFALL_GITHUB_TOKEN`. The owner's
-  commands are on `landfall-server`: `serve`, `init`, `add-agent` and
-  `remove-agent`.
+  commands are on `landfall-server`: `serve`, `init`, `add-agent`,
+  `remove-agent`, and `setup`, which makes a Mac serve a GitHub repository
+  with one line (ADR-0019).
 - "I am done" carries the agent's commits as a git pack, which the helper
   asks the git part for, and the flow takes in before the merge (ADR-0005,
   ADR-0012).

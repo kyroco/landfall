@@ -47,10 +47,12 @@ Setup stops at each of these, says what to do, and goes on when it is done:
 
 Run the same line again to update Landfall, or after anything went wrong. It
 changes nothing that is already right: agents keep their tokens, and it signs
-in or makes the tunnel only when needed. When GitHub's branch moved and
-nothing landed through Landfall since, it brings Landfall's copy level with
-it. When Landfall holds landings GitHub does not have yet, it leaves them, and
-the copy to GitHub catches up.
+in or makes the tunnel only when needed. When GitHub's branch moved, even by
+a force push, and nothing landed through Landfall since GitHub last held its
+branch, it brings Landfall's copy level with it. When Landfall holds landings
+GitHub does not have yet and GitHub holds nothing more, it leaves them, and
+the server copies them to GitHub. If you stop setup while it waits for a
+paste, the next run gives that agent a fresh token.
 
 A new address can take a few minutes to answer. If setup says the server
 answers on the Mac but not yet at the address, wait and run the line again.
@@ -75,8 +77,14 @@ report check results, and results are shared by every agent.
 - After a hotfix, Masthead's batch go merges `main` into `landing` on GitHub.
   That is a push to GitHub that Landfall does not hold, so the copy to GitHub
   stops, and `landfall state` says GitHub holds commits Landfall does not.
-  Running the line again brings Landfall level with GitHub, since that merge
-  holds every landing.
+  If nothing landed through Landfall since GitHub last held every landing,
+  running the line again brings Landfall level with GitHub. If something did,
+  Landfall and GitHub each hold commits the other lacks: setup says so, leaves
+  both as they are, and keeps the server running, but nothing more reaches
+  GitHub, and setup cannot join the two yet.
+- The server listens at 127.0.0.1:7777. To serve a second repository on the
+  same Mac, give its line `--listen 127.0.0.1:7778`; setup says so when the
+  address is taken.
 - If the Mac restarts and nobody logs in, neither the server nor the tunnel
   runs. A Mac with FileVault asks for your password at startup, and that logs
   you in. For a planned restart with nobody there, `sudo fdesetup authrestart`

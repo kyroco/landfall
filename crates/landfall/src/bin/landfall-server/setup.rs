@@ -9,11 +9,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use landfall_core::{CommitId, Fault, GitWork, Move};
 use landfall_door::agents;
 
 use crate::{INSTALL, LISTEN, SERVER_SETTINGS};
 
-const USAGE: &str = "landfall-server setup <owner/name> --address <host name> [--branch <name>] [--agents <count>] [--folder <path>]";
+/// Names the agent whose token is on the clipboard while setup waits for the owner to paste it.
+const WAITING: &str = "setup-waiting";
+
+const USAGE: &str = "landfall-server setup <owner/name> --address <host name> [--branch <name>] [--agents <count>] [--folder <path>] [--listen <address>]";
 
 /// What the owner asked for.
 struct Asked {
@@ -24,6 +28,8 @@ struct Asked {
     branch: Option<String>,
     agents: usize,
     folder: PathBuf,
+    /// Where the server listens on this Mac, and where the tunnel points.
+    listen: String,
 }
 
 fn asked(args: &[String], home: &Path) -> Result<Asked, String> {
@@ -69,7 +75,14 @@ fn asked(args: &[String], home: &Path) -> Result<Asked, String> {
     let folder = crate::flag(args, "--folder")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join("landfall").join(format!("{name}.git")));
+    let listen = crate::flag(args, "--listen").unwrap_or_else(|| LISTEN.to_string());
+    if listen.parse::<std::net::SocketAddr>().is_err() {
+        return Err(format!(
+            "--listen should be an address with a port, such as {LISTEN}; run {USAGE}."
+        ));
+    }
     Ok(Asked {
+        listen,
         repository,
         name,
         address,
@@ -101,9 +114,7 @@ pub fn setup(args: &[String]) -> Result<(), String> {
 
     let branch = github(&gh, &asked)?;
 
-    // The server is stopped so its branch can be brought level with GitHub underneath it.
-    launch.stop(&server_label);
-    copy(&gh, &asked, &branch)?;
+    copy(&gh, &asked, &branch, &launch, &server_label)?;
 
     let data = asked.folder.join("landfall");
     std::fs::create_dir_all(&data).map_err(|e| {
@@ -122,11 +133,11 @@ pub fn setup(args: &[String]) -> Result<(), String> {
              branch = \"{branch}\"\n\
              \n\
              # The address the server listens at; the tunnel points here.\n\
-             listen = \"{LISTEN}\"\n\
+             listen = \"{}\"\n\
              \n\
              # The GitHub repository each landing is copied to.\n\
              copy_to = \"{}\"\n",
-            asked.repository
+            asked.listen, asked.repository
         ),
     )?;
 
@@ -346,8 +357,15 @@ fn github(gh: &Path, asked: &Asked) -> Result<String, String> {
 }
 
 /// Keeps the server's own bare copy, and brings its branch level with
-/// GitHub's when nothing has landed through Landfall since.
-fn copy(gh: &Path, asked: &Asked, branch: &str) -> Result<(), String> {
+/// GitHub's when nothing has landed through Landfall since GitHub last held it.
+/// The server is stopped only when its branch must move.
+fn copy(
+    gh: &Path,
+    asked: &Asked,
+    branch: &str,
+    launch: &Launch,
+    label: &str,
+) -> Result<(), String> {
     let folder = &asked.folder;
     let git = |args: &[&str]| {
         let mut command = Command::new("git");
@@ -381,53 +399,75 @@ fn copy(gh: &Path, asked: &Asked, branch: &str) -> Result<(), String> {
             &format!("copy {} from GitHub", asked.repository),
         )?;
     }
+    let shared = format!("refs/heads/{branch}");
+    let repo = || {
+        landfall_git::Git::open(folder, branch).map_err(|f| {
+            format!(
+                "Could not open {} ({f}); run setup again.",
+                folder.display()
+            )
+        })
+    };
+    // The fetch only brings GitHub's commits in; the branch is read and moved by the git part below.
+    let into = if repo()?.tip().is_ok() {
+        shared.clone()
+    } else {
+        // A branch made on GitHub after the copy is made here as a clone would have made it.
+        format!("{shared}:{shared}")
+    };
     output(
-        &mut git(&[
-            "fetch",
-            "--quiet",
-            "origin",
-            &format!("refs/heads/{branch}"),
-        ]),
+        &mut git(&["fetch", "--quiet", "origin", &into]),
         &format!("read the branch {branch} from GitHub"),
     )
     .map_err(|e| format!("{e}\nCheck the branch name given to --branch, then run setup again."))?;
-    let github = output(
+    let github = CommitId(output(
         &mut git(&["rev-parse", "FETCH_HEAD"]),
         "read GitHub's commit",
-    )?;
-    let local = output(
-        &mut git(&[
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("refs/heads/{branch}"),
-        ]),
-        "read Landfall's branch",
-    )
-    .unwrap_or_default();
-    let level = local.is_empty()
-        || local == github
-        || git(&["merge-base", "--is-ancestor", &local, &github])
-            .stdin(Stdio::null())
-            .status()
-            .is_ok_and(|ended| ended.success());
-    if level {
-        if local != github {
-            output(
-                &mut git(&["update-ref", &format!("refs/heads/{branch}"), &github]),
-                "bring Landfall's branch level with GitHub",
-            )?;
-        }
+    )?);
+    let short = &github.0[..12.min(github.0.len())];
+    let repo = repo()?;
+    let faulted = |f: Fault| format!("Could not read Landfall's copy ({f}); run setup again.");
+    let tip = repo.tip().map_err(faulted)?;
+    if tip == github {
         say(&format!(
-            "Landfall's {branch} is at GitHub's commit {}.",
-            &github[..12.min(github.len())]
+            "Landfall's {branch} is at GitHub's commit {short}."
         ));
-    } else {
-        say(&format!(
-            "Landfall's {branch} holds landings GitHub does not have yet, so it was left as it is; the copy to GitHub catches up."
-        ));
+        return Ok(());
     }
-    Ok(())
+    if let Some(ahead) = repo.landings_between(&github, &tip).map_err(faulted)? {
+        say(&format!(
+            "Landfall's {branch} holds {ahead} landing(s) GitHub does not have yet; the server copies them to GitHub."
+        ));
+        return Ok(());
+    }
+    // The copy's mark is where GitHub was last seen holding every landing, so a tip still there means nothing landed since.
+    match repo.copy_mark().map_err(faulted)? {
+        Some(mark) if mark != tip => {
+            let landed = repo
+                .landings_between(&mark, &tip)
+                .map_err(faulted)?
+                .map_or("landings".to_string(), |n| format!("{n} landing(s)"));
+            Err(format!(
+                "Landfall's {branch} holds {landed} GitHub does not have, and GitHub's {branch} now holds commits Landfall does not, so nothing Landfall lands reaches GitHub until the two agree. Setup left both as they are and the server running; joining them is not something setup can do yet."
+            ))
+        }
+        _ => {
+            launch.stop(label);
+            match repo.move_shared(&tip, &github).map_err(faulted)? {
+                Move::Moved => {}
+                Move::SomeoneMovedIt => {
+                    return Err(format!(
+                        "Landfall's {branch} moved while setup was bringing it level; run setup again."
+                    ));
+                }
+            }
+            repo.set_copy_mark(&github).map_err(faulted)?;
+            say(&format!(
+                "Nothing landed through Landfall since GitHub last held its {branch}, so Landfall's copy was brought level with GitHub's commit {short}."
+            ));
+            Ok(())
+        }
+    }
 }
 
 /// Starts and stops the owner's launch agents.
@@ -556,10 +596,11 @@ fn tunnel(
              credentials-file: {}\n\
              ingress:\n\
              \x20 - hostname: {}\n\
-             \x20   service: http://{LISTEN}\n\
+             \x20   service: http://{}\n\
              \x20 - service: http_status:404\n",
             key.display(),
-            asked.address
+            asked.address,
+            asked.listen
         ),
     )?;
     let log = launch
@@ -609,7 +650,14 @@ fn tunnel_id(cloudflared: &Path, name: &str) -> Result<Option<String>, String> {
 /// Makes the agents w1 to wN that are not there yet, and puts each new token
 /// on the clipboard for the owner to paste into the cloud's settings, never on screen.
 fn agents_for(asked: &Asked, data: &Path) -> Result<(), String> {
-    let held = agents::names(data).map_err(|f| format!("{}; run setup again.", f.0))?;
+    let faulted = |f: Fault| format!("{}; run setup again.", f.0);
+    // An agent whose paste was never confirmed gets a fresh token, since its old one may be nowhere.
+    let waiting = data.join(WAITING);
+    if let Ok(name) = std::fs::read_to_string(&waiting) {
+        agents::take_away(data, name.trim()).map_err(faulted)?;
+        let _ = std::fs::remove_file(&waiting);
+    }
+    let held = agents::names(data).map_err(faulted)?;
     let new: Vec<String> = (1..=asked.agents)
         .map(|n| format!("w{n}"))
         .filter(|name| !held.contains(name))
@@ -628,12 +676,19 @@ fn agents_for(asked: &Asked, data: &Path) -> Result<(), String> {
         asked.address
     );
     for name in &new {
-        let token = agents::add(data, name).map_err(|f| format!("{}; run setup again.", f.0))?;
-        clipboard(&token)?;
-        ask(&format!(
-            "{name}'s token is on your clipboard: add the line LANDFALL_TOKEN_{}= and paste after the =.",
-            name.to_uppercase()
-        ))?;
+        write(&waiting, name)?;
+        let token = agents::add(data, name).map_err(faulted)?;
+        let pasted = clipboard(&token).and_then(|()| {
+            ask(&format!(
+                "{name}'s token is on your clipboard: add the line LANDFALL_TOKEN_{}= and paste after the =.",
+                name.to_uppercase()
+            ))
+        });
+        if let Err(stopped) = pasted {
+            let _ = clipboard("");
+            return Err(stopped);
+        }
+        let _ = std::fs::remove_file(&waiting);
     }
     clipboard("")?;
     say("The clipboard is empty again.");
@@ -650,8 +705,12 @@ fn clipboard(text: &str) -> Result<(), String> {
         .map(|mut input| input.write_all(text.as_bytes()))
         .transpose()
         .map_err(|e| format!("Could not use the clipboard ({e}); run setup again."))?;
-    copy.wait()
+    let ended = copy
+        .wait()
         .map_err(|e| format!("Could not use the clipboard ({e}); run setup again."))?;
+    if !ended.success() {
+        return Err("pbcopy could not use the clipboard; run setup again.".to_string());
+    }
     Ok(())
 }
 
@@ -663,22 +722,30 @@ fn check(asked: &Asked, log: &Path) -> Result<(), String> {
         .and_then(|seconds| seconds.parse().ok())
         .map_or(Duration::from_secs(120), Duration::from_secs);
     say("Checking the server answers on this Mac.");
-    if !refused_unasked(&format!("http://{LISTEN}/ask"), Duration::from_secs(20)) {
+    let listening = format!("Landfall is listening at http://{}", asked.listen);
+    let started = Instant::now();
+    let first = loop {
         let said = std::fs::read_to_string(log).unwrap_or_default();
+        match said.lines().next() {
+            Some(first) => break first.to_string(),
+            None if started.elapsed() >= Duration::from_secs(20) => break String::new(),
+            None => std::thread::sleep(Duration::from_millis(200)),
+        }
+    };
+    // Another program on the same address would answer the checks below in this server's place.
+    if first != listening
+        || !refused_unasked(
+            &format!("http://{}/ask", asked.listen),
+            Duration::from_secs(20),
+        )
+    {
+        let said = std::fs::read_to_string(log).unwrap_or_default();
+        let lines: Vec<&str> = said.lines().collect();
         return Err(format!(
-            "The server did not answer on this Mac. Its log, {}, says:\n{}",
+            "The server did not answer on this Mac. Its log, {}, says:\n{}\nIf another program uses {}, give setup a free address, such as --listen 127.0.0.1:7778.",
             log.display(),
-            indent(
-                said.lines()
-                    .rev()
-                    .take(5)
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .rev()
-                    .collect::<Vec<_>>()
-                    .join("\n")
-                    .as_str()
-            )
+            indent(&lines[lines.len().saturating_sub(5)..].join("\n")),
+            asked.listen
         ));
     }
     let public = format!("https://{}", asked.address);

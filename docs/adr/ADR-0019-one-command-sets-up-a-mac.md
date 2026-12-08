@@ -8,8 +8,8 @@ Accepted, December 8, 2026 (LAND-23).
 
 - **R1 (the core names no part)**: conforms. The core does not change.
 - **R2 (every job is a declared point with a stand-in)**: conforms. No point changes. Setup is an owner's command of the server program, beside `init` and `add-agent`.
-- **R3 (one way in and out of each body of data)**: conforms. Agents are read and added only through `crates/door/src/agents.rs`, which gains `names`. The server's own copy of the repository is fetched with `git` before the server starts, while nothing else holds it; the running server still reaches it only through the git part.
-- **R4 (the simplest thing that meets the results)**: conforms. One command that runs the tools the owner would have run by hand, in order, and checks the result. No new service and no new setting file.
+- **R3 (one way in and out of each body of data)**: conforms. Agents are read, added and taken away only through `crates/door/src/agents.rs`, which gains `names`. The git part has no network, so `git` makes the server's bare copy and fetches GitHub's commits into it, as the owner's own clone did; setup reads and moves the shared branch and the copy's mark only through the git part.
+- **R4 (the simplest thing that meets the results)**: conforms. One command that runs the tools the owner would have run by hand, in order, and checks the result. No new service. The tunnel's own settings, `tunnel.yml`, sit in Landfall's data folder; they are cloudflared's, not Landfall's.
 
 ## Context
 
@@ -29,25 +29,30 @@ into the cloud environment's settings.
 
 ## Decision
 
-1. `curl -fsSL <install.sh> | sh -s -- setup <owner/name> --address <host name> [--branch <name>] [--agents <count>] [--folder <path>]`
+1. `curl -fsSL <install.sh> | sh -s -- setup <owner/name> --address <host name> [--branch <name>] [--agents <count>] [--folder <path>] [--listen <address>]`
    installs both programs, then runs `landfall-server setup` with the same words.
 2. Setup, in order: finds `gh` and `cloudflared`, installing the missing ones
    with Homebrew; makes sure gh is signed in and may push workflow files, and
    that the account may push to the repository; keeps the server's bare copy
    in `~/landfall/<name>.git`, bringing the branch level with GitHub's when
-   Landfall's is behind and leaving it when Landfall holds landings GitHub
-   lacks; writes `settings.toml` (branch, listen, copy_to); starts the server
+   nothing landed through Landfall since GitHub last held every landing (the
+   copy out's mark), leaving it when GitHub is on Landfall's line, and saying
+   plainly that the copy to GitHub is stopped when each holds commits the
+   other lacks; it stops the server only to move its branch; writes
+   `settings.toml` (branch, listen, copy_to); starts the server
    with a launch agent `landfall.<name>` that reads the GitHub key from
    `gh auth token`; makes the tunnel `landfall-<name>`, points the host name
    at it and starts it with a launch agent `landfall.<name>.tunnel`; makes the
-   agents `w1` to `wN` that are not there yet; and checks that the server
-   refuses a request with no token on the Mac and at the host name.
+   agents `w1` to `wN` that are not there yet; and checks that the server's
+   log starts with its own listening line and that it refuses a request with
+   no token on the Mac and at the host name.
 3. Where only the owner can act, setup says in one sentence what to do and
    where: gh's and cloudflared's own browser sign-ins, and, for each new
    agent, its token on the clipboard with the line to paste. It waits for
    Return, read from the owner's Terminal when the install's pipe holds
    standard input. A token is never printed, and the clipboard is emptied at
-   the end.
+   the end. An agent whose paste was not confirmed is noted in
+   `setup-waiting`, and the next run gives it a fresh token.
 4. Running setup again changes nothing that is right: it keeps every agent
    and its token, signs in only when signed out, and makes the tunnel only
    when there is none.
@@ -63,7 +68,7 @@ to show that a cloud agent will reach the server.
 
 - **The core and its points**: conforms. No change.
 - **One way in and out of each body of data**: conforms. `agents::names` is the new read of the agents file, in the module that owns it.
-- **The rules the architecture review holds**: conforms. Only `crates/landfall` changes, and the test goes through the install line and the command, on SHA-1 and SHA-256 repositories, with stand-ins for gh, cloudflared, launchctl and the clipboard.
+- **The rules the architecture review holds**: conforms. `crates/landfall` holds setup, and `crates/door/src/agents.rs` gains `names`. The test goes through the install line and the command, on SHA-1 and SHA-256 repositories, with stand-ins for gh, cloudflared, launchctl and the clipboard.
 
 Builds: Linux x86_64 and Mac arm64. Setup is for a Mac; on Linux it stops
 where `launchctl` is missing.
@@ -72,11 +77,13 @@ where `launchctl` is missing.
 
 - AC-1: The install line with `setup` copies the repository with its branch at the origin's commit, writes the settings, starts the server and the tunnel, signs in to Cloudflare when signed out, makes the tunnel and points the host name at it, and the server refuses a request with no token; it says plainly that the host name does not answer yet when it does not.
 - AC-2: With `--agents 2`, each token goes to the clipboard while setup waits, is never printed, works at the server, and the clipboard is emptied.
-- AC-3: Run again after the origin moved, setup brings the branch level and keeps both agents; with a landing the origin lacks, it leaves the branch.
+- AC-3: Run again after the origin moved or was force-pushed with nothing landed since, setup brings the branch level and keeps both agents; with a landing the origin lacks, it leaves the branch; when each holds commits the other lacks, it says so and leaves both.
+- AC-4: Stopped while it waits for a paste, the next run gives that agent a fresh token, and the old one is refused.
+- AC-5: When another program holds the listen address, setup says the server did not answer on this Mac and how to pick another address.
 
 ## You Are Done When
 
-- AC-1 to AC-3: `crates/landfall/tests/setup.rs` passes on Linux and Mac.
+- AC-1 to AC-5: `crates/landfall/tests/setup.rs` passes on Linux and Mac.
 
 ## Falsifiability
 

@@ -18,7 +18,7 @@ mod setup;
 const USAGE: &str = "\
 landfall-server serve [--branch <name>] [--listen <address>] [--copy-to <owner/name>]
 landfall-server init
-landfall-server setup <owner/name> --address <host name> [--branch <name>] [--agents <count>]
+landfall-server setup <owner/name> --address <host name> [--branch <name>] [--agents <count>] [--listen <address>]
 landfall-server add-agent <name>
 landfall-server remove-agent <name>
 landfall-server --version

@@ -652,6 +652,18 @@ fn names_and_problems(format: &str) {
     }
     assert!(!stack.place.join("folders").exists());
 
+    // A web page on the server's own machine, which a browser lets reach 127.0.0.1, is refused even with a fitting name.
+    let mut page =
+        std::net::TcpStream::connect(stack.address.trim_start_matches("http://")).unwrap();
+    write!(
+        page,
+        "POST /helper/hello HTTP/1.1\r\nHost: rebound.example:7777\r\nOrigin: http://rebound.example:7777\r\nLandfall-Agent: ada\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+    )
+    .unwrap();
+    let mut answer = String::new();
+    std::io::Read::read_to_string(&mut page, &mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+
     // A request naming no agent that claims a huge body is refused, and the server keeps answering.
     let mut huge =
         std::net::TcpStream::connect(stack.address.trim_start_matches("http://")).unwrap();

@@ -544,7 +544,7 @@ fn tunnel(
     label: &str,
 ) -> Result<(), String> {
     let cloudflare = launch.home.join(".cloudflared");
-    if !cloudflare.join("cert.pem").is_file() {
+    let sign_in = || {
         println!(
             "\n>> Sign in to Cloudflare: your browser opens; pick the domain {} belongs to and approve.",
             asked.address
@@ -552,10 +552,33 @@ fn tunnel(
         talk(
             Command::new(cloudflared).args(["tunnel", "login"]),
             "sign in to Cloudflare",
-        )?;
+        )
+    };
+    let cert = cloudflare.join("cert.pem");
+    if !cert.is_file() {
+        sign_in()?;
     }
     let name = format!("landfall-{}", asked.name);
-    let id = match tunnel_id(cloudflared, &name)? {
+    let listed = match tunnel_id(cloudflared, &name) {
+        // Cloudflare refuses a sign-in it no longer knows, and cloudflared will not sign in over it.
+        Err(said) if said.to_lowercase().contains("unauthorized") => {
+            let kept = cloudflare.join("cert.pem.old");
+            std::fs::rename(&cert, &kept).map_err(|e| {
+                format!(
+                    "Cloudflare refused the sign-in in {}, and setup could not put it aside ({e}); move it, then run setup again.",
+                    cert.display()
+                )
+            })?;
+            say(&format!(
+                "Cloudflare no longer accepts the sign-in kept on this Mac; it is kept as {}, and you sign in again.",
+                kept.display()
+            ));
+            sign_in()?;
+            tunnel_id(cloudflared, &name)?
+        }
+        listed => listed?,
+    };
+    let id = match listed {
         Some(id) => id,
         None => {
             say(&format!("Making the Cloudflare Tunnel {name}."));

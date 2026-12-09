@@ -2,6 +2,8 @@
 
 ## Status
 
+`add-agent` and `remove-agent` are replaced by `new-token`, ADR-0020 (December 9, 2026).
+
 Accepted, December 7, 2026 (LAND-15).
 
 ## Principle Alignment

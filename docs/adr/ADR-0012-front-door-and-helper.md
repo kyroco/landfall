@@ -2,6 +2,8 @@
 
 ## Status
 
+The token per agent is replaced by one server token, ADR-0020 (December 9, 2026).
+
 Accepted, December 7, 2026 (LAND-13).
 
 ## Principle Alignment

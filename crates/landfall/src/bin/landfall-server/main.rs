@@ -1,7 +1,7 @@
 //! The `landfall-server` program, the one that keeps the repository. It picks
 //! each part the server uses once and hands them to the core, and it holds
-//! the owner's commands: set up, add an agent, and take one away, and the
-//! setup of a Mac that serves a GitHub repository (setup.rs).
+//! the owner's commands: set up, make the server's token, and the setup of a
+//! Mac that serves a GitHub repository (setup.rs).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -10,22 +10,23 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use landfall_core::{Flow, FrontDoor, GitWork, Parts};
-use landfall_door::agents;
 use landfall_door::link::{HelperChecks, HelperFiles, HelperLink};
+use landfall_door::token;
 
 mod setup;
 
 const USAGE: &str = "\
 landfall-server serve [--branch <name>] [--listen <address>] [--copy-to <owner/name>]
 landfall-server init
-landfall-server setup <owner/name> --address <host name> [--branch <name>] [--agents <count>] [--listen <address>]
-landfall-server add-agent <name>
-landfall-server remove-agent <name>
+landfall-server setup <owner/name> --address <host name> [--branch <name>] [--listen <address>]
+landfall-server new-token
 landfall-server --version
     Run each but setup in the repository. --repo <path> names another repository,
     and --data <folder> another place for Landfall's data than <git folder>/landfall.
     setup makes a Mac serve a GitHub repository to cloud agents through a
     Cloudflare Tunnel at that host name, starting at each login.
+    new-token makes the one token every agent sends with its own name, in
+    place of any token before, which is refused from then on.
 ";
 
 /// The server's own settings file, in the data folder, so it is no check's input.
@@ -60,8 +61,7 @@ fn main() -> ExitCode {
         Some("serve") => serve(&args[1..]),
         Some("init") => init(&args[1..]),
         Some("setup") => setup::setup(&args[1..]),
-        Some("add-agent") => add_agent(&args[1..]),
-        Some("remove-agent") => remove_agent(&args[1..]),
+        Some("new-token") => new_token(&args[1..]),
         Some("--version" | "version") => {
             println!("landfall-server {}", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -319,7 +319,7 @@ fn serve(args: &[String]) -> Result<(), String> {
         ),
     };
     let address = format!("http://{}", door.address());
-    // add-agent names this address, which a flag may have changed from the settings file.
+    // new-token names this address, which a flag may have changed from the settings file.
     std::fs::write(data.join(ADDRESS), &address).map_err(|e| {
         format!(
             "Could not write {} ({e}); give --data a folder Landfall may write.",
@@ -353,9 +353,9 @@ fn serve(args: &[String]) -> Result<(), String> {
         );
     }
     said += &format!(
-        "To connect an agent, add it with: landfall-server add-agent <name>\n\
-         then run this on the agent's machine, with your tunnel's address in place of this one if it has one:\n    {}\n",
-        connect(&address, "<name>", "<its token>")
+        "To connect agents, make the server's token once with: landfall-server new-token\n\
+         then run this on each agent's machine, with a name of its own, and your tunnel's address in place of this one if it has one:\n    {}\n",
+        connect(&address, "<name>", "<the server's token>")
     );
     // Said in one write, so a reader that stops after the first line never cuts the rest off.
     let mut out = std::io::stdout().lock();
@@ -458,42 +458,22 @@ fn write_new(file: &Path, text: &str) -> Result<bool, String> {
     }
 }
 
-/// The agent's name, the first word after the command.
-fn agent_name(args: &[String], command: &str) -> Result<String, String> {
-    args.first()
-        .filter(|arg| !arg.starts_with("--"))
-        .cloned()
-        .ok_or_else(|| {
-            format!("{command} needs the agent's name; run landfall-server {command} <name>.")
-        })
-}
-
-fn add_agent(args: &[String]) -> Result<(), String> {
-    let name = agent_name(args, "add-agent")?;
+fn new_token(args: &[String]) -> Result<(), String> {
     let place = place(args)?;
     // The address the server last listened at, or where it will listen when it never ran.
     let address = match std::fs::read_to_string(place.data.join(ADDRESS)) {
         Ok(address) => address,
         Err(_) => format!("http://{}", server_settings(args, &place)?.listen),
     };
-    let token = agents::add(&place.data, &name).map_err(|f| format!("{}.", f.0))?;
+    let had = token::exists(&place.data);
+    let (token, _) = token::make(&place.data).map_err(|f| format!("{}.", f.0))?;
+    if had {
+        println!("The server's old token is refused from this request on.");
+    }
     print!(
-        "{name}'s token is shown only this once: {token}\n\
-         On {name}'s machine, run this, with your tunnel's address in place of this one if it has one:\n    {}\n",
-        connect(&address, &name, &token)
+        "The server's token is shown only this once: {token}\n\
+         Every agent uses it with a name of its own. On each agent's machine, run this, with your tunnel's address in place of this one if it has one:\n    {}\n",
+        connect(&address, "<name>", &token)
     );
     Ok(())
-}
-
-fn remove_agent(args: &[String]) -> Result<(), String> {
-    let name = agent_name(args, "remove-agent")?;
-    let place = place(args)?;
-    if agents::take_away(&place.data, &name).map_err(|f| format!("{}.", f.0))? {
-        println!("{name} can no longer reach Landfall, from this request on.");
-        Ok(())
-    } else {
-        Err(format!(
-            "There is no agent named {name}; check the name, as add-agent gave it."
-        ))
-    }
 }

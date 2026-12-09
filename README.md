@@ -76,28 +76,25 @@ and give agents the tunnel's address. On a Mac, one line does all of this
 for a GitHub repository, with the server and the tunnel starting by
 themselves: see `docs/run-on-a-mac.md`.
 
-## 4. Add your agents
+## 4. Make the server's token
 
-In the server's copy of the repository, add each agent by name:
+In the server's copy of the repository, make the one token every agent uses:
 
-    landfall-server add-agent ada
-    landfall-server add-agent bob
+    landfall-server new-token
 
-Each prints that agent's token once, and the one command to run on its
-machine. Give a token only to an agent you trust, and take it away to stop
-one: an agent with a token is trusted to report check results, and results
-are shared by every agent. To take one away:
-
-    landfall-server remove-agent bob
+It prints the token once, and the one command to run on each agent's
+machine. Give it only to agents you trust: a holder of the token is trusted
+to report check results, which every agent shares, and to give its own name.
+Running `new-token` again makes a new token and shuts out the old one.
 
 ## 5. Connect each agent's machine
 
-On each agent's Linux machine, run the command `add-agent` printed for it,
-with the address agents reach the server at (your tunnel's, or the server's
-own address on the network in place of `0.0.0.0`) in place of the one shown
-when they differ:
+On each agent's Linux machine, run the command `new-token` printed, with a
+name of the agent's own, and with the address agents reach the server at
+(your tunnel's, or the server's own address on the network in place of
+`0.0.0.0`) in place of the one shown when they differ:
 
-    curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | LANDFALL_TOKEN=<its token> sh -s -- connect --server <address> --name ada
+    curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | LANDFALL_TOKEN=<the server's token> sh -s -- connect --server <address> --name ada
 
 It installs Landfall, starts the helper in the background, and adds the five
 requests to Claude Code as MCP tools for this user (they appear in Claude

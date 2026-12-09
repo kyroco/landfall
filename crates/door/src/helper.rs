@@ -486,7 +486,7 @@ impl Helper {
         match status {
             200 => Ok(body),
             401 => Err(
-                "The server refused this agent's token because it is missing, is not this agent's, or was taken away; ask the person who runs Landfall for this agent's token and start the helper with it.".to_string(),
+                "The server refused this agent's token because it is missing or is not the server's, or the server was given a new token; ask the person who runs Landfall for the server's token and start the helper with it.".to_string(),
             ),
             _ => Err(format!(
                 "The server could not do that, for the reason below; mend what it names if it is in your folder, such as landfall.toml or a check's name, or else try again, and if it fails the same way, tell the person who runs Landfall.\n{}",

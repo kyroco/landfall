@@ -7,10 +7,10 @@
 //! those calls, `client` is the command line's side, and `mcp` offers the
 //! same five requests as MCP tools through `client`.
 
-pub mod agents;
 pub mod client;
 pub mod helper;
 pub mod link;
 pub mod mcp;
 pub mod server;
+pub mod token;
 pub mod wire;

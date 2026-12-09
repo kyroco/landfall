@@ -4,11 +4,11 @@ One line, in Terminal on an always-on Mac (Apple silicon) with Homebrew,
 makes it serve one GitHub repository to agents in cloud containers at one
 HTTPS address, through a Cloudflare Tunnel. For Masthead:
 
-    curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh -s -- setup kyroco/masthead --branch landing --address landfall.kyroco.ai --agents 6
+    curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh -s -- setup kyroco/masthead --branch landing --address landfall.kyroco.ai
 
 `--address` is a host name in a domain your Cloudflare account holds.
 `--branch` is the branch agents land on (GitHub's default branch when left
-out). `--agents 6` makes the agents `w1` to `w6`.
+out).
 
 ## What only you do
 
@@ -20,12 +20,12 @@ Setup stops at each of these, says what to do, and goes on when it is done:
    repository.
 2. **Sign in to Cloudflare**, the first time: your browser opens; pick the
    domain the address belongs to.
-3. **Paste each agent's token into the cloud environment.** In Claude, open
-   the project's settings, then Cloud environment, then the gear beside the
-   environment your agents use. Under Network access, add the address to
-   Allowed domains. Under Environment variables, setup asks for one line per
-   agent, `LANDFALL_TOKEN_W1=` and so on: each token is on your clipboard when
-   asked, and is never shown on screen. Press Return after each.
+3. **Paste the server's token into the cloud environment, once.** Every
+   agent sends the same token with a name of its own. In Claude, open Project
+   settings, then Cloud environment, then the gear beside the environment
+   your agents use. Paste the line `LANDFALL_TOKEN=...` that is on your
+   clipboard under Environment variables, add the address under Network
+   access to Allowed domains, and save. The token is never shown on screen.
 
 ## What setup does
 
@@ -37,8 +37,8 @@ Setup stops at each of these, says what to do, and goes on when it is done:
   GitHub.
 - Makes the tunnel `landfall-<name>`, points the address at it, and starts it
   now and at each login (launch agent `landfall.<name>.tunnel`).
-- Makes the agents not made yet, and puts each new token on the clipboard
-  for you.
+- Makes the server's one token when it has none, and puts it on the
+  clipboard for you.
 - Checks its own work: the server refuses a request with no token on the Mac
   and at the address. It ends by printing the command an agent's machine runs
   to connect.
@@ -46,26 +46,26 @@ Setup stops at each of these, says what to do, and goes on when it is done:
 ## Running it again
 
 Run the same line again to update Landfall, or after anything went wrong. It
-changes nothing that is already right: agents keep their tokens, and it signs
+changes nothing that is already right: the server keeps its token, and it signs
 in or makes the tunnel only when needed. When GitHub's branch moved, even by
 a force push, and nothing landed through Landfall since GitHub last held its
 branch, it brings Landfall's copy level with it. When Landfall holds landings
 GitHub does not have yet and GitHub holds nothing more, it leaves them, and
-the server copies them to GitHub. If you stop setup while it waits for a
-paste, the next run gives that agent a fresh token.
+the server copies them to GitHub. If you stop setup while it waits for the
+paste, the next run makes the token again.
 
 A new address can take a few minutes to answer. If setup says the server
 answers on the Mac but not yet at the address, wait and run the line again.
 
-## Agents and tokens
+## The server's token
 
-To take an agent's access away, which holds at once:
+To shut out every holder of the token at once, make a new one, then paste it
+in the cloud environment in place of the old:
 
-    landfall-server remove-agent w3 --repo ~/landfall/masthead.git
+    landfall-server new-token --repo ~/landfall/masthead.git
 
-Run the line again to give it a new token. Give a token only to an agent you
-trust, and take it away to stop one: an agent with a token is trusted to
-report check results, and results are shared by every agent.
+Give the token only to agents you trust: a holder is trusted to report check
+results, which every agent shares, and to give its own name.
 
 ## Stopping it
 

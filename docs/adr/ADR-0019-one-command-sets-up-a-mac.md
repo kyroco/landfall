@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, December 8, 2026 (LAND-23).
+Accepted, December 8, 2026 (LAND-23). The agents and their tokens in decisions 2 and 3 are replaced by ADR-0020: setup makes one server token, once.
 
 ## Principle Alignment
 

@@ -12,11 +12,11 @@ use std::time::{Duration, Instant};
 use landfall_core::{AgentName, Fault, Flow, FrontDoor};
 use tiny_http::{Header, Method, Response};
 
-use crate::agents;
 use crate::link::{HelperLink, Hi, Next, WIRE, Waited};
+use crate::token;
 use crate::wire::{Said, Sent, Ticket};
 
-/// The header naming the agent a request is from; its token must be that agent's.
+/// The header naming the agent a request is from, sent with the server's token.
 pub const AGENT_HEADER: &str = "Landfall-Agent";
 /// The largest body a request may carry, far above any pack of an agent's
 /// work, so a request claiming more is refused before any of it is read.
@@ -111,7 +111,7 @@ enum Handled {
 }
 
 /// Opens the front door at `listen` (such as `127.0.0.1:7777`), for agents
-/// whose tokens are kept in the data folder `data`, passing the helpers'
+/// holding the server token kept in the data folder `data`, passing the helpers'
 /// requests to `link`.
 pub fn open(listen: &str, data: PathBuf, link: Arc<HelperLink>) -> Result<WebDoor, Fault> {
     let http = tiny_http::Server::http(listen)
@@ -173,20 +173,20 @@ impl WebDoor {
         let named = header(AGENT_HEADER);
         let token = header("Authorization")
             .and_then(|value| value.strip_prefix("Bearer ").map(str::to_string));
-        // The name and the token must agree, so no agent can act as another, even with its token.
-        let agent = match token.map(|token| agents::whose(&self.data, &token)) {
-            Some(Ok(Some(agent))) if named.as_deref() == Some(agent.0.as_str()) => agent,
-            Some(Err(fault)) => {
-                eprintln!("landfall: could not read the agents file");
+        // Every agent holds the server's one token and is trusted to give its own name (ADR-0020).
+        let agent = match (token.map(|token| token::accepts(&self.data, &token)), named) {
+            (Some(Ok(true)), Some(name)) if token::fits(&name) => AgentName(name),
+            (Some(Err(fault)), _) => {
+                eprintln!("landfall: could not read the token file");
                 return Err(problem(500, &fault.0));
             }
             _ => {
                 eprintln!(
-                    "landfall: refused a request whose token is missing or is not the named agent's"
+                    "landfall: refused a request whose token is missing or not the server's, or whose agent has no fit name"
                 );
                 return Err(problem(
                     401,
-                    "the token is missing or is not the named agent's",
+                    "the token is missing or is not the server's, or the agent's name is missing",
                 ));
             }
         };

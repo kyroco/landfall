@@ -1,7 +1,7 @@
 //! `landfall-server setup`: one command that makes a Mac serve one GitHub
 //! repository to cloud agents. It installs what is missing, keeps the
 //! server's own copy, starts the server and a Cloudflare Tunnel at login,
-//! makes the agents, and checks its own work. It stops only where the owner's
+//! makes the server's one token for agents, and checks its own work. It stops only where the owner's
 //! own hands are needed: signing in, and pasting tokens into the cloud's settings.
 
 use std::io::{BufRead, Write};
@@ -10,14 +10,14 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use landfall_core::{CommitId, Fault, GitWork, Move};
-use landfall_door::agents;
+use landfall_door::token;
 
 use crate::{INSTALL, LISTEN, SERVER_SETTINGS};
 
-/// Names the agent whose token is on the clipboard while setup waits for the owner to paste it.
+/// Is there while the server's new token is on the clipboard and setup waits for the owner to paste it.
 const WAITING: &str = "setup-waiting";
 
-const USAGE: &str = "landfall-server setup <owner/name> --address <host name> [--branch <name>] [--agents <count>] [--folder <path>] [--listen <address>]";
+const USAGE: &str = "landfall-server setup <owner/name> --address <host name> [--branch <name>] [--folder <path>] [--listen <address>]";
 
 /// What the owner asked for.
 struct Asked {
@@ -26,7 +26,6 @@ struct Asked {
     name: String,
     address: String,
     branch: Option<String>,
-    agents: usize,
     folder: PathBuf,
     /// Where the server listens on this Mac, and where the tunnel points.
     listen: String,
@@ -66,12 +65,6 @@ fn asked(args: &[String], home: &Path) -> Result<Asked, String> {
                 "setup needs --address, the host name agents reach the server at, such as landfall.example.com, in a domain your Cloudflare account holds; run {USAGE}."
             )
         })?;
-    let agents = match crate::flag(args, "--agents") {
-        Some(count) => count
-            .parse()
-            .map_err(|_| format!("--agents should be a count, such as 6; run {USAGE}."))?,
-        None => 0,
-    };
     let folder = crate::flag(args, "--folder")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join("landfall").join(format!("{name}.git")));
@@ -87,7 +80,6 @@ fn asked(args: &[String], home: &Path) -> Result<Asked, String> {
         name,
         address,
         branch: crate::flag(args, "--branch"),
-        agents,
         folder,
     })
 }
@@ -166,9 +158,9 @@ pub fn setup(args: &[String]) -> Result<(), String> {
 
     tunnel(&cloudflared, &asked, &data, &launch, &tunnel_label)?;
 
-    agents_for(&asked, &data)?;
+    token_for(&asked, &data)?;
 
-    check(&asked, &log)
+    check(&asked, &log, &tunnel_log(&home, &asked))
 }
 
 /// Prints one line of what setup is doing.
@@ -599,17 +591,39 @@ fn tunnel(
         ));
     }
     say(&format!("Pointing {} at the tunnel.", asked.address));
-    output(
-        Command::new(cloudflared).args([
+    let routed = Command::new(cloudflared)
+        .args([
             "tunnel",
             "route",
             "dns",
             "--overwrite-dns",
             &name,
             &asked.address,
-        ]),
-        &format!("point {} at the tunnel in Cloudflare", asked.address),
-    )?;
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("Could not run cloudflared ({e}); run setup again."))?;
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&routed.stdout),
+        String::from_utf8_lossy(&routed.stderr)
+    );
+    if !routed.status.success() {
+        return Err(format!(
+            "Could not point {} at the tunnel in Cloudflare; it said:\n{}",
+            asked.address,
+            indent(&said)
+        ));
+    }
+    if under_another_domain(&said, &asked.address) {
+        return Err(format!(
+            "Cloudflare put {} under another domain, because this Mac is signed in to Cloudflare for that domain; it said:\n{}\nIn Cloudflare's DNS page, delete the record it made, then move {} aside and run setup again, picking the domain {} belongs to when your browser asks.",
+            asked.address,
+            indent(&said),
+            cloudflare.join("cert.pem").display(),
+            asked.address
+        ));
+    }
     let config = data.join("tunnel.yml");
     write(
         &config,
@@ -626,10 +640,7 @@ fn tunnel(
             asked.listen
         ),
     )?;
-    let log = launch
-        .home
-        .join("Library/Logs")
-        .join(format!("landfall-{}-tunnel.log", asked.name));
+    let log = tunnel_log(&launch.home, asked);
     launch.start(
         label,
         &[
@@ -647,6 +658,33 @@ fn tunnel(
         "The tunnel starts now and at each login ({label})."
     ));
     Ok(())
+}
+
+/// Where the tunnel's launch agent writes what cloudflared says.
+fn tunnel_log(home: &Path, asked: &Asked) -> PathBuf {
+    home.join("Library/Logs")
+        .join(format!("landfall-{}-tunnel.log", asked.name))
+}
+
+/// Whether cloudflared named `address` with more after it, as it does for a host name outside the signed-in domain.
+fn under_another_domain(said: &str, address: &str) -> bool {
+    said.match_indices(&format!("{address}."))
+        .any(|(at, found)| {
+            said[at + found.len()..]
+                .chars()
+                .next()
+                .is_some_and(|next| next.is_ascii_alphanumeric())
+        })
+}
+
+/// The last lines of `log`, indented, or a sentence saying it has none yet.
+fn last_lines(log: &Path) -> String {
+    let said = std::fs::read_to_string(log).unwrap_or_default();
+    let lines: Vec<&str> = said.lines().collect();
+    if lines.is_empty() {
+        return "    (nothing yet)".to_string();
+    }
+    indent(&lines[lines.len().saturating_sub(5)..].join("\n"))
 }
 
 fn tunnel_id(cloudflared: &Path, name: &str) -> Result<Option<String>, String> {
@@ -670,51 +708,40 @@ fn tunnel_id(cloudflared: &Path, name: &str) -> Result<Option<String>, String> {
         .map(str::to_string))
 }
 
-/// Makes the agents w1 to wN that are not there yet, and puts each new token
-/// on the clipboard for the owner to paste into the cloud's settings, never on screen.
-fn agents_for(asked: &Asked, data: &Path) -> Result<(), String> {
+/// Makes the server's one token when it has none, and puts it on the
+/// clipboard as the line the cloud's settings take, never on screen.
+fn token_for(asked: &Asked, data: &Path) -> Result<(), String> {
     let faulted = |f: Fault| format!("{}; run setup again.", f.0);
-    // An agent whose paste was never confirmed gets a fresh token, since its old one may be nowhere.
+    // A token whose paste was never confirmed is made again, since it may be nowhere.
     let waiting = data.join(WAITING);
-    if let Ok(name) = std::fs::read_to_string(&waiting) {
-        agents::take_away(data, name.trim()).map_err(faulted)?;
-        let _ = std::fs::remove_file(&waiting);
-    }
-    let held = agents::names(data).map_err(faulted)?;
-    let new: Vec<String> = (1..=asked.agents)
-        .map(|n| format!("w{n}"))
-        .filter(|name| !held.contains(name))
-        .collect();
-    let kept = asked.agents - new.len();
-    if kept > 0 {
-        say(&format!(
-            "{kept} agent(s) already have a token, and keep it."
-        ));
-    }
-    if new.is_empty() {
+    if token::exists(data) && !waiting.is_file() {
+        say("The server keeps its token; every agent goes on using it.");
         return Ok(());
     }
+    write(&waiting, "")?;
+    let (made, put_away) = token::make(data).map_err(faulted)?;
     println!(
-        "\n>> Next, each new agent's token goes on your clipboard, one at a time. In Claude, open the project's settings, then Cloud environment, then the gear beside the environment your agents use. There:\n   - under Network access, add {} to Allowed domains;\n   - under Environment variables, add one line per agent, as setup asks.",
+        "\nEvery cloud agent sends the server one token, the same for all, with a name of its own, so the server lets in your agents and turns everyone else away. \
+         Setup made that token and put it on your clipboard as the line LANDFALL_TOKEN=..., which is not shown here.\n\
+         In Claude, open Project settings, then Cloud environment, then the gear beside the environment your agents use: paste the line under Environment variables, add {} under Network access to Allowed domains, and save.",
         asked.address
     );
-    for name in &new {
-        write(&waiting, name)?;
-        let token = agents::add(data, name).map_err(faulted)?;
-        let pasted = clipboard(&token).and_then(|()| {
-            ask(&format!(
-                "{name}'s token is on your clipboard: add the line LANDFALL_TOKEN_{}= and paste after the =.",
-                name.to_uppercase()
-            ))
-        });
-        if let Err(stopped) = pasted {
-            let _ = clipboard("");
-            return Err(stopped);
-        }
-        let _ = std::fs::remove_file(&waiting);
+    if put_away {
+        println!(
+            "The tokens per agent from before are no longer used: remove the lines LANDFALL_TOKEN_W1 and the like there."
+        );
     }
+    let pasted = clipboard(&format!("LANDFALL_TOKEN={made}\n"))
+        .and_then(|()| ask("Paste the line and save, as above."));
+    if let Err(stopped) = pasted {
+        let _ = clipboard("");
+        return Err(stopped);
+    }
+    let _ = std::fs::remove_file(&waiting);
     clipboard("")?;
-    say("The clipboard is empty again.");
+    say(
+        "The clipboard is empty again. Running setup again keeps this token; landfall-server new-token makes a new one, which shuts out the old.",
+    );
     Ok(())
 }
 
@@ -738,7 +765,7 @@ fn clipboard(text: &str) -> Result<(), String> {
 }
 
 /// Shows the server answering on this Mac and through the tunnel, and says what is not working if anything is not.
-fn check(asked: &Asked, log: &Path) -> Result<(), String> {
+fn check(asked: &Asked, log: &Path, tunnel_log: &Path) -> Result<(), String> {
     // Tests set a shorter wait, since nothing there makes a real tunnel.
     let wait = std::env::var("LANDFALL_SETUP_WAIT")
         .ok()
@@ -778,14 +805,16 @@ fn check(asked: &Asked, log: &Path) -> Result<(), String> {
     ));
     if !refused_unasked(&format!("{public}/ask"), wait) {
         return Err(format!(
-            "The server answers on this Mac, but not yet at {public}. If the address is new, wait a few minutes and run the same line again; it changes nothing that is already right. The tunnel's log is in ~/Library/Logs."
+            "The server answers on this Mac, but not yet at {public}. If the address is new, wait a few minutes and run the same line again; it changes nothing that is already right. The tunnel's log, {}, ends with:\n{}",
+            tunnel_log.display(),
+            last_lines(tunnel_log)
         ));
     }
     println!(
         "\nLandfall serves {} at {public}, and starts by itself when you log in.\n\
          A request with no token is refused there, as it should be.\n\
-         An agent's machine connects with its own token, for w1:\n    \
-         curl -fsSL {INSTALL} | LANDFALL_TOKEN=\"$LANDFALL_TOKEN_W1\" sh -s -- connect --server {public} --name w1",
+         An agent's machine connects with the server's token and a name of its own:\n    \
+         curl -fsSL {INSTALL} | sh -s -- connect --server {public} --name <name>",
         asked.repository
     );
     Ok(())

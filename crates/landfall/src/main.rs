@@ -136,7 +136,7 @@ fn connect(args: &[String]) -> Result<(), String> {
     let name = needed(args, "--name")?;
     let token = std::env::var("LANDFALL_TOKEN").unwrap_or_default();
     if token.trim().is_empty() {
-        return Err("connect needs the agent's token in LANDFALL_TOKEN; run the command add-agent printed, which sets it.".to_string());
+        return Err("connect needs the server's token in LANDFALL_TOKEN; ask the person who runs Landfall to set it where the agent runs.".to_string());
     }
     let me = std::env::current_exe().map_err(|e| {
         format!("connect could not find its own program ({e}); install Landfall again, then connect again.")

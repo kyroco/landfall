@@ -10,6 +10,8 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+const INSTALL: &str =
+    "curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh";
 const ONE_LINE: &str = "curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh -s -- setup landfall-test/none --address landfall.invalid --branch landing";
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -77,7 +79,8 @@ case "$1 $2" in
 "tunnel list") if grep -q old-sign-in "$HOME/.cloudflared/cert.pem"; then echo 'REST request failed: unauthorized' >&2; exit 1; fi
   if [ -f "$HOME/tunnel-id" ]; then printf '[{"id":"%s","name":"%s","deleted_at":"0001-01-01T00:00:00Z"}]\n' "$(cat "$HOME/tunnel-id")" "$6"; else echo '[]'; fi ;;
 "tunnel create") echo 6f1e2d3c-0000-4000-8000-00000000abcd > "$HOME/tunnel-id" && touch "$HOME/.cloudflared/6f1e2d3c-0000-4000-8000-00000000abcd.json" ;;
-"tunnel route") ;;
+"tunnel route") case "$6" in *.elsewhere.invalid) z=.signed-in.example ;; *) z= ;; esac
+  echo "INF Added CNAME $6$z which will route to this tunnel" >&2 ;;
 *) exit 1 ;;
 esac
 "#,
@@ -95,9 +98,9 @@ bootstrap)
   grep -A1 RunAtLoad "$3" | grep -q '<true/>' && grep -A1 KeepAlive "$3" | grep -q '<true/>' || exit 1
   label="$(basename "$3" .plist)"
   echo "$label" >> "$HOME/launched/started"
-  case "$label" in *.tunnel) exit 0 ;; esac
-  command="$(sed -n 's|^    <string>\(.*\)</string>$|\1|p' "$3" | sed -n 3p)"
   log="$(sed -n 's|^  <string>\(.*\)</string>$|\1|p' "$3" | sed -n 2p)"
+  case "$label" in *.tunnel) echo "stand-in tunnel: no connection" >> "$log"; exit 0 ;; esac
+  command="$(sed -n 's|^    <string>\(.*\)</string>$|\1|p' "$3" | sed -n 3p)"
   sh -c "$command" >> "$log" 2>&1 &
   echo $! > "$HOME/launched/$label.pid" ;;
 esac
@@ -136,8 +139,8 @@ fn said(out: &Output) -> String {
     )
 }
 
-/// The answer the server at `listen` gives to `ask` from w1, sent with no token or with `token`.
-fn status(listen: &str, token: Option<&str>) -> String {
+/// The answer the server at `listen` gives to `ask` from the agent `name`, sent with no token or with `token`.
+fn status(listen: &str, name: &str, token: Option<&str>) -> String {
     let mut curl = Command::new("curl");
     curl.args([
         "-s",
@@ -150,7 +153,7 @@ fn status(listen: &str, token: Option<&str>) -> String {
         "-d",
         "{}",
     ])
-    .args(["-H", "Landfall-Agent: w1"]);
+    .args(["-H", &format!("Landfall-Agent: {name}")]);
     if let Some(token) = token {
         curl.args(["-H", &format!("Authorization: Bearer {token}")]);
     }
@@ -208,10 +211,58 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
         let copy = home.join("landfall/none.git");
         let server_log = home.join("Library/Logs/landfall-none.log");
 
-        // The one line: everything but the tunnel's public answer, which needs a real Cloudflare.
-        let out = released::paste(&one_line, &home, &path, &download, &wait);
+        // Installed with the plain line, then setup run in the owner's Terminal, where it can wait for them.
+        let out = released::paste(INSTALL, &home, &path, &download, &[]);
+        assert!(out.status.success(), "{}", said(&out));
+        let server = home.join("bin/landfall-server");
+        let setup = || {
+            Command::new(&server)
+                .args([
+                    "setup",
+                    "landfall-test/none",
+                    "--address",
+                    "landfall.invalid",
+                    "--branch",
+                    "landing",
+                    "--listen",
+                    &listen,
+                ])
+                .env_clear()
+                .env("HOME", &home)
+                .env("PATH", &path)
+                .env("LANDFALL_SETUP_WAIT", "1")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap()
+        };
+        // Stopped while it waits for the paste, the token is made again on the next run.
+        let mut stopped = setup();
+        let mut before = String::new();
+        for line in BufReader::new(stopped.stdout.take().unwrap()).lines() {
+            let line = line.unwrap();
+            before += &line;
+            before.push('\n');
+            if line.contains("Paste the line and save") {
+                break;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(
+            stopped.try_wait().unwrap().is_none(),
+            "setup waits for Return"
+        );
+        stopped.kill().unwrap();
+        stopped.wait().unwrap();
+        let unpasted = token_in(&fs::read_to_string(home.join("clipboard")).unwrap());
+        fs::remove_file(home.join("clipboard")).unwrap();
+        let mut run = setup();
+        run.stdin.take().unwrap().write_all(b"\n").unwrap();
+        let out = run.wait_with_output().unwrap();
         let first = said(&out);
         assert!(!out.status.success(), "{first}");
+        let first = format!("{before}{first}");
         assert!(first.contains("Sign in to Cloudflare"), "{first}");
         assert_eq!(
             fs::read_to_string(home.join(".cloudflared/cert.pem.old")).unwrap(),
@@ -230,6 +281,33 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
             ),
             "{first}"
         );
+        assert!(
+            first.contains("stand-in tunnel: no connection"),
+            "the tunnel's log is shown: {first}"
+        );
+        // One token for every agent goes on the clipboard as the line the cloud's settings take, never on screen, then the clipboard is emptied.
+        let clipboard = fs::read_to_string(home.join("clipboard")).unwrap();
+        assert!(
+            clipboard.starts_with("LANDFALL_TOKEN=landfall_"),
+            "{clipboard}"
+        );
+        assert!(
+            clipboard.ends_with("\n\n\n"),
+            "the clipboard is emptied at the end"
+        );
+        let token = token_in(&clipboard);
+        assert!(!first.contains(&token), "{first}");
+        assert!(
+            first.contains("add landfall.invalid under Network access to Allowed domains"),
+            "{first}"
+        );
+        // Any number of agents, each with a name of its own and the one token, get past the token check.
+        for name in ["w1", "LAND-26", "any_other"] {
+            assert_ne!(status(&listen, name, Some(&token)), "401", "{name}");
+        }
+        assert_eq!(status(&listen, "w1", Some(&unpasted)), "401");
+        assert_eq!(status(&listen, "w1", Some("landfall_wrong")), "401");
+        assert_eq!(status(&listen, "w1", None), "401");
         assert_eq!(
             git(&copy, &["rev-parse", "landing"]),
             git(&origin, &["rev-parse", "landing"])
@@ -249,9 +327,11 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
             log.contains("copied to GitHub's landfall-test/none"),
             "{log}"
         );
-        assert_eq!(status(&listen, None), "401");
         let started = fs::read_to_string(home.join("launched/started")).unwrap();
-        assert_eq!(started, "landfall.none\nlandfall.none.tunnel\n");
+        assert!(
+            started.starts_with("landfall.none\nlandfall.none.tunnel\n"),
+            "{started}"
+        );
         for label in ["landfall.none", "landfall.none.tunnel"] {
             assert!(
                 home.join(format!("Library/LaunchAgents/{label}.plist"))
@@ -271,88 +351,38 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
             asked.contains("tunnel route dns --overwrite-dns landfall-none landfall.invalid\n"),
             "{asked}"
         );
-
-        // Two agents: each token goes to the clipboard while setup waits, and is never shown.
-        let server = home.join("bin/landfall-server");
-        let two = || {
-            Command::new(&server)
-                .args([
-                    "setup",
-                    "landfall-test/none",
-                    "--address",
-                    "landfall.invalid",
-                    "--branch",
-                    "landing",
-                    "--agents",
-                    "2",
-                    "--listen",
-                    &listen,
-                ])
-                .env_clear()
-                .env("HOME", &home)
-                .env("PATH", &path)
-                .env("LANDFALL_SETUP_WAIT", "1")
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap()
-        };
-        // Stopped while it waits for the first paste, the agent is made again on the next run.
-        let mut stopped = two();
-        let mut shown = BufReader::new(stopped.stdout.take().unwrap()).lines();
-        assert!(shown.any(|line| line.unwrap().contains("w1's token is on your clipboard")));
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        assert!(
-            stopped.try_wait().unwrap().is_none(),
-            "setup waits for Return"
-        );
-        stopped.kill().unwrap();
-        stopped.wait().unwrap();
-        let unpasted = fs::read_to_string(home.join("clipboard")).unwrap();
-        fs::remove_file(home.join("clipboard")).unwrap();
-        let mut run = two();
-        run.stdin.take().unwrap().write_all(b"\n\n").unwrap();
-        let out = run.wait_with_output().unwrap();
-        let second = said(&out);
-        assert_eq!(status(&listen, Some(unpasted.trim())), "401", "{second}");
-        let clipboard = fs::read_to_string(home.join("clipboard")).unwrap();
-        let tokens: Vec<&str> = clipboard.lines().collect();
-        assert_eq!(tokens.len(), 3, "{clipboard}");
-        assert_eq!(tokens[2], "", "the clipboard is emptied at the end");
-        for (n, token) in tokens[..2].iter().enumerate() {
-            assert!(token.starts_with("landfall_"), "{clipboard}");
-            assert!(!second.contains(token), "{second}");
-            assert!(
-                second.contains(&format!("add the line LANDFALL_TOKEN_W{}=", n + 1)),
-                "{second}"
-            );
-        }
-        assert!(
-            second.contains("add landfall.invalid to Allowed domains"),
-            "{second}"
-        );
-        // The server took the token in: a request past the token check is no longer refused for it.
-        assert_ne!(status(&listen, Some(tokens[0])), "401");
         assert!(
             !asked_twice(&home),
             "Cloudflare's sign-in and the tunnel are made once"
         );
 
+        // A Mac set up by 0.1.2, with a token per agent: setup makes the one token and drops the old ones.
+        fs::remove_file(copy.join("landfall/token")).unwrap();
+        fs::write(copy.join("landfall/agents"), "w1 0123\nw2 4567\n").unwrap();
+        let mut run = setup();
+        run.stdin.take().unwrap().write_all(b"\n").unwrap();
+        let out = run.wait_with_output().unwrap();
+        let moved = said(&out);
+        assert!(
+            moved.contains("The tokens per agent from before are no longer used"),
+            "{moved}"
+        );
+        assert!(!copy.join("landfall/agents").exists());
+        let old = token;
+        let token = token_in(&fs::read_to_string(home.join("clipboard")).unwrap());
+        assert_ne!(token, old);
+        assert_eq!(status(&listen, "w1", Some(&old)), "401");
+        assert_ne!(status(&listen, "w1", Some(&token)), "401");
+        let clipboard = fs::read_to_string(home.join("clipboard")).unwrap();
+
         // GitHub moved and nothing landed through Landfall: setup brings Landfall level, and keeps the agents.
         fs::write(origin.join("a.txt"), "two\n").unwrap();
         git(&origin, &["commit", "--quiet", "-am", "Two"]);
         git(&origin, &["branch", "-f", "landing", "main"]);
-        let out = released::paste(
-            &format!("{one_line} --agents 2"),
-            &home,
-            &path,
-            &download,
-            &wait,
-        );
+        let out = released::paste(&one_line, &home, &path, &download, &wait);
         let third = said(&out);
         assert!(
-            third.contains("2 agent(s) already have a token, and keep it."),
+            third.contains("The server keeps its token; every agent goes on using it."),
             "{third}"
         );
         assert_eq!(
@@ -363,12 +393,12 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
             fs::read_to_string(home.join("clipboard")).unwrap(),
             clipboard
         );
-        assert_ne!(status(&listen, Some(tokens[0])), "401");
+        assert_ne!(status(&listen, "w1", Some(&token)), "401");
         // Neither the GitHub key nor a token is ever written to the running server's log.
         let log = fs::read_to_string(&server_log).unwrap();
         assert!(!log.contains("stand-in-github-key"), "{log}");
-        for token in clipboard.lines().chain(unpasted.lines()) {
-            assert!(token.is_empty() || !log.contains(token), "{log}");
+        for held in [&token, &old, &unpasted] {
+            assert!(!log.contains(held.as_str()), "{log}");
         }
 
         // GitHub's branch rewritten while nothing landed: setup follows it.
@@ -429,7 +459,11 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
             "{split}"
         );
         assert_eq!(git(&copy, &["rev-parse", "landing"]), landed);
-        assert_eq!(status(&listen, None), "401", "the server keeps running");
+        assert_eq!(
+            status(&listen, "w1", None),
+            "401",
+            "the server keeps running"
+        );
 
         // Another program on the address: setup says the server did not answer, not that all is well.
         git(
@@ -468,12 +502,38 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
             2
         );
 
+        // A Cloudflare sign-in for another domain puts the address under it: setup says so instead of going on.
+        let out = released::paste(
+            &format!("{ONE_LINE} --listen {listen}")
+                .replace("landfall.invalid", "landfall.elsewhere.invalid"),
+            &home,
+            &path,
+            &download,
+            &wait,
+        );
+        let elsewhere = said(&out);
+        assert!(!out.status.success(), "{elsewhere}");
+        assert!(
+            elsewhere.contains("Cloudflare put landfall.elsewhere.invalid under another domain"),
+            "{elsewhere}"
+        );
+
         Command::new(path.join("launchctl"))
             .args(["bootout", "gui/0/landfall.none"])
             .env("HOME", &home)
             .status()
             .unwrap();
     }
+}
+
+/// The token in the newest line setup put on the clipboard.
+fn token_in(clipboard: &str) -> String {
+    clipboard
+        .lines()
+        .rev()
+        .find_map(|line| line.strip_prefix("LANDFALL_TOKEN="))
+        .unwrap()
+        .to_string()
 }
 
 fn asked_twice(home: &Path) -> bool {

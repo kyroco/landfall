@@ -144,9 +144,17 @@ impl Stack {
         helper.wait().unwrap();
     }
 
-    /// Adds an agent with the owner's command, and hands back the token it printed.
-    fn add(&mut self, name: &str) -> String {
-        let said = owner(&self.server, &["add-agent", name]);
+    /// The server's one token, which every agent uses with its own name, made with the owner's command the first time.
+    fn token(&mut self) -> String {
+        if let Some(token) = self.tokens.last() {
+            return token.clone();
+        }
+        self.new_token()
+    }
+
+    /// Makes the server a new token with the owner's command, and hands back the token it printed.
+    fn new_token(&mut self) -> String {
+        let said = owner(&self.server, &["new-token"]);
         assert_eq!(said.code, 0, "{}", said.text);
         let token = said
             .text
@@ -522,7 +530,7 @@ fn assert_logs_clean(stack: &Stack) {
 
 fn five_requests(format: &str) {
     let mut stack = Stack::new(format);
-    let (ada_token, bob_token) = (stack.add("ada"), stack.add("bob"));
+    let (ada_token, bob_token) = (stack.token(), stack.token());
     // Ada makes every request as MCP tools on SHA-256 and on the command line on SHA-1, and bob the other way.
     let ada_mcp = format == "sha256";
     let ada = stack.helper("ada", &ada_token).unwrap().by_mcp(ada_mcp);
@@ -666,10 +674,10 @@ fn an_agent_makes_the_five_requests_on_the_command_line_sha256() {
 
 fn tokens_and_problems(format: &str) {
     let mut stack = Stack::new(format);
-    let (ada_token, bob_token) = (stack.add("ada"), stack.add("bob"));
+    let (ada_token, bob_token) = (stack.token(), stack.token());
 
-    // No token, a wrong token, and the other agent's token are all refused before anything starts.
-    for token in ["", "landfall_wrong", bob_token.as_str()] {
+    // No token and a wrong token are refused before anything starts.
+    for token in ["", "landfall_wrong"] {
         let said: Said = stack
             .helper("ada", token)
             .err()
@@ -791,12 +799,11 @@ fn tokens_and_problems(format: &str) {
     shell.kill().unwrap();
     shell.wait().unwrap();
 
-    // A token taken away is refused at once and changes nothing, and the other agent keeps working.
+    // A new token refuses the old one at once and changes nothing, and an agent given the new one works on.
     let ada_folder = ada.start();
     commit(&ada_folder, "b.txt", "more\n");
-    let said = owner(&stack.server, &["remove-agent", "ada"]);
-    assert_eq!(said.code, 0, "{}", said.text);
-    assert_problem(&owner(&stack.server, &["remove-agent", "ada"]));
+    let new_token = stack.new_token();
+    assert_ne!(new_token, ada_token);
     let said = ada.ask(&["done"]);
     assert!(
         said.text.contains("refused this agent's token"),
@@ -823,6 +830,8 @@ fn tokens_and_problems(format: &str) {
     );
     assert_problem(&said);
     assert_eq!(stack.tip(), ada_landed);
+    stack.kill("bob");
+    let bob = stack.helper("bob", &new_token).unwrap().by_mcp(!ada_mcp);
     let bob_folder = bob.start_over();
     commit(&bob_folder, "c.txt", "bob\n");
     let said = bob.ask(&["done"]);
@@ -833,18 +842,18 @@ fn tokens_and_problems(format: &str) {
 }
 
 #[test]
-fn tokens_are_each_agents_own_and_problems_say_what_to_do_sha1() {
+fn one_token_lets_agents_in_and_problems_say_what_to_do_sha1() {
     tokens_and_problems("sha1");
 }
 
 #[test]
-fn tokens_are_each_agents_own_and_problems_say_what_to_do_sha256() {
+fn one_token_lets_agents_in_and_problems_say_what_to_do_sha256() {
     tokens_and_problems("sha256");
 }
 
 fn helpers_and_servers_start_again(format: &str) {
     let mut stack = Stack::new(format);
-    let (ada_token, bob_token) = (stack.add("ada"), stack.add("bob"));
+    let (ada_token, bob_token) = (stack.token(), stack.token());
 
     // A token file that cannot be read is a problem that says what to do.
     let said: Said = Command::new(LANDFALL)
@@ -1015,7 +1024,7 @@ fn state(agent: &Agent) -> String {
 
 fn open_work_outlives_a_restart(format: &str) {
     let mut stack = Stack::new(format);
-    let (ada_token, bob_token, cy_token) = (stack.add("ada"), stack.add("bob"), stack.add("cy"));
+    let (ada_token, bob_token, cy_token) = (stack.token(), stack.token(), stack.token());
     let ada = stack.helper("ada", &ada_token).unwrap();
     let bob = stack.helper("bob", &bob_token).unwrap();
     let cy = stack.helper("cy", &cy_token).unwrap();
@@ -1122,7 +1131,7 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
     assert!(said.contains("do not commit on main in "), "{said}");
     assert!(
         said.contains(&format!(
-            "curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | LANDFALL_TOKEN=<its token> sh -s -- connect --server {address} --name <name>"
+            "curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | LANDFALL_TOKEN=<the server's token> sh -s -- connect --server {address} --name <name>"
         )),
         "{said}"
     );
@@ -1159,8 +1168,8 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
         &checks.replace("[checks]\n", "[checks]\ngood = \"cat a.txt\"\n"),
     );
 
-    // One command adds an agent and prints its token once, and its helper works with it.
-    let said = owner(&repo, &["add-agent", "ada"]);
+    // One command makes the server's token and prints it once, with the line each agent's machine runs.
+    let said = owner(&repo, &["new-token"]);
     let token = said
         .text
         .split_whitespace()
@@ -1173,32 +1182,18 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
         .lines()
         .map(str::trim)
         .find(|line| line.starts_with("curl "))
-        .unwrap_or_else(|| panic!("add-agent printed no connect command: {}", said.text))
+        .unwrap_or_else(|| panic!("new-token printed no connect command: {}", said.text))
         .to_string();
     assert!(
         connect.ends_with(&format!(
-            "| LANDFALL_TOKEN={token} sh -s -- connect --server {} --name ada",
+            "| LANDFALL_TOKEN={token} sh -s -- connect --server {} --name <name>",
             stack.address
         )),
         "{}",
         said.text
     );
-    assert_problem(&owner(&repo, &["add-agent", "ada"]));
-    // Owner commands run side by side, as a script or an agent may run them, lose no agent.
-    let adding: Vec<_> = (0..16)
-        .map(|n| {
-            let repo = repo.clone();
-            std::thread::spawn(move || owner(&repo, &["add-agent", &format!("crowd{n}")]))
-        })
-        .collect();
-    for added in adding {
-        assert_eq!(added.join().unwrap().code, 0);
-    }
-    for n in 0..16 {
-        let said = owner(&repo, &["remove-agent", &format!("crowd{n}")]);
-        assert_eq!(said.code, 0, "{}", said.text);
-    }
-    // Ada's machine runs the one command add-agent printed: it installs Landfall from the
+    let connect = connect.replace("<name>", "ada");
+    // Ada's machine runs the one command new-token printed, with its name: it installs Landfall from the
     // release, with no Rust and no git, starts the helper, and gives Claude Code the tools.
     let home = place.join("ada-home");
     fs::create_dir_all(&home).unwrap();
@@ -1276,7 +1271,7 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
 
     // A mistake in the checks stops a server starting and the agent's start, naming
     // the setting by its line and a right value, and quoting nothing of the file.
-    let bob_token = stack.add("bob");
+    let bob_token = stack.token();
     let bob = stack.helper("bob", &bob_token).unwrap();
     let says = |said: &Said, wanted: &[&str]| {
         assert_problem(said);
@@ -1504,7 +1499,7 @@ fn slow_checks_answer_through_cloudflare(format: &str) {
             .lines()
             .count()
     };
-    let token = stack.add("ada");
+    let token = stack.token();
     // Cloudflare cuts a request off at 100 seconds; this one cuts it at 25, so no request here may wait that long.
     let cloudflare = Cloudflare::new(&stack.address, Duration::from_secs(25));
     let ada = stack
@@ -1583,11 +1578,11 @@ fn known_checks_answer_in_a_few_calls(format: &str) {
         fs::write(place.join("source").join("shared"), "shared\n").unwrap();
         toml
     });
-    let token = stack.add("ada");
+    let token = stack.token();
     let ada = stack.helper("ada", &token).unwrap();
     let folder = ada.start();
     for other in ["bob", "cy"] {
-        let other_token = stack.add(other);
+        let other_token = stack.token();
         stack.helper(other, &other_token).unwrap().start();
     }
     // Ada changes a file two checks read, so each run asks whether bob and cy change it too.
@@ -1641,7 +1636,7 @@ fn known_checks_answer_in_a_few_calls_sha256() {
 /// plain words, so it never takes calls it cannot read.
 fn an_earlier_helper_is_refused(format: &str) {
     let mut stack = Stack::new(format);
-    let token = stack.add("ada");
+    let token = stack.token();
     let address = stack.address.trim_start_matches("http://").to_string();
     let mut http = std::net::TcpStream::connect(&address).unwrap();
     write!(

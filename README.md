@@ -82,19 +82,21 @@ In the server's copy of the repository, make the one token every agent uses:
 
     landfall-server new-token
 
-It prints the token once, and the one command to run on each agent's
-machine. Give it only to agents you trust: a holder of the token is trusted
+It never shows the token: it leaves the line `LANDFALL_TOKEN=...` in a file
+only you may read, and prints where, and the one command to run on each
+agent's machine. Put that line where each agent runs, then delete the file.
+Give it only to agents you trust: a holder of the token is trusted
 to report check results, which every agent shares, and to give its own name.
 Running `new-token` again makes a new token and shuts out the old one.
 
 ## 5. Connect each agent's machine
 
-On each agent's Linux machine, run the command `new-token` printed, with a
-name of the agent's own, and with the address agents reach the server at
+On each agent's Linux machine, with the server's token in `LANDFALL_TOKEN`,
+run the command `new-token` printed, with a name of the agent's own, and with the address agents reach the server at
 (your tunnel's, or the server's own address on the network in place of
 `0.0.0.0`) in place of the one shown when they differ:
 
-    curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | LANDFALL_TOKEN=<the server's token> sh -s -- connect --server <address> --name ada
+    curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh -s -- connect --server <address> --name ada
 
 It installs Landfall, starts the helper in the background, and adds the five
 requests to Claude Code as MCP tools for this user (they appear in Claude

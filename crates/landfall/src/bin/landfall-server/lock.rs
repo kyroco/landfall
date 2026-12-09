@@ -57,6 +57,11 @@ pub(crate) fn kept(data: &Path, address: &str) -> Option<Lock> {
     })
 }
 
+/// Whether setup made a tunnel for this data folder but the lock is missing, as on a Mac set up before the lock existed.
+pub(crate) fn tunnel_unlocked(data: &Path) -> bool {
+    data.join("tunnel.yml").is_file() && !data.join(LOCK).is_file()
+}
+
 /// Forgets the lock this Mac holds, so the next setup makes it again.
 pub(crate) fn forget(data: &Path) {
     let _ = std::fs::remove_file(data.join(LOCK));

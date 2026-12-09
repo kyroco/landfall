@@ -80,6 +80,9 @@ in the cloud environment in place of the old:
 
     landfall-server new-token --repo ~/landfall/masthead.git
 
+It leaves the line `LANDFALL_TOKEN=...` in a file only you may read and says
+where; it never shows the token. Delete the file once the line is pasted.
+
 Give the token only to agents you trust: a holder is trusted to report check
 results, which every agent shares, and to give its own name.
 

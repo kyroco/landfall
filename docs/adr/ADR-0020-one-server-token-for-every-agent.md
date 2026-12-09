@@ -62,7 +62,7 @@ Builds: Linux x86_64 and Mac arm64.
 
 - AC-1: Setup on a new Mac makes one token, puts it on the clipboard as `LANDFALL_TOKEN=<token>`, and never prints it; run again, it keeps it.
 - AC-2: Agents with any fitting names and the one token are let in; a missing or wrong token is refused.
-- AC-3: `new-token` refuses the old token at once.
+- AC-3: `new-token` refuses the old token at once, and leaves the new one in a file only the owner may read, never on screen.
 - AC-4: Setup on a Mac set up by 0.1.2 makes the one token and puts away the per-agent tokens.
 
 ## You Are Done When

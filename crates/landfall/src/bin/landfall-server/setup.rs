@@ -132,6 +132,13 @@ pub fn setup(args: &[String]) -> Result<(), String> {
         ),
     )?;
 
+    // The lock is in place before the tunnel can carry a single request, and before the server, which will not serve behind a tunnel without it (LAND-27).
+    let lock = match lock::kept(&data, &asked.address) {
+        Some(kept) => kept,
+        None => lock::make(&asked.address, &asked.name, &data)?,
+    };
+    lock::hand_over(&asked.address, &lock, &data)?;
+
     let log = server_log(&home, &asked.name);
     // An old log would hold an old start's lines, so the check below reads only this start's.
     let _ = std::fs::remove_file(&log);
@@ -152,13 +159,6 @@ pub fn setup(args: &[String]) -> Result<(), String> {
     say(&format!(
         "The server starts now and at each login ({server_label})."
     ));
-
-    // The lock is in place before the tunnel can carry a single request (LAND-27).
-    let lock = match lock::kept(&data, &asked.address) {
-        Some(kept) => kept,
-        None => lock::make(&asked.address, &asked.name, &data)?,
-    };
-    lock::hand_over(&asked.address, &lock, &data)?;
 
     tunnel(&cloudflared, &asked, &data, &launch, &tunnel_label, &lock)?;
 
@@ -820,7 +820,34 @@ fn token_for(asked: &Asked, data: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Empties the clipboard after setup ends, however it ends, if it still holds `text`.
+const GUARD: &str = "while kill -0 \"$1\" 2>/dev/null; do sleep 1; done; \
+[ \"$(printf %s \"$(pbpaste)\" | shasum -a 256 | cut -c1-64)\" = \"$2\" ] && printf '' | pbcopy";
+
+/// Puts `text` on the clipboard, and has it emptied after setup ends if it is still there, even when the owner stops setup.
 pub(crate) fn clipboard(text: &str) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::process::CommandExt;
+    if !text.is_empty() {
+        let held: String = Sha256::digest(text.trim_end_matches('\n').as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        // Its own process group, so the Control-C that stops setup does not stop it too.
+        let _ = Command::new("/bin/sh")
+            .args(["-c", GUARD, "landfall-clipboard"])
+            .arg(std::process::id().to_string())
+            .arg(held)
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+    }
+    put(text)
+}
+
+fn put(text: &str) -> Result<(), String> {
     let mut copy = Command::new("pbcopy")
         .stdin(Stdio::piped())
         .spawn()

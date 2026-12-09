@@ -50,6 +50,10 @@ expose my network like that".
   Landfall, and one with it must. If Landfall answers without the key, the
   tunnel is stopped and kept off, and the lock is forgotten so the next
   setup makes it again.
+- A server whose tunnel setup made without the lock, as on a Mac set up by
+  0.1.2, will not serve until the setup line runs again and adds it.
+- Whatever setup puts on the clipboard is emptied when setup ends, however
+  it ends, if the clipboard still holds it.
 - Landfall's own token stays for now. Whether the machine key alone is
   enough (one key) or both stay (two locks) is Robert's to say; dropping
   Landfall's token is its own change.

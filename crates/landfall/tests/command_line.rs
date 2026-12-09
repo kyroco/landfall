@@ -1148,7 +1148,7 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
     assert!(said.contains("do not commit on main in "), "{said}");
     assert!(
         said.contains(&format!(
-            "curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | LANDFALL_TOKEN=<the server's token> sh -s -- connect --server {address} --name <name>"
+            "curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh -s -- connect --server {address} --name <name>"
         )),
         "{said}"
     );
@@ -1271,7 +1271,13 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
     // Connecting again, as after a restart, replaces the helper the first connect started,
     // and a Claude Code that cannot add the tools is named as such, not as missing.
     fs::write(&claude, "#!/bin/sh\n[ \"$2\" = add ] && exit 1\nexit 0\n").unwrap();
-    let said = Said::from(released::paste(&connect, &home, &path, &download, &[]));
+    let said = Said::from(released::paste(
+        &connect,
+        &home,
+        &path,
+        &download,
+        &[("LANDFALL_TOKEN", &token)],
+    ));
     assert_eq!(said.code, 0, "{}", said.text);
     assert!(
         said.text.contains(&format!(

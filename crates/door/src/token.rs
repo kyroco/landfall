@@ -35,6 +35,27 @@ pub fn make(data: &Path) -> Result<(String, bool), Fault> {
     Ok((token, put_away))
 }
 
+/// Where new-token leaves the token for the owner, as the line the cloud's settings take.
+pub const HANDED: &str = "token-line";
+
+/// Leaves `token` for the owner in a file only they may read, never on
+/// screen, and hands back where it is.
+pub fn hand_out(data: &Path, token: &str) -> Result<std::path::PathBuf, Fault> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = data.join(HANDED);
+    // Made anew, so an older file with wider rights is never reused.
+    let _ = std::fs::remove_file(&file);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&file)
+        .and_then(|mut opened| opened.write_all(format!("LANDFALL_TOKEN={token}\n").as_bytes()))
+        .map_err(|e| Fault(format!("could not write the token for the owner: {e}")))?;
+    Ok(file)
+}
+
 /// Whether the server has a token yet.
 pub fn exists(data: &Path) -> bool {
     data.join(FILE).is_file()

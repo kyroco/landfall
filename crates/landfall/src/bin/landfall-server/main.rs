@@ -254,6 +254,12 @@ fn serve(args: &[String]) -> Result<(), String> {
             data.display()
         )
     })?;
+    if lock::tunnel_unlocked(&data) {
+        return Err(
+            "This server's Cloudflare Tunnel was set up with no lock at Cloudflare's edge; run the setup line again, which adds the lock, and the server starts by itself after."
+                .to_string(),
+        );
+    }
     let git: Arc<dyn GitWork> = Arc::new(
         landfall_git::Git::open(&place.repo.git_folder, &settings.branch).map_err(|_| {
             format!(
@@ -364,8 +370,8 @@ fn serve(args: &[String]) -> Result<(), String> {
     }
     said += &format!(
         "To connect agents, make the server's token once with: landfall-server new-token\n\
-         then run this on each agent's machine, with a name of its own, and your tunnel's address in place of this one if it has one:\n    {}\n",
-        connect(&address, "<name>", "<the server's token>")
+         then run this on each agent's machine, with the token in LANDFALL_TOKEN, a name of its own, and your tunnel's address in place of this one if it has one:\n    {}\n",
+        connect(&address, "<name>")
     );
     // Said in one write, so a reader that stops after the first line never cuts the rest off.
     let mut out = std::io::stdout().lock();
@@ -378,11 +384,9 @@ fn serve(args: &[String]) -> Result<(), String> {
 /// Where the newest release's install script is downloaded from.
 const INSTALL: &str = "https://github.com/kyroco/landfall/releases/latest/download/install.sh";
 
-/// The one command an agent's machine runs to install Landfall and reach the server at `address`.
-fn connect(address: &str, name: &str, token: &str) -> String {
-    format!(
-        "curl -fsSL {INSTALL} | LANDFALL_TOKEN={token} sh -s -- connect --server {address} --name {name}"
-    )
+/// The one command an agent's machine runs, with the server's token in LANDFALL_TOKEN, to install Landfall and reach the server at `address`.
+fn connect(address: &str, name: &str) -> String {
+    format!("curl -fsSL {INSTALL} | sh -s -- connect --server {address} --name {name}")
 }
 
 fn init(args: &[String]) -> Result<(), String> {
@@ -480,10 +484,13 @@ fn new_token(args: &[String]) -> Result<(), String> {
     if had {
         println!("The server's old token is refused from this request on.");
     }
+    let file = token::hand_out(&place.data, &token).map_err(|f| format!("{}.", f.0))?;
     print!(
-        "The server's token is shown only this once: {token}\n\
-         Every agent uses it with a name of its own. On each agent's machine, run this, with your tunnel's address in place of this one if it has one:\n    {}\n",
-        connect(&address, "<name>", &token)
+        "The server's token is in {}, as the line LANDFALL_TOKEN=..., which only you may read; it is not shown here.\n\
+         Every agent uses it with a name of its own. Put that line where each agent runs (in Claude: Project settings, then Cloud environment, then the gear, under Environment variables), then delete the file.\n\
+         On each agent's machine, with LANDFALL_TOKEN set, run this, with your tunnel's address in place of this one if it has one:\n    {}\n",
+        file.display(),
+        connect(&address, "<name>")
     );
     Ok(())
 }

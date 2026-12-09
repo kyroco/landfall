@@ -32,10 +32,12 @@ Setup stops at each of these, says what to do, and goes on when it is done:
    nowhere.
 4. **Paste the machine key into the cloud environment, once.** In Claude,
    open Project settings, then Cloud environment, then the gear beside the
-   environment your agents use. Under Network secrets, add a secret for the
-   address with the header name `Authorization`, clear the prefix if the
-   form shows one, paste the key that is on your clipboard as the value, and
-   add it. The key is never shown on screen. It is the only key: delete
+   environment your agents use. In the Edit cloud environment dialog,
+   select Network secrets, then Add secret. Leave Secret type as Bearer,
+   type the address in Allowed websites, leave Header name as
+   `Authorization`, delete the word Bearer from Prefix, paste the key that is
+   on your clipboard into Value, and select Add. Setup prints these as
+   numbered steps, with the shorter form some team accounts see. The key is never shown on screen. It is the only key: delete
    `LANDFALL_TOKEN` and `LANDFALL_TOKEN_W1` and the like from Environment
    variables if an earlier setup had you add them.
 

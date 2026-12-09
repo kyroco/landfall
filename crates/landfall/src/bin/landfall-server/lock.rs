@@ -219,12 +219,18 @@ pub(crate) fn hand_over(address: &str, lock: &Lock, data: &Path) -> Result<(), S
     }
     println!(
         "\nEvery cloud agent's requests to {address} must carry the machine key, or Cloudflare turns them away. \
-         Setup put the key on your clipboard; it is not shown here.\n\
-         In Claude, open Project settings, then Cloud environment, then the gear beside the environment your agents use. \
-         Under Network secrets, choose Add secret: the host is {address}, the header name is {HEADER}, clear the prefix if the form shows one, paste the key as the value, and add it.\n\
-         Landfall needs nothing else there: if Environment variables holds LANDFALL_TOKEN, or LANDFALL_TOKEN_W1 and the like, delete them and save."
+         Setup put the key on your clipboard; it is not shown here. Add it to Claude once, as a network secret, which Claude adds to every request to {address} without any session seeing it:\n  \
+         1. In your project in Claude, open Project settings, then Cloud environment, then select the gear beside the environment your agents use.\n  \
+         2. In the Edit cloud environment dialog, select the Network secrets row.\n  \
+         3. Select Add secret. Leave Secret type as Bearer.\n  \
+         4. In Allowed websites, type {address}\n  \
+         5. Under Custom headers, leave Header name as {HEADER}. Delete the word Bearer from Prefix, so Prefix is empty. Paste the key into Value.\n  \
+         6. Select Add.\n\
+         If your Add secret form shows Host, Secret type and Token instead: type {address} in Host, choose Token as Secret type, leave Header as {HEADER}, paste the key into Token, and select Add secret.\n\
+         Last, if Environment variables in that dialog holds LANDFALL_TOKEN, or LANDFALL_TOKEN_W1 and the like, delete those lines and select Save changes; Landfall no longer uses them."
     );
-    let pasted = clipboard(&lock.key).and_then(|()| ask("Paste the key and save, as above."));
+    let pasted =
+        clipboard(&lock.key).and_then(|()| ask("Add the key as a network secret, as above."));
     let emptied = clipboard("");
     pasted.and(emptied)?;
     let _ = std::fs::remove_file(data.join(WAITING));

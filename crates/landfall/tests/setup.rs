@@ -276,7 +276,7 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
             let line = line.unwrap();
             before += &line;
             before.push('\n');
-            if line.contains("Paste the key and save") {
+            if line.contains("Add the key as a network secret") {
                 break;
             }
         }
@@ -329,8 +329,10 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
         assert!(!before.contains(API_TOKEN), "{before}");
         // One Network secret in the cloud's settings carries the key, in the one header Cloudflare reads it from, and Landfall's own tokens from before go.
         for step in [
-            "Under Network secrets, choose Add secret: the host is landfall.invalid, the header name is Authorization, clear the prefix if the form shows one",
-            "if Environment variables holds LANDFALL_TOKEN, or LANDFALL_TOKEN_W1 and the like, delete them",
+            "4. In Allowed websites, type landfall.invalid",
+            "5. Under Custom headers, leave Header name as Authorization. Delete the word Bearer from Prefix, so Prefix is empty.",
+            "type landfall.invalid in Host, choose Token as Secret type, leave Header as Authorization",
+            "if Environment variables in that dialog holds LANDFALL_TOKEN, or LANDFALL_TOKEN_W1 and the like, delete those lines",
             "If you already made a token with them, as for an earlier setup, copy that one",
         ] {
             assert!(before.contains(step), "{before}");

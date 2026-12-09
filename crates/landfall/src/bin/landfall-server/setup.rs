@@ -1,8 +1,10 @@
 //! `landfall-server setup`: one command that makes a Mac serve one GitHub
 //! repository to cloud agents. It installs what is missing, keeps the
-//! server's own copy, starts the server and a Cloudflare Tunnel at login,
-//! makes the server's one token for agents, and checks its own work. It stops only where the owner's
-//! own hands are needed: signing in, and pasting tokens into the cloud's settings.
+//! server's own copy, locks the address at Cloudflare's edge with a machine
+//! key, starts the server and a Cloudflare Tunnel at login, makes the
+//! server's one token for agents, and checks its own work. It stops only
+//! where the owner's own hands are needed: signing in, copying one Cloudflare
+//! API token, and pasting into the cloud's settings.
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -12,6 +14,7 @@ use std::time::{Duration, Instant};
 use landfall_core::{CommitId, Fault, GitWork, Move};
 use landfall_door::token;
 
+use crate::lock;
 use crate::{INSTALL, LISTEN, SERVER_SETTINGS};
 
 /// Is there while the server's new token is on the clipboard and setup waits for the owner to paste it.
@@ -150,19 +153,31 @@ pub fn setup(args: &[String]) -> Result<(), String> {
         "The server starts now and at each login ({server_label})."
     ));
 
-    tunnel(&cloudflared, &asked, &data, &launch, &tunnel_label)?;
+    // The lock is in place before the tunnel can carry a single request (LAND-27).
+    let lock = match lock::kept(&data, &asked.address) {
+        Some(kept) => kept,
+        None => lock::make(&asked.address, &asked.name, &data)?,
+    };
+    lock::hand_over(&asked.address, &lock, &data)?;
+
+    tunnel(&cloudflared, &asked, &data, &launch, &tunnel_label, &lock)?;
 
     token_for(&asked, &data)?;
 
     let public = answers(
         &asked.listen,
         &asked.address,
+        Some(&lock.key),
         &log,
         &tunnel_log(&home, &asked.name),
+        &|| {
+            launch.shut(&tunnel_label);
+            lock::forget(&data);
+        },
     )?;
     println!(
         "\nLandfall serves {} at {public}, and starts by itself when you log in.\n\
-         A request with no token is refused there, as it should be.\n\
+         Cloudflare turns away every request there without the machine key, and one with it reaches Landfall.\n\
          An agent's machine connects with the server's token and a name of its own:\n    \
          curl -fsSL {INSTALL} | sh -s -- connect --server {public} --name <name>\n\
          landfall-server stop turns Landfall off on this Mac until landfall-server start.",
@@ -177,7 +192,7 @@ pub(crate) fn say(line: &str) {
 }
 
 /// Stops and asks the owner to do something only they can, then waits for Return.
-fn ask(line: &str) -> Result<(), String> {
+pub(crate) fn ask(line: &str) -> Result<(), String> {
     print!("\n>> {line}\n   Press Return when it is done. ");
     let _ = std::io::stdout().flush();
     let mut answer = String::new();
@@ -495,6 +510,16 @@ impl Launch {
         self.home.join(format!("landfall/off/{label}.plist"))
     }
 
+    /// Stops the launch agent `label` and keeps it off at login.
+    pub(crate) fn shut(&self, label: &str) {
+        self.stop(label);
+        let off = self.off(label);
+        if let Some(folder) = off.parent() {
+            let _ = std::fs::create_dir_all(folder);
+        }
+        let _ = std::fs::rename(self.plist(label), off);
+    }
+
     pub(crate) fn stop(&self, label: &str) {
         // Nothing to stop the first time, so a failure here says nothing.
         let _ = Command::new("launchctl")
@@ -568,6 +593,7 @@ fn tunnel(
     data: &Path,
     launch: &Launch,
     label: &str,
+    lock: &lock::Lock,
 ) -> Result<(), String> {
     let cloudflare = launch.home.join(".cloudflared");
     let sign_in = || {
@@ -668,10 +694,19 @@ fn tunnel(
              ingress:\n\
              \x20 - hostname: {}\n\
              \x20   service: http://{}\n\
+             \x20   # The tunnel passes on only requests Cloudflare Access let through for this lock.\n\
+             \x20   originRequest:\n\
+             \x20     access:\n\
+             \x20       required: true\n\
+             \x20       teamName: {}\n\
+             \x20       audTag:\n\
+             \x20         - {}\n\
              \x20 - service: http_status:404\n",
             key.display(),
             asked.address,
-            asked.listen
+            asked.listen,
+            lock.team,
+            lock.aud
         ),
     )?;
     let log = tunnel_log(&launch.home, &asked.name);
@@ -785,7 +820,7 @@ fn token_for(asked: &Asked, data: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn clipboard(text: &str) -> Result<(), String> {
+pub(crate) fn clipboard(text: &str) -> Result<(), String> {
     let mut copy = Command::new("pbcopy")
         .stdin(Stdio::piped())
         .spawn()
@@ -809,8 +844,10 @@ fn clipboard(text: &str) -> Result<(), String> {
 pub(crate) fn answers(
     listen: &str,
     address: &str,
+    key: Option<&str>,
     log: &Path,
     tunnel_log: &Path,
+    shut: &dyn Fn(),
 ) -> Result<String, String> {
     // Tests set a shorter wait, since nothing there makes a real tunnel.
     let wait = std::env::var("LANDFALL_SETUP_WAIT")
@@ -842,17 +879,25 @@ pub(crate) fn answers(
         ));
     }
     let public = format!("https://{address}");
+    // Tests point this at a stand-in for Cloudflare's edge.
+    let reach = std::env::var("LANDFALL_SETUP_PUBLIC").unwrap_or_else(|_| public.clone());
     say(&format!(
-        "Checking the server answers at {public}; a new address can take a minute or two."
+        "Checking Cloudflare turns away a request to {public} without the machine key and lets one with it through; a new address can take a minute or two."
     ));
-    if !refused_unasked(&format!("{public}/ask"), wait) {
-        return Err(format!(
-            "The server answers on this Mac, but not yet at {public}. If the address is new, wait a few minutes and run the same line again; it changes nothing that is already right. The tunnel's log, {}, ends with:\n{}",
+    match lock::prove(&reach, key.unwrap_or_default(), wait) {
+        lock::Proof::Holds => Ok(public),
+        lock::Proof::Open => {
+            shut();
+            Err(format!(
+                "Landfall answered at {public} a request without the machine key, so anyone could reach it. Setup stopped the tunnel, which stays off, and forgot the lock; run the same line again to make the lock again."
+            ))
+        }
+        lock::Proof::NotYet => Err(format!(
+            "The server answers on this Mac, but not yet at {public} with the machine key. If the address is new, wait a few minutes and run the same line again; it changes nothing that is already right. The tunnel's log, {}, ends with:\n{}",
             tunnel_log.display(),
             last_lines(tunnel_log)
-        ));
+        )),
     }
-    Ok(public)
 }
 
 /// The address one port above `listen`, to suggest when `listen` is taken.

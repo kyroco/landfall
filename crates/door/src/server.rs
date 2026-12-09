@@ -18,6 +18,10 @@ use crate::wire::{Said, Sent, Ticket};
 
 /// The header naming the agent a request is from, sent with the server's token.
 pub const AGENT_HEADER: &str = "Landfall-Agent";
+
+/// What the server answers a request it turns away for its token or name, which setup also looks for to tell Landfall's answer from Cloudflare's.
+pub const REFUSED: &str =
+    "the token is missing or is not the server's, or the agent's name is missing";
 /// The largest body a request may carry, far above any pack of an agent's
 /// work, so a request claiming more is refused before any of it is read.
 const LARGEST_BODY: usize = 1 << 30;
@@ -184,10 +188,7 @@ impl WebDoor {
                 eprintln!(
                     "landfall: refused a request whose token is missing or not the server's, or whose agent has no fit name"
                 );
-                return Err(problem(
-                    401,
-                    "the token is missing or is not the server's, or the agent's name is missing",
-                ));
+                return Err(problem(401, REFUSED));
             }
         };
         let mut body = Vec::new();

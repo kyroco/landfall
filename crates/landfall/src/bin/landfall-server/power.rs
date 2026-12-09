@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::lock;
 use crate::setup::{Launch, answers, say, server_log, tunnel_log};
 
 const USAGE: &str = "landfall-server stop [<name>] or landfall-server start [<name>]";
@@ -103,7 +104,7 @@ pub fn start(args: &[String]) -> Result<(), String> {
             ));
         }
     }
-    let (listen, address) = reached(&launch.plist(&tunnel)).ok_or_else(|| {
+    let (listen, address, data) = reached(&launch.plist(&tunnel)).ok_or_else(|| {
         format!(
             "Could not read where the tunnel {tunnel} points; run the setup line again, which writes it."
         )
@@ -116,13 +117,24 @@ pub fn start(args: &[String]) -> Result<(), String> {
     say(&format!(
         "Landfall's server and tunnel for {name} are started, and start again at each login."
     ));
-    let public = answers(&listen, &address, &log, &tunnel_log(&home, &name))?;
+    let key = lock::kept(&data, &address).map(|kept| kept.key);
+    let public = answers(
+        &listen,
+        &address,
+        key.as_deref(),
+        &log,
+        &tunnel_log(&home, &name),
+        &|| {
+            launch.shut(&tunnel);
+            lock::forget(&data);
+        },
+    )?;
     println!("Landfall answers at {public}.");
     Ok(())
 }
 
-/// The address the server listens at and the public host name, read from the tunnel's settings that setup wrote.
-fn reached(plist: &Path) -> Option<(String, String)> {
+/// The address the server listens at, the public host name, and the data folder, read from the tunnel's settings that setup wrote.
+fn reached(plist: &Path) -> Option<(String, String, PathBuf)> {
     let plist = std::fs::read_to_string(plist).ok()?;
     let config = plist
         .lines()
@@ -134,6 +146,7 @@ fn reached(plist: &Path) -> Option<(String, String)> {
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&amp;", "&");
+    let data = Path::new(&config).parent()?.to_path_buf();
     let config = std::fs::read_to_string(config).ok()?;
     let value = |key: &str| {
         config
@@ -141,5 +154,5 @@ fn reached(plist: &Path) -> Option<(String, String)> {
             .find_map(|line| line.trim().trim_start_matches("- ").strip_prefix(key))
             .map(|value| value.trim().to_string())
     };
-    Some((value("service: http://")?, value("hostname:")?))
+    Some((value("service: http://")?, value("hostname:")?, data))
 }

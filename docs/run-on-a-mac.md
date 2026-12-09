@@ -20,7 +20,17 @@ Setup stops at each of these, says what to do, and goes on when it is done:
    repository.
 2. **Sign in to Cloudflare**, the first time: your browser opens; pick the
    domain the address belongs to.
-3. **Paste the server's token into the cloud environment, once.** Every
+3. **Copy a Cloudflare API token, once.** Cloudflare must turn away every
+   request without your machine key before it reaches the Mac, and setup
+   needs a token to set that up. The page opens; choose Create Token, then
+   Create Custom Token, give it the four permissions setup names, create it
+   and copy it. Setup reads it from the clipboard and keeps it nowhere.
+4. **Paste the machine key into the cloud environment, once.** In Claude,
+   open Project settings, then Cloud environment, then the gear beside the
+   environment your agents use. Under Network access, add a secret for the
+   address with the header name `Landfall-Key`, paste the value that is on
+   your clipboard, and save. The key is never shown on screen.
+5. **Paste the server's token into the cloud environment, once.** Every
    agent sends the same token with a name of its own. In Claude, open Project
    settings, then Cloud environment, then the gear beside the environment
    your agents use. Paste the line `LANDFALL_TOKEN=...` that is on your
@@ -35,12 +45,18 @@ Setup stops at each of these, says what to do, and goes on when it is done:
 - Starts the server now and at each login (launch agent `landfall.<name>`,
   log in `~/Library/Logs/landfall-<name>.log`), copying each landing to
   GitHub.
+- Locks the address at Cloudflare's edge before the tunnel carries anything:
+  a Cloudflare Access application lets in only requests with the machine key,
+  with no login page, and the tunnel itself passes on only what Access let
+  through.
 - Makes the tunnel `landfall-<name>`, points the address at it, and starts it
   now and at each login (launch agent `landfall.<name>.tunnel`).
 - Makes the server's one token when it has none, and puts it on the
   clipboard for you.
-- Checks its own work: the server refuses a request with no token on the Mac
-  and at the address. It ends by printing the command an agent's machine runs
+- Checks its own work: the server refuses a request with no token on the Mac,
+  Cloudflare turns away a request without the machine key, and one with the
+  key reaches Landfall. If Landfall answers without the key, setup stops the
+  tunnel and keeps it off. It ends by printing the command an agent's machine runs
   to connect.
 
 ## Running it again

@@ -86,6 +86,7 @@ core.
 | The news kept for each agent | `NewsDesk` | The agent's news, oldest first, taken once |
 | Each agent's open work | `WorkBook` (`crates/work`) | Every agent's open work as last kept: where it started, the landings since, the checks it shares |
 | An agent's folder and the checkout behind it | `AgentFiles` (`crates/folder`) | The folder's path, the commit handed in, the content id and bytes of a path in it now, and what a run read; it takes a merge in as a git pack. The folder is a git repository, so the pack of an agent's new commits comes from the git part (`GitWork`) opened on it, not from here |
+| The machine key and the lock's settings (`machine-key` and `lock.toml` in the server's data folder) | `crates/landfall/src/bin/landfall-server/lock.rs`, which `setup` and `start` call | The lock for an address, if this Mac holds it; it makes or mends the lock in Cloudflare, and proves it holds (ADR-0022) |
 | The server's token (the `token` file in the server's data folder) | `crates/door/src/token.rs`, which the owner's `new-token` and `setup` call | Whether a token is the server's, and whether a name fits; it makes a new token in place of the old (ADR-0020) |
 
 No other part reads or writes these. The results part never reads a file of

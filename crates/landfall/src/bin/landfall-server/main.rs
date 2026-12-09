@@ -14,6 +14,7 @@ use landfall_core::{Flow, FrontDoor, GitWork, Parts};
 use landfall_door::link::{HelperChecks, HelperFiles, HelperLink};
 use landfall_door::token;
 
+mod lock;
 mod power;
 mod setup;
 

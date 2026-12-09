@@ -1,7 +1,8 @@
 // An owner makes a Mac serve a GitHub repository to cloud agents with one
-// line (LAND-23). GitHub's gh, Cloudflare's cloudflared, launchctl and the
-// clipboard are stand-ins here, so the test needs no account; the
-// repository, the server and its answers are real, in both formats.
+// line (LAND-23), behind a lock at Cloudflare's edge (LAND-27). GitHub's gh,
+// Cloudflare's cloudflared, API and edge, launchctl and the clipboard are
+// stand-ins here, so the test needs no account; the repository, the server
+// and its answers are real, in both formats.
 
 mod released;
 
@@ -9,6 +10,8 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
 
 const INSTALL: &str =
     "curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh";
@@ -112,6 +115,8 @@ esac
         "pbcopy",
         "cat >> \"$HOME/clipboard\"; echo >> \"$HOME/clipboard\"\n",
     );
+    // What the owner copied: the Cloudflare API token.
+    let pbpaste = stand_in(tools, "pbpaste", "cat \"$HOME/copied\"\n");
     let system = |name: &str| {
         ["/usr/bin", "/bin"]
             .iter()
@@ -124,6 +129,7 @@ esac
         ("cloudflared", cloudflared),
         ("launchctl", launchctl),
         ("pbcopy", pbcopy),
+        ("pbpaste", pbpaste),
         ("git", system("git")),
         ("id", system("id")),
         ("sed", system("sed")),
@@ -201,13 +207,19 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
         for (name, program) in stand_ins(&place.join("stand-ins"), &origin) {
             std::os::unix::fs::symlink(program, path.join(name)).unwrap();
         }
-        let wait = [("LANDFALL_SETUP_WAIT", "1")];
         // A free port of its own, since other tests run servers beside this one.
         let listen = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
             .unwrap()
             .to_string();
+        let cloudflare = Cloudflare::start(&listen);
+        let wait = [
+            ("LANDFALL_SETUP_WAIT", "1"),
+            ("LANDFALL_CLOUDFLARE_API", cloudflare.api.as_str()),
+            ("LANDFALL_SETUP_PUBLIC", cloudflare.edge.as_str()),
+        ];
+        fs::write(home.join("copied"), format!("{API_TOKEN}\n")).unwrap();
         let one_line = format!("{ONE_LINE} --listen {listen}");
         let copy = home.join("landfall/none.git");
         let server_log = home.join("Library/Logs/landfall-none.log");
@@ -216,13 +228,13 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
         let out = released::paste(INSTALL, &home, &path, &download, &[]);
         assert!(out.status.success(), "{}", said(&out));
         let server = home.join("bin/landfall-server");
-        let setup = || {
+        let setup_at = |address: &str| {
             Command::new(&server)
                 .args([
                     "setup",
                     "landfall-test/none",
                     "--address",
-                    "landfall.invalid",
+                    address,
                     "--branch",
                     "landing",
                     "--listen",
@@ -231,15 +243,18 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
                 .env_clear()
                 .env("HOME", &home)
                 .env("PATH", &path)
-                .env("LANDFALL_SETUP_WAIT", "1")
+                .envs(wait)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
                 .unwrap()
         };
-        // Stopped while it waits for the paste, the token is made again on the next run.
+        let setup = || setup_at("landfall.invalid");
+        // Stopped while it waits for the paste, the token is made again on the next run; the owner copied the API token and pasted the key before.
         let mut stopped = setup();
+        let mut held = stopped.stdin.take().unwrap();
+        held.write_all(b"\n\n").unwrap();
         let mut before = String::new();
         for line in BufReader::new(stopped.stdout.take().unwrap()).lines() {
             let line = line.unwrap();
@@ -256,13 +271,58 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
         );
         stopped.kill().unwrap();
         stopped.wait().unwrap();
+        drop(held);
+        // Cloudflare lets through only the machine key, which went on the clipboard and was never shown; the API token is neither shown nor kept.
+        let made = cloudflare.asked();
+        assert!(
+            made.iter().any(|asked| asked
+                .starts_with("POST /accounts/standin-account/access/apps ")
+                && asked.contains("\"domain\":\"landfall.invalid\"")
+                && asked.contains("\"read_service_tokens_from_header\":\"Landfall-Key\"")
+                && asked.contains("\"service_auth_401_redirect\":true")
+                && asked.contains("\"decision\":\"non_identity\"")
+                && asked.contains("\"token_id\":\"standin-token\"")),
+            "{made:?}"
+        );
+        let held_clipboard = fs::read_to_string(home.join("clipboard")).unwrap();
+        assert!(
+            held_clipboard.starts_with("\n{\"cf-access-client-id\":\"standin-id\",\"cf-access-client-secret\":\"secret-1\"}\n\n"),
+            "the API token is cleared, then the key is on the clipboard and cleared: {held_clipboard}"
+        );
+        assert!(!before.contains("secret-1"), "{before}");
+        assert!(!before.contains(API_TOKEN), "{before}");
+        assert!(before.contains("header name Landfall-Key"), "{before}");
+        let data = copy.join("landfall");
+        for file in fs::read_dir(&data).unwrap() {
+            let file = file.unwrap().path();
+            if file.is_file() {
+                assert!(
+                    !fs::read_to_string(&file)
+                        .unwrap_or_default()
+                        .contains(API_TOKEN)
+                );
+            }
+        }
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(data.join("machine-key"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
         let unpasted = token_in(&fs::read_to_string(home.join("clipboard")).unwrap());
         fs::remove_file(home.join("clipboard")).unwrap();
         let mut run = setup();
         run.stdin.take().unwrap().write_all(b"\n").unwrap();
         let out = run.wait_with_output().unwrap();
         let first = said(&out);
-        assert!(!out.status.success(), "{first}");
+        assert!(out.status.success(), "{first}");
+        assert!(
+            first.contains("Cloudflare turns away every request there without the machine key"),
+            "{first}"
+        );
         let first = format!("{before}{first}");
         assert!(first.contains("Sign in to Cloudflare"), "{first}");
         assert_eq!(
@@ -275,16 +335,6 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
             fs::read_to_string(home.join("gh-asked")).unwrap(),
             "auth login --hostname github.com --web --git-protocol https --scopes workflow\n\
              auth refresh --hostname github.com --scopes workflow\n"
-        );
-        assert!(
-            first.contains(
-                "The server answers on this Mac, but not yet at https://landfall.invalid"
-            ),
-            "{first}"
-        );
-        assert!(
-            first.contains("stand-in tunnel: no connection"),
-            "the tunnel's log is shown: {first}"
         );
         // One token for every agent goes on the clipboard as the line the cloud's settings take, never on screen, then the clipboard is emptied.
         let clipboard = fs::read_to_string(home.join("clipboard")).unwrap();
@@ -346,6 +396,14 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
             )),
             "{tunnel}"
         );
+        // The tunnel itself passes on only what Access let through for this lock.
+        assert!(
+            tunnel.contains(
+                "access:\n        required: true\n        teamName: standin\n        audTag:\n          - standin-aud\n"
+            ),
+            "{tunnel}"
+        );
+        let asked_of_cloudflare = cloudflare.asked().len();
         let asked = fs::read_to_string(home.join("cloudflared-asked")).unwrap();
         assert!(asked.contains("tunnel create landfall-none\n"), "{asked}");
         assert!(
@@ -409,7 +467,7 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
                 .env_clear()
                 .env("HOME", &home)
                 .env("PATH", &path)
-                .env("LANDFALL_SETUP_WAIT", "1")
+                .envs(wait)
                 .output()
                 .unwrap()
         };
@@ -441,9 +499,9 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
             started.contains("Landfall's server and tunnel for none are started"),
             "{started}"
         );
-        assert!(!out.status.success(), "{started}");
+        assert!(out.status.success(), "{started}");
         assert!(
-            started.contains("not yet at https://landfall.invalid"),
+            started.contains("Landfall answers at https://landfall.invalid"),
             "{started}"
         );
         assert_eq!(
@@ -561,16 +619,67 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
             2
         );
 
-        // A Cloudflare sign-in for another domain puts the address under it: setup says so instead of going on.
-        let out = released::paste(
-            &format!("{ONE_LINE} --listen {listen}")
-                .replace("landfall.invalid", "landfall.elsewhere.invalid"),
-            &home,
-            &path,
-            &download,
-            &wait,
+        // Running setup again, and start, asked Cloudflare's API nothing more: the lock is kept.
+        assert_eq!(cloudflare.asked().len(), asked_of_cloudflare);
+
+        // Nothing gets through the edge yet: setup says so and shows the tunnel's log.
+        cloudflare.edge_lets(DOWN);
+        let out = released::paste(&one_line, &home, &path, &download, &wait);
+        let down = said(&out);
+        assert!(!out.status.success(), "{down}");
+        assert!(
+            down.contains(
+                "The server answers on this Mac, but not yet at https://landfall.invalid with the machine key"
+            ),
+            "{down}"
         );
+        assert!(
+            down.contains("stand-in tunnel: no connection"),
+            "the tunnel's log is shown: {down}"
+        );
+
+        // The edge lets in a request without the key: setup stops the tunnel, keeps it off, and forgets the lock.
+        cloudflare.edge_lets(EVERYONE);
+        let launched = home.join("launched");
+        fs::write(launched.join("stopped"), "").unwrap();
+        let out = released::paste(&one_line, &home, &path, &download, &wait);
+        let open = said(&out);
+        assert!(!out.status.success(), "{open}");
+        assert!(
+            open.contains(
+                "Landfall answered at https://landfall.invalid a request without the machine key"
+            ),
+            "{open}"
+        );
+        assert!(
+            fs::read_to_string(launched.join("stopped"))
+                .unwrap()
+                .ends_with("landfall.none.tunnel\n")
+        );
+        assert!(
+            home.join("landfall/off/landfall.none.tunnel.plist")
+                .is_file()
+        );
+        assert!(
+            !home
+                .join("Library/LaunchAgents/landfall.none.tunnel.plist")
+                .exists()
+        );
+        assert!(!data.join("machine-key").exists());
+        cloudflare.edge_lets(KEY_ONLY);
+
+        // A Cloudflare sign-in for another domain puts the address under it: setup says so instead of going on, after the lock for that address is made with a new key.
+        let mut run = setup_at("landfall.elsewhere.invalid");
+        run.stdin.take().unwrap().write_all(b"\n\n").unwrap();
+        let out = run.wait_with_output().unwrap();
         let elsewhere = said(&out);
+        let asked = cloudflare.asked();
+        assert!(
+            asked.iter().any(|asked| asked.starts_with(
+                "POST /accounts/standin-account/access/service_tokens/standin-token/rotate"
+            )),
+            "{asked:?}"
+        );
         assert!(!out.status.success(), "{elsewhere}");
         assert!(
             elsewhere.contains("Cloudflare put landfall.elsewhere.invalid under another domain"),
@@ -583,6 +692,184 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
             .status()
             .unwrap();
     }
+}
+
+/// The Cloudflare API token the owner copies.
+const API_TOKEN: &str = "cf-api-token-standin";
+
+/// What the stand-in edge lets through to the server.
+const KEY_ONLY: u8 = 0;
+const DOWN: u8 = 1;
+const EVERYONE: u8 = 2;
+
+/// A stand-in for Cloudflare: the parts of its API setup uses, and its edge
+/// in front of the server, which lets through only the newest machine key.
+struct Cloudflare {
+    api: String,
+    edge: String,
+    asked: Arc<Mutex<Vec<String>>>,
+    lets: Arc<AtomicU8>,
+}
+
+#[derive(Default)]
+struct Account {
+    secrets: u32,
+    token: bool,
+    apps: Vec<String>,
+}
+
+impl Cloudflare {
+    fn start(listen: &str) -> Cloudflare {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let lets = Arc::new(AtomicU8::new(KEY_ONLY));
+        let account = Arc::new(Mutex::new(Account::default()));
+        let api = serve({
+            let asked = asked.clone();
+            let account = account.clone();
+            move |method, path, headers, body| {
+                asked
+                    .lock()
+                    .unwrap()
+                    .push(format!("{method} {path} {body}"));
+                if !headers.contains(&format!("authorization: Bearer {API_TOKEN}")) {
+                    return (
+                        403,
+                        r#"{"success":false,"errors":[{"message":"Invalid API Token"}]}"#
+                            .to_string(),
+                    );
+                }
+                let mut account = account.lock().unwrap();
+                let base = "/accounts/standin-account/access";
+                let result = match (method, path) {
+                    ("GET", "/zones?name=invalid") => r#"[{"id":"standin-zone","account":{"id":"standin-account"}}]"#.to_string(),
+                    ("GET", path) if path.starts_with("/zones?") => "[]".to_string(),
+                    ("GET", path) if path == format!("{base}/organizations") => r#"{"auth_domain":"standin.cloudflareaccess.com"}"#.to_string(),
+                    ("GET", path) if path.starts_with(&format!("{base}/service_tokens?")) => {
+                        if account.token { r#"[{"id":"standin-token","name":"landfall-none"}]"#.to_string() } else { "[]".to_string() }
+                    }
+                    ("POST", path) if path == format!("{base}/service_tokens") || path == format!("{base}/service_tokens/standin-token/rotate") => {
+                        account.token = true;
+                        account.secrets += 1;
+                        format!(r#"{{"id":"standin-token","client_id":"standin-id","client_secret":"secret-{}"}}"#, account.secrets)
+                    }
+                    ("GET", path) if path.starts_with(&format!("{base}/apps?domain=")) => {
+                        let domain = path.rsplit('=').next().unwrap();
+                        if account.apps.iter().any(|app| app == domain) {
+                            format!(r#"[{{"id":"app-{domain}","domain":"{domain}"}}]"#)
+                        } else {
+                            "[]".to_string()
+                        }
+                    }
+                    ("POST", path) if path == format!("{base}/apps") => {
+                        let domain = body.split(r#""domain":""#).nth(1).and_then(|rest| rest.split('"').next()).unwrap_or_default();
+                        account.apps.push(domain.to_string());
+                        r#"{"aud":"standin-aud"}"#.to_string()
+                    }
+                    ("PUT", path) if path.starts_with(&format!("{base}/apps/")) => r#"{"aud":"standin-aud"}"#.to_string(),
+                    _ => return (404, r#"{"success":false,"errors":[{"message":"no such call in the stand-in"}]}"#.to_string()),
+                };
+                (200, format!(r#"{{"success":true,"result":{result}}}"#))
+            }
+        });
+        let edge = serve({
+            let lets = lets.clone();
+            let account = account.clone();
+            let listen = listen.to_string();
+            move |method, path, headers, body| {
+                let key = format!(
+                    "landfall-key: {{\"cf-access-client-id\":\"standin-id\",\"cf-access-client-secret\":\"secret-{}\"}}",
+                    account.lock().unwrap().secrets
+                );
+                let through = match lets.load(Ordering::SeqCst) {
+                    KEY_ONLY => headers.contains(&key),
+                    DOWN => false,
+                    _ => true,
+                };
+                if !through {
+                    return (
+                        401,
+                        "<html>Forbidden by the stand-in for Cloudflare Access</html>".to_string(),
+                    );
+                }
+                let mut server = std::net::TcpStream::connect(&listen).unwrap();
+                write!(
+                    server,
+                    "{method} {path} HTTP/1.1\r\nHost: {listen}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+                let mut answer = String::new();
+                std::io::Read::read_to_string(&mut server, &mut answer).unwrap();
+                let status = answer
+                    .split(' ')
+                    .nth(1)
+                    .and_then(|code| code.parse().ok())
+                    .unwrap_or(502);
+                let body = answer
+                    .split_once("\r\n\r\n")
+                    .map(|(_, body)| body.to_string())
+                    .unwrap_or_default();
+                (status, body)
+            }
+        });
+        Cloudflare {
+            api,
+            edge,
+            asked,
+            lets,
+        }
+    }
+
+    fn asked(&self) -> Vec<String> {
+        self.asked.lock().unwrap().clone()
+    }
+
+    fn edge_lets(&self, lets: u8) {
+        self.lets.store(lets, Ordering::SeqCst);
+    }
+}
+
+/// Answers HTTP requests on a free port with `answer(method, path, headers in lower case, body)`, and gives back its address.
+fn serve(answer: impl Fn(&str, &str, &str, &str) -> (u16, String) + Send + 'static) -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { continue };
+            let mut reader = BufReader::new(stream);
+            let mut first = String::new();
+            if reader.read_line(&mut first).is_err() {
+                continue;
+            }
+            let mut headers = String::new();
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                let (name, value) = line.trim_end().split_once(':').unwrap_or_default();
+                let name = name.to_lowercase();
+                let value = value.trim();
+                if name == "content-length" {
+                    length = value.parse().unwrap_or(0);
+                }
+                headers += &format!("{name}: {value}\n");
+            }
+            let mut body = vec![0; length];
+            let _ = std::io::Read::read_exact(&mut reader, &mut body);
+            let mut parts = first.split_whitespace();
+            let (method, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+            let (status, text) = answer(method, path, &headers, &String::from_utf8_lossy(&body));
+            let mut stream = reader.into_inner();
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status} Stand-in\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+                text.len()
+            );
+        }
+    });
+    address
 }
 
 /// The token in the newest line setup put on the clipboard.

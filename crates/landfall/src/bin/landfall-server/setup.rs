@@ -133,11 +133,20 @@ pub fn setup(args: &[String]) -> Result<(), String> {
     )?;
 
     // The lock is in place before the tunnel can carry a single request, and before the server, which will not serve behind a tunnel without it (LAND-27).
+    let stopped = |said: String| {
+        format!(
+            "{said}\nThe tunnel is stopped until the lock is in place; run the setup line again once this is mended."
+        )
+    };
     let lock = match lock::kept(&data, &asked.address) {
         Some(kept) => kept,
-        None => lock::make(&asked.address, &asked.name, &data)?,
+        None => {
+            // A tunnel left running by an earlier setup has no lock, so it stops before anything can fail.
+            launch.shut(&tunnel_label);
+            lock::make(&asked.address, &asked.name, &data).map_err(stopped)?
+        }
     };
-    lock::hand_over(&asked.address, &lock, &data)?;
+    lock::hand_over(&asked.address, &lock, &data).map_err(stopped)?;
 
     let log = server_log(&home, &asked.name);
     // An old log would hold an old start's lines, so the check below reads only this start's.
@@ -814,9 +823,10 @@ fn token_for(asked: &Asked, data: &Path) -> Result<(), String> {
     }
     let _ = std::fs::remove_file(&waiting);
     clipboard("")?;
-    say(
-        "The clipboard is empty again. Running setup again keeps this token; landfall-server new-token makes a new one, which shuts out the old.",
-    );
+    say(&format!(
+        "The clipboard is empty again. Running setup again keeps this token; landfall-server new-token --repo {} makes a new one, which shuts out the old.",
+        asked.folder.display()
+    ));
     Ok(())
 }
 

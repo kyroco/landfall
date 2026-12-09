@@ -36,13 +36,12 @@ fn which(args: &[String], launch: &Launch) -> Result<String, String> {
     match (args.first(), &names[..]) {
         (Some(asked), _) if names.contains(asked) => Ok(asked.clone()),
         (Some(asked), _) => Err(format!(
-            "Setup has not set up Landfall for {asked:?} on this Mac; run {USAGE}."
+            "Setup has not set up Landfall for {asked:?} on this Mac; run the setup line first, or name one it serves: {USAGE}."
         )),
         (None, [one]) => Ok(one.clone()),
-        (None, []) => Err(
-            "Setup has not set up Landfall on this Mac, so there is nothing to stop or start."
-                .to_string(),
-        ),
+        (None, []) => {
+            Err("Setup has not set up Landfall on this Mac; run the setup line first.".to_string())
+        }
         (None, many) => Err(format!(
             "Landfall serves {} on this Mac; name the one you mean: {USAGE}.",
             many.join(" and ")
@@ -93,6 +92,16 @@ pub fn start(args: &[String]) -> Result<(), String> {
     let launch = Launch::new(&home)?;
     let name = which(args, &launch)?;
     let [tunnel, server] = labels(&name);
+    // A tunnel stopped for want of the lock stays off until setup puts the lock back.
+    let kept = [launch.plist(&tunnel), launch.off(&tunnel)]
+        .iter()
+        .find_map(|plist| reached(plist))
+        .and_then(|(_, address, data)| lock::kept(&data, &address));
+    if kept.is_none() {
+        return Err(format!(
+            "Landfall for {name} has no lock at Cloudflare's edge; run the setup line again, which adds it and starts Landfall."
+        ));
+    }
     for label in [&server, &tunnel] {
         let off = launch.off(label);
         if off.is_file() {

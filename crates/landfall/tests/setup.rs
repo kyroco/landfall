@@ -113,10 +113,14 @@ esac
     let pbcopy = stand_in(
         tools,
         "pbcopy",
-        "cat >> \"$HOME/clipboard\"; echo >> \"$HOME/clipboard\"\n",
+        "tee \"$HOME/clipboard-now\" >> \"$HOME/clipboard\"; echo >> \"$HOME/clipboard\"\n",
     );
-    // What the owner copied: the Cloudflare API token.
-    let pbpaste = stand_in(tools, "pbpaste", "cat \"$HOME/copied\"\n");
+    // What the owner copied, the Cloudflare API token, while setup reads it; after that, what is on the clipboard.
+    let pbpaste = stand_in(
+        tools,
+        "pbpaste",
+        "if [ -f \"$HOME/copied\" ]; then cat \"$HOME/copied\"; else cat \"$HOME/clipboard-now\" 2>/dev/null; fi\n",
+    );
     let system = |name: &str| {
         ["/usr/bin", "/bin"]
             .iter()
@@ -130,6 +134,8 @@ esac
         ("launchctl", launchctl),
         ("pbcopy", pbcopy),
         ("pbpaste", pbpaste),
+        ("tee", system("tee")),
+        ("sleep", system("sleep")),
         ("git", system("git")),
         ("id", system("id")),
         ("sed", system("sed")),
@@ -269,9 +275,23 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
             stopped.try_wait().unwrap().is_none(),
             "setup waits for Return"
         );
+        // Setup read the API token long ago; the owner's clipboard now holds what setup put there.
+        fs::remove_file(home.join("copied")).unwrap();
         stopped.kill().unwrap();
         stopped.wait().unwrap();
         drop(held);
+        // Stopped while the token is on the clipboard, setup still leaves the clipboard empty.
+        let emptied = (0..50).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            fs::read_to_string(home.join("clipboard-now"))
+                .unwrap_or_default()
+                .is_empty()
+        });
+        assert!(
+            emptied,
+            "the clipboard still holds {}",
+            fs::read_to_string(home.join("clipboard-now")).unwrap_or_default()
+        );
         // Cloudflare lets through only the machine key, which went on the clipboard and was never shown; the API token is neither shown nor kept.
         let made = cloudflare.asked();
         assert!(
@@ -404,6 +424,25 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
             "{tunnel}"
         );
         let asked_of_cloudflare = cloudflare.asked().len();
+
+        // A server whose tunnel was set up before the lock existed (0.1.2) will not serve until setup adds the lock.
+        fs::rename(data.join("lock.toml"), data.join("lock.toml.kept")).unwrap();
+        let unlocked = Command::new(&server)
+            .args(["serve", "--repo"])
+            .arg(&copy)
+            .args(["--listen", "127.0.0.1:0"])
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        let refused = said(&unlocked);
+        assert!(!unlocked.status.success(), "{refused}");
+        assert!(
+            refused.contains("no lock at Cloudflare's edge; run the setup line again"),
+            "{refused}"
+        );
+        fs::rename(data.join("lock.toml.kept"), data.join("lock.toml")).unwrap();
         let asked = fs::read_to_string(home.join("cloudflared-asked")).unwrap();
         assert!(asked.contains("tunnel create landfall-none\n"), "{asked}");
         assert!(
@@ -669,6 +708,7 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
         cloudflare.edge_lets(KEY_ONLY);
 
         // A Cloudflare sign-in for another domain puts the address under it: setup says so instead of going on, after the lock for that address is made with a new key.
+        fs::write(home.join("copied"), format!("{API_TOKEN}\n")).unwrap();
         let mut run = setup_at("landfall.elsewhere.invalid");
         run.stdin.take().unwrap().write_all(b"\n\n").unwrap();
         let out = run.wait_with_output().unwrap();

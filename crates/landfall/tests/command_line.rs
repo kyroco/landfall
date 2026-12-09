@@ -11,6 +11,7 @@ mod released;
 use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -152,16 +153,11 @@ impl Stack {
         self.new_token()
     }
 
-    /// Makes the server a new token with the owner's command, and hands back the token it printed.
+    /// Makes the server a new token with the owner's command, and hands back the token it left for the owner.
     fn new_token(&mut self) -> String {
         let said = owner(&self.server, &["new-token"]);
         assert_eq!(said.code, 0, "{}", said.text);
-        let token = said
-            .text
-            .split_whitespace()
-            .find(|word| word.starts_with("landfall_"))
-            .unwrap()
-            .to_string();
+        let token = handed(&said);
         self.tokens.push(token.clone());
         token
     }
@@ -329,6 +325,27 @@ fn serve_in(folder: &Path, listen: &str, log: fs::File) -> (Child, String) {
         );
     }
     (serving, said)
+}
+
+/// The token new-token left in a file only the owner may read, never on screen.
+fn handed(said: &Said) -> String {
+    assert!(!said.text.contains("landfall_"), "{}", said.text);
+    let file = said
+        .text
+        .split_whitespace()
+        .map(|word| word.trim_end_matches([',', '.']))
+        .find(|word| word.ends_with("/token-line"))
+        .unwrap_or_else(|| panic!("new-token named no file: {}", said.text));
+    assert_eq!(
+        fs::metadata(file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    fs::read_to_string(file)
+        .unwrap()
+        .trim()
+        .strip_prefix("LANDFALL_TOKEN=")
+        .unwrap()
+        .to_string()
 }
 
 /// Runs one of the owner's commands in `folder`.
@@ -1168,14 +1185,9 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
         &checks.replace("[checks]\n", "[checks]\ngood = \"cat a.txt\"\n"),
     );
 
-    // One command makes the server's token and prints it once, with the line each agent's machine runs.
+    // One command makes the server's token, leaves it for the owner without showing it, and prints the line each agent's machine runs.
     let said = owner(&repo, &["new-token"]);
-    let token = said
-        .text
-        .split_whitespace()
-        .find(|word| word.starts_with("landfall_"))
-        .unwrap()
-        .to_string();
+    let token = handed(&said);
     stack.tokens.push(token.clone());
     let connect = said
         .text
@@ -1186,7 +1198,7 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
         .to_string();
     assert!(
         connect.ends_with(&format!(
-            "| LANDFALL_TOKEN={token} sh -s -- connect --server {} --name <name>",
+            "| sh -s -- connect --server {} --name <name>",
             stack.address
         )),
         "{}",
@@ -1203,7 +1215,7 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
         "#!/bin/sh\necho \"$@\" >> \"$HOME/claude-was-told\"\n",
     )
     .unwrap();
-    fs::set_permissions(&claude, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
     // The agent commits with git, and the helper's folder is cloned with git's upload-pack.
     let path = released::bare_path(
         &place.join("ada-tools"),
@@ -1215,7 +1227,13 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
     );
     let download = released::release(&place.join("release"));
     stack.connected.push(home.clone());
-    let said = Said::from(released::paste(&connect, &home, &path, &download, &[]));
+    let said = Said::from(released::paste(
+        &connect,
+        &home,
+        &path,
+        &download,
+        &[("LANDFALL_TOKEN", &token)],
+    ));
     assert_eq!(said.code, 0, "{}", said.text);
     assert!(
         said.text.contains(&format!(

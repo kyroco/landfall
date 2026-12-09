@@ -143,7 +143,8 @@ pub fn setup(args: &[String]) -> Result<(), String> {
         None => {
             // A tunnel left running by an earlier setup has no lock, so it stops before anything can fail.
             launch.shut(&tunnel_label);
-            lock::make(&asked.address, &asked.name, &data).map_err(stopped)?
+            let account = signed_in(&cloudflared, &home, &asked).map_err(stopped)?;
+            lock::make(&asked.address, &asked.name, &data, &account).map_err(stopped)?
         }
     };
     lock::hand_over(&asked.address, &lock, &data).map_err(stopped)?;
@@ -169,6 +170,7 @@ pub fn setup(args: &[String]) -> Result<(), String> {
         "The server starts now and at each login ({server_label})."
     ));
 
+    signed_in(&cloudflared, &home, &asked)?;
     tunnel(&cloudflared, &asked, &data, &launch, &tunnel_label, &lock)?;
 
     token_for(&asked, &data)?;
@@ -605,41 +607,8 @@ fn tunnel(
     lock: &lock::Lock,
 ) -> Result<(), String> {
     let cloudflare = launch.home.join(".cloudflared");
-    let sign_in = || {
-        println!(
-            "\n>> Sign in to Cloudflare: your browser opens; pick the domain {} belongs to and approve.",
-            asked.address
-        );
-        talk(
-            Command::new(cloudflared).args(["tunnel", "login"]),
-            "sign in to Cloudflare",
-        )
-    };
-    let cert = cloudflare.join("cert.pem");
-    if !cert.is_file() {
-        sign_in()?;
-    }
     let name = format!("landfall-{}", asked.name);
-    let listed = match tunnel_id(cloudflared, &name) {
-        // Cloudflare refuses a sign-in it no longer knows, and cloudflared will not sign in over it.
-        Err(said) if said.to_lowercase().contains("unauthorized") => {
-            let kept = cloudflare.join("cert.pem.old");
-            std::fs::rename(&cert, &kept).map_err(|e| {
-                format!(
-                    "Cloudflare refused the sign-in in {}, and setup could not put it aside ({e}); move it, then run setup again.",
-                    cert.display()
-                )
-            })?;
-            say(&format!(
-                "Cloudflare no longer accepts the sign-in kept on this Mac; it is kept as {}, and you sign in again.",
-                kept.display()
-            ));
-            sign_in()?;
-            tunnel_id(cloudflared, &name)?
-        }
-        listed => listed?,
-    };
-    let id = match listed {
+    let id = match tunnel_id(cloudflared, &name)? {
         Some(id) => id,
         None => {
             say(&format!("Making the Cloudflare Tunnel {name}."));
@@ -742,6 +711,74 @@ fn tunnel(
 pub(crate) fn server_log(home: &Path, name: &str) -> PathBuf {
     home.join("Library/Logs")
         .join(format!("landfall-{name}.log"))
+}
+
+/// Signs the owner in to Cloudflare when this Mac holds no sign-in Cloudflare
+/// accepts, and gives back the account that sign-in is for.
+fn signed_in(cloudflared: &Path, home: &Path, asked: &Asked) -> Result<String, String> {
+    let cloudflare = home.join(".cloudflared");
+    let sign_in = || {
+        println!(
+            "\n>> Sign in to Cloudflare: your browser opens; pick the domain {} belongs to and approve.",
+            asked.address
+        );
+        talk(
+            Command::new(cloudflared).args(["tunnel", "login"]),
+            "sign in to Cloudflare",
+        )
+    };
+    let cert = cloudflare.join("cert.pem");
+    if !cert.is_file() {
+        sign_in()?;
+    }
+    let name = format!("landfall-{}", asked.name);
+    match tunnel_id(cloudflared, &name) {
+        // Cloudflare refuses a sign-in it no longer knows, and cloudflared will not sign in over it.
+        Err(said) if said.to_lowercase().contains("unauthorized") => {
+            let kept = cloudflare.join("cert.pem.old");
+            std::fs::rename(&cert, &kept).map_err(|e| {
+                format!(
+                    "Cloudflare refused the sign-in in {}, and setup could not put it aside ({e}); move it, then run setup again.",
+                    cert.display()
+                )
+            })?;
+            say(&format!(
+                "Cloudflare no longer accepts the sign-in kept on this Mac; it is kept as {}, and you sign in again.",
+                kept.display()
+            ));
+            sign_in()?;
+            tunnel_id(cloudflared, &name)?;
+        }
+        listed => {
+            listed?;
+        }
+    }
+    account_in(&cert).ok_or_else(|| {
+        format!(
+            "The Cloudflare sign-in in {} does not say which account it is for; move it aside and run setup again, which signs you in anew.",
+            cert.display()
+        )
+    })
+}
+
+/// The account a cloudflared sign-in file is for, which cloudflared keeps in its ARGO TUNNEL TOKEN block.
+fn account_in(cert: &Path) -> Option<String> {
+    use base64::Engine;
+    let text = std::fs::read_to_string(cert).ok()?;
+    let block: String = text
+        .lines()
+        .skip_while(|line| *line != "-----BEGIN ARGO TUNNEL TOKEN-----")
+        .skip(1)
+        .take_while(|line| !line.starts_with("-----END"))
+        .collect();
+    let token = base64::engine::general_purpose::STANDARD
+        .decode(block)
+        .ok()?;
+    let token: serde_json::Value = serde_json::from_slice(&token).ok()?;
+    token["accountID"]
+        .as_str()
+        .filter(|account| !account.is_empty() && account.chars().all(|c| c.is_ascii_alphanumeric()))
+        .map(str::to_string)
 }
 
 /// Where the tunnel's launch agent writes what cloudflared says.

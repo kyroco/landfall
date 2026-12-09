@@ -22,9 +22,12 @@ Setup stops at each of these, says what to do, and goes on when it is done:
    domain the address belongs to.
 3. **Copy a Cloudflare API token, once.** Cloudflare must turn away every
    request without your machine key before it reaches the Mac, and setup
-   needs a token to set that up. The page opens; choose Create Token, then
-   Create Custom Token, give it the four permissions setup names, create it
-   and copy it. Setup reads it from the clipboard and keeps it nowhere.
+   needs a token to set that up. The page opens with a token named
+   Landfall; under Policies, in its Account policy, the group Cloudflare One
+   / Zero Trust, make sure the three boxes setup names are ticked, choose
+   Continue to summary, create it and copy it. It needs no domain rights:
+   setup reads your account from the Cloudflare sign-in. Setup reads the
+   token from the clipboard and keeps it nowhere.
 4. **Paste the machine key into the cloud environment, once.** In Claude,
    open Project settings, then Cloud environment, then the gear beside the
    environment your agents use. Under Network access, add a secret for the

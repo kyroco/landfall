@@ -78,7 +78,7 @@ esac
         r#"echo "$*" >> "$HOME/cloudflared-asked"
 case "$1 $2" in
 "tunnel login") if [ -f "$HOME/.cloudflared/cert.pem" ]; then echo "You have an existing certificate at $HOME/.cloudflared/cert.pem which login would overwrite." >&2; exit 1; fi
-  mkdir -p "$HOME/.cloudflared" && echo signed-in > "$HOME/.cloudflared/cert.pem" ;;
+  mkdir -p "$HOME/.cloudflared" && printf -- '-----BEGIN ARGO TUNNEL TOKEN-----\n%s\n-----END ARGO TUNNEL TOKEN-----\n' eyJ6b25lSUQiOiJzdGFuZGluem9uZSIsImFjY291bnRJRCI6IjAxMjNhYmNkIiwiYXBpVG9rZW4iOiJzdGFuZGluIn0= > "$HOME/.cloudflared/cert.pem" ;;
 "tunnel list") if grep -q old-sign-in "$HOME/.cloudflared/cert.pem"; then echo 'REST request failed: unauthorized' >&2; exit 1; fi
   if [ -f "$HOME/tunnel-id" ]; then printf '[{"id":"%s","name":"%s","deleted_at":"0001-01-01T00:00:00Z"}]\n' "$(cat "$HOME/tunnel-id")" "$6"; else echo '[]'; fi ;;
 "tunnel create") echo 6f1e2d3c-0000-4000-8000-00000000abcd > "$HOME/tunnel-id" && touch "$HOME/.cloudflared/6f1e2d3c-0000-4000-8000-00000000abcd.json" ;;
@@ -308,13 +308,19 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
         // Cloudflare lets through only the machine key, which went on the clipboard and was never shown; the API token is neither shown nor kept.
         let made = cloudflare.asked();
         assert!(
-            made.iter().any(|asked| asked
-                .starts_with("POST /accounts/standin-account/access/apps ")
-                && asked.contains("\"domain\":\"landfall.invalid\"")
-                && asked.contains("\"read_service_tokens_from_header\":\"Landfall-Key\"")
-                && asked.contains("\"service_auth_401_redirect\":true")
-                && asked.contains("\"decision\":\"non_identity\"")
-                && asked.contains("\"token_id\":\"standin-token\"")),
+            made.iter().any(
+                |asked| asked.starts_with("POST /accounts/0123abcd/access/apps ")
+                    && asked.contains("\"domain\":\"landfall.invalid\"")
+                    && asked.contains("\"read_service_tokens_from_header\":\"Landfall-Key\"")
+                    && asked.contains("\"service_auth_401_redirect\":true")
+                    && asked.contains("\"decision\":\"non_identity\"")
+                    && asked.contains("\"token_id\":\"standin-token\"")
+            ),
+            "{made:?}"
+        );
+        // The account comes from the Cloudflare sign-in, so the API token needs no rights over the domain.
+        assert!(
+            !made.iter().any(|asked| asked.contains("/zones")),
             "{made:?}"
         );
         let held_clipboard = fs::read_to_string(home.join("clipboard")).unwrap();
@@ -783,9 +789,8 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
         let elsewhere = said(&out);
         let asked = cloudflare.asked();
         assert!(
-            asked.iter().any(|asked| asked.starts_with(
-                "POST /accounts/standin-account/access/service_tokens/standin-token/rotate"
-            )),
+            asked.iter().any(|asked| asked
+                .starts_with("POST /accounts/0123abcd/access/service_tokens/standin-token/rotate")),
             "{asked:?}"
         );
         assert!(!out.status.success(), "{elsewhere}");
@@ -847,9 +852,9 @@ impl Cloudflare {
                     );
                 }
                 let mut account = account.lock().unwrap();
-                let base = "/accounts/standin-account/access";
+                let base = "/accounts/0123abcd/access";
                 let result = match (method, path) {
-                    ("GET", "/zones?name=invalid") => r#"[{"id":"standin-zone","account":{"id":"standin-account"}}]"#.to_string(),
+                    ("GET", "/zones?name=invalid") => r#"[{"id":"standin-zone","account":{"id":"0123abcd"}}]"#.to_string(),
                     ("GET", path) if path.starts_with("/zones?") => "[]".to_string(),
                     ("GET", path) if path == format!("{base}/organizations") => r#"{"auth_domain":"standin.cloudflareaccess.com"}"#.to_string(),
                     ("GET", path) if path.starts_with(&format!("{base}/service_tokens?")) => {

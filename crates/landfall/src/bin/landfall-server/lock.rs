@@ -22,7 +22,8 @@ const KEY: &str = "machine-key";
 const LOCK: &str = "lock.toml";
 
 /// Where an API token is made, opened for the owner.
-const TOKENS_PAGE: &str = "https://dash.cloudflare.com/profile/api-tokens";
+/// Cloudflare's token page, with the token's name and the Access rights its template keys name filled in (Cloudflare drops a key it does not know).
+const TOKENS_PAGE: &str = "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22access%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access_acct%22%2C%22type%22%3A%22read%22%7D%5D&accountId=%2A&zoneId=all&name=Landfall";
 
 pub(crate) struct Lock {
     /// The first part of the Zero Trust team's domain, as the tunnel's settings name it.
@@ -71,16 +72,15 @@ pub(crate) fn forget(data: &Path) {
 
 /// Makes or mends the Access application for `address` with one machine key,
 /// using an API token the owner copies once and that is never kept.
-pub(crate) fn make(address: &str, name: &str, data: &Path) -> Result<Lock, String> {
+pub(crate) fn make(address: &str, name: &str, data: &Path, account: &str) -> Result<Lock, String> {
     println!(
         "\nCloudflare must turn away every request to {address} that does not carry your machine key, before it reaches this Mac. \
          Setup sets that up in your Cloudflare account, and needs a Cloudflare API token for it once; the token is not kept.\n\
-         On the page that opens, choose Create Token, then Create Custom Token, and give it these four permissions:\n    \
-         Account, Access: Apps and Policies, Edit\n    \
-         Account, Access: Service Tokens, Edit\n    \
-         Account, Access: Organizations, Identity Providers, and Groups, Read\n    \
-         Zone, Zone, Read\n\
-         Then create it and copy it."
+         The page that opens starts a token named Landfall. Under Policies, in its Account policy, find the group Cloudflare One / Zero Trust and make sure these three boxes are ticked (some may be already):\n    \
+         Access: Apps and Policies, Edit\n    \
+         Access: Service Tokens, Edit\n    \
+         Access: Organizations, Identity Providers, and Groups, Read\n\
+         It needs no other policy and no other box. Then choose Continue to summary, create the token, and copy it."
     );
     let _ = Command::new("open")
         .arg(TOKENS_PAGE)
@@ -88,7 +88,9 @@ pub(crate) fn make(address: &str, name: &str, data: &Path) -> Result<Lock, Strin
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
-    ask(&format!("Copy the new token ({TOKENS_PAGE}), as above."))?;
+    ask(
+        "Copy the new token, as above; the page is https://dash.cloudflare.com/profile/api-tokens.",
+    )?;
     let token = pasted()?;
     // The token never stays on the clipboard, where another program could read it.
     clipboard("")?;
@@ -100,7 +102,6 @@ pub(crate) fn make(address: &str, name: &str, data: &Path) -> Result<Lock, Strin
     }
     let api = Api::new(token);
 
-    let account = api.account_for(address)?;
     let organization = api.get(&format!("/accounts/{account}/access/organizations"))
         .map_err(|_| "Your Cloudflare account has no Zero Trust team yet. Open https://one.dash.cloudflare.com once, pick your account, and choose the Free plan; then run setup again.".to_string())?;
     let team = organization["auth_domain"]
@@ -400,7 +401,7 @@ impl Api {
         let what = path.split('?').next().unwrap_or(path);
         Err(match status {
             401 | 403 => format!(
-                "Cloudflare refused the API token for {what} ({}); make the token again with the four permissions above, then run setup again.",
+                "Cloudflare refused the API token for {what} ({}); make the token again with the three permissions above, then run setup again.",
                 said.join("; ")
             ),
             _ => format!(
@@ -408,24 +409,5 @@ impl Api {
                 said.join("; ")
             ),
         })
-    }
-
-    /// The account that holds the domain `address` is in, trying each shorter name.
-    fn account_for(&self, address: &str) -> Result<String, String> {
-        let labels: Vec<&str> = address.split('.').collect();
-        for at in 0..labels.len() {
-            let zone = labels[at..].join(".");
-            let found = self.get(&format!("/zones?name={zone}"))?;
-            if let Some(account) = found
-                .as_array()
-                .and_then(|zones| zones.first())
-                .and_then(|zone| zone["account"]["id"].as_str())
-            {
-                return Ok(account.to_string());
-            }
-        }
-        Err(format!(
-            "The API token reaches no Cloudflare domain that {address} is in; make the token in the account that holds the domain, then run setup again."
-        ))
     }
 }

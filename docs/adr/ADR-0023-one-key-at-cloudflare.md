@@ -44,7 +44,11 @@ like that".
    says to delete `LANDFALL_TOKEN` and `LANDFALL_TOKEN_W1` and the like.
 3. Landfall's own token is gone: no `new-token`, no token file, no
    `LANDFALL_TOKEN`, and the helper sends no `Authorization`. The server
-   checks only that a request names an agent whose name fits.
+   checks only that a request names an agent whose name fits, and refuses
+   with 403 any request that carries an `Origin` header, which every
+   browser adds to a POST and neither the helper nor cloudflared sends, so a
+   web page on the Mac cannot reach it through the browser (found in the
+   security review of December 9).
 4. The server listens only on an address of its own machine, such as
    `127.0.0.1:7777`; `serve` and `setup` refuse any other.
 5. Setup deletes what 0.1.3 and before kept for Landfall's tokens in the data
@@ -61,8 +65,11 @@ like that".
 Every holder of Landfall's token was already trusted with any name
 (ADR-0020), so the token added nothing the machine key does not give: the
 key decides who gets in, and the server on its own machine can be reached
-only through the locked tunnel. The cost: whoever can make requests from this
-Mac reaches the server without a key, as they could already read its files.
+only through the locked tunnel. The cost: a program running on the Mac,
+under any account, reaches the server without a key. Robert's MacBook Pro has
+one user, and a program he runs could already read his files and his GitHub
+sign-in. Web pages are the exception that matters, and they are refused by
+their `Origin` header.
 
 ## Architecture Alignment
 
@@ -77,7 +84,7 @@ Builds: Linux x86_64 and Mac arm64.
 - AC-1: Setup asks Cloudflare for an Access application that reads service tokens from `Authorization`, and the lock is proven with the key in `Authorization`.
 - AC-2: Setup's words say: one Network secret, host the address, header `Authorization`, clear the prefix if the form shows one; delete `LANDFALL_TOKEN` and the like; a token made before works again.
 - AC-3: Agents with any fitting names and no Landfall token are let in; a missing or unfit name is refused, and the helper tells the agent which refusal it got.
-- AC-4: `serve` and `setup` refuse an address that is not this machine's only.
+- AC-4: `serve` and `setup` refuse an address that is not this machine's only, and the server refuses a request with an `Origin` header.
 - AC-5: Setup on a Mac set up by 0.1.2 or 0.1.3 deletes their token files and asks for no paste when the machine key is kept.
 
 ## You Are Done When

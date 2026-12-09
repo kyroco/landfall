@@ -179,6 +179,14 @@ impl WebDoor {
                 .find(|header| header.field.as_str().as_str().eq_ignore_ascii_case(name))
                 .map(|header| header.value.as_str().to_string())
         };
+        // A browser marks every POST with Origin, and a page on this machine could otherwise reach the door with no key; the helper and the tunnel never send one (ADR-0023).
+        if header("Origin").is_some() {
+            eprintln!("landfall: refused a request a web browser sent");
+            return Err(problem(
+                403,
+                "the front door takes no request from a web browser",
+            ));
+        }
         // Whoever reached the door came through the lock, and is trusted to give its own name (ADR-0023).
         let agent = match header(AGENT_HEADER) {
             Some(name) if fits(&name) => AgentName(name),

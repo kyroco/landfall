@@ -72,8 +72,10 @@ esac
         "cloudflared",
         r#"echo "$*" >> "$HOME/cloudflared-asked"
 case "$1 $2" in
-"tunnel login") mkdir -p "$HOME/.cloudflared" && touch "$HOME/.cloudflared/cert.pem" ;;
-"tunnel list") if [ -f "$HOME/tunnel-id" ]; then printf '[{"id":"%s","name":"%s","deleted_at":"0001-01-01T00:00:00Z"}]\n' "$(cat "$HOME/tunnel-id")" "$6"; else echo '[]'; fi ;;
+"tunnel login") if [ -f "$HOME/.cloudflared/cert.pem" ]; then echo "You have an existing certificate at $HOME/.cloudflared/cert.pem which login would overwrite." >&2; exit 1; fi
+  mkdir -p "$HOME/.cloudflared" && echo signed-in > "$HOME/.cloudflared/cert.pem" ;;
+"tunnel list") if grep -q old-sign-in "$HOME/.cloudflared/cert.pem"; then echo 'REST request failed: unauthorized' >&2; exit 1; fi
+  if [ -f "$HOME/tunnel-id" ]; then printf '[{"id":"%s","name":"%s","deleted_at":"0001-01-01T00:00:00Z"}]\n' "$(cat "$HOME/tunnel-id")" "$6"; else echo '[]'; fi ;;
 "tunnel create") echo 6f1e2d3c-0000-4000-8000-00000000abcd > "$HOME/tunnel-id" && touch "$HOME/.cloudflared/6f1e2d3c-0000-4000-8000-00000000abcd.json" ;;
 "tunnel route") ;;
 *) exit 1 ;;
@@ -188,6 +190,9 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
         let download = released::release(&place.join("release"));
         let home = place.join("home");
         fs::create_dir_all(&home).unwrap();
+        // A sign-in left from long ago, which Cloudflare no longer accepts.
+        fs::create_dir_all(home.join(".cloudflared")).unwrap();
+        fs::write(home.join(".cloudflared/cert.pem"), "old-sign-in\n").unwrap();
         let path = released::bare_path(&place.join("tools"), &[]);
         for (name, program) in stand_ins(&place.join("stand-ins"), &origin) {
             std::os::unix::fs::symlink(program, path.join(name)).unwrap();
@@ -208,6 +213,11 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
         let first = said(&out);
         assert!(!out.status.success(), "{first}");
         assert!(first.contains("Sign in to Cloudflare"), "{first}");
+        assert_eq!(
+            fs::read_to_string(home.join(".cloudflared/cert.pem.old")).unwrap(),
+            "old-sign-in\n",
+            "the old sign-in is kept under another name"
+        );
         assert!(first.contains("Sign in to GitHub"), "{first}");
         assert_eq!(
             fs::read_to_string(home.join("gh-asked")).unwrap(),

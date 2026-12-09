@@ -2,6 +2,8 @@
 
 ## Status
 
+Replaced by ADR-0023, December 9, 2026: Landfall's own token is gone, and the machine key at Cloudflare is the only key.
+
 Accepted, December 9, 2026 (LAND-26).
 
 ## Principle Alignment

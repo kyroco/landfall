@@ -22,23 +22,22 @@ Setup stops at each of these, says what to do, and goes on when it is done:
    domain the address belongs to.
 3. **Copy a Cloudflare API token, once.** Cloudflare must turn away every
    request without your machine key before it reaches the Mac, and setup
-   needs a token to set that up. The page opens with a token named
-   Landfall; under Policies, in its Account policy, the group Cloudflare One
-   / Zero Trust, make sure the three boxes setup names are ticked, choose
-   Continue to summary, create it and copy it. It needs no domain rights:
-   setup reads your account from the Cloudflare sign-in. Setup reads the
-   token from the clipboard and keeps it nowhere.
+   needs a token to set that up. A token you made before with the three
+   boxes setup names works again: copy that one. Otherwise the page opens
+   with a token named Landfall and two of the boxes ticked; under Policies,
+   in its Account policy, the group Cloudflare One / Zero Trust, tick the
+   third, Access: Service Tokens, Edit, choose Continue to summary, create it
+   and copy it. It needs no domain rights: setup reads your account from the
+   Cloudflare sign-in. Setup reads the token from the clipboard and keeps it
+   nowhere.
 4. **Paste the machine key into the cloud environment, once.** In Claude,
    open Project settings, then Cloud environment, then the gear beside the
-   environment your agents use. Under Network access, add a secret for the
-   address with the header name `Landfall-Key`, paste the value that is on
-   your clipboard, and save. The key is never shown on screen.
-5. **Paste the server's token into the cloud environment, once.** Every
-   agent sends the same token with a name of its own. In Claude, open Project
-   settings, then Cloud environment, then the gear beside the environment
-   your agents use. Paste the line `LANDFALL_TOKEN=...` that is on your
-   clipboard under Environment variables, add the address under Network
-   access to Allowed domains, and save. The token is never shown on screen.
+   environment your agents use. Under Network secrets, add a secret for the
+   address with the header name `Authorization`, clear the prefix if the
+   form shows one, paste the key that is on your clipboard as the value, and
+   add it. The key is never shown on screen. It is the only key: delete
+   `LANDFALL_TOKEN` and `LANDFALL_TOKEN_W1` and the like from Environment
+   variables if an earlier setup had you add them.
 
 ## What setup does
 
@@ -54,9 +53,9 @@ Setup stops at each of these, says what to do, and goes on when it is done:
   through.
 - Makes the tunnel `landfall-<name>`, points the address at it, and starts it
   now and at each login (launch agent `landfall.<name>.tunnel`).
-- Makes the server's one token when it has none, and puts it on the
-  clipboard for you.
-- Checks its own work: the server refuses a request with no token on the Mac,
+- Deletes the token files Landfall 0.1.3 and before kept, which open nothing
+  now: the machine key is the only key.
+- Checks its own work: the server refuses a request that names no agent on the Mac,
   Cloudflare turns away a request without the machine key, and one with the
   key reaches Landfall. If Landfall answers without the key, setup stops the
   tunnel and keeps it off. It ends by printing the command an agent's machine runs
@@ -65,29 +64,23 @@ Setup stops at each of these, says what to do, and goes on when it is done:
 ## Running it again
 
 Run the same line again to update Landfall, or after anything went wrong. It
-changes nothing that is already right: the server keeps its token, and it signs
+changes nothing that is already right: the machine key stays, and it signs
 in or makes the tunnel only when needed. When GitHub's branch moved, even by
 a force push, and nothing landed through Landfall since GitHub last held its
 branch, it brings Landfall's copy level with it. When Landfall holds landings
 GitHub does not have yet and GitHub holds nothing more, it leaves them, and
 the server copies them to GitHub. If you stop setup while it waits for the
-paste, the next run makes the token again.
+paste, the next run puts the same key on the clipboard again.
 
 A new address can take a few minutes to answer. If setup says the server
 answers on the Mac but not yet at the address, wait and run the line again.
 
-## The server's token
+## The machine key
 
-To shut out every holder of the token at once, make a new one, then paste it
-in the cloud environment in place of the old:
-
-    landfall-server new-token --repo ~/landfall/masthead.git
-
-It leaves the line `LANDFALL_TOKEN=...` in a file only you may read and says
-where; it never shows the token. Delete the file once the line is pasted.
-
-Give the token only to agents you trust: a holder is trusted to report check
-results, which every agent shares, and to give its own name.
+Give the key only to agents you trust: a holder is trusted to report check
+results, which every agent shares, and to give its own name. The server
+listens only on the Mac itself, so the key at Cloudflare is the only way in
+from outside.
 
 ## Stopping and starting it
 

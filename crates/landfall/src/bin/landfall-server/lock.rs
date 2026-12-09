@@ -1,7 +1,8 @@
 //! The lock at Cloudflare's edge in front of the tunnel (LAND-27, ADR-0022):
 //! a Cloudflare Access application that lets in only requests carrying the
 //! machine key, with no login page, and a tunnel that checks Access let
-//! each request through before it reaches the server.
+//! each request through before it reaches the server. The machine key is the
+//! only key: Landfall itself checks only that a request names an agent (ADR-0023).
 
 use std::io::Write;
 use std::path::Path;
@@ -12,8 +13,8 @@ use landfall_door::server::REFUSED;
 
 use crate::setup::{ask, clipboard, say};
 
-/// The one header the cloud's proxy adds to each request for the address, holding the machine key.
-pub(crate) const HEADER: &str = "Landfall-Key";
+/// The one header the cloud's proxy adds to each request for the address, holding the machine key; Cloudflare reads a key in one header only from this one.
+pub(crate) const HEADER: &str = "Authorization";
 
 /// The machine key, kept on this Mac only so setup and start can prove the lock again.
 const KEY: &str = "machine-key";
@@ -21,8 +22,7 @@ const KEY: &str = "machine-key";
 /// What the tunnel needs to check Access let a request through; nothing secret.
 const LOCK: &str = "lock.toml";
 
-/// Where an API token is made, opened for the owner.
-/// Cloudflare's token page, with the token's name and the Access rights its template keys name filled in (Cloudflare drops a key it does not know).
+/// Cloudflare's token page, with the token's name and the two Access rights its documented template keys name already ticked; it has no key for the third.
 const TOKENS_PAGE: &str = "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22access%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access_acct%22%2C%22type%22%3A%22read%22%7D%5D&accountId=%2A&zoneId=all&name=Landfall";
 
 pub(crate) struct Lock {
@@ -76,10 +76,13 @@ pub(crate) fn make(address: &str, name: &str, data: &Path, account: &str) -> Res
     println!(
         "\nCloudflare must turn away every request to {address} that does not carry your machine key, before it reaches this Mac. \
          Setup sets that up in your Cloudflare account, and needs a Cloudflare API token for it once; the token is not kept.\n\
-         The page that opens starts a token named Landfall. Under Policies, in its Account policy, find the group Cloudflare One / Zero Trust and make sure these three boxes are ticked (some may be already):\n    \
+         The token needs these three boxes ticked:\n    \
          Access: Apps and Policies, Edit\n    \
          Access: Service Tokens, Edit\n    \
          Access: Organizations, Identity Providers, and Groups, Read\n\
+         If you already made a token with them, as for an earlier setup, copy that one; it works again, and you can close the page that opens. \
+         Otherwise, the page that opens starts a token named Landfall with the first and last box already ticked in its Account policy. \
+         Under Policies, in that Account policy, find the group Cloudflare One / Zero Trust and tick Access: Service Tokens, Edit yourself. \
          It needs no other policy and no other box. Then choose Continue to summary, create the token, and copy it."
     );
     let _ = Command::new("open")
@@ -88,9 +91,7 @@ pub(crate) fn make(address: &str, name: &str, data: &Path, account: &str) -> Res
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
-    ask(
-        "Copy the new token, as above; the page is https://dash.cloudflare.com/profile/api-tokens.",
-    )?;
+    ask("Copy the token, as above; the page is https://dash.cloudflare.com/profile/api-tokens.")?;
     let token = pasted()?;
     // The token never stays on the clipboard, where another program could read it.
     clipboard("")?;
@@ -220,7 +221,8 @@ pub(crate) fn hand_over(address: &str, lock: &Lock, data: &Path) -> Result<(), S
         "\nEvery cloud agent's requests to {address} must carry the machine key, or Cloudflare turns them away. \
          Setup put the key on your clipboard; it is not shown here.\n\
          In Claude, open Project settings, then Cloud environment, then the gear beside the environment your agents use. \
-         Under Network access, add a secret for the host {address}, with the header name {HEADER}, paste the value, and save."
+         Under Network secrets, choose Add secret: the host is {address}, the header name is {HEADER}, clear the prefix if the form shows one, paste the key as the value, and add it.\n\
+         Landfall needs nothing else there: if Environment variables holds LANDFALL_TOKEN, or LANDFALL_TOKEN_W1 and the like, delete them and save."
     );
     let pasted = clipboard(&lock.key).and_then(|()| ask("Paste the key and save, as above."));
     let emptied = clipboard("");
@@ -257,7 +259,7 @@ pub(crate) fn prove(public: &str, key: &str, wait: Duration) -> Proof {
     }
 }
 
-/// Whether `url` gives Landfall's own refusal of a request with no Landfall token, sent with the machine key or without.
+/// Whether `url` gives Landfall's own refusal of a request that names no agent, sent with the machine key or without.
 pub(crate) fn landfall_answers(url: &str, key: Option<&str>) -> bool {
     let http: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)

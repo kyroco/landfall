@@ -4,6 +4,8 @@
 
 Accepted, December 9, 2026 (LAND-27).
 
+Revised December 9, 2026 by ADR-0023: the key travels in `Authorization`, the one header Cloudflare reads a key from, and Landfall's own token is gone.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core does not change.

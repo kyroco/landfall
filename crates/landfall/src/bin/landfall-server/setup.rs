@@ -1,10 +1,10 @@
 //! `landfall-server setup`: one command that makes a Mac serve one GitHub
 //! repository to cloud agents. It installs what is missing, keeps the
 //! server's own copy, locks the address at Cloudflare's edge with a machine
-//! key, starts the server and a Cloudflare Tunnel at login, makes the
-//! server's one token for agents, and checks its own work. It stops only
-//! where the owner's own hands are needed: signing in, copying one Cloudflare
-//! API token, and pasting into the cloud's settings.
+//! key, starts the server and a Cloudflare Tunnel at login, and checks its
+//! own work. It stops only where the owner's own hands are needed: signing
+//! in, copying one Cloudflare API token, and pasting the machine key into the
+//! cloud's settings.
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -12,13 +12,18 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use landfall_core::{CommitId, Fault, GitWork, Move};
-use landfall_door::token;
 
 use crate::lock;
 use crate::{INSTALL, LISTEN, SERVER_SETTINGS};
 
-/// Is there while the server's new token is on the clipboard and setup waits for the owner to paste it.
-const WAITING: &str = "setup-waiting";
+/// What Landfall 0.1.3 and before kept in the data folder for its own tokens, which open nothing now (ADR-0023).
+const OLD_TOKENS: [&str; 5] = [
+    "token",
+    "token-line",
+    "setup-waiting",
+    "agents",
+    "agents.lock",
+];
 
 const USAGE: &str = "landfall-server setup <owner/name> --address <host name> [--branch <name>] [--folder <path>] [--listen <address>]";
 
@@ -72,9 +77,13 @@ fn asked(args: &[String], home: &Path) -> Result<Asked, String> {
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join("landfall").join(format!("{name}.git")));
     let listen = crate::flag(args, "--listen").unwrap_or_else(|| LISTEN.to_string());
-    if listen.parse::<std::net::SocketAddr>().is_err() {
+    // The server checks no one itself, so it must be reachable only through the locked tunnel.
+    if !listen
+        .parse::<std::net::SocketAddr>()
+        .is_ok_and(|address| address.ip().is_loopback())
+    {
         return Err(format!(
-            "--listen should be an address with a port, such as {LISTEN}; run {USAGE}."
+            "--listen should be an address of this Mac only, with a port, such as {LISTEN}; run {USAGE}."
         ));
     }
     Ok(Asked {
@@ -114,6 +123,9 @@ pub fn setup(args: &[String]) -> Result<(), String> {
             data.display()
         )
     })?;
+    for old in OLD_TOKENS {
+        let _ = std::fs::remove_file(data.join(old));
+    }
     write(
         &data.join(SERVER_SETTINGS),
         &format!(
@@ -173,8 +185,6 @@ pub fn setup(args: &[String]) -> Result<(), String> {
     signed_in(&cloudflared, &home, &asked)?;
     tunnel(&cloudflared, &asked, &data, &launch, &tunnel_label, &lock)?;
 
-    token_for(&asked, &data)?;
-
     let public = answers(
         &asked.listen,
         &asked.address,
@@ -189,7 +199,7 @@ pub fn setup(args: &[String]) -> Result<(), String> {
     println!(
         "\nLandfall serves {} at {public}, and starts by itself when you log in.\n\
          Cloudflare turns away every request there without the machine key, and one with it reaches Landfall.\n\
-         An agent's machine connects with the server's token and a name of its own:\n    \
+         An agent's machine connects with a name of its own, and the cloud adds the machine key on the way:\n    \
          curl -fsSL {INSTALL} | sh -s -- connect --server {public} --name <name>\n\
          landfall-server stop turns Landfall off on this Mac until landfall-server start.",
         asked.repository
@@ -829,44 +839,6 @@ fn tunnel_id(cloudflared: &Path, name: &str) -> Result<Option<String>, String> {
         .map(str::to_string))
 }
 
-/// Makes the server's one token when it has none, and puts it on the
-/// clipboard as the line the cloud's settings take, never on screen.
-fn token_for(asked: &Asked, data: &Path) -> Result<(), String> {
-    let faulted = |f: Fault| format!("{}; run setup again.", f.0);
-    // A token whose paste was never confirmed is made again, since it may be nowhere.
-    let waiting = data.join(WAITING);
-    if token::exists(data) && !waiting.is_file() {
-        say("The server keeps its token; every agent goes on using it.");
-        return Ok(());
-    }
-    write(&waiting, "")?;
-    let (made, put_away) = token::make(data).map_err(faulted)?;
-    println!(
-        "\nEvery cloud agent sends the server one token, the same for all, with a name of its own, so the server lets in your agents and turns everyone else away. \
-         Setup made that token and put it on your clipboard as the line LANDFALL_TOKEN=..., which is not shown here.\n\
-         In Claude, open Project settings, then Cloud environment, then the gear beside the environment your agents use: paste the line under Environment variables, add {} under Network access to Allowed domains, and save.",
-        asked.address
-    );
-    if put_away {
-        println!(
-            "The tokens per agent from before are no longer used: remove the lines LANDFALL_TOKEN_W1 and the like there."
-        );
-    }
-    let pasted = clipboard(&format!("LANDFALL_TOKEN={made}\n"))
-        .and_then(|()| ask("Paste the line and save, as above."));
-    if let Err(stopped) = pasted {
-        let _ = clipboard("");
-        return Err(stopped);
-    }
-    let _ = std::fs::remove_file(&waiting);
-    clipboard("")?;
-    say(&format!(
-        "The clipboard is empty again. Running setup again keeps this token; landfall-server new-token --repo {} makes a new one, which shuts out the old.",
-        asked.folder.display()
-    ));
-    Ok(())
-}
-
 /// Empties the clipboard after setup ends, however it ends, if it still holds `text`.
 const GUARD: &str = "while kill -0 \"$1\" 2>/dev/null; do sleep 1; done; \
 [ \"$(printf %s \"$(pbpaste)\" | shasum -a 256 | cut -c1-64)\" = \"$2\" ] && printf '' | pbcopy";
@@ -984,7 +956,7 @@ fn next_address(listen: &str) -> String {
         })
 }
 
-/// Whether `url` refuses a request with no token within `wait`: the answer a
+/// Whether `url` refuses a request that names no agent within `wait`: the answer a
 /// running Landfall gives, and no other server would.
 fn refused_unasked(url: &str, wait: Duration) -> bool {
     let http: ureq::Agent = ureq::Agent::config_builder()

@@ -1,6 +1,6 @@
 //! The helper's side of the front door. It runs beside one agent, on the
 //! agent's own machine. It carries the agent's requests from the command line
-//! to the server with the agent's token, and answers the server's calls about
+//! to the server with the agent's name, and answers the server's calls about
 //! the agent's folder and checks with the parts this machine has.
 
 use std::io::{BufRead, BufReader, Write};
@@ -14,7 +14,7 @@ use landfall_core::{AgentFiles, AgentName, CheckName, CheckRunner, CommitId, Fau
 use ureq::tls::{RootCerts, TlsConfig};
 
 use crate::link::{Answered, Hello, Hi, Next, Numbered, POLL, WIRE};
-use crate::server::{AGENT_HEADER, HOLD};
+use crate::server::{AGENT_HEADER, HOLD, REFUSED};
 use crate::wire::{self, Ask, Back, Call, Done, Said, Sent, Ticket, Told};
 
 /// How long the helper keeps trying to reach the server again after it lost it
@@ -27,7 +27,6 @@ pub type OpenGit = Box<dyn Fn(&Path) -> Result<Arc<dyn GitWork>, Fault> + Send +
 /// A helper that the server knows, before it serves.
 pub struct Helper {
     server: String,
-    authorization: String,
     http: ureq::Agent,
     agent: AgentName,
     branch: String,
@@ -80,9 +79,10 @@ type Given = Mutex<Option<(PathBuf, CommitId)>>;
 
 impl Helper {
     /// Tells the server at `server` (such as `https://landfall.example.com`)
-    /// that the agent named `name`, whose token is `token`, has a helper now.
+    /// that the agent named `name` has a helper now. The machine key the lock
+    /// asks for is added on the way by the cloud's proxy, never by the helper.
     /// The error is one sentence for the agent.
-    pub fn connect(server: &str, name: &str, token: &str) -> Result<Helper, String> {
+    pub fn connect(server: &str, name: &str) -> Result<Helper, String> {
         let http = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .tls_config(
@@ -94,7 +94,6 @@ impl Helper {
             .into();
         let mut helper = Helper {
             server: server.trim_end_matches('/').to_string(),
-            authorization: format!("Bearer {token}"),
             http,
             agent: AgentName(name.to_string()),
             branch: String::new(),
@@ -166,7 +165,6 @@ impl Helper {
             let response = self
                 .http
                 .post(format!("{}/helper/next", self.server))
-                .header("Authorization", &self.authorization)
                 .header(AGENT_HEADER, &self.agent.0)
                 .config()
                 .timeout_global(Some(POLL * 3))
@@ -186,7 +184,9 @@ impl Helper {
                 // The helper stays, so each request the agent makes is told why it is refused and what to do.
                 401 => {
                     if !refused {
-                        eprintln!("landfall helper: the server refused this agent's token");
+                        eprintln!(
+                            "landfall helper: the request was refused at the lock or for the agent's name"
+                        );
                         refused = true;
                     }
                     std::thread::sleep(POLL);
@@ -451,13 +451,12 @@ impl Helper {
         }
     }
 
-    /// Posts `body` to the server's `address` with the agent's token once, and
+    /// Posts `body` to the server's `address` with the agent's name once, and
     /// hands back the status and body, or what kept them from coming.
     fn exchange(&self, address: &str, body: &[u8]) -> Result<(u16, Vec<u8>), ureq::Error> {
         let mut response = self
             .http
             .post(format!("{}{address}", self.server))
-            .header("Authorization", &self.authorization)
             .header(AGENT_HEADER, &self.agent.0)
             .header("Content-Type", "application/json")
             .config()
@@ -469,7 +468,7 @@ impl Helper {
         Ok((status, response.body_mut().read_to_vec()?))
     }
 
-    /// Posts `body` to the server's `address` with the agent's token, and hands
+    /// Posts `body` to the server's `address` with the agent's name, and hands
     /// back the answer's body, or one sentence for the agent saying what went wrong.
     fn post(&self, address: &str, body: &[u8]) -> Result<Vec<u8>, String> {
         let (status, body) = self.exchange(address, body).map_err(|e| {
@@ -485,8 +484,12 @@ impl Helper {
     fn read(&self, status: u16, body: Vec<u8>) -> Result<Vec<u8>, String> {
         match status {
             200 => Ok(body),
+            // Only Landfall's own refusal names the agent; any other is Cloudflare's lock.
+            401 if String::from_utf8_lossy(&body).contains(REFUSED) => Err(
+                "The request was refused because the agent's name is not only letters, digits, - and _; connect again with such a name.".to_string(),
+            ),
             401 => Err(
-                "The server refused this agent's token because it is missing or is not the server's, or the server was given a new token; ask the person who runs Landfall for the server's token and start the helper with it.".to_string(),
+                "The request was refused at the lock in front of the server, because it did not carry the machine key; ask the person who runs Landfall to add the key as a Network secret for this address where the agent runs.".to_string(),
             ),
             _ => Err(format!(
                 "The server could not do that, for the reason below; mend what it names if it is in your folder, such as landfall.toml or a check's name, or else try again, and if it fails the same way, tell the person who runs Landfall.\n{}",

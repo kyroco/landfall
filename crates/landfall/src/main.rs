@@ -11,10 +11,9 @@ use landfall_door::wire::{Ask, Back};
 
 const USAGE: &str = "\
 landfall connect --server <address> --name <agent>
-    Starts this machine's helper in the background with the token in LANDFALL_TOKEN,
-    and adds the five requests to Claude Code as MCP tools.
+    Starts this machine's helper in the background, and adds the five requests to Claude Code as MCP tools.
 landfall helper --server <address> --name <agent> [--folders <folder>] [--socket <path>]
-    The token is read from LANDFALL_TOKEN, or from the file --token-file names.
+    The machine key Cloudflare asks for is added by the cloud's proxy, never by Landfall.
 landfall start | check [<name>] | done | state | wait  [--socket <path>]
 landfall mcp [--socket <path>]
     The five requests as MCP tools over standard input and output, for the agent to start.
@@ -86,13 +85,6 @@ fn helper(args: &[String]) -> Result<(), String> {
     use landfall_door::helper::{Helper, Local};
     let server = needed(args, "--server")?;
     let name = needed(args, "--name")?;
-    let token = match flag(args, "--token-file") {
-        Some(file) => std::fs::read_to_string(&file)
-            .map_err(|e| format!("The helper could not read the token file {file} ({e}); give --token-file the file that holds this agent's token, then start the helper again."))?
-            .trim()
-            .to_string(),
-        None => std::env::var("LANDFALL_TOKEN").unwrap_or_default(),
-    };
     let folders = flag(args, "--folders")
         .map(PathBuf::from)
         .unwrap_or_else(|| home().join("landfall"));
@@ -101,7 +93,7 @@ fn helper(args: &[String]) -> Result<(), String> {
     let given_at = folders.join(format!(".given-{name}"));
     let socket = socket(args);
     let listener = landfall_door::helper::listen(&socket)?;
-    let helper = Helper::connect(&server, &name, &token).inspect_err(|_| {
+    let helper = Helper::connect(&server, &name).inspect_err(|_| {
         // A refused helper leaves no socket behind for the agent's commands to find.
         let _ = std::fs::remove_file(&socket);
     })?;
@@ -126,7 +118,6 @@ fn helper(_args: &[String]) -> Result<(), String> {
 #[cfg(target_os = "linux")]
 fn connect(args: &[String]) -> Result<(), String> {
     use std::fs;
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     use std::os::unix::process::CommandExt;
     use std::path::Path;
     use std::process::{Command, Stdio};
@@ -134,14 +125,10 @@ fn connect(args: &[String]) -> Result<(), String> {
 
     let server = needed(args, "--server")?;
     let name = needed(args, "--name")?;
-    let token = std::env::var("LANDFALL_TOKEN").unwrap_or_default();
-    if token.trim().is_empty() {
-        return Err("connect needs the server's token in LANDFALL_TOKEN; ask the person who runs Landfall to set it where the agent runs.".to_string());
-    }
     let me = std::env::current_exe().map_err(|e| {
         format!("connect could not find its own program ({e}); install Landfall again, then connect again.")
     })?;
-    // Where connect keeps the agent's token, the helper's log and its process id.
+    // Where connect keeps the helper's log and its process id.
     let kept = home().join(".landfall");
     let could_not = |what: &Path, e: std::io::Error| {
         format!(
@@ -150,19 +137,6 @@ fn connect(args: &[String]) -> Result<(), String> {
         )
     };
     fs::create_dir_all(&kept).map_err(|e| could_not(&kept, e))?;
-    // The token is kept where only this user can read it, so the helper can start without it in its arguments.
-    let token_file = kept.join("token");
-    fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&token_file)
-        .and_then(|mut file| {
-            file.set_permissions(fs::Permissions::from_mode(0o600))?;
-            std::io::Write::write_all(&mut file, token.trim().as_bytes())
-        })
-        .map_err(|e| could_not(&token_file, e))?;
     // A helper an earlier connect started holds the socket, so it stops before the new one starts.
     let pid_file = kept.join("helper.pid");
     if let Ok(pid) = fs::read_to_string(&pid_file) {
@@ -181,9 +155,7 @@ fn connect(args: &[String]) -> Result<(), String> {
     let log_file = kept.join("helper.log");
     let log = fs::File::create(&log_file).map_err(|e| could_not(&log_file, e))?;
     let mut helper = Command::new(&me)
-        .args(["helper", "--server", &server, "--name", &name, "--token-file"])
-        .arg(&token_file)
-        .env_remove("LANDFALL_TOKEN")
+        .args(["helper", "--server", &server, "--name", &name])
         .stdin(Stdio::null())
         .stdout(log.try_clone().map_err(|e| could_not(&log_file, e))?)
         .stderr(log)

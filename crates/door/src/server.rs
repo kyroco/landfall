@@ -1,11 +1,11 @@
 //! The server's web front door. It takes the five requests over HTTP, each
-//! with an agent's name and token, and hands them to the flow. It also passes
-//! the helpers' own requests, under the same check of name and token, to the
-//! link to the helpers, which it is handed and does not own.
+//! with an agent's name, and hands them to the flow. It also passes the
+//! helpers' own requests, under the same check of the name, to the link to the
+//! helpers, which it is handed and does not own. It listens on this machine
+//! only: the lock at Cloudflare's edge decides who reaches it (ADR-0023).
 
 use std::collections::HashMap;
 use std::io::Read;
-use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -13,15 +13,14 @@ use landfall_core::{AgentName, Fault, Flow, FrontDoor};
 use tiny_http::{Header, Method, Response};
 
 use crate::link::{HelperLink, Hi, Next, WIRE, Waited};
-use crate::token;
 use crate::wire::{Said, Sent, Ticket};
 
-/// The header naming the agent a request is from, sent with the server's token.
+/// The header naming the agent a request is from.
 pub const AGENT_HEADER: &str = "Landfall-Agent";
 
-/// What the server answers a request it turns away for its token or name, which setup also looks for to tell Landfall's answer from Cloudflare's.
+/// What the server answers a request it turns away for its name, which setup also looks for to tell Landfall's answer from Cloudflare's.
 pub const REFUSED: &str =
-    "the token is missing or is not the server's, or the agent's name is missing";
+    "the request names no agent, or the agent's name is not only letters, digits, - and _";
 /// The largest body a request may carry, far above any pack of an agent's
 /// work, so a request claiming more is refused before any of it is read.
 const LARGEST_BODY: usize = 1 << 30;
@@ -34,7 +33,6 @@ const KEPT: Duration = Duration::from_secs(600);
 /// The front door on the server: it listens at one address.
 pub struct WebDoor {
     http: tiny_http::Server,
-    data: PathBuf,
     link: Arc<HelperLink>,
     asked: Arc<Asked>,
 }
@@ -114,15 +112,22 @@ enum Handled {
     Begin(AgentName, String, Vec<u8>),
 }
 
-/// Opens the front door at `listen` (such as `127.0.0.1:7777`), for agents
-/// holding the server token kept in the data folder `data`, passing the helpers'
-/// requests to `link`.
-pub fn open(listen: &str, data: PathBuf, link: Arc<HelperLink>) -> Result<WebDoor, Fault> {
+/// Opens the front door at `listen` (such as `127.0.0.1:7777`), an address of
+/// this machine only, passing the helpers' requests to `link`.
+pub fn open(listen: &str, link: Arc<HelperLink>) -> Result<WebDoor, Fault> {
+    // Nothing here checks who is asking, so only this machine and the tunnel it runs may reach the door.
+    if !listen
+        .parse::<std::net::SocketAddr>()
+        .is_ok_and(|address| address.ip().is_loopback())
+    {
+        return Err(Fault(format!(
+            "{listen} is not an address of this machine only, such as 127.0.0.1:7777; Landfall listens only there, behind the lock at Cloudflare's edge"
+        )));
+    }
     let http = tiny_http::Server::http(listen)
         .map_err(|e| Fault(format!("could not listen at {listen}: {e}")))?;
     Ok(WebDoor {
         http,
-        data,
         link,
         asked: Arc::default(),
     })
@@ -156,7 +161,7 @@ impl WebDoor {
         if *request.method() != Method::Post {
             return Err(problem(405, "the front door takes only POST requests"));
         }
-        // Checked on the length the request claims, before the token, so a request from anyone is refused unread.
+        // Checked on the length the request claims, before the name, so a request from anyone is refused unread.
         if request
             .body_length()
             .is_some_and(|length| length > LARGEST_BODY)
@@ -174,20 +179,11 @@ impl WebDoor {
                 .find(|header| header.field.as_str().as_str().eq_ignore_ascii_case(name))
                 .map(|header| header.value.as_str().to_string())
         };
-        let named = header(AGENT_HEADER);
-        let token = header("Authorization")
-            .and_then(|value| value.strip_prefix("Bearer ").map(str::to_string));
-        // Every agent holds the server's one token and is trusted to give its own name (ADR-0020).
-        let agent = match (token.map(|token| token::accepts(&self.data, &token)), named) {
-            (Some(Ok(true)), Some(name)) if token::fits(&name) => AgentName(name),
-            (Some(Err(fault)), _) => {
-                eprintln!("landfall: could not read the token file");
-                return Err(problem(500, &fault.0));
-            }
+        // Whoever reached the door came through the lock, and is trusted to give its own name (ADR-0023).
+        let agent = match header(AGENT_HEADER) {
+            Some(name) if fits(&name) => AgentName(name),
             _ => {
-                eprintln!(
-                    "landfall: refused a request whose token is missing or not the server's, or whose agent has no fit name"
-                );
+                eprintln!("landfall: refused a request whose agent has no fit name");
                 return Err(problem(401, REFUSED));
             }
         };
@@ -302,6 +298,16 @@ impl FrontDoor for WebDoor {
         });
         Ok(())
     }
+}
+
+/// Whether `name` can be an agent's name: letters, digits, - and _, starting with a letter or digit.
+fn fits(name: &str) -> bool {
+    name.chars()
+        .next()
+        .is_some_and(|first| first.is_ascii_alphanumeric())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 fn respond(request: tiny_http::Request, status: u16, body: Vec<u8>) {

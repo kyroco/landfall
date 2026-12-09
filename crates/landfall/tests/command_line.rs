@@ -1,7 +1,6 @@
 // An agent on another machine makes the five requests on the command line or
-// as MCP tools, through its helper, with its own name and token (LAND-13,
-// LAND-14), on a server its owner started and gave agents to with the owner's
-// commands (LAND-15). Each test runs a real server and real helpers as
+// as MCP tools, through its helper, with its own name (LAND-13, LAND-14,
+// ADR-0023), on a server its owner started with the owner's commands (LAND-15). Each test runs a real server and real helpers as
 // separate programs, on real repositories in both formats, and each agent's
 // requests go one way on SHA-1 and the other on SHA-256, held to the same words.
 #![cfg(target_os = "linux")]
@@ -65,7 +64,6 @@ struct Stack {
     address: String,
     serving: Child,
     helpers: HashMap<String, Child>,
-    tokens: Vec<String>,
     /// The home folders of agents' machines connected with the one connect command.
     connected: Vec<PathBuf>,
 }
@@ -108,7 +106,6 @@ impl Stack {
             address,
             serving,
             helpers: HashMap::new(),
-            tokens: vec![],
             connected: vec![],
         }
     }
@@ -145,52 +142,28 @@ impl Stack {
         helper.wait().unwrap();
     }
 
-    /// The server's one token, which every agent uses with its own name, made with the owner's command the first time.
-    fn token(&mut self) -> String {
-        if let Some(token) = self.tokens.last() {
-            return token.clone();
-        }
-        self.new_token()
-    }
-
-    /// Makes the server a new token with the owner's command, and hands back the token it left for the owner.
-    fn new_token(&mut self) -> String {
-        let said = owner(&self.server, &["new-token"]);
-        assert_eq!(said.code, 0, "{}", said.text);
-        let token = handed(&said);
-        self.tokens.push(token.clone());
-        token
-    }
-
-    /// Starts a helper for `name` with `token`, and hands back the agent's
+    /// Starts a helper for `name`, and hands back the agent's
     /// socket once the helper listens, or the helper's own output when it stopped.
-    fn helper(&mut self, name: &str, token: &str) -> Result<Agent, Output> {
+    fn helper(&mut self, name: &str) -> Result<Agent, Output> {
         let place = self.place.clone();
-        self.helper_in(name, token, &place, Path::new("folders"))
+        self.helper_in(name, &place, Path::new("folders"))
     }
 
     /// Starts a helper whose working folder is `dir`, as when an agent connects from a shell there.
-    fn helper_in(
-        &mut self,
-        name: &str,
-        token: &str,
-        dir: &Path,
-        folders: &Path,
-    ) -> Result<Agent, Output> {
+    fn helper_in(&mut self, name: &str, dir: &Path, folders: &Path) -> Result<Agent, Output> {
         let address = self.address.clone();
-        self.helper_with(name, token, dir, folders, &address)
+        self.helper_with(name, dir, folders, &address)
     }
 
     /// Starts a helper for `name` that reaches the server at `address`.
-    fn helper_at(&mut self, name: &str, token: &str, address: &str) -> Result<Agent, Output> {
+    fn helper_at(&mut self, name: &str, address: &str) -> Result<Agent, Output> {
         let place = self.place.clone();
-        self.helper_with(name, token, &place, Path::new("folders"), address)
+        self.helper_with(name, &place, Path::new("folders"), address)
     }
 
     fn helper_with(
         &mut self,
         name: &str,
-        token: &str,
         dir: &Path,
         folders: &Path,
         address: &str,
@@ -207,12 +180,11 @@ impl Stack {
             .arg(folders)
             .arg("--socket")
             .arg(&socket)
-            .env("LANDFALL_TOKEN", token)
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        // The helper says it is serving once the server took its token; a refused one stops instead.
+        // The helper says it is serving once the server took its name; a refused one stops instead.
         let mut stderr = BufReader::new(helper.stderr.take().unwrap());
         let mut said = String::new();
         loop {
@@ -325,27 +297,6 @@ fn serve_in(folder: &Path, listen: &str, log: fs::File) -> (Child, String) {
         );
     }
     (serving, said)
-}
-
-/// The token new-token left in a file only the owner may read, never on screen.
-fn handed(said: &Said) -> String {
-    assert!(!said.text.contains("landfall_"), "{}", said.text);
-    let file = said
-        .text
-        .split_whitespace()
-        .map(|word| word.trim_end_matches([',', '.']))
-        .find(|word| word.ends_with("/token-line"))
-        .unwrap_or_else(|| panic!("new-token named no file: {}", said.text));
-    assert_eq!(
-        fs::metadata(file).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
-    fs::read_to_string(file)
-        .unwrap()
-        .trim()
-        .strip_prefix("LANDFALL_TOKEN=")
-        .unwrap()
-        .to_string()
 }
 
 /// Runs one of the owner's commands in `folder`.
@@ -516,7 +467,7 @@ fn commit(folder: &Path, file: &str, text: &str) {
     git(folder, &["commit", "-q", "-m", file]);
 }
 
-/// No token and no file's content appears in any log the server or a helper wrote.
+/// No file's content appears in any log the server or a helper wrote.
 fn assert_logs_clean(stack: &Stack) {
     let connected = stack
         .connected
@@ -534,24 +485,16 @@ fn assert_logs_clean(stack: &Stack) {
                 "{} holds a file's content: {text}",
                 path.display()
             );
-            for token in &stack.tokens {
-                assert!(
-                    !text.contains(token),
-                    "{} holds a token: {text}",
-                    path.display()
-                );
-            }
         }
     }
 }
 
 fn five_requests(format: &str) {
     let mut stack = Stack::new(format);
-    let (ada_token, bob_token) = (stack.token(), stack.token());
     // Ada makes every request as MCP tools on SHA-256 and on the command line on SHA-1, and bob the other way.
     let ada_mcp = format == "sha256";
-    let ada = stack.helper("ada", &ada_token).unwrap().by_mcp(ada_mcp);
-    let bob = stack.helper("bob", &bob_token).unwrap().by_mcp(!ada_mcp);
+    let ada = stack.helper("ada").unwrap().by_mcp(ada_mcp);
+    let bob = stack.helper("bob").unwrap().by_mcp(!ada_mcp);
     let first = stack.tip();
 
     // The five requests are the five tools.
@@ -689,19 +632,19 @@ fn an_agent_makes_the_five_requests_on_the_command_line_sha256() {
     five_requests("sha256");
 }
 
-fn tokens_and_problems(format: &str) {
+fn names_and_problems(format: &str) {
     let mut stack = Stack::new(format);
-    let (ada_token, bob_token) = (stack.token(), stack.token());
 
-    // No token and a wrong token are refused before anything starts.
-    for token in ["", "landfall_wrong"] {
+    // A name that is not only letters, digits, - and _ is refused before anything starts.
+    for name in ["ada.b", "-ada"] {
         let said: Said = stack
-            .helper("ada", token)
+            .helper(name)
             .err()
             .expect("the helper should be refused")
             .into();
         assert!(
-            said.text.contains("refused this agent's token"),
+            said.text
+                .contains("The request was refused because the agent's name"),
             "{}",
             said.text
         );
@@ -709,7 +652,7 @@ fn tokens_and_problems(format: &str) {
     }
     assert!(!stack.place.join("folders").exists());
 
-    // A request with no token that claims a huge body is refused, and the server keeps answering.
+    // A request naming no agent that claims a huge body is refused, and the server keeps answering.
     let mut huge =
         std::net::TcpStream::connect(stack.address.trim_start_matches("http://")).unwrap();
     huge.write_all(
@@ -718,7 +661,7 @@ fn tokens_and_problems(format: &str) {
     .unwrap();
     let mut status = String::new();
     BufReader::new(&huge).read_line(&mut status).unwrap();
-    // 413, not 401: the size is refused before the token is looked at.
+    // 413, not 401: the size is refused before the name is looked at.
     assert!(status.starts_with("HTTP/1.1 413"), "{status}");
     // The server reads no more of that body: what the sender goes on sending ends the connection.
     huge.set_read_timeout(Some(Duration::from_secs(10)))
@@ -753,8 +696,8 @@ fn tokens_and_problems(format: &str) {
 
     // Ada makes every request as MCP tools on SHA-256 and on the command line on SHA-1, and bob the other way.
     let ada_mcp = format == "sha256";
-    let ada = stack.helper("ada", &ada_token).unwrap().by_mcp(ada_mcp);
-    let bob = stack.helper("bob", &bob_token).unwrap().by_mcp(!ada_mcp);
+    let ada = stack.helper("ada").unwrap().by_mcp(ada_mcp);
+    let bob = stack.helper("bob").unwrap().by_mcp(!ada_mcp);
     assert_problem(&ada.ask(&["check"]));
     let ada_folder = ada.start();
     assert_problem(&ada.ask(&["done"]));
@@ -789,6 +732,7 @@ fn tokens_and_problems(format: &str) {
     let said = bob.ask(&["done"]);
     assert!(said.text.contains("check good failed"), "{}", said.text);
     assert_problem(&said);
+    assert_eq!(stack.tip(), ada_landed);
     let said = ada.ask(&["state"]);
     assert!(
         said.text
@@ -816,73 +760,23 @@ fn tokens_and_problems(format: &str) {
     shell.kill().unwrap();
     shell.wait().unwrap();
 
-    // A new token refuses the old one at once and changes nothing, and an agent given the new one works on.
-    let ada_folder = ada.start();
-    commit(&ada_folder, "b.txt", "more\n");
-    let new_token = stack.new_token();
-    assert_ne!(new_token, ada_token);
-    let said = ada.ask(&["done"]);
-    assert!(
-        said.text.contains("refused this agent's token"),
-        "{}",
-        said.text
-    );
-    // Once the helper has heard the refusal itself, it stays, so the agent is still told what to do.
-    let started = Instant::now();
-    while !fs::read_to_string(stack.place.join("helper-ada.log"))
-        .unwrap()
-        .contains("the server refused this agent's token")
-    {
-        assert!(
-            started.elapsed() < Duration::from_secs(60),
-            "the helper never heard the refusal"
-        );
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    let said = ada.ask(&["done"]);
-    assert!(
-        said.text.contains("refused this agent's token"),
-        "{}",
-        said.text
-    );
-    assert_problem(&said);
-    assert_eq!(stack.tip(), ada_landed);
-    stack.kill("bob");
-    let bob = stack.helper("bob", &new_token).unwrap().by_mcp(!ada_mcp);
-    let bob_folder = bob.start_over();
-    commit(&bob_folder, "c.txt", "bob\n");
-    let said = bob.ask(&["done"]);
-    assert_eq!(said.code, 0, "{}", said.text);
-    assert_ne!(stack.tip(), ada_landed);
-
     assert_logs_clean(&stack);
 }
 
 #[test]
-fn one_token_lets_agents_in_and_problems_say_what_to_do_sha1() {
-    tokens_and_problems("sha1");
+fn agents_name_themselves_and_problems_say_what_to_do_sha1() {
+    names_and_problems("sha1");
 }
 
 #[test]
-fn one_token_lets_agents_in_and_problems_say_what_to_do_sha256() {
-    tokens_and_problems("sha256");
+fn agents_name_themselves_and_problems_say_what_to_do_sha256() {
+    names_and_problems("sha256");
 }
 
 fn helpers_and_servers_start_again(format: &str) {
     let mut stack = Stack::new(format);
-    let (ada_token, bob_token) = (stack.token(), stack.token());
 
-    // A token file that cannot be read is a problem that says what to do.
-    let said: Said = Command::new(LANDFALL)
-        .args(["helper", "--server", &stack.address, "--name", "ada"])
-        .arg("--token-file")
-        .arg(stack.place.join("no-such-token"))
-        .output()
-        .unwrap()
-        .into();
-    assert_problem(&said);
-
-    let mut ada = stack.helper("ada", &ada_token).unwrap();
+    let mut ada = stack.helper("ada").unwrap();
 
     // A second helper whose socket cannot be opened says what to do, and leaves the working one alone.
     fs::write(stack.place.join("a-file"), "").unwrap();
@@ -890,14 +784,13 @@ fn helpers_and_servers_start_again(format: &str) {
         .current_dir(&stack.place)
         .args(["helper", "--server", &stack.address, "--name", "ada"])
         .args(["--folders", "folders", "--socket", "a-file/ada.sock"])
-        .env("LANDFALL_TOKEN", &ada_token)
         .output()
         .unwrap()
         .into();
     assert_problem(&said);
     let said = ada.ask(&["start"]);
     assert_eq!(said.code, 0, "{}", said.text);
-    let bob = stack.helper("bob", &bob_token).unwrap();
+    let bob = stack.helper("bob").unwrap();
     // Two agents on one machine start work at the same moment, and each gets its folder.
     let starting = {
         let bob = bob.clone();
@@ -959,9 +852,7 @@ fn helpers_and_servers_start_again(format: &str) {
             .success()
     );
     let folders = stack.place.join("folders");
-    ada = stack
-        .helper_in("ada", &ada_token, &ada_folder, &folders)
-        .unwrap();
+    ada = stack.helper_in("ada", &ada_folder, &folders).unwrap();
     let said = ada.ask(&["done"]);
     assert_eq!(said.code, 0, "{}", said.text);
     assert_eq!(
@@ -970,7 +861,7 @@ fn helpers_and_servers_start_again(format: &str) {
     );
 
     // A second helper for bob takes over, and the first stops saying what to do.
-    let bob = stack.helper("bob", &bob_token).unwrap();
+    let bob = stack.helper("bob").unwrap();
     let started = Instant::now();
     let stopped = loop {
         let log = fs::read_to_string(stack.place.join("helper-bob.log")).unwrap();
@@ -1041,10 +932,9 @@ fn state(agent: &Agent) -> String {
 
 fn open_work_outlives_a_restart(format: &str) {
     let mut stack = Stack::new(format);
-    let (ada_token, bob_token, cy_token) = (stack.token(), stack.token(), stack.token());
-    let ada = stack.helper("ada", &ada_token).unwrap();
-    let bob = stack.helper("bob", &bob_token).unwrap();
-    let cy = stack.helper("cy", &cy_token).unwrap();
+    let ada = stack.helper("ada").unwrap();
+    let bob = stack.helper("bob").unwrap();
+    let cy = stack.helper("cy").unwrap();
 
     // Ada and bob each change a file that check good reads, so they share it.
     let ada_folder = ada.start();
@@ -1133,6 +1023,7 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
 
     // The server starts with working defaults, run from any folder of the repository.
     let (serving, said) = serve_in(&repo.join("docs"), "127.0.0.1:0", log(&place, "server"));
+    let said_on_start = said.clone();
     let address = said
         .lines()
         .next()
@@ -1159,7 +1050,6 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
         address,
         serving,
         helpers: HashMap::new(),
-        tokens: vec![],
         connected: vec![],
     };
 
@@ -1185,27 +1075,24 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
         &checks.replace("[checks]\n", "[checks]\ngood = \"cat a.txt\"\n"),
     );
 
-    // One command makes the server's token, leaves it for the owner without showing it, and prints the line each agent's machine runs.
-    let said = owner(&repo, &["new-token"]);
-    let token = handed(&said);
-    stack.tokens.push(token.clone());
-    let connect = said
-        .text
-        .lines()
-        .map(str::trim)
-        .find(|line| line.starts_with("curl "))
-        .unwrap_or_else(|| panic!("new-token printed no connect command: {}", said.text))
-        .to_string();
+    // The server listens only where this machine alone reaches it, since it checks no key itself.
+    let said = owner(&repo, &["serve", "--listen", "0.0.0.0:0"]);
+    assert_eq!(said.code, 2, "{}", said.text);
     assert!(
-        connect.ends_with(&format!(
-            "| sh -s -- connect --server {} --name <name>",
-            stack.address
-        )),
+        said.text
+            .contains("0.0.0.0:0 is not an address of this machine only"),
         "{}",
         said.text
     );
-    let connect = connect.replace("<name>", "ada");
-    // Ada's machine runs the one command new-token printed, with its name: it installs Landfall from the
+    assert_problem(&said);
+
+    let connect = said_on_start
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("curl "))
+        .unwrap()
+        .replace("<name>", "ada");
+    // Ada's machine runs the one command serve printed, with its name: it installs Landfall from the
     // release, with no Rust and no git, starts the helper, and gives Claude Code the tools.
     let home = place.join("ada-home");
     fs::create_dir_all(&home).unwrap();
@@ -1227,13 +1114,7 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
     );
     let download = released::release(&place.join("release"));
     stack.connected.push(home.clone());
-    let said = Said::from(released::paste(
-        &connect,
-        &home,
-        &path,
-        &download,
-        &[("LANDFALL_TOKEN", &token)],
-    ));
+    let said = Said::from(released::paste(&connect, &home, &path, &download, &[]));
     assert_eq!(said.code, 0, "{}", said.text);
     assert!(
         said.text.contains(&format!(
@@ -1271,13 +1152,7 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
     // Connecting again, as after a restart, replaces the helper the first connect started,
     // and a Claude Code that cannot add the tools is named as such, not as missing.
     fs::write(&claude, "#!/bin/sh\n[ \"$2\" = add ] && exit 1\nexit 0\n").unwrap();
-    let said = Said::from(released::paste(
-        &connect,
-        &home,
-        &path,
-        &download,
-        &[("LANDFALL_TOKEN", &token)],
-    ));
+    let said = Said::from(released::paste(&connect, &home, &path, &download, &[]));
     assert_eq!(said.code, 0, "{}", said.text);
     assert!(
         said.text.contains(&format!(
@@ -1295,8 +1170,7 @@ fn an_owner_starts_landfall_on_a_repository(format: &str) {
 
     // A mistake in the checks stops a server starting and the agent's start, naming
     // the setting by its line and a right value, and quoting nothing of the file.
-    let bob_token = stack.token();
-    let bob = stack.helper("bob", &bob_token).unwrap();
+    let bob = stack.helper("bob").unwrap();
     let says = |said: &Said, wanted: &[&str]| {
         assert_problem(said);
         assert!(!said.text.contains(SECRET), "{}", said.text);
@@ -1523,11 +1397,10 @@ fn slow_checks_answer_through_cloudflare(format: &str) {
             .lines()
             .count()
     };
-    let token = stack.token();
     // Cloudflare cuts a request off at 100 seconds; this one cuts it at 25, so no request here may wait that long.
     let cloudflare = Cloudflare::new(&stack.address, Duration::from_secs(25));
     let ada = stack
-        .helper_at("ada", &token, &cloudflare.address)
+        .helper_at("ada", &cloudflare.address)
         .unwrap()
         .by_mcp(format == "sha256");
     let folder = ada.start();
@@ -1602,12 +1475,10 @@ fn known_checks_answer_in_a_few_calls(format: &str) {
         fs::write(place.join("source").join("shared"), "shared\n").unwrap();
         toml
     });
-    let token = stack.token();
-    let ada = stack.helper("ada", &token).unwrap();
+    let ada = stack.helper("ada").unwrap();
     let folder = ada.start();
     for other in ["bob", "cy"] {
-        let other_token = stack.token();
-        stack.helper(other, &other_token).unwrap().start();
+        stack.helper(other).unwrap().start();
     }
     // Ada changes a file two checks read, so each run asks whether bob and cy change it too.
     fs::write(folder.join("shared"), "changed\n").unwrap();
@@ -1659,13 +1530,12 @@ fn known_checks_answer_in_a_few_calls_sha256() {
 /// A helper of an earlier release, which says hello with nothing, is refused in
 /// plain words, so it never takes calls it cannot read.
 fn an_earlier_helper_is_refused(format: &str) {
-    let mut stack = Stack::new(format);
-    let token = stack.token();
+    let stack = Stack::new(format);
     let address = stack.address.trim_start_matches("http://").to_string();
     let mut http = std::net::TcpStream::connect(&address).unwrap();
     write!(
         http,
-        "POST /helper/hello HTTP/1.1\r\nHost: {address}\r\nLandfall-Agent: ada\r\nAuthorization: Bearer {token}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+        "POST /helper/hello HTTP/1.1\r\nHost: {address}\r\nLandfall-Agent: ada\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
     )
     .unwrap();
     let mut answer = String::new();

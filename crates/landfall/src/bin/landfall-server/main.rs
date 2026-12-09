@@ -1,6 +1,6 @@
 //! The `landfall-server` program, the one that keeps the repository. It picks
 //! each part the server uses once and hands them to the core, and it holds
-//! the owner's commands: set up, make the server's token, the setup of a
+//! the owner's commands: set up, the setup of a
 //! Mac that serves a GitHub repository (setup.rs), and turning it off and on
 //! (power.rs).
 
@@ -12,7 +12,6 @@ use std::time::Duration;
 
 use landfall_core::{Flow, FrontDoor, GitWork, Parts};
 use landfall_door::link::{HelperChecks, HelperFiles, HelperLink};
-use landfall_door::token;
 
 mod lock;
 mod power;
@@ -22,7 +21,6 @@ const USAGE: &str = "\
 landfall-server serve [--branch <name>] [--listen <address>] [--copy-to <owner/name>]
 landfall-server init
 landfall-server setup <owner/name> --address <host name> [--branch <name>] [--listen <address>]
-landfall-server new-token
 landfall-server stop [<name>]
 landfall-server start [<name>]
 landfall-server --version
@@ -30,8 +28,6 @@ landfall-server --version
     and --data <folder> another place for Landfall's data than <git folder>/landfall.
     setup makes a Mac serve a GitHub repository to cloud agents through a
     Cloudflare Tunnel at that host name, starting at each login.
-    new-token makes the one token every agent sends with its own name, in
-    place of any token before, which is refused from then on.
     stop turns off the tunnel and the server setup made, and keeps them off
     when you log in; start turns them on again and says if the address answers.
     Name the repository, such as masthead, only if setup serves more than one.
@@ -40,10 +36,7 @@ landfall-server --version
 /// The server's own settings file, in the data folder, so it is no check's input.
 const SERVER_SETTINGS: &str = "settings.toml";
 
-/// The file in the data folder where serve keeps the address it listens at.
-const ADDRESS: &str = "address";
-
-/// Where the server listens when nothing says otherwise.
+/// Where the server listens when nothing says otherwise: this machine only, since the lock at Cloudflare's edge is the one check of who comes in (ADR-0023).
 const LISTEN: &str = "127.0.0.1:7777";
 
 /// What `init` writes into the repository's working folder.
@@ -69,7 +62,6 @@ fn main() -> ExitCode {
         Some("serve") => serve(&args[1..]),
         Some("init") => init(&args[1..]),
         Some("setup") => setup::setup(&args[1..]),
-        Some("new-token") => new_token(&args[1..]),
         Some("stop") => power::stop(&args[1..]),
         Some("start") => power::start(&args[1..]),
         Some("--version" | "version") => {
@@ -311,7 +303,7 @@ fn serve(args: &[String]) -> Result<(), String> {
         None => None,
     };
     let link = HelperLink::new(&settings.branch, git.clone());
-    let door = landfall_door::server::open(&settings.listen, data.clone(), link.clone())
+    let door = landfall_door::server::open(&settings.listen, link.clone())
         .map_err(|f| {
             format!(
                 "{}; set listen in {} or give --listen an address of this machine that is free, such as \"{LISTEN}\".",
@@ -335,13 +327,6 @@ fn serve(args: &[String]) -> Result<(), String> {
         ),
     };
     let address = format!("http://{}", door.address());
-    // new-token names this address, which a flag may have changed from the settings file.
-    std::fs::write(data.join(ADDRESS), &address).map_err(|e| {
-        format!(
-            "Could not write {} ({e}); give --data a folder Landfall may write.",
-            data.join(ADDRESS).display()
-        )
-    })?;
     let mut said = format!("Landfall is listening at {address}\n");
     said += &format!(
         "It lands work on the branch {} of {}.\n",
@@ -369,8 +354,7 @@ fn serve(args: &[String]) -> Result<(), String> {
         );
     }
     said += &format!(
-        "To connect agents, make the server's token once with: landfall-server new-token\n\
-         then run this on each agent's machine, with the token in LANDFALL_TOKEN, a name of its own, and your tunnel's address in place of this one if it has one:\n    {}\n",
+        "To connect agents, run this on each agent's machine, with a name of its own, and your tunnel's address in place of this one if it has one:\n    {}\n",
         connect(&address, "<name>")
     );
     // Said in one write, so a reader that stops after the first line never cuts the rest off.
@@ -384,7 +368,7 @@ fn serve(args: &[String]) -> Result<(), String> {
 /// Where the newest release's install script is downloaded from.
 const INSTALL: &str = "https://github.com/kyroco/landfall/releases/latest/download/install.sh";
 
-/// The one command an agent's machine runs, with the server's token in LANDFALL_TOKEN, to install Landfall and reach the server at `address`.
+/// The one command an agent's machine runs to install Landfall and reach the server at `address`.
 fn connect(address: &str, name: &str) -> String {
     format!("curl -fsSL {INSTALL} | sh -s -- connect --server {address} --name {name}")
 }
@@ -470,27 +454,4 @@ fn write_new(file: &Path, text: &str) -> Result<bool, String> {
             file.display()
         )),
     }
-}
-
-fn new_token(args: &[String]) -> Result<(), String> {
-    let place = place(args)?;
-    // The address the server last listened at, or where it will listen when it never ran.
-    let address = match std::fs::read_to_string(place.data.join(ADDRESS)) {
-        Ok(address) => address,
-        Err(_) => format!("http://{}", server_settings(args, &place)?.listen),
-    };
-    let had = token::exists(&place.data);
-    let (token, _) = token::make(&place.data).map_err(|f| format!("{}.", f.0))?;
-    if had {
-        println!("The server's old token is refused from this request on.");
-    }
-    let file = token::hand_out(&place.data, &token).map_err(|f| format!("{}.", f.0))?;
-    print!(
-        "The server's token is in {}, as the line LANDFALL_TOKEN=..., which only you may read; it is not shown here.\n\
-         Every agent uses it with a name of its own. Put that line where each agent runs (in Claude: Project settings, then Cloud environment, then the gear, under Environment variables), then delete the file.\n\
-         On each agent's machine, with LANDFALL_TOKEN set, run this, with your tunnel's address in place of this one if it has one:\n    {}\n",
-        file.display(),
-        connect(&address, "<name>")
-    );
-    Ok(())
 }

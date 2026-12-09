@@ -1,7 +1,7 @@
 [package]
 name = "landfall-door"
 version = "0.1.0"
-description = "Landfall's front door: the server takes the five requests over the network with a token per agent, and the helper beside each agent carries them and answers the server's calls."
+description = "Landfall's front door: the server takes the five requests over the network from agents that name themselves, and the helper beside each agent carries them and answers the server's calls."
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -11,8 +11,6 @@ landfall-core = { path = "../core" }
 base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# A token is kept only as its hash, so a copy of the agents file gives no one a way in.
-sha2 = "0.10"
 # Pinned: the workspace patches this exact version from vendor/tiny_http (ADR-0012).
 tiny_http = "=0.12.0"
 # The platform's own trust store, so the server's HTTPS address is trusted as the machine trusts it.

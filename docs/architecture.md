@@ -71,7 +71,7 @@ the program chooses each part, and the core never does.
 | Running a check | `CheckRunner` | On the agent's own machine, through the helper: `crates/checks` (ADR-0007) | LAND-5 |
 | Keeping an agent's news | `NewsDesk` | One SQLite file on the server; the core answers open waits | LAND-8 |
 | Keeping each agent's open work | `WorkBook` | One SQLite file on the server: `crates/work` (ADR-0015) | LAND-20 |
-| Taking requests from agents | `FrontDoor` | Five requests over HTTP, each with an agent's name and token, carried by the helper from the command line or from MCP tools: `WebDoor` in `crates/door` (ADR-0012, ADR-0013) | LAND-13, LAND-14 |
+| Taking requests from agents | `FrontDoor` | Five requests over HTTP, each with an agent's name, carried by the helper from the command line or from MCP tools: `WebDoor` in `crates/door` (ADR-0012, ADR-0013) | LAND-13, LAND-14 |
 
 A real part is a crate of its own under `crates/`. It depends on the core and
 fills one point. Adding, removing or swapping a part changes no line of the
@@ -87,7 +87,6 @@ core.
 | Each agent's open work | `WorkBook` (`crates/work`) | Every agent's open work as last kept: where it started, the landings since, the checks it shares |
 | An agent's folder and the checkout behind it | `AgentFiles` (`crates/folder`) | The folder's path, the commit handed in, the content id and bytes of a path in it now, and what a run read; it takes a merge in as a git pack. The folder is a git repository, so the pack of an agent's new commits comes from the git part (`GitWork`) opened on it, not from here |
 | The machine key and the lock's settings (`machine-key` and `lock.toml` in the server's data folder) | `crates/landfall/src/bin/landfall-server/lock.rs`, which `setup` and `start` call | The lock for an address, if this Mac holds it; it makes or mends the lock in Cloudflare, and proves it holds (ADR-0022) |
-| The server's token (the `token` file in the server's data folder) | `crates/door/src/token.rs`, which the owner's `new-token` and `setup` call | Whether a token is the server's, and whether a name fits; it makes a new token in place of the old (ADR-0020) |
 
 No other part reads or writes these. The results part never reads a file of
 the repository itself: the flow hands it a way to ask the git part for the
@@ -148,7 +147,7 @@ content of a path in the merged commit.
   in the server's data folder, `<git folder>/landfall` by default, so they are
   no check's input; a flag wins over that file. The key for GitHub is only
   ever read from the machine setting `LANDFALL_GITHUB_TOKEN`. The owner's
-  commands are on `landfall-server`: `serve`, `init`, `new-token`,
+  commands are on `landfall-server`: `serve`, `init`,
   `setup`, which makes a Mac serve a GitHub repository with one line, and
   `stop` and `start`, which turn what setup made off and on (ADR-0019,
   ADR-0020, ADR-0021).

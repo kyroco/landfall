@@ -152,8 +152,8 @@ fn said(out: &Output) -> String {
     )
 }
 
-/// The answer the server at `listen` gives to `ask` from the agent `name`, sent with no token or with `token`.
-fn status(listen: &str, name: &str, token: Option<&str>) -> String {
+/// The answer the server at `listen` gives to `ask` from the agent `name`.
+fn status(listen: &str, name: &str) -> String {
     let mut curl = Command::new("curl");
     curl.args([
         "-s",
@@ -167,9 +167,6 @@ fn status(listen: &str, name: &str, token: Option<&str>) -> String {
         "{}",
     ])
     .args(["-H", &format!("Landfall-Agent: {name}")]);
-    if let Some(token) = token {
-        curl.args(["-H", &format!("Authorization: Bearer {token}")]);
-    }
     let out = curl
         .arg(format!("http://{listen}/ask"))
         .env_remove("HTTPS_PROXY")
@@ -270,16 +267,16 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
                 .unwrap()
         };
         let setup = || setup_at("landfall.invalid");
-        // Stopped while it waits for the paste, the token is made again on the next run; the owner copied the API token and pasted the key before.
+        // Stopped while it waits for the key's paste, the key is handed over again on the next run; the owner copied the API token before.
         let mut stopped = setup();
         let mut held = stopped.stdin.take().unwrap();
-        held.write_all(b"\n\n").unwrap();
+        held.write_all(b"\n").unwrap();
         let mut before = String::new();
         for line in BufReader::new(stopped.stdout.take().unwrap()).lines() {
             let line = line.unwrap();
             before += &line;
             before.push('\n');
-            if line.contains("Paste the line and save") {
+            if line.contains("Paste the key and save") {
                 break;
             }
         }
@@ -293,7 +290,7 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
         stopped.kill().unwrap();
         stopped.wait().unwrap();
         drop(held);
-        // Stopped while the token is on the clipboard, setup still leaves the clipboard empty.
+        // Stopped while the key is on the clipboard, setup still leaves the clipboard empty.
         let emptied = (0..50).any(|_| {
             std::thread::sleep(std::time::Duration::from_millis(200));
             fs::read_to_string(home.join("clipboard-now"))
@@ -311,7 +308,7 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
             made.iter().any(
                 |asked| asked.starts_with("POST /accounts/0123abcd/access/apps ")
                     && asked.contains("\"domain\":\"landfall.invalid\"")
-                    && asked.contains("\"read_service_tokens_from_header\":\"Landfall-Key\"")
+                    && asked.contains("\"read_service_tokens_from_header\":\"Authorization\"")
                     && asked.contains("\"service_auth_401_redirect\":true")
                     && asked.contains("\"decision\":\"non_identity\"")
                     && asked.contains("\"token_id\":\"standin-token\"")
@@ -326,11 +323,18 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
         let held_clipboard = fs::read_to_string(home.join("clipboard")).unwrap();
         assert!(
             held_clipboard.starts_with("\n{\"cf-access-client-id\":\"standin-id\",\"cf-access-client-secret\":\"secret-1\"}\n\n"),
-            "the API token is cleared, then the key is on the clipboard and cleared: {held_clipboard}"
+            "the API token is cleared, then the key is on the clipboard and cleared when setup stops: {held_clipboard}"
         );
         assert!(!before.contains("secret-1"), "{before}");
         assert!(!before.contains(API_TOKEN), "{before}");
-        assert!(before.contains("header name Landfall-Key"), "{before}");
+        // One Network secret in the cloud's settings carries the key, in the one header Cloudflare reads it from, and Landfall's own tokens from before go.
+        for step in [
+            "Under Network secrets, choose Add secret: the host is landfall.invalid, the header name is Authorization, clear the prefix if the form shows one",
+            "if Environment variables holds LANDFALL_TOKEN, or LANDFALL_TOKEN_W1 and the like, delete them",
+            "If you already made a token with them, as for an earlier setup, copy that one",
+        ] {
+            assert!(before.contains(step), "{before}");
+        }
         let data = copy.join("landfall");
         for file in fs::read_dir(&data).unwrap() {
             let file = file.unwrap().path();
@@ -351,7 +355,6 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
                 & 0o777,
             0o600
         );
-        let unpasted = token_in(&fs::read_to_string(home.join("clipboard")).unwrap());
         fs::remove_file(home.join("clipboard")).unwrap();
         let mut run = setup();
         run.stdin.take().unwrap().write_all(b"\n").unwrap();
@@ -375,37 +378,19 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
             "auth login --hostname github.com --web --git-protocol https --scopes workflow\n\
              auth refresh --hostname github.com --scopes workflow\n"
         );
-        // One token for every agent goes on the clipboard as the line the cloud's settings take, never on screen, then the clipboard is emptied.
-        let clipboard = fs::read_to_string(home.join("clipboard")).unwrap();
-        assert!(
-            clipboard.starts_with("LANDFALL_TOKEN=landfall_"),
-            "{clipboard}"
+        // The same key, whose paste was never confirmed, goes on the clipboard again and nowhere else, and the clipboard is emptied.
+        assert_eq!(
+            fs::read_to_string(home.join("clipboard")).unwrap(),
+            "{\"cf-access-client-id\":\"standin-id\",\"cf-access-client-secret\":\"secret-1\"}\n\n"
         );
-        assert!(
-            clipboard.ends_with("\n\n\n"),
-            "the clipboard is emptied at the end"
-        );
-        let token = token_in(&clipboard);
-        assert!(!first.contains(&token), "{first}");
-        // The command that makes a new token names the server's own folder, so it reaches the server's token.
-        assert!(
-            first.contains(&format!(
-                "landfall-server new-token --repo {}",
-                copy.display()
-            )),
-            "{first}"
-        );
-        assert!(
-            first.contains("add landfall.invalid under Network access to Allowed domains"),
-            "{first}"
-        );
-        // Any number of agents, each with a name of its own and the one token, get past the token check.
+        assert!(!first.contains("secret-1"), "{first}");
+        assert!(!first.contains("LANDFALL_TOKEN="), "{first}");
+        // Any number of agents, each with a name of its own and no key of Landfall's, get past the server's check.
         for name in ["w1", "LAND-26", "any_other"] {
-            assert_ne!(status(&listen, name, Some(&token)), "401", "{name}");
+            assert_ne!(status(&listen, name), "401", "{name}");
         }
-        assert_eq!(status(&listen, "w1", Some(&unpasted)), "401");
-        assert_eq!(status(&listen, "w1", Some("landfall_wrong")), "401");
-        assert_eq!(status(&listen, "w1", None), "401");
+        assert_eq!(status(&listen, "no.dots"), "401");
+        assert_eq!(status(&listen, ""), "401");
         assert_eq!(
             git(&copy, &["rev-parse", "landing"]),
             git(&origin, &["rev-parse", "landing"])
@@ -481,23 +466,29 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
             "Cloudflare's sign-in and the tunnel are made once"
         );
 
-        // A Mac set up by 0.1.2, with a token per agent: setup makes the one token and drops the old ones.
-        fs::remove_file(copy.join("landfall/token")).unwrap();
-        fs::write(copy.join("landfall/agents"), "w1 0123\nw2 4567\n").unwrap();
-        let mut run = setup();
-        run.stdin.take().unwrap().write_all(b"\n").unwrap();
-        let out = run.wait_with_output().unwrap();
+        // A Mac set up by 0.1.2 or 0.1.3 holds Landfall's own tokens: setup throws them away and asks for no paste.
+        let old = [
+            "token",
+            "token-line",
+            "setup-waiting",
+            "agents",
+            "agents.lock",
+        ];
+        for file in old {
+            fs::write(data.join(file), "landfall_old\n").unwrap();
+        }
+        let out = released::paste(&one_line, &home, &path, &download, &wait);
         let moved = said(&out);
+        assert!(out.status.success(), "{moved}");
         assert!(
-            moved.contains("The tokens per agent from before are no longer used"),
+            moved.contains(
+                "The machine key is the same as before; the cloud's settings need no change for it."
+            ),
             "{moved}"
         );
-        assert!(!copy.join("landfall/agents").exists());
-        let old = token;
-        let token = token_in(&fs::read_to_string(home.join("clipboard")).unwrap());
-        assert_ne!(token, old);
-        assert_eq!(status(&listen, "w1", Some(&old)), "401");
-        assert_ne!(status(&listen, "w1", Some(&token)), "401");
+        for file in old {
+            assert!(!data.join(file).exists(), "{file}");
+        }
         let clipboard = fs::read_to_string(home.join("clipboard")).unwrap();
 
         // GitHub moved and nothing landed through Landfall: setup brings Landfall level, and keeps the agents.
@@ -507,7 +498,7 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
         let out = released::paste(&one_line, &home, &path, &download, &wait);
         let third = said(&out);
         assert!(
-            third.contains("The server keeps its token; every agent goes on using it."),
+            third.contains("The machine key is the same as before"),
             "{third}"
         );
         assert_eq!(
@@ -518,13 +509,11 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
             fs::read_to_string(home.join("clipboard")).unwrap(),
             clipboard
         );
-        assert_ne!(status(&listen, "w1", Some(&token)), "401");
-        // Neither the GitHub key nor a token is ever written to the running server's log.
+        assert_ne!(status(&listen, "w1"), "401");
+        // Neither the GitHub key nor the machine key is ever written to the running server's log.
         let log = fs::read_to_string(&server_log).unwrap();
         assert!(!log.contains("stand-in-github-key"), "{log}");
-        for held in [&token, &old, &unpasted] {
-            assert!(!log.contains(held.as_str()), "{log}");
-        }
+        assert!(!log.contains("secret-1"), "{log}");
 
         // The owner stops Landfall: the tunnel goes first, then the server, and neither comes back at login.
         let server_command = |command: &str| {
@@ -556,7 +545,7 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
             );
             assert!(home.join(format!("landfall/off/{label}.plist")).is_file());
         }
-        assert_eq!(status(&listen, "w1", Some(&token)), "000");
+        assert_eq!(status(&listen, "w1"), "000");
 
         // Started again from where stop or the owner's own hands put the launch agents: the server first, then the tunnel, and the address is checked.
         let out = server_command("start");
@@ -581,7 +570,7 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
             );
             assert!(!home.join(format!("landfall/off/{label}.plist")).exists());
         }
-        let answer = status(&listen, "w1", Some(&token));
+        let answer = status(&listen, "w1");
         assert!(answer != "401" && answer != "000", "{answer}");
 
         // GitHub's branch rewritten while nothing landed: setup follows it.
@@ -642,11 +631,7 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
             "{split}"
         );
         assert_eq!(git(&copy, &["rev-parse", "landing"]), landed);
-        assert_eq!(
-            status(&listen, "w1", None),
-            "401",
-            "the server keeps running"
-        );
+        assert_eq!(status(&listen, ""), "401", "the server keeps running");
 
         // Another program on the address: setup says the server did not answer, not that all is well.
         git(
@@ -890,7 +875,7 @@ impl Cloudflare {
             let listen = listen.to_string();
             move |method, path, headers, body| {
                 let key = format!(
-                    "landfall-key: {{\"cf-access-client-id\":\"standin-id\",\"cf-access-client-secret\":\"secret-{}\"}}",
+                    "authorization: {{\"cf-access-client-id\":\"standin-id\",\"cf-access-client-secret\":\"secret-{}\"}}",
                     account.lock().unwrap().secrets
                 );
                 let through = match lets.load(Ordering::SeqCst) {
@@ -986,15 +971,6 @@ fn serve(answer: impl Fn(&str, &str, &str, &str) -> (u16, String) + Send + 'stat
 }
 
 /// The token in the newest line setup put on the clipboard.
-fn token_in(clipboard: &str) -> String {
-    clipboard
-        .lines()
-        .rev()
-        .find_map(|line| line.strip_prefix("LANDFALL_TOKEN="))
-        .unwrap()
-        .to_string()
-}
-
 fn asked_twice(home: &Path) -> bool {
     let asked = fs::read_to_string(home.join("cloudflared-asked")).unwrap();
     asked.matches("tunnel login").count() > 1 || asked.matches("tunnel create").count() > 1

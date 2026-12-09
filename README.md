@@ -67,34 +67,20 @@ You may also run `serve` in a working clone. If you do, do not commit on the
 branch Landfall serves in that folder; work in another clone, or on another
 branch.
 
-Agents on other machines need to reach the server's address. On a private
-network, start it with `landfall-server serve --listen 0.0.0.0:7777`; the
-commands it prints then name `0.0.0.0`, which agents must replace with the
-server machine's own address on that network, such as `192.168.1.20`. Or put
-an HTTPS tunnel (such as a Cloudflare Tunnel) in front of `127.0.0.1:7777`
-and give agents the tunnel's address. On a Mac, one line does all of this
+The server listens only on its own machine, and checks no key itself: it
+trusts every request that reaches it, and each agent gives its own name.
+Agents on other machines reach it through an HTTPS tunnel in front of
+`127.0.0.1:7777` that lets in only your agents, such as a Cloudflare Tunnel
+behind a Cloudflare Access machine key. On a Mac, one line does all of this
 for a GitHub repository, with the server and the tunnel starting by
-themselves: see `docs/run-on-a-mac.md`.
+themselves: see `docs/run-on-a-mac.md`. Give the key only to agents you
+trust: a holder is trusted to report check results, which every agent
+shares, and to give its own name.
 
-## 4. Make the server's token
+## 4. Connect each agent's machine
 
-In the server's copy of the repository, make the one token every agent uses:
-
-    landfall-server new-token
-
-It never shows the token: it leaves the line `LANDFALL_TOKEN=...` in a file
-only you may read, and prints where, and the one command to run on each
-agent's machine. Put that line where each agent runs, then delete the file.
-Give it only to agents you trust: a holder of the token is trusted
-to report check results, which every agent shares, and to give its own name.
-Running `new-token` again makes a new token and shuts out the old one.
-
-## 5. Connect each agent's machine
-
-On each agent's Linux machine, with the server's token in `LANDFALL_TOKEN`,
-run the command `new-token` printed, with a name of the agent's own, and with the address agents reach the server at
-(your tunnel's, or the server's own address on the network in place of
-`0.0.0.0`) in place of the one shown when they differ:
+On each agent's Linux machine, run the command `serve` printed, with a name
+of the agent's own, and with the tunnel's address in place of the one shown:
 
     curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh -s -- connect --server <address> --name ada
 
@@ -114,7 +100,7 @@ To try two agents on one Linux machine, give the second its own home folder:
 put `HOME=~/bob` in front of `sh` in bob's command, and in front of bob's
 `landfall` commands.
 
-## 6. Land work
+## 5. Land work
 
 Each agent works the same way, as commands or as the MCP tools `start_work`,
 `run_check`, `done`, `state` and `wait_for_news`:

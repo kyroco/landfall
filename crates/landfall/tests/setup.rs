@@ -234,6 +234,19 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
         let out = released::paste(INSTALL, &home, &path, &download, &[]);
         assert!(out.status.success(), "{}", said(&out));
         let server = home.join("bin/landfall-server");
+        // Before setup has run, stop and start say to run it.
+        for command in ["stop", "start"] {
+            let out = Command::new(&server)
+                .arg(command)
+                .env_clear()
+                .env("HOME", &home)
+                .env("PATH", &path)
+                .output()
+                .unwrap();
+            let unset = said(&out);
+            assert!(!out.status.success(), "{unset}");
+            assert!(unset.contains("run the setup line first"), "{unset}");
+        }
         let setup_at = |address: &str| {
             Command::new(&server)
                 .args([
@@ -368,6 +381,14 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
         );
         let token = token_in(&clipboard);
         assert!(!first.contains(&token), "{first}");
+        // The command that makes a new token names the server's own folder, so it reaches the server's token.
+        assert!(
+            first.contains(&format!(
+                "landfall-server new-token --repo {}",
+                copy.display()
+            )),
+            "{first}"
+        );
         assert!(
             first.contains("add landfall.invalid under Network access to Allowed domains"),
             "{first}"
@@ -661,6 +682,34 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
         // Running setup again, and start, asked Cloudflare's API nothing more: the lock is kept.
         assert_eq!(cloudflare.asked().len(), asked_of_cloudflare);
 
+        // The lock cannot be made, as when Cloudflare refuses the API token: a tunnel already running is stopped and kept off.
+        for file in ["lock.toml", "machine-key"] {
+            fs::rename(data.join(file), data.join(format!("{file}.kept"))).unwrap();
+        }
+        let launched = home.join("launched");
+        fs::write(launched.join("stopped"), "").unwrap();
+        let mut run = setup();
+        run.stdin.take().unwrap().write_all(b"\n").unwrap();
+        let out = run.wait_with_output().unwrap();
+        let unmade = said(&out);
+        assert!(!out.status.success(), "{unmade}");
+        assert!(
+            unmade.contains("The tunnel is stopped until the lock is in place"),
+            "{unmade}"
+        );
+        assert!(
+            fs::read_to_string(launched.join("stopped"))
+                .unwrap()
+                .contains("landfall.none.tunnel\n")
+        );
+        assert!(
+            home.join("landfall/off/landfall.none.tunnel.plist")
+                .is_file()
+        );
+        for file in ["lock.toml", "machine-key"] {
+            fs::rename(data.join(format!("{file}.kept")), data.join(file)).unwrap();
+        }
+
         // Nothing gets through the edge yet: setup says so and shows the tunnel's log.
         cloudflare.edge_lets(DOWN);
         let out = released::paste(&one_line, &home, &path, &download, &wait);
@@ -705,6 +754,25 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
                 .exists()
         );
         assert!(!data.join("machine-key").exists());
+        // start does not bring back a tunnel setup stopped for want of the lock.
+        let out = Command::new(&server)
+            .arg("start")
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", &path)
+            .envs(wait)
+            .output()
+            .unwrap();
+        let unlocked = said(&out);
+        assert!(!out.status.success(), "{unlocked}");
+        assert!(
+            unlocked.contains("has no lock at Cloudflare's edge; run the setup line again"),
+            "{unlocked}"
+        );
+        assert!(
+            home.join("landfall/off/landfall.none.tunnel.plist")
+                .is_file()
+        );
         cloudflare.edge_lets(KEY_ONLY);
 
         // A Cloudflare sign-in for another domain puts the address under it: setup says so instead of going on, after the lock for that address is made with a new key.

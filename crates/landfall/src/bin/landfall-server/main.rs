@@ -1,7 +1,8 @@
 //! The `landfall-server` program, the one that keeps the repository. It picks
 //! each part the server uses once and hands them to the core, and it holds
-//! the owner's commands: set up, make the server's token, and the setup of a
-//! Mac that serves a GitHub repository (setup.rs).
+//! the owner's commands: set up, make the server's token, the setup of a
+//! Mac that serves a GitHub repository (setup.rs), and turning it off and on
+//! (power.rs).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -13,6 +14,7 @@ use landfall_core::{Flow, FrontDoor, GitWork, Parts};
 use landfall_door::link::{HelperChecks, HelperFiles, HelperLink};
 use landfall_door::token;
 
+mod power;
 mod setup;
 
 const USAGE: &str = "\
@@ -20,6 +22,8 @@ landfall-server serve [--branch <name>] [--listen <address>] [--copy-to <owner/n
 landfall-server init
 landfall-server setup <owner/name> --address <host name> [--branch <name>] [--listen <address>]
 landfall-server new-token
+landfall-server stop [<name>]
+landfall-server start [<name>]
 landfall-server --version
     Run each but setup in the repository. --repo <path> names another repository,
     and --data <folder> another place for Landfall's data than <git folder>/landfall.
@@ -27,6 +31,9 @@ landfall-server --version
     Cloudflare Tunnel at that host name, starting at each login.
     new-token makes the one token every agent sends with its own name, in
     place of any token before, which is refused from then on.
+    stop turns off the tunnel and the server setup made, and keeps them off
+    when you log in; start turns them on again and says if the address answers.
+    Name the repository, such as masthead, only if setup serves more than one.
 ";
 
 /// The server's own settings file, in the data folder, so it is no check's input.
@@ -62,6 +69,8 @@ fn main() -> ExitCode {
         Some("init") => init(&args[1..]),
         Some("setup") => setup::setup(&args[1..]),
         Some("new-token") => new_token(&args[1..]),
+        Some("stop") => power::stop(&args[1..]),
+        Some("start") => power::start(&args[1..]),
         Some("--version" | "version") => {
             println!("landfall-server {}", env!("CARGO_PKG_VERSION"));
             Ok(())

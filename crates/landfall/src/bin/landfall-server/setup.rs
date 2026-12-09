@@ -93,11 +93,7 @@ pub fn setup(args: &[String]) -> Result<(), String> {
     let server = std::env::current_exe().map_err(|e| {
         format!("Could not tell where landfall-server is ({e}); run it by its full path.")
     })?;
-    let uid = output(Command::new("id").arg("-u"), "tell your user id")?;
-    let launch = Launch {
-        home: home.clone(),
-        uid,
-    };
+    let launch = Launch::new(&home)?;
     let server_label = format!("landfall.{}", asked.name);
     let tunnel_label = format!("landfall.{}.tunnel", asked.name);
 
@@ -133,9 +129,7 @@ pub fn setup(args: &[String]) -> Result<(), String> {
         ),
     )?;
 
-    let log = home
-        .join("Library/Logs")
-        .join(format!("landfall-{}.log", asked.name));
+    let log = server_log(&home, &asked.name);
     // An old log would hold an old start's lines, so the check below reads only this start's.
     let _ = std::fs::remove_file(&log);
     launch.start(
@@ -160,11 +154,25 @@ pub fn setup(args: &[String]) -> Result<(), String> {
 
     token_for(&asked, &data)?;
 
-    check(&asked, &log, &tunnel_log(&home, &asked))
+    let public = answers(
+        &asked.listen,
+        &asked.address,
+        &log,
+        &tunnel_log(&home, &asked.name),
+    )?;
+    println!(
+        "\nLandfall serves {} at {public}, and starts by itself when you log in.\n\
+         A request with no token is refused there, as it should be.\n\
+         An agent's machine connects with the server's token and a name of its own:\n    \
+         curl -fsSL {INSTALL} | sh -s -- connect --server {public} --name <name>\n\
+         landfall-server stop turns Landfall off on this Mac until landfall-server start.",
+        asked.repository
+    );
+    Ok(())
 }
 
 /// Prints one line of what setup is doing.
-fn say(line: &str) {
+pub(crate) fn say(line: &str) {
     println!("· {line}");
 }
 
@@ -193,7 +201,7 @@ fn terminal() -> Stdio {
 }
 
 /// Runs `command` and hands back what it printed, or a sentence saying what failed while doing `what`.
-fn output(command: &mut Command, what: &str) -> Result<String, String> {
+pub(crate) fn output(command: &mut Command, what: &str) -> Result<String, String> {
     let out = command
         .stdin(Stdio::null())
         .output()
@@ -463,13 +471,31 @@ fn copy(
 }
 
 /// Starts and stops the owner's launch agents.
-struct Launch {
-    home: PathBuf,
+pub(crate) struct Launch {
+    pub(crate) home: PathBuf,
     uid: String,
 }
 
 impl Launch {
-    fn stop(&self, label: &str) {
+    pub(crate) fn new(home: &Path) -> Result<Launch, String> {
+        Ok(Launch {
+            home: home.to_path_buf(),
+            uid: output(Command::new("id").arg("-u"), "tell your user id")?,
+        })
+    }
+
+    /// Where the launch agent `label` is kept while it is on.
+    pub(crate) fn plist(&self, label: &str) -> PathBuf {
+        self.home
+            .join(format!("Library/LaunchAgents/{label}.plist"))
+    }
+
+    /// Where `landfall-server stop` keeps the launch agent `label`, so it does not start at login.
+    pub(crate) fn off(&self, label: &str) -> PathBuf {
+        self.home.join(format!("landfall/off/{label}.plist"))
+    }
+
+    pub(crate) fn stop(&self, label: &str) {
         // Nothing to stop the first time, so a failure here says nothing.
         let _ = Command::new("launchctl")
             .args(["bootout", &format!("gui/{}/{label}", self.uid)])
@@ -481,12 +507,15 @@ impl Launch {
 
     /// Writes a launch agent that runs `program` at login and again if it stops, and starts it now.
     fn start(&self, label: &str, program: &[String], log: &Path) -> Result<(), String> {
-        let agents = self.home.join("Library/LaunchAgents");
-        let _ = std::fs::create_dir_all(&agents);
+        let plist = self.plist(label);
+        if let Some(agents) = plist.parent() {
+            let _ = std::fs::create_dir_all(agents);
+        }
         if let Some(logs) = log.parent() {
             let _ = std::fs::create_dir_all(logs);
         }
-        let plist = agents.join(format!("{label}.plist"));
+        // A copy put away by stop would come back over this one at the next start.
+        let _ = std::fs::remove_file(self.off(label));
         let strings: String = program
             .iter()
             .map(|arg| format!("    <string>{}</string>\n", xml(arg)))
@@ -509,11 +538,16 @@ impl Launch {
                  </plist>\n"
             ),
         )?;
+        self.load(label)
+    }
+
+    /// Starts the launch agent `label` from its file, now and at each login.
+    pub(crate) fn load(&self, label: &str) -> Result<(), String> {
         self.stop(label);
         output(
             Command::new("launchctl")
                 .args(["bootstrap", &format!("gui/{}", self.uid)])
-                .arg(&plist),
+                .arg(self.plist(label)),
             &format!("start {label} with launchctl"),
         )?;
         Ok(())
@@ -640,7 +674,7 @@ fn tunnel(
             asked.listen
         ),
     )?;
-    let log = tunnel_log(&launch.home, asked);
+    let log = tunnel_log(&launch.home, &asked.name);
     launch.start(
         label,
         &[
@@ -660,10 +694,16 @@ fn tunnel(
     Ok(())
 }
 
-/// Where the tunnel's launch agent writes what cloudflared says.
-fn tunnel_log(home: &Path, asked: &Asked) -> PathBuf {
+/// Where the server's launch agent writes what the server says.
+pub(crate) fn server_log(home: &Path, name: &str) -> PathBuf {
     home.join("Library/Logs")
-        .join(format!("landfall-{}-tunnel.log", asked.name))
+        .join(format!("landfall-{name}.log"))
+}
+
+/// Where the tunnel's launch agent writes what cloudflared says.
+pub(crate) fn tunnel_log(home: &Path, name: &str) -> PathBuf {
+    home.join("Library/Logs")
+        .join(format!("landfall-{name}-tunnel.log"))
 }
 
 /// Whether cloudflared named `address` with more after it, as it does for a host name outside the signed-in domain.
@@ -764,15 +804,21 @@ fn clipboard(text: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Shows the server answering on this Mac and through the tunnel, and says what is not working if anything is not.
-fn check(asked: &Asked, log: &Path, tunnel_log: &Path) -> Result<(), String> {
+/// Shows the server answering on this Mac and through the tunnel, and says
+/// what is not working if anything is not; gives back the public address.
+pub(crate) fn answers(
+    listen: &str,
+    address: &str,
+    log: &Path,
+    tunnel_log: &Path,
+) -> Result<String, String> {
     // Tests set a shorter wait, since nothing there makes a real tunnel.
     let wait = std::env::var("LANDFALL_SETUP_WAIT")
         .ok()
         .and_then(|seconds| seconds.parse().ok())
         .map_or(Duration::from_secs(120), Duration::from_secs);
     say("Checking the server answers on this Mac.");
-    let listening = format!("Landfall is listening at http://{}", asked.listen);
+    let listening = format!("Landfall is listening at http://{listen}");
     let started = Instant::now();
     let first = loop {
         let said = std::fs::read_to_string(log).unwrap_or_default();
@@ -784,22 +830,18 @@ fn check(asked: &Asked, log: &Path, tunnel_log: &Path) -> Result<(), String> {
     };
     // Another program on the same address would answer the checks below in this server's place.
     if first != listening
-        || !refused_unasked(
-            &format!("http://{}/ask", asked.listen),
-            Duration::from_secs(20),
-        )
+        || !refused_unasked(&format!("http://{listen}/ask"), Duration::from_secs(20))
     {
         let said = std::fs::read_to_string(log).unwrap_or_default();
         let lines: Vec<&str> = said.lines().collect();
         return Err(format!(
-            "The server did not answer on this Mac. Its log, {}, says:\n{}\nIf another program uses {}, give setup a free address, such as --listen {}.",
+            "The server did not answer on this Mac. Its log, {}, says:\n{}\nIf another program uses {listen}, give setup a free address, such as --listen {}.",
             log.display(),
             indent(&lines[lines.len().saturating_sub(5)..].join("\n")),
-            asked.listen,
-            next_address(&asked.listen)
+            next_address(listen)
         ));
     }
-    let public = format!("https://{}", asked.address);
+    let public = format!("https://{address}");
     say(&format!(
         "Checking the server answers at {public}; a new address can take a minute or two."
     ));
@@ -810,14 +852,7 @@ fn check(asked: &Asked, log: &Path, tunnel_log: &Path) -> Result<(), String> {
             last_lines(tunnel_log)
         ));
     }
-    println!(
-        "\nLandfall serves {} at {public}, and starts by itself when you log in.\n\
-         A request with no token is refused there, as it should be.\n\
-         An agent's machine connects with the server's token and a name of its own:\n    \
-         curl -fsSL {INSTALL} | sh -s -- connect --server {public} --name <name>",
-        asked.repository
-    );
-    Ok(())
+    Ok(public)
 }
 
 /// The address one port above `listen`, to suggest when `listen` is taken.

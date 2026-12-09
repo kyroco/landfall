@@ -147,9 +147,10 @@ content of a path in the merged commit.
   in the server's data folder, `<git folder>/landfall` by default, so they are
   no check's input; a flag wins over that file. The key for GitHub is only
   ever read from the machine setting `LANDFALL_GITHUB_TOKEN`. The owner's
-  commands are on `landfall-server`: `serve`, `init`, `new-token`, and
-  `setup`, which makes a Mac serve a GitHub repository with one line
-  (ADR-0019, ADR-0020).
+  commands are on `landfall-server`: `serve`, `init`, `new-token`,
+  `setup`, which makes a Mac serve a GitHub repository with one line, and
+  `stop` and `start`, which turn what setup made off and on (ADR-0019,
+  ADR-0020, ADR-0021).
 - "I am done" carries the agent's commits as a git pack, which the helper
   asks the git part for, and the flow takes in before the merge (ADR-0005,
   ADR-0012).

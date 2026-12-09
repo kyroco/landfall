@@ -67,10 +67,15 @@ in the cloud environment in place of the old:
 Give the token only to agents you trust: a holder is trusted to report check
 results, which every agent shares, and to give its own name.
 
-## Stopping it
+## Stopping and starting it
 
-    launchctl bootout gui/$(id -u)/landfall.masthead
-    launchctl bootout gui/$(id -u)/landfall.masthead.tunnel
+    landfall-server stop
+    landfall-server start
+
+`stop` takes the tunnel down, then the server, and keeps both off when you
+log in. `start` turns both on again, starts them at each login, and says
+whether the address answers. Name the repository, such as
+`landfall-server stop masthead`, only if the Mac serves more than one.
 
 ## Known limits
 

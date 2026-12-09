@@ -92,6 +92,7 @@ esac
         r#"mkdir -p "$HOME/launched"
 case "$1" in
 bootout)
+  echo "${2##*/}" >> "$HOME/launched/stopped"
   pid="$HOME/launched/${2##*/}.pid"
   if [ -f "$pid" ]; then kill "$(cat "$pid")" 2>/dev/null; rm -f "$pid"; fi ;;
 bootstrap)
@@ -400,6 +401,64 @@ fn one_line_makes_a_mac_serve_a_github_repository_and_running_it_again_keeps_wha
         for held in [&token, &old, &unpasted] {
             assert!(!log.contains(held.as_str()), "{log}");
         }
+
+        // The owner stops Landfall: the tunnel goes first, then the server, and neither comes back at login.
+        let server_command = |command: &str| {
+            Command::new(&server)
+                .arg(command)
+                .env_clear()
+                .env("HOME", &home)
+                .env("PATH", &path)
+                .env("LANDFALL_SETUP_WAIT", "1")
+                .output()
+                .unwrap()
+        };
+        let launched = home.join("launched");
+        fs::write(launched.join("stopped"), "").unwrap();
+        fs::write(launched.join("started"), "").unwrap();
+        let out = server_command("stop");
+        let stopped = said(&out);
+        assert!(out.status.success(), "{stopped}");
+        assert!(stopped.contains("stay off when you log in"), "{stopped}");
+        assert_eq!(
+            fs::read_to_string(launched.join("stopped")).unwrap(),
+            "landfall.none.tunnel\nlandfall.none\n"
+        );
+        for label in ["landfall.none", "landfall.none.tunnel"] {
+            assert!(
+                !home
+                    .join(format!("Library/LaunchAgents/{label}.plist"))
+                    .exists()
+            );
+            assert!(home.join(format!("landfall/off/{label}.plist")).is_file());
+        }
+        assert_eq!(status(&listen, "w1", Some(&token)), "000");
+
+        // Started again from where stop or the owner's own hands put the launch agents: the server first, then the tunnel, and the address is checked.
+        let out = server_command("start");
+        let started = said(&out);
+        assert!(
+            started.contains("Landfall's server and tunnel for none are started"),
+            "{started}"
+        );
+        assert!(!out.status.success(), "{started}");
+        assert!(
+            started.contains("not yet at https://landfall.invalid"),
+            "{started}"
+        );
+        assert_eq!(
+            fs::read_to_string(launched.join("started")).unwrap(),
+            "landfall.none\nlandfall.none.tunnel\n"
+        );
+        for label in ["landfall.none", "landfall.none.tunnel"] {
+            assert!(
+                home.join(format!("Library/LaunchAgents/{label}.plist"))
+                    .is_file()
+            );
+            assert!(!home.join(format!("landfall/off/{label}.plist")).exists());
+        }
+        let answer = status(&listen, "w1", Some(&token));
+        assert!(answer != "401" && answer != "000", "{answer}");
 
         // GitHub's branch rewritten while nothing landed: setup follows it.
         let first_commit = git(&origin, &["rev-list", "--max-parents=0", "main"]);

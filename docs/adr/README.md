@@ -39,3 +39,4 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0018](ADR-0018-start-refused-while-a-program-is-inside-the-folder.md) | "Start work" is refused while a program sits inside the agent's folder, and the answer says to leave it | Accepted |
 | [ADR-0019](ADR-0019-one-command-sets-up-a-mac.md) | One command makes a Mac serve a GitHub repository to cloud agents, and stops only where the owner's own hands are needed | Accepted |
 | [ADR-0020](ADR-0020-one-server-token-for-every-agent.md) | One server token that every agent sends with a name of its own | Accepted |
+| [ADR-0021](ADR-0021-stop-and-start-on-the-mac.md) | `landfall-server stop` and `start` turn the server and tunnel setup made off and on | Accepted |

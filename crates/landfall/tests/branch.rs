@@ -290,9 +290,17 @@ impl Drop for Remote {
             let _ = helper.kill();
             let _ = helper.wait();
         }
-        // Each folder is a mount, which goes when its helper does.
-        std::thread::sleep(Duration::from_millis(200));
-        let _ = fs::remove_dir_all(&self.place);
+        // A helper stopped this way leaves its folders mounted, so they are let go here.
+        let mounts = fs::read_to_string("/proc/mounts").unwrap_or_default();
+        let place = self.place.to_string_lossy().into_owned();
+        for point in mounts.lines().filter_map(|line| line.split(' ').nth(1)) {
+            if point.starts_with(&place) {
+                let _ = Command::new("umount").args(["-l", point]).status();
+                let _ = Command::new("fusermount3")
+                    .args(["-u", "-z", point])
+                    .status();
+            }
+        }
     }
 }
 

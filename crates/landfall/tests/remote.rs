@@ -240,6 +240,33 @@ fn lands_and_answers_on_the_remote(format: &str) {
         other => panic!("not a failed check: {other:?}"),
     }
     assert_eq!(remote.at("main"), Some(commit));
+
+    // A mistake in landfall.toml is told to the owner at start, not to every agent at landing.
+    remote.stop();
+    change(&bad, "landfall.toml", "[checks\n");
+    let server = remote.server.to_str().unwrap().to_string();
+    git(&bad, &["push", "-q", "--force", &server, "HEAD:main"]);
+    let mut serving = Command::new(SERVER)
+        .args(["serve", "--remote", "origin"])
+        .current_dir(&remote.server)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let begun = Instant::now();
+    let ended = loop {
+        if let Some(ended) = serving.try_wait().unwrap() {
+            break ended;
+        }
+        if begun.elapsed() > Duration::from_secs(10) {
+            let _ = serving.kill();
+            panic!("the server started with a mistake in landfall.toml");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let said = std::io::read_to_string(serving.stderr.take().unwrap()).unwrap();
+    assert!(!ended.success());
+    assert!(said.contains("landfall.toml line 1"), "{said}");
 }
 
 #[test]

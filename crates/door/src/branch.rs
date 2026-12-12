@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -232,13 +232,27 @@ impl Remote {
             .arg(&self.mirror)
             .args(["commit-tree", "--no-gpg-sign"])
             .arg(format!("{}^{{tree}}", work.0))
-            .args(["-p", &work.0, "-m", HAND_IN, "-m", &body])
+            // The message goes on standard input, since Linux refuses one argument over 128 KiB.
+            .args(["-p", &work.0, "-F", "-"])
             // The hand-in commit is never landed, so whose name it carries does not matter.
             .env("GIT_AUTHOR_NAME", "Landfall")
             .env("GIT_AUTHOR_EMAIL", "landfall@localhost")
             .env("GIT_COMMITTER_NAME", "Landfall")
             .env("GIT_COMMITTER_EMAIL", "landfall@localhost")
-            .output();
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .and_then(|mut git| {
+                let message = format!("{HAND_IN}\n\n{body}\n");
+                let written = git
+                    .stdin
+                    .take()
+                    .expect("piped")
+                    .write_all(message.as_bytes());
+                let output = git.wait_with_output()?;
+                written.map(|()| output)
+            });
         let hand_in = text(ran(made)).map_err(|e| could_not("make the hand-in commit", e))?;
         // The branch is the agent's own drop box, so the hand-in replaces whatever it held.
         git(

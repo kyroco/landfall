@@ -313,7 +313,19 @@ fn lands_and_answers_on_the_remote(format: &str) {
         }
         other => panic!("not a failed check: {other:?}"),
     }
-    assert_eq!(remote.at("main"), Some(commit));
+    assert_eq!(remote.at("main"), Some(commit.clone()));
+
+    // While the server is stopped, someone moves main ahead with a merge whose first parent is their own line, not Landfall's last landing; it starts again and lands as before.
+    remote.stop();
+    let someone = remote.agent("someone");
+    git(&someone, &["reset", "-q", "--hard", &before]);
+    change(&someone, "theirs.txt", "theirs\n");
+    git(&someone, &["merge", "-q", "--no-edit", &commit]);
+    git(&someone, &["push", "-q", "origin", "HEAD:main"]);
+    remote.start();
+    let after = remote.agent("claude/after");
+    change(&after, "c.txt", "after\n");
+    landed(remote.answer("claude/after", &hand_in(&after, "claude/after", vec![])));
 }
 
 #[test]

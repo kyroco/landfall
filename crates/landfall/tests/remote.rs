@@ -185,8 +185,8 @@ fn lands_and_answers_on_the_remote(format: &str) {
     remote.start();
     let before = remote.at("main").unwrap();
 
-    // LAND-33 S1 and S4: a hand-in lands within 10 seconds, and its reported results are kept on the remote.
-    let one = remote.agent("claude/one");
+    // LAND-33 S1 and S4: a hand-in lands within 10 seconds, on any branch name, and its reported results are kept on the remote.
+    let one = remote.agent("claude/landing");
     change(&one, "b.txt", "new\n");
     let work = git(&one, &["rev-parse", "HEAD"]);
     let reported = Reported {
@@ -198,8 +198,8 @@ fn lands_and_answers_on_the_remote(format: &str) {
         },
     };
     let pushed = Instant::now();
-    let handed = hand_in(&one, "claude/one", vec![reported]);
-    let commit = landed(remote.answer("claude/one", &handed));
+    let handed = hand_in(&one, "claude/landing", vec![reported]);
+    let commit = landed(remote.answer("claude/landing", &handed));
     assert!(pushed.elapsed() < Duration::from_secs(10), "took {:?}", pushed.elapsed());
     let started = Instant::now();
     while remote.at("main").as_deref() != Some(commit.as_str()) {

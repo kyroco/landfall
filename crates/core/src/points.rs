@@ -119,21 +119,6 @@ pub enum Move {
     SomeoneMovedIt,
 }
 
-/// How the copy out stands against the shared branch.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CopyState {
-    /// No copy out is set, so Landfall runs without one.
-    NotSet,
-    /// The copy has not answered since Landfall started, and nothing has landed since.
-    NotReached,
-    /// The copy holds the shared branch's newest commit.
-    UpToDate,
-    /// The copy is this many landings behind, and is tried again later.
-    Behind(usize),
-    /// Someone put commits on the copy that Landfall does not hold, so Landfall leaves it alone.
-    HasOtherCommits,
-}
-
 /// What an agent is told when something happens to its work. `with` names the
 /// agents whose landed work this work met, so each side knows whom to look to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -189,15 +174,6 @@ pub trait GitWork: Send + Sync {
     /// A git pack of every commit of `work` that `since` lacks, with the files
     /// and folders they add, or of all of `work`'s history when there is no `since`.
     fn pack(&self, work: &CommitId, since: Option<&CommitId>) -> Result<Vec<u8>, Fault>;
-}
-
-/// Copying landed work out, so people and CI can see it.
-pub trait CopyOut: Send + Sync {
-    /// Asks for the copy to be brought up to the shared branch, which `landed`
-    /// just moved, without waiting for it, and never moves the copy backward.
-    fn copy(&self, landed: &CommitId);
-    /// How the copy stands against `shared`, the shared branch's newest commit.
-    fn state(&self, shared: &CommitId) -> Result<CopyState, Fault>;
 }
 
 /// Keeping the results of checks. The only part that touches where results are kept.
@@ -334,12 +310,10 @@ pub trait FrontDoor: Send + Sync {
 }
 
 /// The parts the flow runs with, one for each job it hands out. The front door
-/// is not here because it calls the flow, not the other way round. A copy out
-/// is optional because a repository may have nowhere to copy to.
+/// is not here because it calls the flow, not the other way round.
 #[derive(Clone)]
 pub struct Parts {
     pub git: Arc<dyn GitWork>,
-    pub copy_out: Option<Arc<dyn CopyOut>>,
     pub results: Arc<dyn ResultStore>,
     pub files: Arc<dyn AgentFiles>,
     pub runner: Arc<dyn CheckRunner>,

@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
-use crate::wire::{Ask, Back, CheckTold, Copy, Heard, Said, Told};
+use crate::wire::{Ask, Back, CheckTold, Heard, Said, Told};
 
 /// Hands `ask` to the helper listening at `socket` and gives back its answer.
 pub fn ask(socket: &Path, ask: &Ask) -> Back {
@@ -94,8 +94,7 @@ fn render_said(said: &Said) -> (String, i32) {
             shared,
             open_work,
             others,
-            copy,
-        } => (render_state(shared, open_work, others, copy), 0),
+        } => (render_state(shared, open_work, others), 0),
         Told::News { news } if news.is_empty() => (
             "No news came before the wait ended; wait again.\n".to_string(),
             0,
@@ -141,7 +140,6 @@ fn render_state(
     shared: &str,
     open_work: &Option<(String, usize)>,
     others: &[(String, Vec<String>)],
-    copy: &Copy,
 ) -> String {
     let mut out = format!("The shared branch is at commit {shared}.\n");
     out.push_str(&match open_work {
@@ -168,18 +166,6 @@ fn render_state(
                 checks.join(", ")
             )
         });
-    }
-    out.push_str(match copy {
-        Copy::NotSet => "No copy to GitHub is set.\n",
-        Copy::NotReached => "GitHub's copy has not answered since the server started.\n",
-        Copy::UpToDate => "GitHub's copy is up to date.\n",
-        Copy::Behind(_) => "",
-        Copy::HasOtherCommits => {
-            "GitHub's copy holds commits Landfall does not, so Landfall leaves it alone.\n"
-        }
-    });
-    if let Copy::Behind(landings) = copy {
-        out.push_str(&format!("GitHub's copy is {landings} landings behind.\n"));
     }
     out
 }

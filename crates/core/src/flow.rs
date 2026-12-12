@@ -6,8 +6,8 @@ use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use crate::points::{
-    AgentName, CheckName, CommitId, CopyState, Fault, Folder, Input, Known, Landing, Merge, Move,
-    News, OpenWork, Parts, counted,
+    AgentName, CheckName, CommitId, Fault, Folder, Input, Known, Landing, Merge, Move, News,
+    OpenWork, Parts, counted,
 };
 
 /// The five things an agent can ask for.
@@ -67,13 +67,12 @@ pub enum Answer {
         on: CommitId,
         checks: Vec<CheckName>,
     },
-    /// The shared branch's newest commit, the asker's open work, every other
-    /// agent with open work, and how the copy out stands.
+    /// The shared branch's newest commit, the asker's open work, and every
+    /// other agent with open work.
     State {
         shared: CommitId,
         open_work: Option<OwnWork>,
         others: Vec<OtherWork>,
-        copy: CopyState,
     },
     /// The news a "wait for news" was answered with, empty when the wait reached its limit.
     News(Vec<News>),
@@ -332,9 +331,6 @@ impl Flow {
             }
             return self.tell_both(agent, &tip, stop);
         };
-        if let Some(copy_out) = &self.parts.copy_out {
-            copy_out.copy(&landed);
-        }
         self.tell_if_waiting(agent, News::Landed(landed.clone()));
         Ok(Answer::Landed { commit: landed })
     }
@@ -661,15 +657,10 @@ impl Flow {
             });
             (own, others)
         };
-        let copy = match &self.parts.copy_out {
-            Some(copy_out) => copy_out.state(&shared)?,
-            None => CopyState::NotSet,
-        };
         Ok(Answer::State {
             shared,
             open_work,
             others,
-            copy,
         })
     }
 

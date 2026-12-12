@@ -109,7 +109,6 @@ impl Setup {
         let files = Arc::new(LinuxFolders::new(server.to_string_lossy(), &root));
         let parts = Parts {
             git: Arc::new(Git::open(&server, "main").unwrap()),
-            copy_out: None,
             results: Arc::new(StandInResults::default()),
             files: files.clone(),
             runner: Arc::new(FolderChecks::new(files)),

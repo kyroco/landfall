@@ -1,9 +1,7 @@
 //! The shapes requests and answers take as JSON between the command line,
 //! the helper and the remote, and how each turns into the core's values.
 
-use landfall_core::{
-    AgentName, Answer, CheckRun, CopyState, Input, News, OtherWork, OwnWork, Reply,
-};
+use landfall_core::{AgentName, Answer, CheckRun, Input, News, OtherWork, OwnWork, Reply};
 use serde::{Deserialize, Serialize};
 
 /// One of the five requests, as the command line hands it to the helper.
@@ -78,7 +76,6 @@ pub enum Told {
         open_work: Option<(String, usize)>,
         /// Every other agent with open work, and the checks the asker shares with it.
         others: Vec<(String, Vec<String>)>,
-        copy: Copy,
     },
     News {
         news: Vec<Heard>,
@@ -95,17 +92,6 @@ pub struct CheckTold {
     pub passed: bool,
     pub already_known: bool,
     pub printed: String,
-}
-
-/// How GitHub's copy stands.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum Copy {
-    NotSet,
-    NotReached,
-    UpToDate,
-    Behind(usize),
-    HasOtherCommits,
 }
 
 /// One piece of news.
@@ -180,7 +166,6 @@ impl From<Answer> for Told {
                 shared,
                 open_work,
                 others,
-                copy,
             } => Told::State {
                 shared: shared.0,
                 open_work: open_work.map(
@@ -203,13 +188,6 @@ impl From<Answer> for Told {
                         },
                     )
                     .collect(),
-                copy: match copy {
-                    CopyState::NotSet => Copy::NotSet,
-                    CopyState::NotReached => Copy::NotReached,
-                    CopyState::UpToDate => Copy::UpToDate,
-                    CopyState::Behind(landings) => Copy::Behind(landings),
-                    CopyState::HasOtherCommits => Copy::HasOtherCommits,
-                },
             },
             Answer::News(news) => Told::News {
                 news: news.into_iter().map(Heard::from).collect(),

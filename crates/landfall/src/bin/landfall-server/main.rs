@@ -166,7 +166,6 @@ fn serve(args: &[String]) -> Result<(), String> {
     let runner = Arc::new(landfall_door::remote::ReportedChecks(remote.clone()));
     let parts = Parts {
         git,
-        copy_out: None,
         results: results.clone(),
         files,
         runner,

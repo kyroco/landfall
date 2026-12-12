@@ -19,7 +19,7 @@ use landfall_core::{
 
 use crate::helper::{in_use, lock, read_given, write_given};
 use crate::remote::{ANSWER, ANSWERS, HAND_IN, HandIn, RESULTS, RESULTS_FILE, Reported};
-use crate::wire::{Ask, Back, CheckTold, Copy, Heard, Said, Told};
+use crate::wire::{Ask, Back, CheckTold, Heard, Said, Told};
 
 /// How often the remote is asked for an answer or a landing.
 const ASK_EVERY: Duration = Duration::from_secs(1);
@@ -783,8 +783,6 @@ impl OnBranch {
             shared: shared.0,
             open_work,
             others: vec![],
-            // The remote itself is GitHub's copy, so it holds every landing.
-            copy: Copy::UpToDate,
         })
     }
 

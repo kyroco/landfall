@@ -6,8 +6,8 @@ Accepted, December 12, 2026 (LAND-35).
 
 ## Principle Alignment
 
-- **R1 (the core names no part)**: conforms. The core is not changed.
-- **R2 (every job is a declared point with a stand-in)**: conforms. The server fills `FrontDoor`, `AgentFiles` and `CheckRunner` only with the remote door of ADR-0024. The `CopyOut` point is left with no real part; see Architecture Alignment.
+- **R1 (the core names no part)**: conforms. The core only loses the `CopyOut` point and the git part's `landings_between`.
+- **R2 (every job is a declared point with a stand-in)**: conforms. The server fills `FrontDoor`, `AgentFiles` and `CheckRunner` only with the remote door of ADR-0024. The `CopyOut` point, which had no real part left, is taken out of the core with its stand-in.
 - **R3 (one way in and out of each body of data)**: conforms. The server's own copy of the repository is read and moved only through the git part, as before; the one-time copy and the fetch that brings it level use plain git, as setup's did.
 - **R4 (the simplest thing that meets the results)**: conforms. One command, defaults read from the clone, and nothing to sign in to but git.
 
@@ -53,7 +53,8 @@ nothing needs a tunnel, a key or an open port.
 - Gone: the web door and the link to the helpers (`server.rs`, `link.rs`), the
   helper that talks to a server, `landfall connect`, `landfall-server setup`,
   `start` and the Cloudflare lock, the copy out to GitHub (`crates/github`,
-  `copy_to`, `LANDFALL_GITHUB_TOKEN`), the server's `settings.toml` and
+  `copy_to`, `LANDFALL_GITHUB_TOKEN`) with the core's `CopyOut` point, its
+  stand-in and the copy line in `landfall state`, the server's `settings.toml` and
   `listen`, folders made from packs, and the patched `tiny_http`.
   `install.sh` only installs. `init` writes only `landfall.toml`.
 
@@ -68,11 +69,10 @@ clone's files, so it costs little room.
 
 - **Seams**: conforms. `crates/landfall` picks the remote door once; there is
   no other door to pick.
-- **Leftovers**: diverges. The crates and files of the web door and the setup
-  leave whole, and so does the git part's copy mark, but the `CopyOut` point
-  stays in the core with no real part, since the core's tests time their
-  races on its stand-in. Taking it out is a change to the core and its tests
-  of its own.
+- **Leftovers**: conforms. The crates and files of the web door and the
+  setup leave whole, and so do the git part's copy mark and the `CopyOut`
+  point; the core's race tests now time their races on the shared branch
+  moving.
 - **What each build carries**: conforms. Both programs are smaller: no HTTP
   library and no TLS.
 
@@ -96,5 +96,4 @@ Builds: Linux x86_64 and Mac arm64. `--stay-up` needs a Mac.
 ## Falsifiability
 
 If a clone is too big to keep twice on one disk, the copy borrows the
-clone's objects instead. If the core's race tests stop needing the copy out's
-stand-in, the `CopyOut` point leaves too.
+clone's objects instead.

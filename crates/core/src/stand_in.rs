@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::flow::{Flow, Reply, Request};
 use crate::points::{
-    AgentFiles, AgentName, CheckName, CheckRun, CheckRunner, CommitId, CopyOut, CopyState, Fault,
-    Folder, FrontDoor, GitWork, Input, Known, Merge, Move, News, NewsDesk, OpenWork, Parts,
-    ResultStore, WorkBook, counted,
+    AgentFiles, AgentName, CheckName, CheckRun, CheckRunner, CommitId, Fault, Folder, FrontDoor,
+    GitWork, Input, Known, Merge, Move, News, NewsDesk, OpenWork, Parts, ResultStore, WorkBook,
+    counted,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -22,7 +22,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct StandIns {
     pub parts: Parts,
     pub git: Arc<StandInGit>,
-    pub copy_out: Arc<StandInCopyOut>,
     pub results: Arc<StandInResults>,
     pub files: Arc<StandInFiles>,
     pub runner: Arc<StandInRunner>,
@@ -33,7 +32,6 @@ impl StandIns {
     /// A shared branch whose first commit holds `files`, and a repository that lists `checks`.
     pub fn new(files: &[(&str, &str)], checks: &[&str]) -> Self {
         let git = Arc::new(StandInGit::new(files));
-        let copy_out = Arc::new(StandInCopyOut::default());
         let results = Arc::new(StandInResults::default());
         let agent_files = Arc::new(StandInFiles::new(git.clone()));
         let paths: Vec<&str> = files.iter().map(|(path, _)| *path).collect();
@@ -46,7 +44,6 @@ impl StandIns {
         let news = Arc::new(StandInNews::default());
         let parts = Parts {
             git: git.clone(),
-            copy_out: Some(copy_out.clone()),
             results: results.clone(),
             files: agent_files.clone(),
             runner: runner.clone(),
@@ -56,7 +53,6 @@ impl StandIns {
         StandIns {
             parts,
             git,
-            copy_out,
             results,
             files: agent_files,
             runner,
@@ -251,28 +247,6 @@ impl GitWork for StandInGit {
     fn pack(&self, _work: &CommitId, _since: Option<&CommitId>) -> Result<Vec<u8>, Fault> {
         // Every stand-in commit is already wherever it is needed, so a pack carries nothing.
         Ok(vec![])
-    }
-}
-
-/// Copies out to a list in memory, so it always holds the newest landing.
-#[derive(Default)]
-pub struct StandInCopyOut {
-    copied: Mutex<Vec<CommitId>>,
-}
-
-impl StandInCopyOut {
-    pub fn copied(&self) -> Vec<CommitId> {
-        lock(&self.copied).clone()
-    }
-}
-
-impl CopyOut for StandInCopyOut {
-    fn copy(&self, landed: &CommitId) {
-        lock(&self.copied).push(landed.clone());
-    }
-
-    fn state(&self, _shared: &CommitId) -> Result<CopyState, Fault> {
-        Ok(CopyState::UpToDate)
     }
 }
 

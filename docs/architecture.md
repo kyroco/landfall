@@ -64,7 +64,6 @@ the program chooses each part, and the core never does.
 | Job | Point | First real part | Its issue |
 |---|---|---|---|
 | Doing the git work | `GitWork` | A Rust git library (gitoxide), on SHA-1 and SHA-256 | LAND-3 |
-| Copying landed work out | `CopyOut` | None since ADR-0026: the remote door pushes the shared branch itself | LAND-7 |
 | Keeping the results of checks | `ResultStore` | One SQLite file on the server | LAND-4 |
 | Giving an agent its files | `AgentFiles` | A folder on Linux that the helper serves file by file: `crates/folder` (ADR-0004) | LAND-2 |
 | Running a check | `CheckRunner` | On the agent's own machine, through the helper: `crates/checks` (ADR-0007) | LAND-5 |
@@ -132,8 +131,8 @@ content of a path in the merged commit.
   one, `crates/results` (ADR-0003), `AgentFiles` has one, `crates/folder`
   (ADR-0004), `CheckRunner` has one, `crates/checks` (ADR-0007), `NewsDesk`
   has one, `crates/news` (ADR-0009), and `WorkBook` has one, `crates/work`
-  (ADR-0015). `CopyOut` has none since ADR-0026; its stand-in stays because
-  the core's tests time their races on it.
+  (ADR-0015). The `CopyOut` point is gone since ADR-0026: the remote door
+  pushes the shared branch itself.
 - `landfall-server serve`, run in a clone, takes work in through the clone's
   remote (ADR-0024, ADR-0026). Agents hand work in by pushing their own branch
   with a hand-in commit on top, and the server asks the remote every 2

@@ -8,9 +8,7 @@ use std::sync::{Arc, Mutex};
 use gix::hash::{Kind, ObjectId};
 use gix::objs::tree::EntryKind;
 use gix::refs::transaction::PreviousValue;
-use landfall_core::stand_in::{
-    StandInCopyOut, StandInNews, StandInResults, StandInRunner, StandInWork,
-};
+use landfall_core::stand_in::{StandInNews, StandInResults, StandInRunner, StandInWork};
 use landfall_core::{
     AgentFiles, AgentName, Answer, CommitId, Fault, Flow, Folder, GitWork, Merge, Move, Parts,
     Request,
@@ -304,7 +302,6 @@ fn lands_work_handed_in_as_a_pack(folder: &Path, kind: Kind) {
     ));
     let flow = Flow::new(Parts {
         git: git.clone(),
-        copy_out: Some(Arc::new(StandInCopyOut::default())),
         results: Arc::new(StandInResults::default()),
         files: files.clone(),
         runner: runner.clone(),

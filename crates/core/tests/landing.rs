@@ -20,6 +20,8 @@ struct HeldGit {
     inner: Arc<StandInGit>,
     holds: Mutex<Vec<(CommitId, Until)>>,
     merges: Arc<Mutex<Vec<(CommitId, CommitId)>>>,
+    /// How many times the shared branch moved.
+    landings: Arc<Mutex<usize>>,
 }
 
 impl HeldGit {
@@ -82,7 +84,11 @@ impl GitWork for HeldGit {
     }
 
     fn move_shared(&self, from: &CommitId, to: &CommitId) -> Result<Move, Fault> {
-        self.inner.move_shared(from, to)
+        let moved = self.inner.move_shared(from, to)?;
+        if moved == Move::Moved {
+            *self.landings.lock().unwrap() += 1;
+        }
+        Ok(moved)
     }
 
     fn take_in(&self, pack: &[u8]) -> Result<(), Fault> {
@@ -120,6 +126,7 @@ fn setup() -> Setup {
         inner: stand_ins.git.clone(),
         holds: Mutex::default(),
         merges: Arc::default(),
+        landings: Arc::default(),
     });
     // A wait for news with nothing kept ends at once, so a test reads what is kept without waiting.
     let flow = Flow::new(Parts {
@@ -212,8 +219,9 @@ fn scenario_1_work_that_meets_nothing_lands_at_once_with_no_check_and_no_wait() 
     let runs = s.runs();
 
     // Ada's landing stops after her merge until Bob and Cy have landed, so neither waited for her.
-    let copy_out = s.stand_ins.copy_out.clone();
-    s.git.hold(&ada_work, move || copy_out.copied().len() == 2);
+    let landings = s.git.landings.clone();
+    s.git
+        .hold(&ada_work, move || *landings.lock().unwrap() == 2);
     let answers: Vec<Answer> = std::thread::scope(|scope| {
         let threads: Vec<_> = [&ada, &bob, &cy]
             .into_iter()
@@ -235,7 +243,7 @@ fn scenario_1_work_that_meets_nothing_lands_at_once_with_no_check_and_no_wait() 
         ),
         ("a2", "c2", "x2")
     );
-    assert_eq!(s.stand_ins.copy_out.copied().len(), 3);
+    assert_eq!(*s.git.landings.lock().unwrap(), 3);
 }
 
 #[test]
@@ -379,8 +387,9 @@ fn scenario_6_work_merged_on_a_branch_that_moved_is_merged_again_by_landfall() {
     s.git.hold(&bob_work, move || {
         !merged_onto(&merges, &ada_merged).is_empty()
     });
-    let copy_out = s.stand_ins.copy_out.clone();
-    s.git.hold(&ada_work, move || copy_out.copied().len() == 1);
+    let landings = s.git.landings.clone();
+    s.git
+        .hold(&ada_work, move || *landings.lock().unwrap() == 1);
     let (ada_answer, bob_answer) = std::thread::scope(|scope| {
         let ada_says = scope.spawn(|| s.ask(&ada, done()));
         let bob_says = scope.spawn(|| s.ask(&bob, done()));
@@ -421,8 +430,9 @@ fn a_failure_names_only_agents_whose_landed_work_was_in_the_merge() {
     s.git.hold(&cy_work, move || {
         !merged_onto(&merges, &bob_merged).is_empty()
     });
-    let copy_out = s.stand_ins.copy_out.clone();
-    s.git.hold(&bob_work, move || copy_out.copied().len() == 1);
+    let landings = s.git.landings.clone();
+    s.git
+        .hold(&bob_work, move || *landings.lock().unwrap() == 1);
     let (bob_answer, cy_answer) = std::thread::scope(|scope| {
         let bob_says = scope.spawn(|| s.ask(&bob, done()));
         let cy_says = scope.spawn(|| s.ask(&cy, done()));

@@ -24,23 +24,24 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0003](ADR-0003-results-in-one-sqlite-file.md) | The results of checks are kept in one SQLite file, found by a key of their exact inputs | Accepted |
 | [ADR-0004](ADR-0004-agent-folder-on-linux.md) | An agent's folder on Linux is a FUSE mount over a plain checkout, and the kernel moves file contents | Accepted |
 | [ADR-0005](ADR-0005-the-lander.md) | The lander takes the pack in with "I am done", and names the agents whose landed work it met | Accepted |
-| [ADR-0006](ADR-0006-copy-out-to-github.md) | Each landing is copied out by pushing the newest landed commit to GitHub, forward only | Accepted |
+| [ADR-0006](ADR-0006-copy-out-to-github.md) | Each landing is copied out by pushing the newest landed commit to GitHub, forward only | Replaced by ADR-0026 |
 | [ADR-0007](ADR-0007-checks-run-through-the-helper.md) | Checks are listed in landfall.toml and run with sh in a folder, and at landing in a second folder made from a pack | Accepted |
 | [ADR-0008](ADR-0008-names-looked-at.md) | A name a check only looked at is an input: a file by its content, anything else by its kind | Accepted |
 | [ADR-0009](ADR-0009-news-at-once.md) | News reaches an agent at once, with its open wait or its next request, and is kept in one SQLite file | Accepted |
 | [ADR-0010](ADR-0010-inputs-as-the-run-found-them.md) | A check's inputs are named as the run found them, noted just before its first change to each path | Accepted |
 | [ADR-0011](ADR-0011-ignored-files-are-not-inputs.md) | A path git ignores is not an input of a check | Accepted |
-| [ADR-0012](ADR-0012-front-door-and-helper.md) | The server takes the five requests over HTTP with a name and token per agent, and reaches each agent's folder through its helper, which asks for calls | Accepted |
+| [ADR-0012](ADR-0012-front-door-and-helper.md) | The server takes the five requests over HTTP with a name and token per agent, and reaches each agent's folder through its helper, which asks for calls | Replaced by ADR-0026 |
 | [ADR-0013](ADR-0013-five-requests-as-mcp-tools.md) | The five requests are MCP tools through `landfall mcp`, which talks to the helper as the command line does | Accepted |
-| [ADR-0014](ADR-0014-owner-commands-and-settings.md) | The owner starts Landfall in a repository with one command, adds and takes away agents with one more, and settings live in two files | Accepted |
+| [ADR-0014](ADR-0014-owner-commands-and-settings.md) | The owner starts Landfall in a repository with one command, adds and takes away agents with one more, and settings live in two files | Replaced by ADR-0026 |
 | [ADR-0015](ADR-0015-open-work-kept-across-a-restart.md) | Each agent's open work is kept in one SQLite file, and a start that would replace commits not handed in is refused | Accepted |
-| [ADR-0016](ADR-0016-install-from-a-release.md) | Landfall installs from a released download with one command, and an agent's machine connects with one more | Accepted |
-| [ADR-0017](ADR-0017-every-request-answered-within-a-minute.md) | The server answers every request within 20 seconds, the helper asks again until the answer comes, and a lookup reads its paths in one call | Accepted |
+| [ADR-0016](ADR-0016-install-from-a-release.md) | Landfall installs from a released download with one command, and an agent's machine connects with one more | Accepted, revised by ADR-0026 |
+| [ADR-0017](ADR-0017-every-request-answered-within-a-minute.md) | The server answers every request within 20 seconds, the helper asks again until the answer comes, and a lookup reads its paths in one call | Replaced by ADR-0026 |
 | [ADR-0018](ADR-0018-start-refused-while-a-program-is-inside-the-folder.md) | "Start work" is refused while a program sits inside the agent's folder, and the answer says to leave it | Accepted |
-| [ADR-0019](ADR-0019-one-command-sets-up-a-mac.md) | One command makes a Mac serve a GitHub repository to cloud agents, and stops only where the owner's own hands are needed | Accepted |
-| [ADR-0020](ADR-0020-one-server-token-for-every-agent.md) | One server token that every agent sends with a name of its own | Replaced by ADR-0023 |
-| [ADR-0021](ADR-0021-stop-and-start-on-the-mac.md) | `landfall-server stop` and `start` turn the server and tunnel setup made off and on | Accepted |
-| [ADR-0022](ADR-0022-machine-key-lock-at-cloudflare.md) | A machine key at Cloudflare's edge in front of the tunnel, which checks Access too | Accepted |
-| [ADR-0023](ADR-0023-one-key-at-cloudflare.md) | One key, the machine key at Cloudflare, and the server on this Mac only | Accepted |
+| [ADR-0019](ADR-0019-one-command-sets-up-a-mac.md) | One command makes a Mac serve a GitHub repository to cloud agents, and stops only where the owner's own hands are needed | Replaced by ADR-0026 |
+| [ADR-0020](ADR-0020-one-server-token-for-every-agent.md) | One server token that every agent sends with a name of its own | Replaced by ADR-0023, then ADR-0026 |
+| [ADR-0021](ADR-0021-stop-and-start-on-the-mac.md) | `landfall-server stop` and `start` turn the server and tunnel setup made off and on | Replaced by ADR-0026 |
+| [ADR-0022](ADR-0022-machine-key-lock-at-cloudflare.md) | A machine key at Cloudflare's edge in front of the tunnel, which checks Access too | Replaced by ADR-0026 |
+| [ADR-0023](ADR-0023-one-key-at-cloudflare.md) | One key, the machine key at Cloudflare, and the server on this Mac only | Replaced by ADR-0026 |
 | [ADR-0024](ADR-0024-work-comes-in-through-the-remote.md) | Work comes in through the repository's remote, and the answer goes back there | Accepted |
 | [ADR-0025](ADR-0025-the-agent-hands-in-on-its-own-branch.md) | The agent's side hands in on its own branch of the remote and reads the answer there, talking to no server | Accepted |
+| [ADR-0026](ADR-0026-one-command-in-a-clone.md) | One command in a clone starts the server, and the web door and the Cloudflare setup are gone | Accepted |

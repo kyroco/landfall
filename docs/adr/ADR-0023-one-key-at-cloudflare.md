@@ -2,6 +2,8 @@
 
 ## Status
 
+Replaced by ADR-0026, December 12, 2026 (LAND-35): there is no key at all.
+
 Accepted, December 9, 2026 (LAND-26, LAND-27). Replaces ADR-0020.
 
 ## Principle Alignment

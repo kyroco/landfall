@@ -6,6 +6,8 @@ Accepted, December 12, 2026 (LAND-33).
 
 Revised December 12, 2026, 11 AM Eastern: the server runs no command, and answers `run_checks` instead (foreman ruling below); a landing folder is named with `:landing`.
 
+Revised December 12, 2026 by ADR-0026 (LAND-35): plain `serve` in a clone uses this door, with `origin` unless `--remote` names another, and the web door is gone.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core gains one answer (run these checks first) and two calls on points; it names no part.
@@ -98,7 +100,7 @@ branch's push is the one the copy out made before (ADR-0006).
 
 - `landfall-server serve --remote <name>` takes work in through that remote
   of the repository it serves, in place of the web door, and listens nowhere.
-  The web door stays until LAND-35 takes it away.
+  Since ADR-0026 this is the only door, and `origin` is the remote by default.
 - The door keeps a bare git folder of its own, `<data>/remote.git`. Every 2
   seconds it asks the remote for its refs with `git ls-remote`. When any
   branch changed, it fetches every branch into `refs/landfall/in/` there.

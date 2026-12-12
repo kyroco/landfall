@@ -2,6 +2,8 @@
 
 ## Status
 
+Replaced by ADR-0026, December 12, 2026 (LAND-35): the server has no settings file; `serve` reads its defaults from the clone, and `init` writes only `landfall.toml`.
+
 `add-agent` and `remove-agent` are replaced by `new-token`, ADR-0020 (December 9, 2026).
 
 Accepted, December 7, 2026 (LAND-15).

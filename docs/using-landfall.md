@@ -1,0 +1,123 @@
+# Using Landfall
+
+The README gets you from nothing to a first landing. This page has the rest.
+
+## How a landing works
+
+1. An agent runs `landfall start` and gets a folder holding the newest
+   commit of the shared branch.
+2. It changes files there and commits with git. `landfall check` runs the
+   checks as it goes. A check that already passed on exactly the same files
+   is answered from the kept results and not run again.
+3. It runs `landfall done`. The helper runs every check that has no kept
+   result for the folder's files, then pushes the work to the agent's own
+   branch with one extra commit on top, the hand-in, which carries the
+   results.
+4. The server sees the new hand-in within about 2 seconds, merges the work
+   onto the newest shared branch, and looks up each check's result for the
+   merged files. When every check is known and passed, it moves the shared
+   branch and pushes it, with its answer, back to the repository.
+5. The helper reads the answer and tells the agent: landed, with the commit;
+   a clash, with the files; a failed check, with what it printed; or "run
+   these checks again on top of the newer shared branch", which `done` does by
+   itself and hands in again.
+
+The server never runs a command or any code from the repository. Checks run
+only on the agents' machines.
+
+## Listing your checks
+
+Checks live in `landfall.toml` at the top of the repository, on the shared
+branch. To write one with every setting explained, run this in a clone:
+
+    landfall-server init
+
+Then fill in your checks, each a name and the command that runs it with `sh`
+at the top of the repository, and commit the file on the shared branch:
+
+    [checks]
+    test = "cargo test"
+    lint = "cargo clippy -- -D warnings"
+
+Instead of listing each check, a `[checks_from]` table can name a command
+that prints the check names and a command that runs one. With no
+`landfall.toml`, work lands with no checks.
+
+## The server
+
+    landfall-server serve [--stay-up] [--remote <name>] [--branch <name>]
+
+- Run it in a clone of the repository. It talks to the clone's remote
+  `origin`, or the one `--remote` names.
+- The shared branch is `landing` when the remote has it, or else the
+  remote's default branch. `--branch` names another.
+- It signs in the way git on the machine already does (its credential
+  helper or SSH key), so that sign-in must be able to push to the shared
+  branch.
+- It keeps its own copy of the repository and its data in `.git/landfall`
+  inside the clone, so your own branches and files are never moved.
+- It writes only to the shared branch and to `refs/landfall/` on the remote:
+  `refs/landfall/answers/<branch>` for each answer and `refs/landfall/results`
+  for the kept results. A push there starts no GitHub workflow.
+- `--stay-up` (Mac only) starts it in the background now and again after each
+  restart, and writes what it says to `.git/landfall/server.log`.
+  `landfall-server stop`, in the same clone, stops it for good.
+- It works on SHA-1 and SHA-256 repositories alike, and needs git.
+
+Anyone who can push a branch to the repository can hand work in, and the
+check results an agent reports are trusted.
+
+## The agent's side
+
+    landfall helper [--remote <name>] [--branch <name>] [--answer-wait <seconds>] [--folders <folder>] [--socket <path>]
+    landfall start | check [<name>] | done | state | wait
+    landfall mcp
+
+- The helper runs inside a clone of the repository, on the agent's own work
+  branch. The branch's name is the agent's name. It needs to push that one
+  branch, and nothing else.
+- `start` gives a folder under `~/landfall`, holding the newest shared
+  branch. `check` runs every check, or the one named. `done` hands the work
+  in and waits up to 2 minutes for the answer; when none comes, it says so,
+  and the work stays safe on the branch. `state` says where the shared branch
+  is and what landed since the work started. `wait` waits up to 30 seconds
+  for a landing that changed a file one of the agent's checks read.
+- `landfall mcp` offers the same five as MCP tools: `start_work`,
+  `run_check`, `done`, `state` and `wait_for_news`.
+- The agent's machine is Linux (x86_64) and needs git and FUSE (`/dev/fuse`),
+  since the folder is served through it. An agent that does not run as root
+  also needs `fusermount3` (the `fuse3` package on Ubuntu and Debian).
+- The commands find the helper at `~/.landfall/helper.sock`. To run two
+  agents on one machine, give each its own home folder, or its own
+  `--socket` and `--folders`.
+
+## Install
+
+The install line downloads both programs for the machine from the newest
+release, checks them against the release's `SHA256SUMS`, and puts them in
+`/usr/local/bin`, or `~/.local/bin` when you may not write there. It needs
+only `sh` and `curl`. On Linux the programs need glibc 2.35 or newer (Ubuntu
+22.04, Debian 12 or newer); on an older machine it says so and installs
+nothing. Run it again to update. To put the programs elsewhere, set
+`LANDFALL_INSTALL_DIR`.
+
+## Coming from Landfall 0.1
+
+Landfall 0.1 reached the server through a Cloudflare Tunnel. 0.2 needs none
+of it. The first `landfall-server serve` after the update stops and removes
+the server and tunnel that 0.1's setup started at each login, and says so.
+The tunnel and its lock stay listed in your Cloudflare account until you
+delete them there, and the network secret you added in Claude's cloud
+settings can be deleted.
+
+## Building from source
+
+    cargo test --workspace --locked
+
+builds everything and runs every test. Landfall is built for Linux x86_64
+and Mac arm64. The shape of the code is in `docs/architecture.md`, and its
+decisions are in `docs/adr`.
+
+A release is made by pushing a tag `v<version>` that matches the version in
+`crates/landfall/Cargo.toml`. The release workflow builds and tests on both
+machines and publishes the programs it tested.

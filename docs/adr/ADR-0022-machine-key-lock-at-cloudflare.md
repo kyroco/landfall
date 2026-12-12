@@ -2,6 +2,8 @@
 
 ## Status
 
+Replaced by ADR-0026, December 12, 2026 (LAND-35): there is no tunnel to lock.
+
 Accepted, December 9, 2026 (LAND-27).
 
 Revised December 9, 2026 by ADR-0023: the key travels in `Authorization`, the one header Cloudflare reads a key from, and Landfall's own token is gone.

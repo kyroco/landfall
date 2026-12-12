@@ -2,6 +2,8 @@
 
 ## Status
 
+Replaced by ADR-0026, December 12, 2026 (LAND-35): `serve --stay-up` and `stop` take the place of these.
+
 Accepted, December 9, 2026 (LAND-28).
 
 ## Principle Alignment

@@ -2,6 +2,8 @@
 
 ## Status
 
+Replaced by ADR-0026, December 12, 2026 (LAND-35): the web door and the helper that talks to a server are gone; work comes in through the remote (ADR-0024, ADR-0025).
+
 The token per agent is replaced by one server token, ADR-0020 (December 9, 2026).
 
 Accepted, December 7, 2026 (LAND-13).

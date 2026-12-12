@@ -2,6 +2,8 @@
 
 ## Status
 
+Replaced by ADR-0026, December 12, 2026 (LAND-35): the server pushes the shared branch to the remote itself (ADR-0024), so there is no copy out.
+
 Accepted, December 7, 2026 (LAND-7).
 
 ## Principle Alignment

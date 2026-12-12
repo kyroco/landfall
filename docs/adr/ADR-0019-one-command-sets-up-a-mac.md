@@ -2,6 +2,8 @@
 
 ## Status
 
+Replaced by ADR-0026, December 12, 2026 (LAND-35): setup and its Cloudflare parts are gone.
+
 Accepted, December 8, 2026 (LAND-23). The agents and their tokens in decisions 2 and 3 are replaced by ADR-0020: setup makes one server token, once.
 
 ## Principle Alignment

@@ -2,6 +2,8 @@
 
 ## Status
 
+Revised by ADR-0026, December 12, 2026 (LAND-35): the install stays as it is, and `landfall connect` is gone.
+
 Accepted, December 7, 2026 (LAND-16).
 
 ## Principle Alignment

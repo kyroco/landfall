@@ -2,6 +2,8 @@
 
 ## Status
 
+Replaced by ADR-0026, December 12, 2026 (LAND-35): there are no requests to a server to answer.
+
 Accepted, December 7, 2026 (LAND-22).
 
 ## Principle Alignment

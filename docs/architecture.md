@@ -27,7 +27,8 @@ Decisions are in `docs/adr`. Written December 7, 2026 for LAND-1.
    and looks again). The landing is a merge commit, so the agent's own commits
    keep their ids. When the work clashes or a check fails, the shared branch
    does not move and the agent is told.
-5. Each landed change is copied out to GitHub.
+5. The server pushes the shared branch and its answer back to the
+   repository's remote, where the agent reads it.
 
 The agent can also ask **what is the state** and **wait for news**. The five
 requests are `Request` in `crates/core/src/flow.rs`, and `Flow::handle`
@@ -38,21 +39,19 @@ answers each one.
 - **The server** keeps the repository and the results of checks, and is the
   only thing that moves the shared branch.
 - **The helper** runs beside each agent, on the agent's own machine. It serves
-  the agent's folder, runs the agent's checks there, and tells the server what
-  each check read and whether it passed.
+  the agent's folder, runs the agent's checks there, and hands the work in on
+  the agent's own branch of the remote with what each check read and whether
+  it passed. The two never talk directly: the remote is the meeting place
+  (ADR-0024, ADR-0025).
 
 Both are built from `crates/landfall`, the only crate that names the parts,
 as two programs that each carry only the parts they use: `landfall-server`
 is the server, and `landfall` is the agent's side, where `landfall helper` is
 the helper and the five requests are `landfall start`, `check`, `done`,
-`state` and `wait`, which talk to the helper on the same machine (ADR-0012).
+`state` and `wait`, which talk to the helper on the same machine.
 `landfall mcp` offers the same five as MCP tools to an agent that starts it
-(ADR-0013).
-The helper asks the server for calls with a request that waits, so the
-agent's machine is never reached from outside. No request waits longer than
-30 seconds, so none is cut off by the tunnel: the server answers within 20
-seconds that the work goes on, and the helper asks again with the request's
-ticket until the answer comes (ADR-0017).
+(ADR-0013). Neither machine is ever reached from outside: both only ask the
+remote.
 
 ## The core and its points
 
@@ -65,13 +64,13 @@ the program chooses each part, and the core never does.
 | Job | Point | First real part | Its issue |
 |---|---|---|---|
 | Doing the git work | `GitWork` | A Rust git library (gitoxide), on SHA-1 and SHA-256 | LAND-3 |
-| Copying landed work out | `CopyOut` | A push to GitHub | LAND-7 |
+| Copying landed work out | `CopyOut` | None since ADR-0026: the remote door pushes the shared branch itself | LAND-7 |
 | Keeping the results of checks | `ResultStore` | One SQLite file on the server | LAND-4 |
 | Giving an agent its files | `AgentFiles` | A folder on Linux that the helper serves file by file: `crates/folder` (ADR-0004) | LAND-2 |
 | Running a check | `CheckRunner` | On the agent's own machine, through the helper: `crates/checks` (ADR-0007) | LAND-5 |
 | Keeping an agent's news | `NewsDesk` | One SQLite file on the server; the core answers open waits | LAND-8 |
 | Keeping each agent's open work | `WorkBook` | One SQLite file on the server: `crates/work` (ADR-0015) | LAND-20 |
-| Taking requests from agents | `FrontDoor` | Five requests over HTTP, each with an agent's name, carried by the helper from the command line or from MCP tools: `WebDoor` in `crates/door` (ADR-0012, ADR-0013); or hand-ins on agents' branches of the repository's remote, answered there: `RemoteDoor` in `crates/door/src/remote.rs` (ADR-0024) | LAND-13, LAND-14, LAND-33 |
+| Taking requests from agents | `FrontDoor` | Hand-ins on agents' branches of the repository's remote, answered there: `RemoteDoor` in `crates/door/src/remote.rs` (ADR-0024, ADR-0026) | LAND-33, LAND-35 |
 
 A real part is a crate of its own under `crates/`. It depends on the core and
 fills one point. Adding, removing or swapping a part changes no line of the
@@ -87,7 +86,7 @@ core.
 | Each agent's open work | `WorkBook` (`crates/work`) | Every agent's open work as last kept: where it started, the landings since, the checks it shares |
 | An agent's folder and the checkout behind it | `AgentFiles` (`crates/folder`) | The folder's path, the commit handed in, the content id and bytes of a path in it now, and what a run read; it takes a merge in as a git pack. The folder is a git repository, so the pack of an agent's new commits comes from the git part (`GitWork`) opened on it, not from here |
 | The door's copy of the remote (`remote.git` and the landing checkouts under `landing/` in the server's data folder) | `crates/door/src/remote.rs` | The work each agent handed in; it fetches hand-ins, writes answers and the results commit, and pushes them with the shared branch (ADR-0024) |
-| The machine key and the lock's settings (`machine-key` and `lock.toml` in the server's data folder) | `crates/landfall/src/bin/landfall-server/lock.rs`, which `setup` and `start` call | The lock for an address, if this Mac holds it; it makes or mends the lock in Cloudflare, and proves it holds (ADR-0022) |
+| The helper's copy of the remote (the mirror, `.remote-<agent>.git` beside the agent's folders) | `crates/door/src/branch.rs` | The shared branch, the kept results and the agent's answer; it pushes the agent's hand-in (ADR-0025) |
 
 No other part reads or writes these. The results part never reads a file of
 the repository itself: the flow hands it a way to ask the git part for the
@@ -131,49 +130,37 @@ content of a path in the merged commit.
 
 - `GitWork` has a real part, `crates/git` (ADR-0002), `ResultStore` has
   one, `crates/results` (ADR-0003), `AgentFiles` has one, `crates/folder`
-  (ADR-0004), `CopyOut` has one, `crates/github` (ADR-0006), and
-  `CheckRunner` has one, `crates/checks` (ADR-0007), and `NewsDesk` has
-  one, `crates/news` (ADR-0009), and `WorkBook` has one, `crates/work`
-  (ADR-0015). `FrontDoor` has one, `WebDoor` in
-  `crates/door` (ADR-0012). On the server, `HelperFiles` fills `AgentFiles`
-  and `HelperChecks` fills `CheckRunner` in the same crate, one type each,
-  by handing each call to the agent's helper through the link to the
-  helpers, which the front door is handed and does not own. The same five
-  requests are MCP tools through `landfall mcp`, which hands each call to the
-  helper as the command line does and answers in the same words (ADR-0013).
-- With `landfall-server serve --remote <name>`, the door is the repository's
-  remote (ADR-0024). Agents hand work in by pushing their own branch with a
-  hand-in commit on top, and the server asks the remote every 2 seconds,
-  lands each hand-in, and pushes the answer to `refs/landfall/answers/<branch>`
-  with the shared branch, and the kept results to `refs/landfall/results`.
-  It signs in as the machine's git does. On the server, `HandIns` fills
-  `AgentFiles` and `ReportedChecks` fills `CheckRunner`, which runs nothing:
-  the server never runs a command or any code from the repository. A check
-  the agent reported that has no kept result for the merge is answered
-  "run these checks on top of shared commit X", and the agent runs them on
-  its own machine and hands in again.
-- Settings live in two files (ADR-0014). `landfall.toml`, at the top of the
-  repository and read from the shared branch, holds only the checks, and is
-  an input of every check. The server's own settings (the branch, the address
-  it listens at, the GitHub repository it copies to) live in `settings.toml`
-  in the server's data folder, `<git folder>/landfall` by default, so they are
-  no check's input; a flag wins over that file. The key for GitHub is only
-  ever read from the machine setting `LANDFALL_GITHUB_TOKEN`. The owner's
-  commands are on `landfall-server`: `serve`, `init`,
-  `setup`, which makes a Mac serve a GitHub repository with one line, and
-  `stop` and `start`, which turn what setup made off and on (ADR-0019,
-  ADR-0020, ADR-0021).
-- "I am done" carries the agent's commits as a git pack, which the helper
-  asks the git part for, and the flow takes in before the merge (ADR-0005,
-  ADR-0012).
-- An agent's folder on its own machine is made from packs the server sends
-  (`LinuxFolders::from_packs`). Bringing newer shared commits into a folder
-  that is already open is not built: after a clash, the agent starts work again.
+  (ADR-0004), `CheckRunner` has one, `crates/checks` (ADR-0007), `NewsDesk`
+  has one, `crates/news` (ADR-0009), and `WorkBook` has one, `crates/work`
+  (ADR-0015). `CopyOut` has none since ADR-0026; its stand-in stays because
+  the core's tests time their races on it.
+- `landfall-server serve`, run in a clone, takes work in through the clone's
+  remote (ADR-0024, ADR-0026). Agents hand work in by pushing their own branch
+  with a hand-in commit on top, and the server asks the remote every 2
+  seconds, lands each hand-in, and pushes the answer to
+  `refs/landfall/answers/<branch>` with the shared branch, and the kept
+  results to `refs/landfall/results`. It signs in as the machine's git does.
+  On the server, `HandIns` fills `AgentFiles` and `ReportedChecks` fills
+  `CheckRunner`, which runs nothing: the server never runs a command or any
+  code from the repository. A check the agent reported that has no kept
+  result for the merge is answered "run these checks on top of shared commit
+  X", and the agent runs them on its own machine and hands in again.
+- The server keeps its data, and a bare copy of the repository that only the
+  git part reads and moves, in `<git folder>/landfall` of the clone it runs
+  in, so the person's own branches never move. At each start the copy's
+  shared branch is brought level with the remote's (ADR-0026).
+- `landfall.toml`, at the top of the repository and read from the shared
+  branch by the agents' helpers, holds only the checks, and is an input of
+  every check. The server has no settings file: `--remote` and `--branch`
+  name what the clone does not say.
+- The owner's commands are on `landfall-server`: `serve`, `serve --stay-up`
+  and `stop`, which run it from a Mac launch agent at each login, and `init`,
+  which writes `landfall.toml` (ADR-0026).
+- On the agent's machine, `landfall helper` runs in the agent's clone on its
+  work branch, keeps the mirror, and gives folders cloned from it (ADR-0025).
 - Each agent's open work outlives a restart of the server (ADR-0015).
 - "Start work" is refused, with what to do, while a program sits inside the
   agent's folder, so the folder is never taken down under it (ADR-0018).
-- Landfall is installed from a released download by `install.sh`, and an
-  agent's machine connects with `landfall connect`, which starts the helper
-  in the background and adds the MCP tools to Claude Code (ADR-0016). A
-  version tag's release run builds and tests on Linux x86_64 and Mac arm64
+- Landfall is installed from a released download by `install.sh` (ADR-0016).
+  A version tag's release run builds and tests on Linux x86_64 and Mac arm64
   and publishes the programs it tested.

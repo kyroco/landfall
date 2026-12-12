@@ -604,12 +604,12 @@ fn an_old_setup_is_taken_away_sha256() {
     an_old_setup_is_taken_away("sha256");
 }
 
-/// Starts the server with `releases` as where it reads Landfall's releases, and hands back what it said before it served.
-fn said_at_start(remote: &mut Remote, releases: &Path) -> String {
+/// Starts the server with `releases` as the address of Landfall's newest release, and hands back what it said before it served.
+fn said_at_start(remote: &mut Remote, releases: &str) -> String {
     remote.stop();
     let log = remote.place.join("server.log");
     let _ = fs::remove_file(&log);
-    remote.start_with(&[("LANDFALL_RELEASES", releases)]);
+    remote.start_with(&[("LANDFALL_RELEASES", Path::new(releases))]);
     let serving = "Landfall is taking work in";
     let started = Instant::now();
     loop {
@@ -625,16 +625,27 @@ fn said_at_start(remote: &mut Remote, releases: &Path) -> String {
     }
 }
 
+/// A stand-in for the page GitHub sends the newest release's address to, for release `version`; it is also a git repository holding the tags in `pushed`, as Landfall's own repository holds tags pushed ahead of their release.
+fn release_page(remote: &Remote, version: &str, pushed: &[&str]) -> String {
+    let page = remote.place.join(format!("releases/tag/v{version}"));
+    fs::create_dir_all(&page).unwrap();
+    git(&page, &["init", "-q"]);
+    git(&page, &["commit", "-q", "--allow-empty", "-m", "release"]);
+    for tag in pushed {
+        git(&page, &["tag", tag]);
+    }
+    format!("file://{}", page.display())
+}
+
 fn says_when_a_newer_landfall_is_out(format: &str) {
     let mut remote = Remote::new(format);
-    let releases = remote.place.join("source");
     let version = env!("CARGO_PKG_VERSION");
     let install =
         "curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh";
 
-    // LAND-41 S2: a newer release is out, so serve names both versions and the install line, and serves.
-    git(&releases, &["tag", "v99.0.0"]);
-    let said = said_at_start(&mut remote, &releases);
+    // LAND-41 S2: a newer release is out, so serve names both versions and the install line, and serves: work lands.
+    let newer = release_page(&remote, "99.0.0", &["v99.0.0"]);
+    let said = said_at_start(&mut remote, &newer);
     let notice: Vec<_> = said
         .lines()
         .filter(|line| line.contains("99.0.0"))
@@ -644,20 +655,22 @@ fn says_when_a_newer_landfall_is_out(format: &str) {
         notice[0].contains(version) && notice[0].contains(install),
         "{said}"
     );
-
-    // LAND-41 S3: the newest release is the one running, so nothing is said about it.
-    git(&releases, &["tag", "-d", "v99.0.0"]);
-    git(&releases, &["tag", &format!("v{version}")]);
-    let said = said_at_start(&mut remote, &releases);
-    assert!(!said.contains(install), "{said}");
-
-    // LAND-41 S4: the releases cannot be reached, and serve serves with no error from asking.
-    let unreachable = remote.place.join("unreachable");
-    let said = said_at_start(&mut remote, &unreachable);
-    assert!(!said.contains(install), "{said}");
-    let one = remote.agent("claude/offline");
+    let one = remote.agent("claude/told");
     change(&one, "b.txt", "new\n");
-    landed(remote.answer("claude/offline", &hand_in(&one, "claude/offline", vec![])));
+    landed(remote.answer("claude/told", &hand_in(&one, "claude/told", vec![])));
+
+    // LAND-41 S3: the newest release is the one running, so nothing is said about it, whatever tags are pushed ahead of a release.
+    let same = release_page(&remote, version, &[&format!("v{version}"), "v99.0.0"]);
+    let said = said_at_start(&mut remote, &same);
+    assert_eq!(said, "");
+
+    // LAND-41 S4: the releases cannot be reached, and serve says nothing before it serves, and work lands.
+    let unreachable = format!("file://{}", remote.place.join("unreachable").display());
+    let said = said_at_start(&mut remote, &unreachable);
+    assert_eq!(said, "");
+    let two = remote.agent("claude/offline");
+    change(&two, "c.txt", "new\n");
+    landed(remote.answer("claude/offline", &hand_in(&two, "claude/offline", vec![])));
 }
 
 #[test]

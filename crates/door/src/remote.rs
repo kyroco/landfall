@@ -130,7 +130,12 @@ impl Remote {
         self.run_as(git, args, None)
     }
 
-    fn run_as(&self, mut git: Command, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, Fault> {
+    fn run_as(
+        &self,
+        mut git: Command,
+        args: &[&str],
+        input: Option<&[u8]>,
+    ) -> Result<Vec<u8>, Fault> {
         let failed = |e: std::io::Error| Fault(format!("could not run git {}: {e}", args[0]));
         git.args(args)
             // A sign-in git cannot make on its own must fail, not wait for a person.
@@ -211,20 +216,30 @@ impl Remote {
         }
         // The remote may move its branch on its own, and the answers still go out beside it.
         let pushed = self.run(&args, None);
-        let _ = self.run(&["update-ref", &format!("{IN}{}", self.shared), &tip.0], None);
+        let _ = self.run(
+            &["update-ref", &format!("{IN}{}", self.shared), &tip.0],
+            None,
+        );
         pushed.map(|_| ())
     }
 
     /// Writes `bytes`, the kept results, as the one file of the results commit.
     fn keep_results(&self, bytes: &[u8]) -> Result<(), Fault> {
-        let blob = String::from_utf8_lossy(&self.run(&["hash-object", "-w", "--stdin"], Some(bytes))?)
-            .trim()
-            .to_string();
+        let blob =
+            String::from_utf8_lossy(&self.run(&["hash-object", "-w", "--stdin"], Some(bytes))?)
+                .trim()
+                .to_string();
         let listing = format!("100644 blob {blob}\t{RESULTS_FILE}\n");
         let tree = String::from_utf8_lossy(&self.run(&["mktree"], Some(listing.as_bytes()))?)
             .trim()
             .to_string();
-        let commit = self.text(&["commit-tree", "--no-gpg-sign", &tree, "-m", "landfall: results"])?;
+        let commit = self.text(&[
+            "commit-tree",
+            "--no-gpg-sign",
+            &tree,
+            "-m",
+            "landfall: results",
+        ])?;
         self.run(&["update-ref", RESULTS, &commit], None)?;
         Ok(())
     }
@@ -236,12 +251,23 @@ impl Remote {
         let message = format!("{ANSWER}\n\n{json}\n");
         let tree = format!("{hand_in}^{{tree}}");
         let commit = String::from_utf8_lossy(&self.run(
-            &["commit-tree", "--no-gpg-sign", &tree, "-p", hand_in, "-F", "-"],
+            &[
+                "commit-tree",
+                "--no-gpg-sign",
+                &tree,
+                "-p",
+                hand_in,
+                "-F",
+                "-",
+            ],
             Some(message.as_bytes()),
         )?)
         .trim()
         .to_string();
-        self.run(&["update-ref", &format!("{ANSWERS}{branch}"), &commit], None)?;
+        self.run(
+            &["update-ref", &format!("{ANSWERS}{branch}"), &commit],
+            None,
+        )?;
         Ok(())
     }
 
@@ -252,7 +278,9 @@ impl Remote {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // A panic while the lock was held leaves the value whole, so keep using it.
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// The door that takes work in through the remote.
@@ -322,7 +350,13 @@ impl RemoteDoor {
             .join("\n");
         if heads != *seen {
             remote.run(
-                &["fetch", "-q", "--prune", &remote.url, &format!("+refs/heads/*:{IN}*")],
+                &[
+                    "fetch",
+                    "-q",
+                    "--prune",
+                    &remote.url,
+                    &format!("+refs/heads/*:{IN}*"),
+                ],
                 None,
             )?;
             *seen = heads;
@@ -331,9 +365,9 @@ impl RemoteDoor {
         let results = remote.refs(RESULTS, "objectname")?;
         let shared = theirs.get(format!("refs/heads/{}", remote.shared).as_str());
         let behind = shared != Some(&remote.git.tip()?.0.as_str())
-            || answers
-                .iter()
-                .any(|(branch, id)| theirs.get(format!("{ANSWERS}{branch}").as_str()) != Some(&id.as_str()))
+            || answers.iter().any(|(branch, id)| {
+                theirs.get(format!("{ANSWERS}{branch}").as_str()) != Some(&id.as_str())
+            })
             || results
                 .values()
                 .any(|id| theirs.get(RESULTS) != Some(&id.as_str()));
@@ -425,7 +459,10 @@ impl RemoteDoor {
             .cloned()
             .ok_or_else(|| Fault("the hand-in was not opened".to_string()))?;
         let wanted = format!("{}\n^{}\n", work.0, remote.remote_shared()?.0);
-        let pack = remote.run(&["pack-objects", "--revs", "--stdout", "-q"], Some(wanted.as_bytes()))?;
+        let pack = remote.run(
+            &["pack-objects", "--revs", "--stdout", "-q"],
+            Some(wanted.as_bytes()),
+        )?;
         let reply = flow.handle(agent, Request::Done(pack))?;
         if let Answer::Landed { commit } = &reply.answer {
             remote.bring(commit)?;
@@ -502,7 +539,12 @@ impl AgentFiles for HandIns {
             remote.run_in(&folder, &["checkout", "-q", "--force", "--detach", &at.0])?;
             remote.run_in(&folder, &["clean", "-q", "-ffdx"])?;
         } else {
-            remote.run(&["worktree", "add", "-q", "--force", "--detach", &place, &at.0], None)?;
+            remote.run(
+                &[
+                    "worktree", "add", "-q", "--force", "--detach", &place, &at.0,
+                ],
+                None,
+            )?;
         }
         lock(&remote.checked_out).insert(agent.clone(), at.clone());
         Ok(Folder(place))

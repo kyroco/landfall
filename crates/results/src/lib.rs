@@ -217,9 +217,9 @@ impl ResultStore for SqliteResults {
             std::process::id(),
             NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
-        let copy_text = copy
-            .to_str()
-            .ok_or_else(|| Fault("the folder for passing files is not named in UTF-8".to_string()))?;
+        let copy_text = copy.to_str().ok_or_else(|| {
+            Fault("the folder for passing files is not named in UTF-8".to_string())
+        })?;
         // VACUUM INTO writes one whole file without the write-ahead log beside it, which an agent can open as it is.
         self.db()
             .execute("VACUUM INTO ?1", params![copy_text])

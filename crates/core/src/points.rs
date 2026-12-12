@@ -228,7 +228,9 @@ pub trait ResultStore: Send + Sync {
     /// again, so agents far away can look up with it.
     fn export(&self) -> Result<Vec<u8>, Fault> {
         // Only a store kept in a file can hand one out.
-        Err(Fault("these results cannot be handed out as a file".to_string()))
+        Err(Fault(
+            "these results cannot be handed out as a file".to_string(),
+        ))
     }
 }
 

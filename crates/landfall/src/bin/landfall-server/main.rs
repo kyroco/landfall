@@ -273,15 +273,7 @@ fn serve(args: &[String]) -> Result<(), String> {
             data.join(SERVER_SETTINGS).display()
         )
     })?;
-    // A mistake in the checks is found now by the owner, not later by every agent.
-    if let Some(bytes) = git.read(&tip, landfall_checks::SETTINGS).map_err(|f| f.0)? {
-        landfall_checks::check_settings(&bytes).map_err(|f| {
-            format!(
-                "{} on the branch {}; mend it there, then start the server again.",
-                f.0, settings.branch
-            )
-        })?;
-    }
+    checks_read(&*git, &tip, &settings.branch)?;
     // With no key GitHub refuses every push, so the owner hears it now, not never.
     if let Some(repository) = &settings.copy_to
         && std::env::var(landfall_github::TOKEN_SETTING)
@@ -371,6 +363,24 @@ fn serve(args: &[String]) -> Result<(), String> {
         .map_err(|f| f.0)
 }
 
+/// Says what is wrong with landfall.toml at `tip`, so a mistake in the checks
+/// is found now by the owner, not later by every agent.
+fn checks_read(
+    git: &dyn GitWork,
+    tip: &landfall_core::CommitId,
+    branch: &str,
+) -> Result<(), String> {
+    if let Some(bytes) = git.read(tip, landfall_checks::SETTINGS).map_err(|f| f.0)? {
+        landfall_checks::check_settings(&bytes).map_err(|f| {
+            format!(
+                "{} on the branch {branch}; mend it there, then start the server again.",
+                f.0
+            )
+        })?;
+    }
+    Ok(())
+}
+
 /// Serves through the remote `name` of the repository: agents hand work in on
 /// their own branches there, and the answers go back there (ADR-0024).
 fn serve_remote(place: &Place, settings: &ServerSettings, name: &str) -> Result<(), String> {
@@ -399,18 +409,19 @@ fn serve_remote(place: &Place, settings: &ServerSettings, name: &str) -> Result<
     let git: Arc<dyn GitWork> = Arc::new(
         landfall_git::Git::open(&place.repo.git_folder, &settings.branch).map_err(|f| f.0)?,
     );
-    git.tip().map_err(|_| {
+    let tip = git.tip().map_err(|_| {
         format!(
             "The repository has no branch named {}; set branch in {} or give --branch a branch it has.",
             settings.branch,
             data.join(SERVER_SETTINGS).display()
         )
     })?;
+    checks_read(&*git, &tip, &settings.branch)?;
     let results: Arc<dyn landfall_core::ResultStore> = Arc::new(
         landfall_results::SqliteResults::open(&data.join("results.sqlite")).map_err(|f| f.0)?,
     );
-    let remote = landfall_door::remote::open(data, &url, &settings.branch, git.clone())
-        .map_err(|f| f.0)?;
+    let remote =
+        landfall_door::remote::open(data, &url, &settings.branch, git.clone()).map_err(|f| f.0)?;
     let files = Arc::new(landfall_door::remote::HandIns(remote.clone()));
     let parts = Parts {
         git,

@@ -19,7 +19,12 @@ fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .arg("-C")
         .arg(dir)
-        .args(["-c", "user.name=Agent", "-c", "user.email=agent@example.com"])
+        .args([
+            "-c",
+            "user.name=Agent",
+            "-c",
+            "user.email=agent@example.com",
+        ])
         .args(args)
         .output()
         .unwrap();
@@ -59,7 +64,13 @@ impl Remote {
         fs::create_dir_all(&source).unwrap();
         git(
             &source,
-            &["init", "-q", "-b", "main", &format!("--object-format={format}")],
+            &[
+                "init",
+                "-q",
+                "-b",
+                "main",
+                &format!("--object-format={format}"),
+            ],
         );
         fs::write(
             source.join("landfall.toml"),
@@ -119,7 +130,10 @@ impl Remote {
     /// An agent's clone of the remote, on a branch of its own named `branch`.
     fn agent(&self, branch: &str) -> PathBuf {
         let folder = self.place.join(branch.replace('/', "-"));
-        git(&self.place, &["clone", "-q", "github", folder.to_str().unwrap()]);
+        git(
+            &self.place,
+            &["clone", "-q", "github", folder.to_str().unwrap()],
+        );
         git(&folder, &["switch", "-q", "-c", branch]);
         folder
     }
@@ -130,7 +144,10 @@ impl Remote {
         let started = Instant::now();
         loop {
             if self.at(&answers).is_some() {
-                let shown = git(&self.github, &["log", "-1", "--format=%P%n%s%n%b", &answers]);
+                let shown = git(
+                    &self.github,
+                    &["log", "-1", "--format=%P%n%s%n%b", &answers],
+                );
                 let mut lines = shown.splitn(3, '\n');
                 let parent = lines.next().unwrap();
                 if parent == hand_in {
@@ -167,9 +184,26 @@ fn hand_in(folder: &Path, branch: &str, reported: Vec<Reported>) -> String {
     let body = serde_json::to_string(&HandIn { results: reported }).unwrap();
     let commit = git(
         folder,
-        &["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", HAND_IN, "-m", &body],
+        &[
+            "commit-tree",
+            "HEAD^{tree}",
+            "-p",
+            "HEAD",
+            "-m",
+            HAND_IN,
+            "-m",
+            &body,
+        ],
     );
-    git(folder, &["push", "-q", "origin", &format!("{commit}:refs/heads/{branch}")]);
+    git(
+        folder,
+        &[
+            "push",
+            "-q",
+            "origin",
+            &format!("{commit}:refs/heads/{branch}"),
+        ],
+    );
     commit
 }
 
@@ -193,24 +227,38 @@ fn lands_and_answers_on_the_remote(format: &str) {
         check: "good".to_string(),
         ran: Ran {
             passed: true,
-            inputs: vec![("a.txt".to_string(), Some("file:reported".to_string()), false)],
+            inputs: vec![(
+                "a.txt".to_string(),
+                Some("file:reported".to_string()),
+                false,
+            )],
             printed_last: String::new(),
         },
     };
     let pushed = Instant::now();
     let handed = hand_in(&one, "claude/landing", vec![reported]);
     let commit = landed(remote.answer("claude/landing", &handed));
-    assert!(pushed.elapsed() < Duration::from_secs(10), "took {:?}", pushed.elapsed());
+    assert!(
+        pushed.elapsed() < Duration::from_secs(10),
+        "took {:?}",
+        pushed.elapsed()
+    );
     let started = Instant::now();
     while remote.at("main").as_deref() != Some(commit.as_str()) {
-        assert!(started.elapsed() < Duration::from_secs(10), "main never moved");
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "main never moved"
+        );
         std::thread::sleep(Duration::from_millis(100));
     }
     assert_eq!(
         git(&remote.github, &["log", "-1", "--format=%P", &commit]),
         format!("{before} {work}")
     );
-    assert_eq!(git(&remote.github, &["show", &format!("{commit}:b.txt")]), "new");
+    assert_eq!(
+        git(&remote.github, &["show", &format!("{commit}:b.txt")]),
+        "new"
+    );
     let kept = remote.place.join("kept.sqlite");
     let bytes = Command::new("git")
         .arg("--git-dir")
@@ -335,12 +383,21 @@ fn hand_ins_while_stopped(format: &str) {
     let landings = |remote: &Remote| {
         git(
             &remote.github,
-            &["rev-list", "--first-parent", "--count", &format!("{before}..main")],
+            &[
+                "rev-list",
+                "--first-parent",
+                "--count",
+                &format!("{before}..main"),
+            ],
         )
     };
     let started = Instant::now();
     while landings(&remote) != "3" {
-        assert!(started.elapsed() < Duration::from_secs(10), "main has {}", landings(&remote));
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "main has {}",
+            landings(&remote)
+        );
         std::thread::sleep(Duration::from_millis(100));
     }
     let answers: Vec<Option<String>> = handed

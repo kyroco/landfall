@@ -6,8 +6,8 @@ use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use crate::points::{
-    AgentName, CheckName, CheckRun, CommitId, CopyState, Fault, Folder, Input, Known, Landing, Merge, Move,
-    News, OpenWork, Parts, counted,
+    AgentName, CheckName, CheckRun, CommitId, CopyState, Fault, Folder, Input, Known, Landing,
+    Merge, Move, News, OpenWork, Parts, counted,
 };
 
 /// The five things an agent can ask for.

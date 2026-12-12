@@ -271,6 +271,18 @@ impl Remote {
         Ok(())
     }
 
+    /// The shared branch's newest commit when it already holds the work the
+    /// hand-in commit `hand_in` hands in, or `None` when that work has not landed.
+    fn landed(&self, hand_in: &str) -> Result<Option<CommitId>, Fault> {
+        let tip = self.git.tip()?;
+        self.bring(&tip)?;
+        let work = format!("{hand_in}^1");
+        let on = self
+            .run(&["merge-base", "--is-ancestor", &work, &tip.0], None)
+            .is_ok();
+        Ok(on.then_some(tip))
+    }
+
     fn handed(&self) -> MutexGuard<'_, HashMap<AgentName, CommitId>> {
         lock(&self.handed)
     }
@@ -393,10 +405,21 @@ impl RemoteDoor {
         // Every new hand-in is opened before any lands, so two that arrive together each know of the other.
         let mut to_land = vec![];
         for (branch, hand_in) in new {
-            match self.open_work(flow, &branch, &hand_in) {
-                Ok(()) => to_land.push((branch, hand_in)),
-                Err(fault) => {
-                    let said = refused(&fault);
+            // Work already on the shared branch landed before its answer was written, so it is answered and not landed again.
+            let answered = match remote.landed(&hand_in) {
+                Ok(Some(commit)) => Some(Said {
+                    answer: Told::Landed { commit: commit.0 },
+                    news: vec![],
+                }),
+                Ok(None) => match self.open_work(flow, &branch, &hand_in) {
+                    Ok(()) => None,
+                    Err(fault) => Some(refused(&fault)),
+                },
+                Err(fault) => Some(refused(&fault)),
+            };
+            match answered {
+                None => to_land.push((branch, hand_in)),
+                Some(said) => {
                     let _ = remote.answer(&branch, &hand_in, &said);
                     let _ = remote.publish();
                     lock(landing).remove(&branch);

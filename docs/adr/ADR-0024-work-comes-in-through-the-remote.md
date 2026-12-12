@@ -99,7 +99,9 @@ branch's push is the one the copy out made before (ADR-0006).
   repository as a pack, writes the answer, and pushes the shared branch and
   the answer.
 - A hand-in is answered once: the answer is kept in the door's folder before
-  it is pushed, and a stop and start reads it there.
+  it is pushed, and a stop and start reads it there. A hand-in whose work the
+  shared branch already holds, because the server stopped after landing it
+  and before answering, is answered landed and not landed again.
 - At landing, a check with no kept result runs on the server, with `sh`, in a
   plain checkout of the merge under `<data>/landing/`. That folder cannot see
   what a command reads, so the run hands back no inputs, and the flow keeps

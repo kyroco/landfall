@@ -5,18 +5,13 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
-use std::time::Duration;
 
-/// Where the releases' tags are read, unless LANDFALL_RELEASES names another.
-const RELEASES: &str = "https://github.com/kyroco/landfall.git";
+/// Where GitHub sends the newest published release's page, unless LANDFALL_RELEASES names another.
+const RELEASES: &str = "https://github.com/kyroco/landfall/releases/latest";
 
 /// The line that installs the newest release.
 const INSTALL: &str =
     "curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh";
-
-/// The longest a start waits to hear of the newest release, so a machine that cannot reach GitHub starts at once.
-const ASK_WAIT: Duration = Duration::from_secs(3);
 
 /// Says, each in one sentence on standard error, what `program` should know about itself before it starts.
 pub fn at_start(program: &str) {
@@ -37,31 +32,29 @@ fn version(text: &str) -> Option<(u64, u64, u64)> {
 fn newer(program: &str) -> Option<String> {
     let mine = env!("CARGO_PKG_VERSION");
     let releases = std::env::var("LANDFALL_RELEASES").unwrap_or_else(|_| RELEASES.to_string());
-    let (send, told) = mpsc::channel();
-    // Asked on its own thread, so a network that never answers costs the start no more than ASK_WAIT.
-    std::thread::spawn(move || {
-        let listed = Command::new("git")
-            .args(["ls-remote", "--tags", "--refs", &releases])
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output();
-        let _ = send.send(listed);
-    });
-    let listed = told.recv_timeout(ASK_WAIT).ok()?.ok()?;
-    if !listed.status.success() {
+    // A tag is pushed before its release is published, so the release page's own address names the newest one.
+    let asked = Command::new("curl")
+        .args([
+            "-fsIL",
+            "--max-time",
+            "3",
+            "-o",
+            "/dev/null",
+            "-w",
+            "%{url_effective}",
+        ])
+        .arg(&releases)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !asked.status.success() {
         return None;
     }
-    let newest = String::from_utf8_lossy(&listed.stdout)
-        .lines()
-        .filter_map(|line| line.split_once("\trefs/tags/v"))
-        .filter_map(|(_, tag)| version(tag).map(|parsed| (parsed, tag.to_string())))
-        .max()?;
-    (newest.0 > version(mine)?).then(|| {
-        format!(
-            "Landfall {} is out and this {program} is {mine}; to update, run: {INSTALL}",
-            newest.1
-        )
+    let page = String::from_utf8_lossy(&asked.stdout).into_owned();
+    let newest = page.rsplit_once("/tag/v")?.1.trim();
+    (version(newest)? > version(mine)?).then(|| {
+        format!("Landfall {newest} is out and this {program} is {mine}; to update, run: {INSTALL}")
     })
 }
 

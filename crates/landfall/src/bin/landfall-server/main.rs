@@ -149,10 +149,11 @@ fn serve(args: &[String]) -> Result<(), String> {
         Some(branch) => branch,
         None => landfall_door::branch::default_shared(&url)?,
     };
+    // Said before --stay-up goes to the background, so the person who typed the command reads it.
+    notice::at_start("landfall-server");
     if args.iter().any(|arg| arg == "--stay-up") {
         return stay_up::start(&place, &name, &branch);
     }
-    notice::at_start("landfall-server");
     let data = &place.data;
     std::fs::create_dir_all(data).map_err(|e| {
         format!(

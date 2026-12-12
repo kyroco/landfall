@@ -8,8 +8,8 @@ Accepted, December 12, 2026 (LAND-41).
 
 - **R1 (the core names no part)**: conforms. The core is not touched.
 - **R2 (every job is a declared point with a stand-in)**: conforms. No point is added. The notice is said by the two programs before they start their parts.
-- **R3 (one way in and out of each body of data)**: conforms. The notice reads only Landfall's own release tags and the PATH, never the repository Landfall serves.
-- **R4 (the simplest thing that meets the results)**: conforms. One `git ls-remote` that is given up on after 3 seconds, one walk along PATH, and two loops in the install.
+- **R3 (one way in and out of each body of data)**: conforms. The notice reads only the address of Landfall's newest release and the PATH, never the repository Landfall serves.
+- **R4 (the simplest thing that meets the results)**: conforms. One `curl` that is given up on after 3 seconds, one walk along PATH, and two loops in the install.
 
 ## Context
 
@@ -25,9 +25,12 @@ that two copies were there.
 - **Ask GitHub's web API for the newest release.** It needs an HTTP library
   in both programs and has a rate limit for callers with no sign-in. Not
   chosen.
-- **Read the release tags with `git ls-remote`.** Both programs already need
-  git, the repository is public, and the tags are the releases (ADR-0016).
-  Chosen.
+- **Read the release tags with `git ls-remote`.** A tag is pushed before
+  its release is published, and stays when the release run fails, so the
+  newest tag can name a release that does not exist yet. Not chosen.
+- **Ask where `releases/latest` leads, with `curl`.** GitHub sends it to the
+  newest published release's page, whose address ends in its tag. curl is
+  on every machine Landfall installs on, since the install uses it. Chosen.
 - **Check in the background and say it whenever the answer comes.** The
   sentence would land in the middle of later output, and a test could not
   tell "not said" from "not said yet". Not chosen: the start waits for the
@@ -38,12 +41,13 @@ that two copies were there.
 
 ## Decision
 
-1. `landfall-server serve` and `landfall helper` read the tags of
-   `https://github.com/kyroco/landfall.git` (or `LANDFALL_RELEASES`) with
-   `git ls-remote` when they start. When the highest `vX.Y.Z` tag is newer
-   than the running version, they say in one sentence on standard error the
-   two versions and the install line. When git fails, or gives no answer
-   within 3 seconds, they say nothing and start.
+1. `landfall-server serve` (with or without `--stay-up`, before it goes to
+   the background) and `landfall helper` ask curl where
+   `https://github.com/kyroco/landfall/releases/latest` (or
+   `LANDFALL_RELEASES`) leads when they start. When the page's `vX.Y.Z` is
+   newer than the running version, they say in one sentence on standard
+   error the two versions and the install line. When curl fails, or gives no
+   answer within 3 seconds, they say nothing and start.
 2. When typing the program's name would run another copy that sits earlier
    on PATH than the running one, they say in one sentence both paths and how
    to fix it.

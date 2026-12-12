@@ -10,13 +10,16 @@
 set -eu
 
 download="${LANDFALL_DOWNLOAD:-https://github.com/kyroco/landfall/releases/latest/download}"
-if [ -n "${LANDFALL_INSTALL_DIR:-}" ]; then
-  into="$LANDFALL_INSTALL_DIR"
-elif [ -d /usr/local/bin ] && [ -w /usr/local/bin ]; then
-  into=/usr/local/bin
-else
-  into="$HOME/.local/bin"
+into="${LANDFALL_INSTALL_DIR:-}"
+if [ -z "$into" ]; then
+  # The first of these that is on this user's PATH and that they may write, so the programs are found by name.
+  for folder in /usr/local/bin /opt/homebrew/bin "$HOME/.local/bin" "$HOME/bin"; do
+    case ":$PATH:" in
+      *":$folder:"*) if [ -d "$folder" ] && [ -w "$folder" ]; then into="$folder"; break; fi ;;
+    esac
+  done
 fi
+into="${into:-$HOME/.local/bin}"
 
 case "$(uname -s) $(uname -m)" in
   "Linux x86_64") machine=linux-x86_64 ;;
@@ -70,6 +73,18 @@ done
 echo "Installed landfall and landfall-server in $into."
 case ":$PATH:" in
   *":$into:"*) ;;
-  *) echo "$into is not on your PATH; add it, for example with: export PATH=\"$into:\$PATH\"" ;;
+  *)
+    # Put on the PATH of every new terminal, in the file the user's shell reads when it starts.
+    case "${SHELL:-}" in
+      */zsh) profile="$HOME/.zprofile" ;;
+      */bash) profile="$HOME/.bash_profile" ;;
+      *) profile="$HOME/.profile" ;;
+    esac
+    line="export PATH=\"$into:\$PATH\""
+    if ! grep -qxF "$line" "$profile" 2>/dev/null; then
+      printf '\n# Added by the Landfall install.\n%s\n' "$line" >> "$profile"
+    fi
+    echo "Added $into to your PATH in $profile, so a new terminal finds landfall-server; in this one, run $into/landfall-server."
+    ;;
 esac
 

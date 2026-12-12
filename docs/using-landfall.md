@@ -95,7 +95,10 @@ check results an agent reports are trusted.
 
 The install line downloads both programs for the machine from the newest
 release, checks them against the release's `SHA256SUMS`, and puts them in
-`/usr/local/bin`, or `~/.local/bin` when you may not write there. It needs
+the first of `/usr/local/bin`, `/opt/homebrew/bin`, `~/.local/bin` and
+`~/bin` that is on your PATH and that you may write. When none is, it puts
+them in `~/.local/bin` and adds that folder to your PATH in the file your
+shell reads when a new terminal starts. It needs
 only `sh` and `curl`. On Linux the programs need glibc 2.35 or newer (Ubuntu
 22.04, Debian 12 or newer); on an older machine it says so and installs
 nothing. Run it again to update. To put the programs elsewhere, set

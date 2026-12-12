@@ -549,7 +549,14 @@ fn an_old_setup_is_taken_away(format: &str) {
         "claude/after-setup",
         &hand_in(&one, "claude/after-setup", vec![]),
     ));
-    // And the old launch agents are stopped and gone, and nothing else is touched.
+    // And the old launch agents are stopped and gone, the owner is told which, and nothing else is touched.
+    let told = fs::read_to_string(remote.place.join("server.log")).unwrap();
+    assert!(
+        told.lines()
+            .any(|line| line.contains("landfall.masthead,")
+                && line.contains("landfall.masthead.tunnel")),
+        "{told}"
+    );
     assert!(!agents.join("landfall.masthead.plist").exists());
     assert!(!off.join("landfall.masthead.tunnel.plist").exists());
     assert!(agents.join("com.example.other.plist").exists());

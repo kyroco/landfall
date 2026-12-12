@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::sync::{Mutex, MutexGuard};
 
 use gix::bstr::ByteSlice;
 use gix::hash::ObjectId;
@@ -17,6 +18,8 @@ use landfall_core::{CommitId, Fault, GitWork, Merge, Move};
 pub struct Git {
     repo: gix::ThreadSafeRepository,
     shared: gix::refs::FullName,
+    // gix's shared object store can miss an object it holds while another thread refreshes its list of packs (LAND-36), so one call reads it at a time.
+    one_at_a_time: Mutex<()>,
 }
 
 impl Git {
@@ -29,6 +32,7 @@ impl Git {
         Ok(Git {
             repo: repo.into_sync(),
             shared,
+            one_at_a_time: Mutex::new(()),
         })
     }
 
@@ -51,11 +55,16 @@ impl Git {
         })
     }
 
-    fn repo(&self) -> gix::Repository {
+    fn repo(&self) -> Held<'_> {
+        // A call that panicked left nothing half done in the lock, so keep using it.
+        let turn = self
+            .one_at_a_time
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut repo = self.repo.to_thread_local();
         // A merge reads the same files many times, so keep them in memory once read.
         repo.object_cache_size_if_unset(64 << 20);
-        repo
+        Held { repo, _turn: turn }
     }
 
     /// Whether `newer` holds `older`, reached through any parent, so that
@@ -73,6 +82,19 @@ impl Git {
             }
         }
         Ok(false)
+    }
+}
+
+/// The repository, held for one call while no other call reads it.
+struct Held<'a> {
+    repo: gix::Repository,
+    _turn: MutexGuard<'a, ()>,
+}
+
+impl std::ops::Deref for Held<'_> {
+    type Target = gix::Repository;
+    fn deref(&self) -> &gix::Repository {
+        &self.repo
     }
 }
 
@@ -210,7 +232,13 @@ impl GitWork for Git {
         match repo.edit_references_as([edit], Some(landfall.to_ref(&mut time))) {
             Ok(_) => Ok(Move::Moved),
             // The edit is refused when the branch no longer points at `from`; anything else is a real fault.
-            Err(refused) => match id(&repo, &self.tip()?)? {
+            Err(refused) => match repo
+                .find_reference(&self.shared)
+                .map_err(fault("find the shared branch"))?
+                .into_fully_peeled_id()
+                .map_err(fault("read the shared branch"))?
+                .detach()
+            {
                 tip if tip != from => Ok(Move::SomeoneMovedIt),
                 _ => Err(fault("move the shared branch")(refused)),
             },

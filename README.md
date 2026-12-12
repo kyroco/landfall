@@ -13,6 +13,24 @@ It needs only git. There is no account, no key and nothing to open to the
 internet: Landfall reaches your repository the way git on that machine
 already does.
 
+```mermaid
+flowchart LR
+  subgraph with["With Landfall"]
+    direction LR
+    B1["Agent 1"] -->|"pushes its branch"| L["Landfall<br/>merges each at once,<br/>skips checks already<br/>passed on the same files"]
+    B2["Agent 2"] -->|"pushes its branch"| L
+    B3["Agent 3"] -->|"pushes its branch"| L
+    L -->|"all together,<br/>seconds each"| M2["shared branch"]
+  end
+  subgraph without["Without Landfall"]
+    direction LR
+    A1["Agent 1"] --> Q["One line:<br/>each waits, catches up<br/>with the last, reruns<br/>every test"]
+    A2["Agent 2"] --> Q
+    A3["Agent 3"] --> Q
+    Q -->|"one at a time,<br/>minutes each"| M1["shared branch"]
+  end
+```
+
 ## Install
 
     curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh

@@ -9,10 +9,6 @@ it back. The checks you list, such as your tests, must pass first, and a
 check that already passed on exactly the same files is not run again, so most
 work lands in seconds.
 
-It needs only git. There is no account, no key and nothing to open to the
-internet: Landfall reaches your repository the way git on that machine
-already does.
-
 ```mermaid
 flowchart LR
   subgraph with["With Landfall"]
@@ -31,38 +27,66 @@ flowchart LR
   end
 ```
 
-## Install
+## What you do
 
-    curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh
+You do four things, once. After that the agents and Landfall work on their
+own.
 
-This works on a Mac with an Apple chip and on Linux (x86_64).
+1. **Install Landfall** on the machine that will do the landing, such as
+   your Mac:
 
-## Start it
+       curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh
 
-In a clone of your repository, on the machine that does the landing:
+2. **Start it** in a clone of your repository on that machine:
 
-    landfall-server serve
+       landfall-server serve --stay-up
 
-That is all. Work lands on the branch `landing` if your repository has one,
-or else on its default branch, such as `main`. Stop it with Ctrl-C.
+   It keeps running, and starts again after the machine restarts.
+   `landfall-server stop` stops it. (`--stay-up` is for a Mac; leave it off
+   to run Landfall only while that terminal is open.)
 
-To keep it running in the background, and have it start again after the
-machine restarts, run `landfall-server serve --stay-up` instead (Mac only).
-`landfall-server stop` stops it.
+3. **List your checks**, such as your tests, so nothing lands without
+   passing them. Run `landfall-server init` in the clone, fill in the file it
+   writes, `landfall.toml`, and commit it. With no list, work lands with no
+   checks.
 
-## What an agent types
+4. **Tell your agents to use it.** Install Landfall with the same line
+   wherever they run (for cloud agents, in the environment's setup script),
+   and paste the text under [For your agents](#for-your-agents) into their
+   instructions, such as the repository's `CLAUDE.md`.
 
-On the agent's machine (Linux), in its own clone of the repository, on a
-branch of its own:
+## What happens on its own
 
-    landfall helper &      # leave this running
-    landfall start         # prints your folder, which holds the newest shared branch
-    # change files in that folder and commit them with git
-    landfall done          # runs the checks, hands the work in, and says if it landed
+- An agent finishes a piece of work and hands it in by pushing its own
+  branch.
+- Landfall, on your machine, merges it onto the newest shared branch, makes
+  sure every check has passed on exactly those files, and pushes the result.
+  Work lands on the branch `landing` if your repository has one, or else on
+  its default branch, such as `main`.
+- The agent hears back in seconds: landed, or what to fix (a clash with
+  another agent's work, or a check that failed). It fixes that and hands in
+  again.
 
-To give an agent the same commands as tools in Claude Code:
+You approve nothing along the way. You see the landed work on the shared
+branch, as you see any commit.
+
+## For your agents
+
+Paste this into your agents' instructions:
+
+> To land your work, use Landfall. Once, in this clone and on a branch of
+> your own, start `landfall helper` and leave it running. Then run
+> `landfall start` to get a folder with the newest shared branch, make and
+> commit your change in that folder, and run `landfall done` to hand it in.
+> Read what `done` prints: either your work landed, or it says what to fix.
+
+For Claude Code agents, this gives them the same steps as tools:
 
     claude mcp add landfall -- landfall mcp
+
+Agents run on Linux (x86_64). Landfall needs git on every machine, and the
+sign-in git already uses there: there is no account, no key and nothing to
+open to the internet.
 
 ## More
 

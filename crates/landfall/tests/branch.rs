@@ -18,6 +18,7 @@ use landfall_core::{CheckName, CheckRun, Input, ResultStore};
 use landfall_results::SqliteResults;
 
 const LANDFALL: &str = env!("CARGO_BIN_EXE_landfall");
+const SERVER: &str = env!("CARGO_BIN_EXE_landfall-server");
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -65,6 +66,11 @@ impl Remote {
     /// A bare repository in `format` on branch main, listing one check that
     /// reads a.txt, which refuses a push to any branch but an agent's own.
     fn new(format: &str) -> Self {
+        Remote::with_checks(format, "[checks]\ngood = \"cat a.txt\"\n")
+    }
+
+    /// The same, with `checks` as its landfall.toml.
+    fn with_checks(format: &str, checks: &str) -> Self {
         let place = scratch();
         let source = place.join("source");
         fs::create_dir_all(&source).unwrap();
@@ -78,11 +84,7 @@ impl Remote {
                 &format!("--object-format={format}"),
             ],
         );
-        fs::write(
-            source.join("landfall.toml"),
-            "[checks]\ngood = \"cat a.txt\"\n",
-        )
-        .unwrap();
+        fs::write(source.join("landfall.toml"), checks).unwrap();
         fs::write(source.join("a.txt"), "first\n").unwrap();
         git(&source, &["add", "-A"]);
         git(&source, &["commit", "-q", "-m", "first"]);
@@ -132,6 +134,23 @@ impl Remote {
         std::thread::spawn(move || std::io::copy(&mut stderr, &mut std::io::sink()));
         self.helpers.push(helper);
         Agent { socket }
+    }
+
+    /// Starts the real server, in a clone of its own, taking work in through the remote.
+    fn serve(&mut self) {
+        // The server may push any ref, as on the owner's own machine.
+        fs::remove_file(self.origin.join("hooks").join("pre-receive")).unwrap();
+        git(&self.place, &["clone", "-q", "--bare", "origin", "server"]);
+        let log = fs::File::create(self.place.join("server.log")).unwrap();
+        let serving = Command::new(SERVER)
+            .args(["serve", "--remote", "origin"])
+            .current_dir(self.place.join("server"))
+            .stdin(Stdio::null())
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
+            .spawn()
+            .unwrap();
+        self.helpers.push(serving);
     }
 
     /// The same remote, for a thread that plays the server, which never clears the test's folder.
@@ -327,6 +346,7 @@ impl Drop for Remote {
                     .status();
             }
         }
+        let _ = fs::remove_dir_all(&self.place);
     }
 }
 
@@ -500,4 +520,84 @@ fn an_agent_hands_in_and_hears_back_through_its_branch_sha1() {
 #[test]
 fn an_agent_hands_in_and_hears_back_through_its_branch_sha256() {
     hand_in_and_hear_back("sha256");
+}
+
+fn ten_agents_at_once(format: &str) {
+    // The check lists the top folder, so every landing of a new file asks the others to run it again on top.
+    let mut remote = Remote::with_checks(format, "[checks]\ngood = \"ls; cat a.txt\"\n");
+    remote.serve();
+    let start = git(&remote.origin, &["rev-parse", "main"]);
+    // Six agents add files of their own; two pairs each add the same file with different lines.
+    let files = [
+        "f0.txt", "f1.txt", "f2.txt", "f3.txt", "f4.txt", "f5.txt", "x.txt", "x.txt", "y.txt",
+        "y.txt",
+    ];
+    let agents: Vec<(Agent, &str)> = files
+        .iter()
+        .enumerate()
+        .map(|(i, file)| (remote.agent(&format!("claude/agent-{i}"), 120), *file))
+        .collect();
+    for (i, (agent, file)) in agents.iter().enumerate() {
+        let folder = agent.start();
+        commit(&folder, file, &format!("from agent {i}\n"));
+    }
+
+    // LAND-34 S7: ten agents hand in within the same few seconds.
+    let answers: Vec<Said> = std::thread::scope(|threads| {
+        let asking: Vec<_> = agents
+            .iter()
+            .map(|(agent, _)| threads.spawn(|| agent.ask("done")))
+            .collect();
+        asking
+            .into_iter()
+            .map(|asked| asked.join().unwrap())
+            .collect()
+    });
+    let log = || fs::read_to_string(remote.place.join("server.log")).unwrap_or_default();
+    let mut landed = 0;
+    for (said, file) in answers.iter().zip(files) {
+        if said.text.starts_with("Landed:") {
+            landed += 1;
+            assert_eq!(said.code, 0);
+        } else {
+            assert!(
+                file.starts_with('x') || file.starts_with('y'),
+                "agent of {file}: {}{}",
+                said.text,
+                log()
+            );
+            assert!(
+                said.text.starts_with("Not landed") && said.text.contains(file),
+                "{}",
+                said.text
+            );
+        }
+    }
+    assert_eq!(landed, 8, "{}", log());
+    // Each landing moved the shared branch once, and it holds every landed file.
+    let landings = git(
+        &remote.origin,
+        &[
+            "rev-list",
+            "--first-parent",
+            "--count",
+            &format!("{start}..main"),
+        ],
+    );
+    assert_eq!(landings, "8", "{}", log());
+    for file in [
+        "f0.txt", "f1.txt", "f2.txt", "f3.txt", "f4.txt", "f5.txt", "x.txt", "y.txt",
+    ] {
+        git(&remote.origin, &["cat-file", "-e", &format!("main:{file}")]);
+    }
+}
+
+#[test]
+fn ten_agents_hand_in_at_once_sha1() {
+    ten_agents_at_once("sha1");
+}
+
+#[test]
+fn ten_agents_hand_in_at_once_sha256() {
+    ten_agents_at_once("sha256");
 }

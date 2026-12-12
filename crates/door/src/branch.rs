@@ -16,14 +16,10 @@ use std::time::{Duration, Instant};
 use landfall_core::{
     AgentFiles, AgentName, CheckName, CheckRun, CheckRunner, CommitId, Fault, Known, ResultStore,
 };
-use serde::{Deserialize, Serialize};
 
 use crate::helper::{in_use, lock, read_given, write_given};
-use crate::wire::{Ask, Back, CheckTold, Copy, Heard, Ran, Said, Told};
-
-/// The subject of a hand-in commit, and of an answer.
-const HAND_IN: &str = "landfall: hand in";
-const ANSWER: &str = "landfall: answer";
+use crate::remote::{ANSWER, ANSWERS, HAND_IN, HandIn, RESULTS, RESULTS_FILE, Reported};
+use crate::wire::{Ask, Back, CheckTold, Copy, Heard, Said, Told};
 
 /// How often the remote is asked for an answer or a landing.
 const ASK_EVERY: Duration = Duration::from_secs(1);
@@ -35,7 +31,7 @@ const WAIT_LIMIT: Duration = Duration::from_secs(30);
 pub const ANSWER_WAIT: Duration = Duration::from_secs(120);
 
 /// How many times "I am done" hands in, merging the shared branch and running the checks the server asks for between.
-const ROUNDS: usize = 3;
+const ROUNDS: usize = 20;
 
 /// The repository's remote, as this agent reaches it with plain git and the
 /// sign-in git already has.
@@ -44,20 +40,6 @@ pub struct Remote {
     mirror: PathBuf,
     shared: String,
     branch: String,
-}
-
-/// The JSON a hand-in commit carries after its subject.
-#[derive(Serialize, Deserialize)]
-pub struct HandIn {
-    pub results: Vec<Reported>,
-}
-
-/// One run of a check the agent reports with its hand-in.
-#[derive(Clone, Serialize, Deserialize)]
-pub struct Reported {
-    pub check: String,
-    #[serde(flatten)]
-    pub ran: Ran,
 }
 
 impl Remote {
@@ -158,7 +140,7 @@ impl Remote {
     }
 
     fn answer_ref(&self) -> String {
-        format!("refs/landfall/answers/{}", self.branch)
+        format!("{ANSWERS}{}", self.branch)
     }
 
     /// Copies `name` from the remote into the mirror under the same name.
@@ -198,7 +180,7 @@ impl Remote {
     /// The kept results file, when its id on the remote is not `known`: its id
     /// and its bytes. `None` when nothing changed or the remote keeps none.
     pub fn results(&self, known: Option<&str>) -> Result<Option<(String, Vec<u8>)>, String> {
-        let name = "refs/landfall/results".to_string();
+        let name = RESULTS.to_string();
         let Some(id) = self.ids(&[name.clone()])?.remove(&name) else {
             return Ok(None);
         };
@@ -206,7 +188,7 @@ impl Remote {
             return Ok(None);
         }
         self.fetch(&name)?;
-        let bytes = git(&self.mirror, &["cat-file", "blob", &format!("{id}:results.sqlite")])
+        let bytes = git(&self.mirror, &["cat-file", "blob", &format!("{id}:{RESULTS_FILE}")])
             .map_err(|e| format!("The kept results on the remote could not be read ({e}); tell the person who runs Landfall."))?;
         Ok(Some((id, bytes)))
     }
@@ -721,7 +703,9 @@ impl OnBranch {
             let again = matches!(answered.answer, Told::RunChecks { .. });
             if let Told::RunChecks { on, .. } = &answered.answer {
                 // The checks run here, on the work merged with the shared commit the server named.
-                self.merge_in(&folder, &CommitId(on.clone()))?;
+                if let Some(clash) = self.merge_in(&folder, &CommitId(on.clone()))? {
+                    return Ok(clash);
+                }
                 head = read_head()?;
                 lock(&self.work).handed = None;
             }
@@ -744,10 +728,11 @@ impl OnBranch {
         Ok(said.answer)
     }
 
-    /// Merges shared commit `on` into the work in `folder`, with git there.
-    fn merge_in(&self, folder: &Path, on: &CommitId) -> Result<(), String> {
+    /// Merges shared commit `on` into the work in `folder`, with git there, or
+    /// hands back the clash, naming its files, and leaves the work as it was.
+    fn merge_in(&self, folder: &Path, on: &CommitId) -> Result<Option<Told>, String> {
         self.remote.fetch_shared()?;
-        let fetched = git(
+        git(
             folder,
             &[
                 "fetch",
@@ -756,28 +741,31 @@ impl OnBranch {
                 "origin",
                 &format!("+{}", self.remote.shared_ref()),
             ],
-        );
-        let merged = fetched.and_then(|_| {
-            ran(Command::new("git")
-                .arg("-C")
-                .arg(folder)
-                .args([
-                    "-c",
-                    "user.name=Landfall",
-                    "-c",
-                    "user.email=landfall@localhost",
-                ])
-                .args(["merge", "--quiet", "--no-edit", "--no-gpg-sign", &on.0])
-                .output())
-        });
-        if let Err(e) = merged {
-            let _ = git(folder, &["merge", "--abort"]);
-            return Err(format!(
-                "Merging shared commit {} into your folder clashed ({e}); merge it yourself in the folder with git merge {}, commit, then say done again.",
-                on.0, on.0
-            ));
+        )
+        .map_err(|e| {
+            format!("The helper could not bring the shared branch into your folder ({e}); say done again.")
+        })?;
+        let merged = ran(Command::new("git")
+            .arg("-C")
+            .arg(folder)
+            .args([
+                "-c",
+                "user.name=Landfall",
+                "-c",
+                "user.email=landfall@localhost",
+            ])
+            .args(["merge", "--quiet", "--no-edit", "--no-gpg-sign", &on.0])
+            .output());
+        if merged.is_ok() {
+            return Ok(None);
         }
-        Ok(())
+        let files =
+            text(git(folder, &["diff", "--name-only", "--diff-filter=U"])).unwrap_or_default();
+        let _ = git(folder, &["merge", "--abort"]);
+        Ok(Some(Told::Clash {
+            files: files.lines().map(str::to_string).collect(),
+            with: vec![],
+        }))
     }
 
     fn state(&self) -> Result<Told, String> {

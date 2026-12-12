@@ -49,7 +49,7 @@ pub struct HandIn {
 }
 
 /// One check the agent ran, and how it went.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Reported {
     pub check: String,
     #[serde(flatten)]

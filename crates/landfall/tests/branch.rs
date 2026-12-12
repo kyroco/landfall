@@ -7,7 +7,7 @@
 #![cfg(target_os = "linux")]
 
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -133,7 +133,7 @@ impl Remote {
         // The helper keeps writing, so its output is read to the end on a thread of its own.
         std::thread::spawn(move || std::io::copy(&mut stderr, &mut std::io::sink()));
         self.helpers.push(helper);
-        Agent { socket }
+        Agent { socket, mcp: false }
     }
 
     /// Starts the real server, in a clone of its own, taking work in through the remote.
@@ -350,8 +350,11 @@ impl Drop for Remote {
     }
 }
 
+/// An agent asking its helper, through the command line or, with `mcp`, as
+/// an MCP client asks `landfall mcp`.
 struct Agent {
     socket: PathBuf,
+    mcp: bool,
 }
 
 /// What a command printed, on either stream, and how it ended.
@@ -367,7 +370,32 @@ impl Agent {
         command
     }
 
+    fn by_mcp(self) -> Self {
+        Agent { mcp: true, ..self }
+    }
+
     fn ask(&self, request: &str) -> Said {
+        if self.mcp {
+            let tool = match request {
+                "start" => "start_work",
+                "check" => "run_check",
+                "done" => "done",
+                "state" => "state",
+                "wait" => "wait_for_news",
+                _ => panic!("no tool for {request}"),
+            };
+            let result = self.mcp(
+                "tools/call",
+                serde_json::json!({"name": tool, "arguments": {}}),
+            );
+            let content = &result["content"];
+            assert_eq!(content.as_array().unwrap().len(), 1, "{result}");
+            assert_eq!(content[0]["type"], "text", "{result}");
+            return Said {
+                text: content[0]["text"].as_str().unwrap().to_string(),
+                code: i32::from(result["isError"].as_bool().unwrap()),
+            };
+        }
         let out = self.command(request).output().unwrap();
         Said {
             text: format!(
@@ -377,6 +405,42 @@ impl Agent {
             ),
             code: out.status.code().unwrap(),
         }
+    }
+
+    /// Starts `landfall mcp`, opens an MCP session as a client does, sends one
+    /// request, and hands back its result.
+    fn mcp(&self, method: &str, params: serde_json::Value) -> serde_json::Value {
+        let mut mcp = self
+            .command("mcp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut to = mcp.stdin.take().unwrap();
+        let mut from = BufReader::new(mcp.stdout.take().unwrap());
+        let mut send = |message: serde_json::Value| writeln!(to, "{message}").unwrap();
+        send(
+            serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-11-25", "capabilities": {},
+            "clientInfo": {"name": "test", "version": "1"}}}),
+        );
+        let mut line = String::new();
+        from.read_line(&mut line).unwrap();
+        let hello: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(hello["result"]["protocolVersion"], "2025-11-25", "{hello}");
+        assert!(
+            hello["result"]["capabilities"]["tools"].is_object(),
+            "{hello}"
+        );
+        send(serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+        send(serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": method, "params": params}));
+        line.clear();
+        from.read_line(&mut line).unwrap();
+        drop(to);
+        assert!(mcp.wait().unwrap().success());
+        let answer: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(answer["id"], 2, "{answer}");
+        answer["result"].clone()
     }
 
     fn start(&self) -> PathBuf {
@@ -458,7 +522,19 @@ fn hand_in_and_hear_back(format: &str) {
     assert_eq!(git(&remote.origin, &["show", "main:b.txt"]), "from a");
 
     // LAND-34 S2: another agent's check whose exact files already passed is answered from the kept results.
-    let b = remote.agent("claude/agent-b", 20);
+    // This agent asks through `landfall mcp`, which offers the same requests as tools.
+    let b = remote.agent("claude/agent-b", 20).by_mcp();
+    let listed = b.mcp("tools/list", serde_json::json!({}));
+    let names: Vec<&str> = listed["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["start_work", "run_check", "done", "state", "wait_for_news"]
+    );
     let folder = b.start();
     assert_eq!(
         fs::read_to_string(folder.join("b.txt")).unwrap(),

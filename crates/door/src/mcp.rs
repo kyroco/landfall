@@ -114,7 +114,7 @@ fn tools() -> Value {
         },
         {
             "name": "state",
-            "description": "What is the state: the shared branch's newest commit, your open work and how many landings came since, the other agents with open work and the checks you share, and GitHub's copy.",
+            "description": "What is the state: the shared branch's newest commit, your open work and how many landings came since, and the other agents with open work and the checks you share.",
             "inputSchema": none,
         },
         {

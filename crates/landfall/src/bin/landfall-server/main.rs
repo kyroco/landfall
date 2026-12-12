@@ -11,6 +11,8 @@ use std::sync::Arc;
 
 use landfall_core::{CommitId, Flow, FrontDoor, GitWork, Move, Parts};
 
+#[path = "../../notice.rs"]
+mod notice;
 mod stay_up;
 
 const USAGE: &str = "\
@@ -150,6 +152,7 @@ fn serve(args: &[String]) -> Result<(), String> {
     if args.iter().any(|arg| arg == "--stay-up") {
         return stay_up::start(&place, &name, &branch);
     }
+    notice::at_start("landfall-server");
     let data = &place.data;
     std::fs::create_dir_all(data).map_err(|e| {
         format!(

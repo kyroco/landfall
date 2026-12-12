@@ -9,6 +9,8 @@ use std::process::ExitCode;
 use landfall_door::client;
 use landfall_door::wire::{Ask, Back};
 
+mod notice;
+
 const USAGE: &str = "\
 landfall helper [--remote <name>] [--branch <shared branch>] [--answer-wait <seconds>] [--folders <folder>] [--socket <path>]
     Run inside a clone of the repository, on your work branch: the helper hands work in on that branch
@@ -32,7 +34,10 @@ fn main() -> ExitCode {
             println!("landfall {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        "helper" => helper(&args[1..]),
+        "helper" => {
+            notice::at_start("landfall");
+            helper(&args[1..])
+        }
         "start" | "check" | "done" | "state" | "wait" => return request(command, &args[1..]),
         "mcp" => {
             let stdin = std::io::stdin().lock();

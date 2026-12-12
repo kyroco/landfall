@@ -12,6 +12,17 @@ set -eu
 download="${LANDFALL_DOWNLOAD:-https://github.com/kyroco/landfall/releases/latest/download}"
 into="${LANDFALL_INSTALL_DIR:-}"
 if [ -z "$into" ]; then
+  # An older Landfall already on PATH is replaced where it is, so typing its name runs the new one.
+  IFS=:
+  for folder in $PATH; do
+    if { [ -e "$folder/landfall" ] || [ -e "$folder/landfall-server" ]; } && [ -w "$folder" ]; then
+      into="$folder"
+      break
+    fi
+  done
+  unset IFS
+fi
+if [ -z "$into" ]; then
   # The first of these that is on this user's PATH and that they may write, so the programs are found by name.
   for folder in /usr/local/bin /opt/homebrew/bin "$HOME/.local/bin" "$HOME/bin"; do
     case ":$PATH:" in
@@ -64,13 +75,38 @@ for program in landfall landfall-server; do
     exit 1
   fi
 done
+replaced=""
+for program in landfall landfall-server; do
+  if [ -e "$into/$program" ]; then replaced=", in place of the copies that were there"; fi
+done
 # Both are moved in only once both passed, each in whole, so a running program keeps working.
 for program in landfall landfall-server; do
   mv -f "$work/$program-$machine" "$into/$program"
 done
 
 "$into/landfall" --version
-echo "Installed landfall and landfall-server in $into."
+echo "Installed landfall and landfall-server in $into$replaced."
+# Any other Landfall on PATH would hide this one or be hidden by it, so only one is left.
+removed=""
+kept=""
+IFS=:
+for folder in $PATH; do
+  [ "$folder" -ef "$into" ] && continue
+  for program in landfall landfall-server; do
+    old="$folder/$program"
+    # Only a program that says it is Landfall is taken away.
+    if [ -f "$old" ] && "$old" --version 2>/dev/null | grep -q "^$program "; then
+      if rm -f "$old" 2>/dev/null && [ ! -e "$old" ]; then removed="$removed $old"; else kept="$kept $old"; fi
+    fi
+  done
+done
+unset IFS
+if [ -n "$removed" ]; then
+  echo "Removed the other Landfall copies on your PATH:$removed."
+fi
+if [ -n "$kept" ]; then
+  echo "Could not remove the other Landfall copies at$kept; delete them, or typing their names may run them instead of the ones in $into." >&2
+fi
 case ":$PATH:" in
   *":$into:"*) ;;
   *)

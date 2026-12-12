@@ -37,6 +37,9 @@ own.
 
        curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh
 
+   Run the same line to update. It replaces any older Landfall on your PATH,
+   and Landfall says when it starts if a newer one is out.
+
 2. **Start it** in a clone of your repository on that machine:
 
        landfall-server serve --stay-up

@@ -1,0 +1,467 @@
+// An agent hands its work in on its own branch of the repository's remote and
+// reads the server's answer there, with no server address (LAND-34, ADR-0024).
+// A local bare repository stands in for GitHub, with a hook that lets an agent
+// push only its own work branch, as a cloud session may. The test plays the
+// server by writing the refs ADR-0024 lays out, so only the agent's side is
+// under test, on real repositories in both formats.
+#![cfg(target_os = "linux")]
+
+use std::fs;
+use std::io::{BufRead, BufReader};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use landfall_core::{CheckName, CheckRun, Input, ResultStore};
+use landfall_results::SqliteResults;
+
+const LANDFALL: &str = env!("CARGO_BIN_EXE_landfall");
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "-c",
+            "user.name=Agent",
+            "-c",
+            "user.email=agent@example.com",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+fn scratch() -> PathBuf {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "branch-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::SeqCst)
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// The remote, and the agents' helpers started over it.
+struct Remote {
+    place: PathBuf,
+    origin: PathBuf,
+    helpers: Vec<Child>,
+}
+
+impl Remote {
+    /// A bare repository in `format` on branch main, listing one check that
+    /// reads a.txt, which refuses a push to any branch but an agent's own.
+    fn new(format: &str) -> Self {
+        let place = scratch();
+        let source = place.join("source");
+        fs::create_dir_all(&source).unwrap();
+        git(
+            &source,
+            &[
+                "init",
+                "-q",
+                "-b",
+                "main",
+                &format!("--object-format={format}"),
+            ],
+        );
+        fs::write(
+            source.join("landfall.toml"),
+            "[checks]\ngood = \"cat a.txt\"\n",
+        )
+        .unwrap();
+        fs::write(source.join("a.txt"), "first\n").unwrap();
+        git(&source, &["add", "-A"]);
+        git(&source, &["commit", "-q", "-m", "first"]);
+        git(&place, &["clone", "-q", "--bare", "source", "origin"]);
+        let origin = place.join("origin");
+        let hook = origin.join("hooks").join("pre-receive");
+        fs::write(
+            &hook,
+            "#!/bin/sh\nwhile read old new ref; do case \"$ref\" in refs/heads/claude/*) ;; *) echo \"no right to push $ref\" >&2; exit 1;; esac; done\n",
+        )
+        .unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        Remote {
+            place,
+            origin,
+            helpers: vec![],
+        }
+    }
+
+    /// A fresh clone on work branch `branch`, with its helper started in it.
+    fn agent(&mut self, branch: &str, answer_wait: u64) -> Agent {
+        let name = branch.replace('/', "-");
+        git(&self.place, &["clone", "-q", "origin", &name]);
+        let clone = self.place.join(&name);
+        git(&clone, &["switch", "-q", "-c", branch]);
+        let socket = self.place.join(format!("{name}.sock"));
+        let mut helper = Command::new(LANDFALL)
+            .current_dir(&clone)
+            .args([
+                "helper",
+                "--answer-wait",
+                &answer_wait.to_string(),
+                "--folders",
+            ])
+            .arg(self.place.join("folders"))
+            .arg("--socket")
+            .arg(&socket)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stderr = BufReader::new(helper.stderr.take().unwrap());
+        let mut line = String::new();
+        stderr.read_line(&mut line).unwrap();
+        assert!(line.contains("serving"), "the helper did not start: {line}");
+        // The helper keeps writing, so its output is read to the end on a thread of its own.
+        std::thread::spawn(move || std::io::copy(&mut stderr, &mut std::io::sink()));
+        self.helpers.push(helper);
+        Agent { socket }
+    }
+
+    /// The hand-in on `branch`: its id, the work it carries, and its JSON.
+    fn hand_in(&self, branch: &str) -> Option<(String, String, serde_json::Value)> {
+        let there = Command::new("git")
+            .arg("-C")
+            .arg(&self.origin)
+            .args([
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("refs/heads/{branch}"),
+            ])
+            .output()
+            .unwrap();
+        if !there.status.success() {
+            return None;
+        }
+        let shown = git(
+            &self.origin,
+            &[
+                "show",
+                "-s",
+                "--format=%H%x00%P%x00%s%x00%b",
+                &format!("refs/heads/{branch}"),
+            ],
+        );
+        let parts: Vec<&str> = shown.splitn(4, '\0').collect();
+        (parts[2] == "landfall: hand in").then(|| {
+            (
+                parts[0].into(),
+                parts[1].into(),
+                serde_json::from_str(parts[3]).unwrap(),
+            )
+        })
+    }
+
+    /// Plays the server: lands the hand-in on `branch` as a merge onto main,
+    /// keeps the results it reports, and answers that it landed.
+    fn land(&self, branch: &str) -> String {
+        let (hand_in, work, reported) = self.hand_in(branch).expect("a hand-in");
+        let main = git(&self.origin, &["rev-parse", "main"]);
+        let merged = git(
+            &self.origin,
+            &[
+                "commit-tree",
+                &format!("{work}^{{tree}}"),
+                "-p",
+                &main,
+                "-p",
+                &work,
+                "-m",
+                "Land",
+            ],
+        );
+        git(
+            &self.origin,
+            &["update-ref", "refs/heads/main", &merged, &main],
+        );
+        self.keep(&reported);
+        self.answer(
+            branch,
+            &hand_in,
+            &format!(r#"{{"answer":{{"answer":"landed","commit":"{merged}"}},"news":[]}}"#),
+        );
+        merged
+    }
+
+    /// Plays the server: keeps the reported results in one file on refs/landfall/results.
+    fn keep(&self, reported: &serde_json::Value) {
+        let file = self.place.join("results.sqlite");
+        let _ = fs::remove_file(&file);
+        {
+            let store = SqliteResults::open(&file).unwrap();
+            for run in reported["results"].as_array().unwrap() {
+                let inputs = run["inputs"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|input| Input {
+                        path: input[0].as_str().unwrap().into(),
+                        content: input[1].as_str().map(str::to_string),
+                        looked: input[2].as_bool().unwrap(),
+                    })
+                    .collect();
+                let run_of = CheckRun {
+                    passed: run["passed"].as_bool().unwrap(),
+                    inputs,
+                    printed_last: run["printed_last"].as_str().unwrap().into(),
+                };
+                store
+                    .keep(&CheckName(run["check"].as_str().unwrap().into()), &run_of)
+                    .unwrap();
+            }
+        }
+        let blob = git(&self.origin, &["hash-object", "-w", file.to_str().unwrap()]);
+        let listing = self.place.join("listing");
+        fs::write(&listing, format!("100644 blob {blob}\tresults.sqlite\n")).unwrap();
+        let tree = Command::new("git")
+            .arg("-C")
+            .arg(&self.origin)
+            .arg("mktree")
+            .stdin(fs::File::open(&listing).unwrap())
+            .output()
+            .unwrap();
+        let tree = String::from_utf8(tree.stdout).unwrap().trim().to_string();
+        let kept = git(&self.origin, &["commit-tree", &tree, "-m", "results"]);
+        git(
+            &self.origin,
+            &["update-ref", "refs/landfall/results", &kept],
+        );
+    }
+
+    /// Plays the server: answers `hand_in` on `branch` with `said`, as JSON.
+    fn answer(&self, branch: &str, hand_in: &str, said: &str) {
+        let answer = git(
+            &self.origin,
+            &[
+                "commit-tree",
+                &format!("{hand_in}^{{tree}}"),
+                "-p",
+                hand_in,
+                "-m",
+                "landfall: answer",
+                "-m",
+                said,
+            ],
+        );
+        git(
+            &self.origin,
+            &[
+                "update-ref",
+                &format!("refs/landfall/answers/{branch}"),
+                &answer,
+            ],
+        );
+    }
+
+    /// Plays another agent's landing: main moves with `file` holding `text`.
+    fn others_land(&self, file: &str, text: &str) {
+        let other = self.place.join("other");
+        let _ = fs::remove_dir_all(&other);
+        git(&self.place, &["clone", "-q", "origin", "other"]);
+        fs::write(other.join(file), text).unwrap();
+        git(&other, &["commit", "-q", "-am", file]);
+        git(
+            &self.origin,
+            &["fetch", "-q", other.to_str().unwrap(), "+main:main"],
+        );
+    }
+}
+
+impl Drop for Remote {
+    fn drop(&mut self) {
+        for helper in &mut self.helpers {
+            let _ = helper.kill();
+            let _ = helper.wait();
+        }
+        // Each folder is a mount, which goes when its helper does.
+        std::thread::sleep(Duration::from_millis(200));
+        let _ = fs::remove_dir_all(&self.place);
+    }
+}
+
+struct Agent {
+    socket: PathBuf,
+}
+
+/// What a command printed, on either stream, and how it ended.
+struct Said {
+    text: String,
+    code: i32,
+}
+
+impl Agent {
+    fn command(&self, request: &str) -> Command {
+        let mut command = Command::new(LANDFALL);
+        command.arg(request).arg("--socket").arg(&self.socket);
+        command
+    }
+
+    fn ask(&self, request: &str) -> Said {
+        let out = self.command(request).output().unwrap();
+        Said {
+            text: format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+            code: out.status.code().unwrap(),
+        }
+    }
+
+    fn start(&self) -> PathBuf {
+        let said = self.ask("start");
+        assert_eq!(said.code, 0, "{}", said.text);
+        let folder = said
+            .text
+            .strip_prefix("Your folder is ")
+            .and_then(|rest| rest.split(". It holds").next())
+            .unwrap_or_else(|| panic!("start named no folder: {}", said.text));
+        PathBuf::from(folder)
+    }
+}
+
+fn commit(folder: &Path, file: &str, text: &str) {
+    fs::write(folder.join(file), text).unwrap();
+    git(folder, &["add", "-A"]);
+    git(folder, &["commit", "-q", "-m", file]);
+}
+
+fn hand_in_and_hear_back(format: &str) {
+    let mut remote = Remote::new(format);
+
+    // LAND-34 S4: with no server running, done says so and the work waits, handed in, on the agent's branch.
+    let a = remote.agent("claude/agent-a", 2);
+    let folder = a.start();
+    let said = a.ask("check");
+    assert!(said.text.contains("passed good\n"), "{}", said.text);
+    commit(&folder, "b.txt", "from a\n");
+    let said = a.ask("done");
+    assert_eq!(said.code, 2, "{}", said.text);
+    assert!(
+        said.text
+            .contains("No Landfall server answered within 2 seconds")
+            && said.text.contains("safe on branch claude/agent-a"),
+        "{}",
+        said.text
+    );
+
+    // LAND-34 S1: the work and the new results are on the agent's branch alone, and done gives the server's answer.
+    let (_, work, reported) = remote
+        .hand_in("claude/agent-a")
+        .expect("a hand-in on the agent's branch");
+    assert_eq!(work, git(&folder, &["rev-parse", "HEAD"]));
+    let results = reported["results"].as_array().unwrap();
+    assert_eq!(results.len(), 1, "{reported}");
+    assert_eq!(results[0]["check"], "good");
+    assert!(
+        results[0]["inputs"].to_string().contains("a.txt"),
+        "{reported}"
+    );
+    let merged = remote.land("claude/agent-a");
+    let said = a.ask("done");
+    assert_eq!(said.code, 0, "{}", said.text);
+    assert!(
+        said.text.contains(&format!("as commit {merged}")),
+        "{}",
+        said.text
+    );
+
+    // LAND-34 S2: another agent's check whose exact files already passed is answered from the kept results.
+    let b = remote.agent("claude/agent-b", 20);
+    let folder = b.start();
+    assert_eq!(
+        fs::read_to_string(folder.join("b.txt")).unwrap(),
+        "from a\n"
+    );
+    let said = b.ask("check");
+    assert!(
+        said.text
+            .contains("passed good (already known, nothing ran)"),
+        "{}",
+        said.text
+    );
+
+    // LAND-34 S3: a landing that changes a file the agent's check read is heard within 10 seconds.
+    let waiting = b.command("wait").stdout(Stdio::piped()).spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let landed = Instant::now();
+    remote.others_land("a.txt", "second\n");
+    let out = waiting.wait_with_output().unwrap();
+    let heard = landed.elapsed();
+    let news = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        news.contains("a.txt") && news.contains("check good"),
+        "{news}"
+    );
+    assert!(
+        heard < Duration::from_secs(10),
+        "heard after {heard:?}: {news}"
+    );
+
+    // LAND-34 S1: an answer that comes while done waits is given, here a clash with its files.
+    commit(&folder, "c.txt", "from b\n");
+    let answering = {
+        let origin = remote.origin.clone();
+        let place = remote.place.clone();
+        std::thread::spawn(move || {
+            let server = Remote {
+                place,
+                origin,
+                helpers: vec![],
+            };
+            let started = Instant::now();
+            let hand_in = loop {
+                if let Some((hand_in, _, _)) = server.hand_in("claude/agent-b") {
+                    break hand_in;
+                }
+                assert!(
+                    started.elapsed() < Duration::from_secs(20),
+                    "no hand-in came"
+                );
+                std::thread::sleep(Duration::from_millis(100));
+            };
+            server.answer(
+                "claude/agent-b",
+                &hand_in,
+                r#"{"answer":{"answer":"clash","files":["c.txt"],"with":["claude/agent-a"]},"news":[]}"#,
+            );
+            // The stand-in server shares the test's folder, which the test itself clears.
+            std::mem::forget(server);
+        })
+    };
+    let said = b.ask("done");
+    answering.join().unwrap();
+    assert_eq!(said.code, 1, "{}", said.text);
+    assert!(
+        said.text.contains("Not landed") && said.text.contains("c.txt"),
+        "{}",
+        said.text
+    );
+}
+
+#[test]
+fn an_agent_hands_in_and_hears_back_through_its_branch_sha1() {
+    hand_in_and_hear_back("sha1");
+}
+
+#[test]
+fn an_agent_hands_in_and_hears_back_through_its_branch_sha256() {
+    hand_in_and_hear_back("sha256");
+}

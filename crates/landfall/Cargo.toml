@@ -12,10 +12,11 @@ landfall-checks = { path = "../checks" }
 landfall-core = { path = "../core" }
 landfall-door = { path = "../door" }
 landfall-git = { path = "../git" }
+# The agent's side opens the kept results with the results part, as the server does.
+landfall-results = { path = "../results" }
 # The server's parts; the landfall program links none of them.
 landfall-github = { path = "../github" }
 landfall-news = { path = "../news" }
-landfall-results = { path = "../results" }
 landfall-work = { path = "../work" }
 # The server's own settings file.
 toml = "0.9"

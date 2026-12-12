@@ -20,7 +20,7 @@ pub fn ask(socket: &Path, ask: &Ask) -> Back {
     })();
     match carried {
         Ok(answer) if answer.is_empty() => Back::Problem(
-            "The helper stopped before it answered; start it again with `landfall helper --server <address> --name <agent>`, then try again.".to_string(),
+            "The helper stopped before it answered; start it again with `landfall helper` in a clone of the repository, on your work branch, then try again.".to_string(),
         ),
         Ok(answer) => serde_json::from_str(&answer).unwrap_or_else(|_| {
             Back::Problem(
@@ -28,7 +28,7 @@ pub fn ask(socket: &Path, ask: &Ask) -> Back {
             )
         }),
         Err(e) => Back::Problem(format!(
-            "No Landfall helper answers at {} ({e}); start one with `landfall helper --server <address> --name <agent>`, then try again.",
+            "No Landfall helper answers at {} ({e}); start one with `landfall helper` in a clone of the repository, on your work branch, then try again.",
             socket.display()
         )),
     }
@@ -206,6 +206,14 @@ fn render_news(heard: &Heard) -> String {
         Heard::Nearby { check, with } => format!(
             "News: you and {} are each changing files that check {check} reads.\n",
             with.join(", ")
+        ),
+        Heard::LandedNear {
+            commit,
+            check,
+            files,
+        } => format!(
+            "News: the shared branch moved to commit {commit}, which changed {} that check {check} reads; to work on top of it, run git pull in your folder.\n",
+            files.join(", ")
         ),
     }
 }

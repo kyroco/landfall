@@ -162,6 +162,12 @@ pub enum Heard {
         check: String,
         with: Vec<String>,
     },
+    /// The shared branch moved to `commit` with a change to `files`, which `check` read.
+    LandedNear {
+        commit: String,
+        check: String,
+        files: Vec<String>,
+    },
 }
 
 fn names(agents: Vec<AgentName>) -> Vec<String> {

@@ -512,7 +512,7 @@ impl Helper {
 
 /// Says so in one sentence when a program sits inside the folder, since the
 /// folder cannot be taken down while one does.
-fn in_use(given: &Given) -> Option<String> {
+pub(crate) fn in_use(given: &Given) -> Option<String> {
     let (folder, _) = lock(given).clone()?;
     // A program's working folder and open files are named by their real path, so the folder is matched by its real path too.
     let real = std::fs::canonicalize(&folder).unwrap_or_else(|_| folder.clone());
@@ -544,13 +544,13 @@ fn in_use(given: &Given) -> Option<String> {
 }
 
 /// The folder a helper last gave and its first commit, as kept at `at`, if any.
-fn read_given(at: &Path) -> Option<(PathBuf, CommitId)> {
+pub(crate) fn read_given(at: &Path) -> Option<(PathBuf, CommitId)> {
     let kept = std::fs::read_to_string(at).ok()?;
     let (commit, folder) = kept.trim_end().split_once('\n')?;
     Some((PathBuf::from(folder), CommitId(commit.to_string())))
 }
 
-fn write_given(at: &Path, folder: &Path, commit: &CommitId) {
+pub(crate) fn write_given(at: &Path, folder: &Path, commit: &CommitId) {
     let kept = format!("{}\n{}\n", commit.0, folder.display());
     // Without the note a helper started again cannot hand this folder in, so the agent starts work again.
     if at
@@ -563,7 +563,7 @@ fn write_given(at: &Path, folder: &Path, commit: &CommitId) {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     // The folder kept here stays whole after a panic elsewhere, so keep using it.
     mutex
         .lock()

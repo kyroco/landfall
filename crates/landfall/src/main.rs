@@ -12,6 +12,10 @@ use landfall_door::wire::{Ask, Back};
 const USAGE: &str = "\
 landfall connect --server <address> --name <agent>
     Starts this machine's helper in the background, and adds the five requests to Claude Code as MCP tools.
+landfall helper [--remote <name>] [--branch <shared branch>] [--answer-wait <seconds>] [--folders <folder>] [--socket <path>]
+    Run inside a clone of the repository, on your work branch: the helper hands work in on that branch
+    of the clone's remote (origin unless --remote names another) and reads the server's answer there.
+    The shared branch is landing when the remote has it, or else the remote's default branch.
 landfall helper --server <address> --name <agent> [--folders <folder>] [--socket <path>]
     The machine key Cloudflare asks for is added by the cloud's proxy, never by Landfall.
 landfall start | check [<name>] | done | state | wait  [--socket <path>]
@@ -78,6 +82,9 @@ fn socket(args: &[String]) -> PathBuf {
 
 #[cfg(target_os = "linux")]
 fn helper(args: &[String]) -> Result<(), String> {
+    if flag(args, "--server").is_none() {
+        return helper_on_branch(args);
+    }
     use std::path::Path;
     use std::sync::Arc;
 
@@ -108,6 +115,55 @@ fn helper(args: &[String]) -> Result<(), String> {
         given_at,
     };
     helper.serve(local, listener)
+}
+
+/// The helper that hands work in through the clone's remote (ADR-0024).
+#[cfg(target_os = "linux")]
+fn helper_on_branch(args: &[String]) -> Result<(), String> {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use landfall_core::ResultStore;
+    use landfall_door::branch::{ANSWER_WAIT, Local, OnBranch, Remote};
+    let folders = flag(args, "--folders")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join("landfall"));
+    // The agent is told its folder's path, which must work from wherever it runs a command.
+    let folders = std::path::absolute(&folders).map_err(|e| format!("The helper could not find where the folders go ({e}); give --folders a full path, then start the helper again."))?;
+    let answer_wait = match flag(args, "--answer-wait") {
+        Some(seconds) => Duration::from_secs(seconds.parse().map_err(|_| {
+            format!("--answer-wait takes a whole number of seconds, not {seconds:?}.")
+        })?),
+        None => ANSWER_WAIT,
+    };
+    let clone = std::env::current_dir().map_err(|e| {
+        format!("The helper could not see the folder it started in ({e}); start it inside a clone of the repository.")
+    })?;
+    let remote = Remote::open(
+        &clone,
+        &flag(args, "--remote").unwrap_or_else(|| "origin".to_string()),
+        flag(args, "--branch"),
+        &folders,
+    )?;
+    let agent = remote.agent().0;
+    let socket = socket(args);
+    let listener = landfall_door::helper::listen(&socket)?;
+    let files = Arc::new(landfall_folder::LinuxFolders::new(
+        remote.mirror().to_string_lossy().into_owned(),
+        folders.clone(),
+    ));
+    let local = Local {
+        files: files.clone(),
+        runner: Arc::new(landfall_checks::FolderChecks::new(files)),
+        open_results: Box::new(|path| {
+            landfall_results::SqliteResults::open(path)
+                .map(|store| Arc::new(store) as Arc<dyn ResultStore>)
+        }),
+        given_at: folders.join(format!(".given-{agent}")),
+        results_at: folders.join(format!(".results-{agent}.sqlite")),
+        answer_wait,
+    };
+    OnBranch::new(remote, local).serve(listener)
 }
 
 #[cfg(not(target_os = "linux"))]

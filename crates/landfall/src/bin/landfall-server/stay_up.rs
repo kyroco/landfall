@@ -1,0 +1,184 @@
+//! `landfall-server serve --stay-up` and `landfall-server stop`: a Mac launch
+//! agent that runs the server for one clone now and after each restart, and
+//! taking away what the Cloudflare setup of Landfall 0.1.2 to 0.1.4 left.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use crate::Place;
+
+fn home() -> Result<PathBuf, String> {
+    std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| {
+        "HOME is not set, so Landfall cannot find your launch agents; run it in your own Terminal."
+            .to_string()
+    })
+}
+
+fn agents(home: &Path) -> PathBuf {
+    home.join("Library/LaunchAgents")
+}
+
+/// The launch agent's name for this clone, from its folder's name.
+fn label(place: &Place) -> String {
+    let name: String = place
+        .folder()
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "-_.".contains(c) {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    format!("landfall-server.{name}")
+}
+
+fn uid() -> String {
+    Command::new("id")
+        .arg("-u")
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .unwrap_or_default()
+}
+
+/// Stops the launch agent `label`, which may not be running at all.
+fn bootout(label: &str) {
+    let _ = Command::new("launchctl")
+        .args(["bootout", &format!("gui/{}/{label}", uid())])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+fn xml(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// Writes the launch agent that runs serve for this clone at each login and again if it stops, and starts it now.
+pub fn start(place: &Place, remote: &str, branch: &str) -> Result<(), String> {
+    let home = home()?;
+    let me = std::env::current_exe().map_err(|e| {
+        format!("Could not tell where landfall-server is ({e}); run it by its full path.")
+    })?;
+    let label = label(place);
+    let plist = agents(&home).join(format!("{label}.plist"));
+    let log = place.data().join("server.log");
+    let program: String = [
+        me.display().to_string(),
+        "serve".to_string(),
+        "--repo".to_string(),
+        place.folder().display().to_string(),
+        "--data".to_string(),
+        place.data().display().to_string(),
+        "--remote".to_string(),
+        remote.to_string(),
+        "--branch".to_string(),
+        branch.to_string(),
+    ]
+    .iter()
+    .map(|arg| format!("    <string>{}</string>\n", xml(arg)))
+    .collect();
+    // The same PATH as this shell, so the server finds the same git and the same sign-in.
+    let path = xml(&std::env::var("PATH").unwrap_or_default());
+    let log_at = xml(&log.display().to_string());
+    let text = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         <plist version=\"1.0\">\n\
+         <dict>\n\
+         \x20 <key>Label</key>\n  <string>{label}</string>\n\
+         \x20 <key>ProgramArguments</key>\n  <array>\n{program}  </array>\n\
+         \x20 <key>EnvironmentVariables</key>\n  <dict>\n    <key>PATH</key>\n    <string>{path}</string>\n  </dict>\n\
+         \x20 <key>RunAtLoad</key>\n  <true/>\n\
+         \x20 <key>KeepAlive</key>\n  <true/>\n\
+         \x20 <key>StandardOutPath</key>\n  <string>{log_at}</string>\n\
+         \x20 <key>StandardErrorPath</key>\n  <string>{log_at}</string>\n\
+         </dict>\n\
+         </plist>\n"
+    );
+    let wrote = std::fs::create_dir_all(agents(&home))
+        .and_then(|()| std::fs::create_dir_all(place.data()))
+        .and_then(|()| std::fs::write(&plist, text));
+    wrote.map_err(|e| {
+        format!(
+            "Could not write {} ({e}); check who may write there, then run the same command again.",
+            plist.display()
+        )
+    })?;
+    bootout(&label);
+    let started = Command::new("launchctl")
+        .args(["bootstrap", &format!("gui/{}", uid())])
+        .arg(&plist)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    if !started.is_ok_and(|status| status.success()) {
+        let _ = std::fs::remove_file(&plist);
+        return Err(
+            "Staying up after a restart needs a Mac's launchctl, which did not start the server; on this machine, run landfall-server serve from your own service manager."
+                .to_string(),
+        );
+    }
+    println!(
+        "Landfall is running in the background and starts again after each restart; it writes to {}. landfall-server stop, in this clone, stops it.",
+        log.display()
+    );
+    Ok(())
+}
+
+pub fn stop(place: &Place) -> Result<(), String> {
+    let label = label(place);
+    let plist = agents(&home()?).join(format!("{label}.plist"));
+    if !plist.is_file() {
+        return Err(
+            "Landfall was not started with --stay-up for this clone, so there is nothing to stop; a server started with serve alone stops with Ctrl-C."
+                .to_string(),
+        );
+    }
+    bootout(&label);
+    std::fs::remove_file(&plist).map_err(|e| {
+        format!(
+            "Landfall is stopped, but {} could not be removed ({e}), so it starts again at the next restart; remove that file.",
+            plist.display()
+        )
+    })?;
+    println!("Landfall is stopped, and stays stopped after a restart.");
+    Ok(())
+}
+
+/// Stops and removes the launch agents the setup of Landfall 0.1.2 to 0.1.4
+/// made, its server and its Cloudflare tunnel, which the new way needs neither of.
+pub fn retire_old_setup() {
+    let Ok(home) = home() else { return };
+    let mut gone = vec![];
+    for folder in [agents(&home), home.join("landfall/off")] {
+        for file in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let file_name = file.file_name().to_string_lossy().into_owned();
+            let Some(label) = file_name
+                .strip_prefix("landfall.")
+                .and_then(|rest| rest.strip_suffix(".plist"))
+                .map(|rest| format!("landfall.{rest}"))
+            else {
+                continue;
+            };
+            bootout(&label);
+            if std::fs::remove_file(file.path()).is_ok() && !gone.contains(&label) {
+                gone.push(label);
+            }
+        }
+    }
+    if !gone.is_empty() {
+        println!(
+            "The server and Cloudflare tunnel that the old Landfall setup started at each login ({}) are stopped and removed; the tunnel and its lock stay listed in your Cloudflare account until you delete them there.",
+            gone.join(", ")
+        );
+    }
+}

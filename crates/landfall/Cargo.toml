@@ -1,13 +1,13 @@
 [package]
 name = "landfall"
-version = "0.1.4"
+version = "0.2.0"
 description = "Landfall: a landing service over any git repository, for agents. Two programs: landfall-server keeps the repository, and landfall is the helper beside each agent and the command line for the five requests."
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
 [dependencies]
-# The server reads landfall.toml at start with the checks part's own reading of it.
+# init names the checks file as the checks part does.
 landfall-checks = { path = "../checks" }
 landfall-core = { path = "../core" }
 landfall-door = { path = "../door" }
@@ -15,18 +15,8 @@ landfall-git = { path = "../git" }
 # The agent's side opens the kept results with the results part, as the server does.
 landfall-results = { path = "../results" }
 # The server's parts; the landfall program links none of them.
-landfall-github = { path = "../github" }
 landfall-news = { path = "../news" }
 landfall-work = { path = "../work" }
-# The server's own settings file.
-toml = "0.9"
-# setup reads cloudflared's list of tunnels, and checks the server answers at its addresses.
-serde_json = "1"
-# setup reads which Cloudflare account cloudflared signed in to from its sign-in file.
-base64 = "0.22"
-# setup knows the clipboard still holds what it put there by its hash alone.
-sha2 = "0.10"
-ureq = { version = "3", features = ["platform-verifier"] }
 
 # The helper's parts: the agent's folder needs Linux, so only a Linux build carries them.
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -35,3 +25,5 @@ landfall-folder = { path = "../folder" }
 [dev-dependencies]
 # The tests lay out a release with its SHA256SUMS, as the release workflow does.
 sha2 = "0.10"
+# The tests read the answers and results the server writes as JSON.
+serde_json = "1"

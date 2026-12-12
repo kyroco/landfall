@@ -337,13 +337,14 @@ impl Remote {
     }
 }
 
-/// The shared branch when none is named: `landing` when the remote has it, else its default branch.
-fn default_shared(url: &str) -> Result<String, String> {
+/// The remote's `landing` branch when it has one, or else its default branch;
+/// the server picks the shared branch the same way. The error is one sentence.
+pub fn default_shared(url: &str) -> Result<String, String> {
     let listed = text(git(
         Path::new("."),
         &["ls-remote", "--symref", url, "HEAD", "refs/heads/landing"],
     ))
-    .map_err(|e| format!("The helper could not reach the remote at {url} ({e}); check this machine's network and git sign-in, then start it again."))?;
+    .map_err(|e| format!("Landfall could not reach the remote at {url} ({e}); check this machine's network and git sign-in, then start it again."))?;
     if listed
         .lines()
         .any(|line| line.ends_with("\trefs/heads/landing"))
@@ -354,7 +355,7 @@ fn default_shared(url: &str) -> Result<String, String> {
         .lines()
         .find_map(|line| line.strip_prefix("ref: refs/heads/")?.strip_suffix("\tHEAD"))
         .map(str::to_string)
-        .ok_or_else(|| format!("The remote at {url} names no default branch; name the shared branch with --branch, then start the helper again."))
+        .ok_or_else(|| format!("The remote at {url} names no default branch; name the shared branch with --branch, then start it again."))
 }
 
 /// The branch's name as a folder's name, which holds no slash.

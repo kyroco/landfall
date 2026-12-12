@@ -22,18 +22,9 @@ use landfall_core::{AgentFiles, AgentName, CommitId, Fault, Folder, FolderRun, I
 
 /// Folders for the agents on this machine, each holding a commit of one repository.
 pub struct LinuxFolders {
-    source: Source,
+    source: String,
     root: PathBuf,
     served: Mutex<HashMap<AgentName, mount::Served>>,
-}
-
-/// Where a folder's commits come from.
-enum Source {
-    /// A repository this machine can clone, by path or URL.
-    Clone(String),
-    /// Only the packs the server sends, kept in a copy of the repository under
-    /// the root, whose branch of this name the folders work on.
-    Packs(String),
 }
 
 impl LinuxFolders {
@@ -41,18 +32,7 @@ impl LinuxFolders {
     /// clone), each one placed under `root`.
     pub fn new(source: impl Into<String>, root: impl Into<PathBuf>) -> Self {
         LinuxFolders {
-            source: Source::Clone(source.into()),
-            root: root.into(),
-            served: Mutex::new(HashMap::new()),
-        }
-    }
-
-    /// Folders made only from the packs the server sends with each folder, for
-    /// a machine that cannot clone the server's repository, placed under `root`
-    /// and working on the branch named `branch`.
-    pub fn from_packs(branch: impl Into<String>, root: impl Into<PathBuf>) -> Self {
-        LinuxFolders {
-            source: Source::Packs(branch.into()),
+            source: source.into(),
             root: root.into(),
             served: Mutex::new(HashMap::new()),
         }
@@ -99,20 +79,7 @@ impl LinuxFolders {
             std::fs::remove_dir_all(&checkout)
                 .map_err(|e| fault("could not clear the old checkout", &checkout, e))?;
         }
-        match &self.source {
-            Source::Clone(source) => checkout::clone_at(source, &checkout, at, pack)?,
-            Source::Packs(branch) => {
-                // One copy per agent, so two helpers sharing a root never write one copy at once.
-                let owner = agent.landing_of().unwrap_or_else(|| agent.clone());
-                // Names starting with a dot are never an agent's, so the copy never meets a folder.
-                let copy = self
-                    .root
-                    .join(".landfall")
-                    .join(format!(".copy-{}", owner.0));
-                checkout::keep(&copy, branch, at, pack.unwrap_or_default())?;
-                checkout::clone_at(&copy.to_string_lossy(), &checkout, at, None)?;
-            }
-        }
+        checkout::clone_at(&self.source, &checkout, at, pack)?;
         self.serve(&mut served, agent, &checkout, &folder)?;
         Ok(Folder(folder.to_string_lossy().into_owned()))
     }

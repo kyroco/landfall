@@ -1,10 +1,8 @@
-//! The shapes requests, answers and calls take as JSON between the command
-//! line, the helper and the server, and how each turns into the core's values.
+//! The shapes requests and answers take as JSON between the command line,
+//! the helper and the remote, and how each turns into the core's values.
 
-use base64::Engine;
 use landfall_core::{
-    AgentName, Answer, CheckName, CheckRun, Checks, CommitId, CopyState, Fault, Folder, Input,
-    News, OtherWork, OwnWork, Reply, Request,
+    AgentName, Answer, CheckRun, CopyState, Input, News, OtherWork, OwnWork, Reply,
 };
 use serde::{Deserialize, Serialize};
 
@@ -20,38 +18,6 @@ pub enum Ask {
     Done,
     State,
     WaitForNews,
-}
-
-/// A request as the helper sends it to the server: "I am done" carries the
-/// agent's new commits as a git pack, in base64.
-#[derive(Debug, Serialize, Deserialize)]
-pub struct Sent {
-    /// Names the request, so one sent again after its answer was lost is not done twice.
-    pub ticket: String,
-    #[serde(flatten)]
-    pub ask: Ask,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pack: Option<String>,
-}
-
-impl Sent {
-    /// The core's request this stands for.
-    pub fn request(self) -> Result<Request, Fault> {
-        Ok(match self.ask {
-            Ask::StartWork => Request::StartWork,
-            Ask::RunCheck { check: Some(name) } => Request::RunCheck(Checks::One(CheckName(name))),
-            Ask::RunCheck { check: None } => Request::RunCheck(Checks::Every),
-            Ask::Done => Request::Done(unpack(self.pack.as_deref().unwrap_or_default())?),
-            Ask::State => Request::State,
-            Ask::WaitForNews => Request::WaitForNews,
-        })
-    }
-}
-
-/// The ticket a request was sent under, as the helper asks for its answer.
-#[derive(Debug, Serialize, Deserialize)]
-pub struct Ticket {
-    pub ticket: String,
 }
 
 /// What the helper hands back to the command line: the server's reply, or one
@@ -278,68 +244,7 @@ impl From<News> for Heard {
     }
 }
 
-/// A job the server hands the helper of one agent: the calls of the
-/// `AgentFiles` and `CheckRunner` points the flow makes. A pack holds the
-/// commits the helper lacks, in base64, and is empty when it lacks none.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(tag = "call", rename_all = "snake_case")]
-pub enum Call {
-    Give {
-        at: String,
-        pack: String,
-    },
-    HandedIn,
-    Content {
-        path: String,
-    },
-    Contents {
-        paths: Vec<String>,
-    },
-    Checks,
-    RunInFolder {
-        check: String,
-    },
-    ChecksOn {
-        at: String,
-        pack: String,
-    },
-    RunOn {
-        check: String,
-        at: String,
-        pack: String,
-    },
-}
-
-impl Call {
-    /// What the call is, for a log line, with no path, name or content in it.
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Call::Give { .. } => "give a folder",
-            Call::HandedIn => "say which commit the folder holds",
-            Call::Content { .. } => "name a path's content",
-            Call::Contents { .. } => "name many paths' content",
-            Call::Checks => "list the checks",
-            Call::RunInFolder { .. } => "run a check in the folder",
-            Call::ChecksOn { .. } => "list the checks of a merge",
-            Call::RunOn { .. } => "run a check on a merge",
-        }
-    }
-}
-
-/// The helper's answer to one call: a plain value or the fault's words.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Done {
-    Folder(String),
-    Commit(String),
-    Content(Option<String>),
-    Contents(Vec<Option<String>>),
-    Names(Vec<String>),
-    Run(Ran),
-    Fault(String),
-}
-
-/// One run of a check, as the helper hands it back.
+/// One run of a check, as an agent reports it with a hand-in.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Ran {
     pub passed: bool,
@@ -378,55 +283,4 @@ impl From<Ran> for CheckRun {
             printed_last: ran.printed_last,
         }
     }
-}
-
-impl Done {
-    /// The answer to a call that hands back a folder.
-    pub fn folder(answer: Result<Folder, Fault>) -> Self {
-        answer.map_or_else(|f| Done::Fault(f.0), |folder| Done::Folder(folder.0))
-    }
-
-    pub fn commit(answer: Result<CommitId, Fault>) -> Self {
-        answer.map_or_else(|f| Done::Fault(f.0), |commit| Done::Commit(commit.0))
-    }
-
-    pub fn content(answer: Result<Option<String>, Fault>) -> Self {
-        answer.map_or_else(|f| Done::Fault(f.0), Done::Content)
-    }
-
-    pub fn contents(answer: Result<Vec<Option<String>>, Fault>) -> Self {
-        answer.map_or_else(|f| Done::Fault(f.0), Done::Contents)
-    }
-
-    pub fn names(answer: Result<Vec<CheckName>, Fault>) -> Self {
-        answer.map_or_else(
-            |f| Done::Fault(f.0),
-            |names| Done::Names(names.into_iter().map(|name| name.0).collect()),
-        )
-    }
-
-    pub fn run(answer: Result<CheckRun, Fault>) -> Self {
-        answer.map_or_else(|f| Done::Fault(f.0), |run| Done::Run(run.into()))
-    }
-}
-
-/// The plain value of `done`, or a fault when the helper failed or answered
-/// with another kind of value than the call asks for.
-pub fn expect<T>(done: Done, take: impl FnOnce(Done) -> Option<T>) -> Result<T, Fault> {
-    match done {
-        Done::Fault(words) => Err(Fault(words)),
-        other => take(other).ok_or_else(|| {
-            Fault("the helper answered a call with the wrong kind of value".to_string())
-        }),
-    }
-}
-
-pub fn pack(bytes: &[u8]) -> String {
-    base64::engine::general_purpose::STANDARD.encode(bytes)
-}
-
-pub fn unpack(text: &str) -> Result<Vec<u8>, Fault> {
-    base64::engine::general_purpose::STANDARD
-        .decode(text)
-        .map_err(|_| Fault("a git pack came in a form that is not base64".to_string()))
 }

@@ -1,7 +1,8 @@
 // Agents hand work in on their own branches of the repository's remote, and
-// the server, started with `serve --remote`, lands it and writes the answer
-// back there (LAND-33, ADR-0024). A local bare repository stands in for
-// GitHub, and each agent is a plain clone that pushes with git.
+// the server, started with plain `serve` in a clone, lands it and writes the
+// answer back there (LAND-33, LAND-35, ADR-0024, ADR-0026). A local bare
+// repository stands in for GitHub, and each agent is a plain clone that
+// pushes with git.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -49,7 +50,8 @@ fn scratch() -> PathBuf {
 }
 
 /// A remote standing in for GitHub, holding a repository in `format` whose one
-/// check prints a.txt and fails when it says "bad", and the server's clone of it.
+/// check prints a.txt and fails when it says "bad", and the owner's clone of it
+/// the server runs in.
 struct Remote {
     place: PathBuf,
     github: PathBuf,
@@ -81,7 +83,8 @@ impl Remote {
         git(&source, &["add", "-A"]);
         git(&source, &["commit", "-q", "-m", "first"]);
         git(&place, &["clone", "-q", "--bare", "source", "github"]);
-        git(&place, &["clone", "-q", "--bare", "github", "server"]);
+        // The owner's own clone, with the default branch checked out, as a person has it.
+        git(&place, &["clone", "-q", "github", "server"]);
         Remote {
             github: place.join("github"),
             server: place.join("server"),
@@ -91,14 +94,20 @@ impl Remote {
     }
 
     fn start(&mut self) {
+        self.start_with(&[]);
+    }
+
+    /// Starts the server with `envs` set, as the owner types it: no flags.
+    fn start_with(&mut self, envs: &[(&str, &Path)]) {
         let log = fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(self.place.join("server.log"))
             .unwrap();
         let serving = Command::new(SERVER)
-            .args(["serve", "--remote", "origin"])
+            .arg("serve")
             .current_dir(&self.server)
+            .envs(envs.iter().copied())
             .stdin(Stdio::null())
             .stdout(log.try_clone().unwrap())
             .stderr(log)
@@ -225,7 +234,7 @@ fn lands_and_answers_on_the_remote(format: &str) {
     remote.start();
     let before = remote.at("main").unwrap();
 
-    // LAND-33 S1 and S4: a hand-in lands within 10 seconds, on any branch name, and its reported results are kept on the remote.
+    // LAND-35 S1, LAND-33 S1 and S4: with the server started by plain `serve` in a clone, a hand-in lands within 10 seconds, on any branch name, and its reported results are kept on the remote.
     let one = remote.agent("claude/landing");
     change(&one, "b.txt", "new\n");
     let work = git(&one, &["rev-parse", "HEAD"]);
@@ -496,4 +505,69 @@ fn a_hand_in_runs_nothing_on_the_server_sha1() {
 #[test]
 fn a_hand_in_runs_nothing_on_the_server_sha256() {
     runs_nothing_from_a_hand_in("sha256");
+}
+
+fn an_old_setup_is_taken_away(format: &str) {
+    let mut remote = Remote::new(format);
+    // LAND-35 S2: a Mac that ran the setup of 0.1.2 to 0.1.4 has its server and tunnel launch agents, one of them turned off by stop.
+    let home = remote.place.join("home");
+    let agents = home.join("Library/LaunchAgents");
+    let off = home.join("landfall/off");
+    fs::create_dir_all(&agents).unwrap();
+    fs::create_dir_all(&off).unwrap();
+    for plist in [
+        agents.join("landfall.masthead.plist"),
+        off.join("landfall.masthead.tunnel.plist"),
+        agents.join("com.example.other.plist"),
+    ] {
+        fs::write(plist, "<plist/>\n").unwrap();
+    }
+    // A stand-in for the Mac's launchctl, which notes each time it is asked to stop something.
+    let tools = remote.place.join("tools");
+    fs::create_dir_all(&tools).unwrap();
+    let asked = remote.place.join("launchctl.txt");
+    let launchctl = tools.join("launchctl");
+    fs::write(
+        &launchctl,
+        format!("#!/bin/sh\necho \"$*\" >> '{}'\n", asked.display()),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&launchctl, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(std::iter::once(tools.clone()).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+    remote.start_with(&[("HOME", &home), ("PATH", Path::new(&path))]);
+
+    // The new server serves as before.
+    let one = remote.agent("claude/after-setup");
+    change(&one, "b.txt", "new\n");
+    landed(remote.answer(
+        "claude/after-setup",
+        &hand_in(&one, "claude/after-setup", vec![]),
+    ));
+    // And the old launch agents are stopped and gone, and nothing else is touched.
+    assert!(!agents.join("landfall.masthead.plist").exists());
+    assert!(!off.join("landfall.masthead.tunnel.plist").exists());
+    assert!(agents.join("com.example.other.plist").exists());
+    let asked = fs::read_to_string(&asked).unwrap();
+    for label in ["landfall.masthead", "landfall.masthead.tunnel"] {
+        assert!(
+            asked.lines().any(
+                |line| line.starts_with("bootout gui/") && line.ends_with(&format!("/{label}"))
+            ),
+            "{asked}"
+        );
+    }
+}
+
+#[test]
+fn an_old_setup_is_taken_away_sha1() {
+    an_old_setup_is_taken_away("sha1");
+}
+
+#[test]
+fn an_old_setup_is_taken_away_sha256() {
+    an_old_setup_is_taken_away("sha256");
 }

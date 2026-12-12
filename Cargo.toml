@@ -1,7 +1,6 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["vendor"]
 
 [workspace.package]
 edition = "2024"
@@ -12,7 +11,3 @@ repository = "https://github.com/kyroco/landfall"
 [profile.dev.package.libsqlite3-sys]
 opt-level = 3
 
-# tiny_http 0.12.0 as published, with one change: an unread request body is thrown
-# away with a small buffer, not one the size the request claims (ADR-0012).
-[patch.crates-io]
-tiny_http = { path = "vendor/tiny_http" }

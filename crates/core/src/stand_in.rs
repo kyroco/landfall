@@ -74,7 +74,6 @@ struct Commit {
 pub struct StandInGit {
     commits: Mutex<HashMap<CommitId, Commit>>,
     shared: Mutex<CommitId>,
-    copy_mark: Mutex<Option<CommitId>>,
 }
 
 impl StandInGit {
@@ -94,7 +93,6 @@ impl StandInGit {
         StandInGit {
             commits: Mutex::new(commits),
             shared: Mutex::new(first),
-            copy_mark: Mutex::default(),
         }
     }
 
@@ -266,15 +264,6 @@ impl GitWork for StandInGit {
             count += 1;
         }
         Ok(Some(count))
-    }
-
-    fn copy_mark(&self) -> Result<Option<CommitId>, Fault> {
-        Ok(lock(&self.copy_mark).clone())
-    }
-
-    fn set_copy_mark(&self, at: &CommitId) -> Result<(), Fault> {
-        *lock(&self.copy_mark) = Some(at.clone());
-        Ok(())
     }
 }
 

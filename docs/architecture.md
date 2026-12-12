@@ -80,7 +80,7 @@ core.
 
 | Body of data | Its door | What it hands back |
 |---|---|---|
-| The repository's files, commits and branches | `GitWork` | Commit ids, content ids, the bytes of a file at a commit, a merge or a clash, a move or "someone moved it", a git pack of commits, a count of landings, the commit the copy out last held; it takes an agent's commits in as a git pack |
+| The repository's files, commits and branches | `GitWork` | Commit ids, content ids, the bytes of a file at a commit, a merge or a clash, a move or "someone moved it", a git pack of commits, a count of landings; it takes an agent's commits in as a git pack |
 | The results of checks | `ResultStore` | Passed or failed with the paths that run read (and for a failure what it printed last), or unknown, for a check and its inputs; every kept result as the bytes of one file (`export`) |
 | The news kept for each agent | `NewsDesk` | The agent's news, oldest first, taken once |
 | Each agent's open work | `WorkBook` (`crates/work`) | Every agent's open work as last kept: where it started, the landings since, the checks it shares |

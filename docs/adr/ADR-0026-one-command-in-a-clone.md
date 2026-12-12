@@ -8,7 +8,7 @@ Accepted, December 12, 2026 (LAND-35).
 
 - **R1 (the core names no part)**: conforms. The core is not changed.
 - **R2 (every job is a declared point with a stand-in)**: conforms. The server fills `FrontDoor`, `AgentFiles` and `CheckRunner` only with the remote door of ADR-0024. The `CopyOut` point is left with no real part; see Architecture Alignment.
-- **R3 (one way in and out of each body of data)**: conforms. The server's own copy of the repository is reached only through the git part, as before; the one-time copy and the fetch that brings it level use plain git, as setup's did.
+- **R3 (one way in and out of each body of data)**: conforms. The server's own copy of the repository is read and moved only through the git part, as before; the one-time copy and the fetch that brings it level use plain git, as setup's did.
 - **R4 (the simplest thing that meets the results)**: conforms. One command, defaults read from the clone, and nothing to sign in to but git.
 
 ## Context
@@ -36,10 +36,13 @@ nothing needs a tunnel, a key or an open port.
   has it, else the remote's default branch, read the same way the agent's
   helper reads it. `--remote` and `--branch` name others.
 - The server's data, its own bare copy of the repository included, lives in
-  `<git folder>/landfall`. The copy is made from the clone the first time,
-  and at each start its shared branch is brought level with the remote's:
-  moved forward when the remote is ahead, kept when it holds landings the
-  remote lacks, and refused with what to do when each has moved.
+  `<git folder>/landfall`. The copy takes its files from the clone the first
+  time, but its shared branch only from the remote, so commits the person
+  never pushed are never landed. At each start its shared branch is brought
+  level with the remote's, telling the two apart with the git part's
+  `landings_between`: moved forward when the remote is ahead, kept when it
+  holds landings the remote lacks, and refused with what to do when each has
+  moved.
 - `serve --stay-up` writes a Mac launch agent, `landfall-server.<folder>`,
   that runs `serve` for that clone at each login and again if it stops, with
   the same PATH, and starts it. `landfall-server stop` stops it and removes it.
@@ -65,10 +68,10 @@ clone's files, so it costs little room.
 - **Seams**: conforms. `crates/landfall` picks the remote door once; there is
   no other door to pick.
 - **Leftovers**: diverges. The crates and files of the web door and the setup
-  leave whole, but the `CopyOut` point and the git part's copy mark stay in
-  the core with no real part, since the core's tests use the stand-in to time
-  their races. Taking them out is a change to the core and its tests of its
-  own.
+  leave whole, and so does the git part's copy mark, but the `CopyOut` point
+  stays in the core with no real part, since the core's tests time their
+  races on its stand-in. Taking it out is a change to the core and its tests
+  of its own.
 - **What each build carries**: conforms. Both programs are smaller: no HTTP
   library and no TLS.
 
@@ -93,4 +96,4 @@ Builds: Linux x86_64 and Mac arm64. `--stay-up` needs a Mac.
 
 If a clone is too big to keep twice on one disk, the copy borrows the
 clone's objects instead. If the core's race tests stop needing the copy out's
-stand-in, the `CopyOut` point and the copy mark leave too.
+stand-in, the `CopyOut` point leaves too.

@@ -465,24 +465,25 @@ fn hand_in_and_hear_back(format: &str) {
     let mut remote = Remote::new(format);
 
     // LAND-34 S4: with no server running, done says so and the work waits, handed in, on the agent's branch.
-    let a = remote.agent("claude/agent-a", 2);
-    let folder = a.start();
-    let said = a.ask("check");
+    // Only this agent's helper waits just 2 seconds for an answer, since no server will give one.
+    let z = remote.agent("claude/agent-z", 2);
+    let folder = z.start();
+    let said = z.ask("check");
     assert!(said.text.contains("passed good\n"), "{}", said.text);
-    commit(&folder, "b.txt", "from a\n");
-    let said = a.ask("done");
+    commit(&folder, "z.txt", "from z\n");
+    let said = z.ask("done");
     assert_eq!(said.code, 2, "{}", said.text);
     assert!(
         said.text
             .contains("No Landfall server answered within 2 seconds")
-            && said.text.contains("safe on branch claude/agent-a"),
+            && said.text.contains("safe on branch claude/agent-z"),
         "{}",
         said.text
     );
 
     // LAND-34 S1: the work and the new results are on the agent's branch alone, and done gives the server's answer.
     let (_, work, reported) = remote
-        .hand_in("claude/agent-a")
+        .hand_in("claude/agent-z")
         .expect("a hand-in on the agent's branch");
     assert_eq!(work, git(&folder, &["rev-parse", "HEAD"]));
     let results = reported["results"].as_array().unwrap();
@@ -493,19 +494,22 @@ fn hand_in_and_hear_back(format: &str) {
         "{reported}"
     );
     // LAND-34 S1: asked to run checks on a newer shared commit, done merges it in, runs them here and hands in again.
+    let a = remote.agent("claude/agent-a", 120);
+    let folder = a.start();
+    commit(&folder, "b.txt", "from a\n");
     remote.others_land("a.txt", "second\n");
     let main = git(&remote.origin, &["rev-parse", "main"]);
-    let (first, _, _) = remote.hand_in("claude/agent-a").unwrap();
-    remote.answer(
-        "claude/agent-a",
-        &first,
-        &format!(
-            r#"{{"answer":{{"answer":"run_checks","on":"{main}","checks":["good"]}},"news":[]}}"#
-        ),
-    );
     let landing = {
         let server = remote.server();
         std::thread::spawn(move || {
+            let first = server.next_hand_in("claude/agent-a", None);
+            server.answer(
+                "claude/agent-a",
+                &first,
+                &format!(
+                    r#"{{"answer":{{"answer":"run_checks","on":"{main}","checks":["good"]}},"news":[]}}"#
+                ),
+            );
             server.next_hand_in("claude/agent-a", Some(&first));
             server.land("claude/agent-a")
         })

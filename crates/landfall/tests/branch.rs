@@ -327,6 +327,23 @@ impl Remote {
             &["fetch", "-q", other.to_str().unwrap(), "+main:main"],
         );
     }
+
+    /// Plays another agent's landing that writes `text` into every file of `files`.
+    fn others_land_many(&self, files: &[String], text: &str) {
+        let other = self.place.join("other");
+        let _ = fs::remove_dir_all(&other);
+        git(&self.place, &["clone", "-q", "origin", "other"]);
+        for file in files {
+            fs::create_dir_all(other.join(file).parent().unwrap()).unwrap();
+            fs::write(other.join(file), text).unwrap();
+        }
+        git(&other, &["add", "-A"]);
+        git(&other, &["commit", "-q", "-m", "many"]);
+        git(
+            &self.origin,
+            &["fetch", "-q", other.to_str().unwrap(), "+main:main"],
+        );
+    }
 }
 
 impl Drop for Remote {
@@ -680,4 +697,50 @@ fn ten_agents_hand_in_at_once_sha1() {
 #[test]
 fn ten_agents_hand_in_at_once_sha256() {
     ten_agents_at_once("sha256");
+}
+
+fn big_hand_in_and_answer(format: &str) {
+    // 1,500 files with long names, so a check that reads them all reports far more than 128 KiB.
+    let mut remote = Remote::with_checks(format, "[checks]\nmany = \"cat big/* >/dev/null\"\n");
+    let names: Vec<String> = (0..1500)
+        .map(|i| format!("big/{}{i:04}.txt", "n".repeat(100)))
+        .collect();
+    remote.others_land_many(&names, "first\n");
+    remote.serve();
+    let a = remote.agent("claude/agent-a", 120);
+    let b = remote.agent("claude/agent-b", 120);
+    // Both agents change every one of those files, so the second to hand in clashes on all of them.
+    for (agent, text) in [(&a, "from a\n"), (&b, "from b\n")] {
+        let folder = agent.start();
+        for name in &names {
+            fs::write(folder.join(name), text).unwrap();
+        }
+        git(&folder, &["add", "-A"]);
+        git(&folder, &["commit", "-q", "-m", text]);
+    }
+
+    // LAND-42 S1: a hand-in whose results are well over 128 KiB reaches the remote and lands.
+    let said = a.ask("done");
+    assert!(said.text.starts_with("Landed:"), "{}", said.text);
+    let (_, _, reported) = remote.hand_in("claude/agent-a").expect("a hand-in");
+    let size = reported.to_string().len();
+    assert!(size > 128 * 1024, "{size}");
+
+    // LAND-42 S2: the server's answer naming every one of those files, well over 128 KiB, is read whole.
+    let said = b.ask("done");
+    assert!(said.text.starts_with("Not landed"), "{}", said.text);
+    assert!(said.text.len() > 128 * 1024, "{}", said.text.len());
+    for name in &names {
+        assert!(said.text.contains(name.as_str()), "{name} is missing");
+    }
+}
+
+#[test]
+fn a_big_hand_in_and_its_answer_go_through_sha1() {
+    big_hand_in_and_answer("sha1");
+}
+
+#[test]
+fn a_big_hand_in_and_its_answer_go_through_sha256() {
+    big_hand_in_and_answer("sha256");
 }

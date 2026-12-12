@@ -317,15 +317,7 @@ impl Remote {
 
     /// Plays another agent's landing: main moves with `file` holding `text`.
     fn others_land(&self, file: &str, text: &str) {
-        let other = self.place.join("other");
-        let _ = fs::remove_dir_all(&other);
-        git(&self.place, &["clone", "-q", "origin", "other"]);
-        fs::write(other.join(file), text).unwrap();
-        git(&other, &["commit", "-q", "-am", file]);
-        git(
-            &self.origin,
-            &["fetch", "-q", other.to_str().unwrap(), "+main:main"],
-        );
+        self.others_land_many(&[file.to_string()], text);
     }
 
     /// Plays another agent's landing that writes `text` into every file of `files`.

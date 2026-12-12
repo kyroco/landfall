@@ -52,8 +52,8 @@ push only its own work branch.
   so, and that the work is safe on the branch.
 - When the answer is "run these checks on top of shared commit X", done
   merges X into the folder with git, runs the checks again there and hands in
-  again, up to 3 hand-ins, then gives the last answer. A merge that clashes is
-  undone, and the agent is told to merge X itself.
+  again, up to 20 hand-ins, then gives the last answer. A merge that clashes
+  is undone and answered as a clash naming its files, as the server's clash is.
 - **wait** asks the remote every second, for up to 30 seconds, whether the
   shared branch moved. When a landing changed a path one of the agent's checks
   read (or added or removed a name in a folder it listed), the agent hears
@@ -93,11 +93,14 @@ arm64 (the program builds there and its helper says it needs Linux, as before).
   10 seconds (S3).
 - AC-4: With no server, done says so after its stated wait, and that the work
   is safe on the branch (S4).
-- AC-5: All of these in SHA-1 and SHA-256 repositories.
+- AC-5: Ten agents hand in at once through the real server, some clashing:
+  each gets one answer, each one that does not clash lands once, each clash
+  names its files, and the shared branch holds all landed work (S7).
+- AC-6: All of these in SHA-1 and SHA-256 repositories.
 
 ## You Are Done When
 
-- AC-1 to AC-5: `crates/landfall/tests/branch.rs` passes in
+- AC-1 to AC-6: `crates/landfall/tests/branch.rs` passes in
   `cargo test --workspace --locked`.
 
 ## Falsifiability

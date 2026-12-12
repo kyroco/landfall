@@ -57,6 +57,23 @@ impl Git {
         repo.object_cache_size_if_unset(64 << 20);
         repo
     }
+
+    /// Whether `newer` holds `older`, reached through any parent, so that
+    /// moving from one to the other loses no commit.
+    pub fn holds(&self, newer: &CommitId, older: &CommitId) -> Result<bool, Fault> {
+        let repo = self.repo();
+        let older = id(&repo, older)?;
+        for found in repo
+            .rev_walk([id(&repo, newer)?])
+            .all()
+            .map_err(fault("walk the history"))?
+        {
+            if found.map_err(fault("walk the history"))?.id == older {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
 }
 
 /// Where a repository found from a folder keeps its things.
@@ -264,25 +281,6 @@ impl GitWork for Git {
             written.map_err(fault("write the pack"))?;
         }
         Ok(writer.into_write())
-    }
-
-    fn landings_between(&self, older: &CommitId, newer: &CommitId) -> Result<Option<usize>, Fault> {
-        let repo = self.repo();
-        let (older, mut at) = (id(&repo, older)?, id(&repo, newer)?);
-        let mut count = 0;
-        while at != older {
-            let parent = repo
-                .find_commit(at)
-                .map_err(fault("read a landing"))?
-                .parent_ids()
-                .next();
-            match parent {
-                Some(parent) => at = parent.detach(),
-                None => return Ok(None),
-            }
-            count += 1;
-        }
-        Ok(Some(count))
     }
 }
 

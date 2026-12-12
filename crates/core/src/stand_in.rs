@@ -252,19 +252,6 @@ impl GitWork for StandInGit {
         // Every stand-in commit is already wherever it is needed, so a pack carries nothing.
         Ok(vec![])
     }
-
-    fn landings_between(&self, older: &CommitId, newer: &CommitId) -> Result<Option<usize>, Fault> {
-        let commits = lock(&self.commits);
-        let (mut at, mut count) = (newer.clone(), 0);
-        while at != *older {
-            match commits.get(&at).and_then(|commit| commit.parents.first()) {
-                Some(parent) => at = parent.clone(),
-                None => return Ok(None),
-            }
-            count += 1;
-        }
-        Ok(Some(count))
-    }
 }
 
 /// Copies out to a list in memory, so it always holds the newest landing.

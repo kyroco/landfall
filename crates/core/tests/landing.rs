@@ -92,10 +92,6 @@ impl GitWork for HeldGit {
     fn pack(&self, work: &CommitId, since: Option<&CommitId>) -> Result<Vec<u8>, Fault> {
         self.inner.pack(work, since)
     }
-
-    fn landings_between(&self, older: &CommitId, newer: &CommitId) -> Result<Option<usize>, Fault> {
-        self.inner.landings_between(older, newer)
-    }
 }
 
 struct Setup {

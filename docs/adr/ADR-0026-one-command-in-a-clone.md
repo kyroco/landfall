@@ -40,7 +40,8 @@ nothing needs a tunnel, a key or an open port.
   time, but its shared branch only from the remote, so commits the person
   never pushed are never landed. At each start its shared branch is brought
   level with the remote's, telling the two apart with the git part's
-  `landings_between`: moved forward when the remote is ahead, kept when it
+  `holds`, which follows every parent, so a merge made at the remote counts:
+  moved forward when the remote is ahead, kept when it
   holds landings the remote lacks, and refused with what to do when each has
   moved.
 - `serve --stay-up` writes a Mac launch agent, `landfall-server.<folder>`,

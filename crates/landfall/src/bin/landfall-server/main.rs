@@ -253,19 +253,11 @@ fn copy(place: &Place, url: &str, name: &str, branch: &str) -> Result<landfall_g
     git(&copy, &["fetch", "--quiet", url, &shared]).map_err(unreached)?;
     let faulted =
         |f: landfall_core::Fault| format!("Could not read Landfall's copy ({f}); {again}.");
-    if repo
-        .landings_between(&theirs, &tip)
-        .map_err(faulted)?
-        .is_some()
-    {
+    if repo.holds(&tip, &theirs).map_err(faulted)? {
         // Landings the remote has not had yet go out with the first push.
         return Ok(repo);
     }
-    if repo
-        .landings_between(&tip, &theirs)
-        .map_err(faulted)?
-        .is_none()
-    {
+    if !repo.holds(&theirs, &tip).map_err(faulted)? {
         return Err(format!(
             "{name}'s {branch} and Landfall's landings on it in {} each hold commits the other lacks, so Landfall cannot tell which is right; put the landings you need on {branch} at {name}, delete that copy, {again}.",
             copy.display()

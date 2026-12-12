@@ -74,17 +74,26 @@ echo "Installed landfall and landfall-server in $into."
 case ":$PATH:" in
   *":$into:"*) ;;
   *)
-    # Put on the PATH of every new terminal, in the file the user's shell reads when it starts.
+    # Put on the PATH of every new terminal, in the files the user's shell reads when it starts.
     case "${SHELL:-}" in
-      */zsh) profile="$HOME/.zprofile" ;;
-      */bash) profile="$HOME/.bash_profile" ;;
-      *) profile="$HOME/.profile" ;;
+      */zsh) profiles="$HOME/.zprofile" ;;
+      */bash)
+        # Bash reads only the first of its login files that exists, so a new one would hide the user's own.
+        login="$HOME/.profile"
+        for file in "$HOME/.bash_profile" "$HOME/.bash_login"; do
+          if [ -e "$file" ]; then login="$file"; break; fi
+        done
+        profiles="$login $HOME/.bashrc"
+        ;;
+      *) profiles="$HOME/.profile" ;;
     esac
     line="export PATH=\"$into:\$PATH\""
-    if ! grep -qxF "$line" "$profile" 2>/dev/null; then
-      printf '\n# Added by the Landfall install.\n%s\n' "$line" >> "$profile"
-    fi
-    echo "Added $into to your PATH in $profile, so a new terminal finds landfall-server; in this one, run $into/landfall-server."
+    for profile in $profiles; do
+      if ! grep -qxF "$line" "$profile" 2>/dev/null; then
+        printf '\n# Added by the Landfall install.\n%s\n' "$line" >> "$profile"
+      fi
+    done
+    echo "Added $into to your PATH in $(echo $profiles | sed 's/ / and /'), so a new terminal finds landfall-server; in this one, run $into/landfall-server."
     ;;
 esac
 

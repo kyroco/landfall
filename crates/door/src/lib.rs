@@ -5,11 +5,13 @@
 //! helper, which asks the server for calls and is never reached from outside.
 //! On the agent's machine, `helper` carries the agent's requests and answers
 //! those calls, `client` is the command line's side, and `mcp` offers the
-//! same five requests as MCP tools through `client`.
+//! same five requests as MCP tools through `client`. `remote` is the door that
+//! takes work in through the repository's remote instead (ADR-0024).
 
 pub mod client;
 pub mod helper;
 pub mod link;
 pub mod mcp;
+pub mod remote;
 pub mod server;
 pub mod wire;

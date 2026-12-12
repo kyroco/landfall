@@ -6,7 +6,7 @@ use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use crate::points::{
-    AgentName, CheckName, CommitId, CopyState, Fault, Folder, Input, Known, Landing, Merge, Move,
+    AgentName, CheckName, CheckRun, CommitId, CopyState, Fault, Folder, Input, Known, Landing, Merge, Move,
     News, OpenWork, Parts, counted,
 };
 
@@ -284,7 +284,7 @@ impl Flow {
                 fresh = false;
                 // The agents nearby are told before the result is kept, so a run whose news could not be kept runs again.
                 self.tell_nearby(agent, check, &run.inputs)?;
-                self.parts.results.keep(check, &run)?;
+                self.keep(check, &run)?;
                 CheckAnswer {
                     check: check.clone(),
                     passed: run.passed,
@@ -597,7 +597,7 @@ impl Flow {
                 Known::Failed { printed, read } => (printed, read),
                 Known::Unknown => {
                     let run = self.parts.runner.run_on(agent, &check, merged, &pack)?;
-                    self.parts.results.keep(&check, &run)?;
+                    self.keep(&check, &run)?;
                     if run.passed {
                         continue;
                     }
@@ -607,6 +607,15 @@ impl Flow {
             return Ok(Some((check, printed, read)));
         }
         Ok(None)
+    }
+
+    /// Keeps a run that read something. A runner that cannot see what a check
+    /// reads hands back no inputs, and a run kept with none would answer every later lookup.
+    fn keep(&self, check: &CheckName, run: &CheckRun) -> Result<(), Fault> {
+        if run.inputs.is_empty() {
+            return Ok(());
+        }
+        self.parts.results.keep(check, run)
     }
 
     fn state(&self, agent: &AgentName) -> Result<Answer, Fault> {

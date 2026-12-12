@@ -6,7 +6,7 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,6 +19,7 @@ mod setup;
 
 const USAGE: &str = "\
 landfall-server serve [--branch <name>] [--listen <address>] [--copy-to <owner/name>]
+landfall-server serve --remote <name> [--branch <name>]
 landfall-server init
 landfall-server setup <owner/name> --address <host name> [--branch <name>] [--listen <address>]
 landfall-server stop [<name>]
@@ -31,6 +32,8 @@ landfall-server --version
     stop turns off the tunnel and the server setup made, and keeps them off
     when you log in; start turns them on again and says if the address answers.
     Name the repository, such as masthead, only if setup serves more than one.
+    serve --remote takes work in through that remote of the repository, such as
+    origin, signed in as git on this machine is, and listens nowhere.
 ";
 
 /// The server's own settings file, in the data folder, so it is no check's input.
@@ -246,6 +249,9 @@ fn serve(args: &[String]) -> Result<(), String> {
             data.display()
         )
     })?;
+    if let Some(name) = flag(args, "--remote") {
+        return serve_remote(&place, &settings, &name);
+    }
     if lock::tunnel_unlocked(&data) {
         return Err(
             "This server's Cloudflare Tunnel was set up with no lock at Cloudflare's edge; run the setup line again, which adds the lock, and the server starts by itself after."
@@ -362,6 +368,83 @@ fn serve(args: &[String]) -> Result<(), String> {
     let _ = out.write_all(said.as_bytes()).and_then(|()| out.flush());
     drop(out);
     door.serve(&Flow::new(parts).map_err(|f| f.0)?)
+        .map_err(|f| f.0)
+}
+
+/// Serves through the remote `name` of the repository: agents hand work in on
+/// their own branches there, and the answers go back there (ADR-0024).
+fn serve_remote(place: &Place, settings: &ServerSettings, name: &str) -> Result<(), String> {
+    let data = &place.data;
+    if settings.copy_to.is_some() {
+        return Err(format!(
+            "copy_to is not used with --remote, since Landfall pushes the shared branch to the remote itself; take copy_to out of {}, then start the server again.",
+            data.join(SERVER_SETTINGS).display()
+        ));
+    }
+    let url = Command::new("git")
+        .arg("--git-dir")
+        .arg(&place.repo.git_folder)
+        .args(["remote", "get-url", name])
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .filter(|url| !url.is_empty())
+        .ok_or_else(|| {
+            format!(
+                "The repository has no remote named {name}; give --remote one that `git remote` lists, such as origin."
+            )
+        })?;
+    let git: Arc<dyn GitWork> = Arc::new(
+        landfall_git::Git::open(&place.repo.git_folder, &settings.branch).map_err(|f| f.0)?,
+    );
+    git.tip().map_err(|_| {
+        format!(
+            "The repository has no branch named {}; set branch in {} or give --branch a branch it has.",
+            settings.branch,
+            data.join(SERVER_SETTINGS).display()
+        )
+    })?;
+    let results: Arc<dyn landfall_core::ResultStore> = Arc::new(
+        landfall_results::SqliteResults::open(&data.join("results.sqlite")).map_err(|f| f.0)?,
+    );
+    let remote = landfall_door::remote::open(data, &url, &settings.branch, git.clone())
+        .map_err(|f| f.0)?;
+    let files = Arc::new(landfall_door::remote::HandIns(remote.clone()));
+    let parts = Parts {
+        git,
+        copy_out: None,
+        results: results.clone(),
+        files: files.clone(),
+        runner: Arc::new(landfall_checks::FolderChecks::new(files)),
+        news: Arc::new(
+            landfall_news::SqliteNews::open(&data.join("news.sqlite")).map_err(|f| f.0)?,
+        ),
+        work: Arc::new(
+            landfall_work::SqliteWork::open(&data.join("work.sqlite")).map_err(|f| f.0)?,
+        ),
+    };
+    let mut said = format!(
+        "Landfall takes work in through the remote {name}, and lands it on the branch {} of {}.\n",
+        settings.branch,
+        place.repo.git_folder.display()
+    );
+    if let Some(work) = &place.repo.work_folder
+        && place.repo.branch.as_deref() == Some(settings.branch.as_str())
+    {
+        said += &format!(
+            "Landfall moves {} as work lands, so do not commit on {} in {}; work in another clone, or on another branch.\n",
+            settings.branch,
+            settings.branch,
+            work.display()
+        );
+    }
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(said.as_bytes()).and_then(|()| out.flush());
+    drop(out);
+    landfall_door::remote::RemoteDoor::new(remote, results)
+        .serve(&Flow::new(parts).map_err(|f| f.0)?)
         .map_err(|f| f.0)
 }
 

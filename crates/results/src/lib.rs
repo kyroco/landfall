@@ -209,4 +209,24 @@ impl ResultStore for SqliteResults {
         .map_err(write)?;
         tx.commit().map_err(write)
     }
+
+    fn export(&self) -> Result<Vec<u8>, Fault> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let copy = std::env::temp_dir().join(format!(
+            "landfall-results-{}-{}.sqlite",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let copy_text = copy
+            .to_str()
+            .ok_or_else(|| Fault("the folder for passing files is not named in UTF-8".to_string()))?;
+        // VACUUM INTO writes one whole file without the write-ahead log beside it, which an agent can open as it is.
+        self.db()
+            .execute("VACUUM INTO ?1", params![copy_text])
+            .map_err(|e| fault("copy the results file", e))?;
+        let bytes = std::fs::read(&copy)
+            .map_err(|e| Fault(format!("could not read the copy of the results file: {e}")));
+        let _ = std::fs::remove_file(&copy);
+        bytes
+    }
 }

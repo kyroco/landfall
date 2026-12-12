@@ -1,0 +1,343 @@
+// Agents hand work in on their own branches of the repository's remote, and
+// the server, started with `serve --remote`, lands it and writes the answer
+// back there (LAND-33, ADR-0024). A local bare repository stands in for
+// GitHub, and each agent is a plain clone that pushes with git.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use landfall_core::{CheckName, Known, ResultStore};
+use landfall_door::remote::{HAND_IN, HandIn, Reported};
+use landfall_door::wire::{Ran, Said, Told};
+
+const SERVER: &str = env!("CARGO_BIN_EXE_landfall-server");
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=Agent", "-c", "user.email=agent@example.com"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+fn scratch() -> PathBuf {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "remote-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::SeqCst)
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// A remote standing in for GitHub, holding a repository in `format` whose one
+/// check prints a.txt and fails when it says "bad", and the server's clone of it.
+struct Remote {
+    place: PathBuf,
+    github: PathBuf,
+    server: PathBuf,
+    serving: Option<Child>,
+}
+
+impl Remote {
+    fn new(format: &str) -> Self {
+        let place = scratch();
+        let source = place.join("source");
+        fs::create_dir_all(&source).unwrap();
+        git(
+            &source,
+            &["init", "-q", "-b", "main", &format!("--object-format={format}")],
+        );
+        fs::write(
+            source.join("landfall.toml"),
+            "[checks]\ngood = \"cat a.txt; ! grep -q bad a.txt\"\n",
+        )
+        .unwrap();
+        fs::write(source.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+        git(&source, &["add", "-A"]);
+        git(&source, &["commit", "-q", "-m", "first"]);
+        git(&place, &["clone", "-q", "--bare", "source", "github"]);
+        git(&place, &["clone", "-q", "--bare", "github", "server"]);
+        Remote {
+            github: place.join("github"),
+            server: place.join("server"),
+            place,
+            serving: None,
+        }
+    }
+
+    fn start(&mut self) {
+        let log = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.place.join("server.log"))
+            .unwrap();
+        let serving = Command::new(SERVER)
+            .args(["serve", "--remote", "origin"])
+            .current_dir(&self.server)
+            .stdin(Stdio::null())
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
+            .spawn()
+            .unwrap();
+        self.serving = Some(serving);
+    }
+
+    fn stop(&mut self) {
+        if let Some(mut serving) = self.serving.take() {
+            let _ = serving.kill();
+            let _ = serving.wait();
+        }
+    }
+
+    /// The commit a ref of the remote holds, if it has it.
+    fn at(&self, name: &str) -> Option<String> {
+        let out = Command::new("git")
+            .arg("--git-dir")
+            .arg(&self.github)
+            .args(["rev-parse", "--verify", "-q", name])
+            .output()
+            .unwrap();
+        out.status
+            .success()
+            .then(|| String::from_utf8(out.stdout).unwrap().trim().to_string())
+    }
+
+    /// An agent's clone of the remote, on a branch of its own named `branch`.
+    fn agent(&self, branch: &str) -> PathBuf {
+        let folder = self.place.join(branch.replace('/', "-"));
+        git(&self.place, &["clone", "-q", "github", folder.to_str().unwrap()]);
+        git(&folder, &["switch", "-q", "-c", branch]);
+        folder
+    }
+
+    /// Waits for the answer on the remote to the hand-in commit `hand_in` of `branch`.
+    fn answer(&self, branch: &str, hand_in: &str) -> Told {
+        let answers = format!("refs/landfall/answers/{branch}");
+        let started = Instant::now();
+        loop {
+            if self.at(&answers).is_some() {
+                let shown = git(&self.github, &["log", "-1", "--format=%P%n%s%n%b", &answers]);
+                let mut lines = shown.splitn(3, '\n');
+                let parent = lines.next().unwrap();
+                if parent == hand_in {
+                    assert_eq!(lines.next(), Some("landfall: answer"));
+                    let said: Said = serde_json::from_str(lines.next().unwrap()).unwrap();
+                    return said.answer;
+                }
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "no answer to {branch}: {}",
+                fs::read_to_string(self.place.join("server.log")).unwrap_or_default()
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+impl Drop for Remote {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Commits `text` into `file` in the agent's folder.
+fn change(folder: &Path, file: &str, text: &str) {
+    fs::write(folder.join(file), text).unwrap();
+    git(folder, &["add", "-A"]);
+    git(folder, &["commit", "-q", "-m", &format!("change {file}")]);
+}
+
+/// Hands the agent's work in with `reported`, as LAND-34's agent does, and gives the hand-in commit.
+fn hand_in(folder: &Path, branch: &str, reported: Vec<Reported>) -> String {
+    let body = serde_json::to_string(&HandIn { results: reported }).unwrap();
+    let commit = git(
+        folder,
+        &["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", HAND_IN, "-m", &body],
+    );
+    git(folder, &["push", "-q", "origin", &format!("{commit}:refs/heads/{branch}")]);
+    commit
+}
+
+fn landed(told: Told) -> String {
+    match told {
+        Told::Landed { commit } => commit,
+        other => panic!("not landed: {other:?}"),
+    }
+}
+
+fn lands_and_answers_on_the_remote(format: &str) {
+    let mut remote = Remote::new(format);
+    remote.start();
+    let before = remote.at("main").unwrap();
+
+    // LAND-33 S1 and S4: a hand-in lands within 10 seconds, and its reported results are kept on the remote.
+    let one = remote.agent("claude/one");
+    change(&one, "b.txt", "new\n");
+    let work = git(&one, &["rev-parse", "HEAD"]);
+    let reported = Reported {
+        check: "good".to_string(),
+        ran: Ran {
+            passed: true,
+            inputs: vec![("a.txt".to_string(), Some("file:reported".to_string()), false)],
+            printed_last: String::new(),
+        },
+    };
+    let pushed = Instant::now();
+    let handed = hand_in(&one, "claude/one", vec![reported]);
+    let commit = landed(remote.answer("claude/one", &handed));
+    assert!(pushed.elapsed() < Duration::from_secs(10), "took {:?}", pushed.elapsed());
+    let started = Instant::now();
+    while remote.at("main").as_deref() != Some(commit.as_str()) {
+        assert!(started.elapsed() < Duration::from_secs(10), "main never moved");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(
+        git(&remote.github, &["log", "-1", "--format=%P", &commit]),
+        format!("{before} {work}")
+    );
+    assert_eq!(git(&remote.github, &["show", &format!("{commit}:b.txt")]), "new");
+    let kept = remote.place.join("kept.sqlite");
+    let bytes = Command::new("git")
+        .arg("--git-dir")
+        .arg(&remote.github)
+        .args(["show", "refs/landfall/results:results.sqlite"])
+        .output()
+        .unwrap()
+        .stdout;
+    fs::write(&kept, bytes).unwrap();
+    let results = landfall_results::SqliteResults::open(&kept).unwrap();
+    let known = results
+        .lookup(&CheckName("good".to_string()), &mut |path| {
+            Ok((path == "a.txt").then(|| "file:reported".to_string()))
+        })
+        .unwrap();
+    assert!(matches!(known, Known::Passed { .. }), "{known:?}");
+
+    // LAND-33 S3: a check that fails on the merge is named, with what it printed.
+    let bad = remote.agent("claude/bad");
+    change(&bad, "a.txt", "one\nbad\nthree\n");
+    let handed = hand_in(&bad, "claude/bad", vec![]);
+    match remote.answer("claude/bad", &handed) {
+        Told::CheckFailed { check, printed, .. } => {
+            assert_eq!(check, "good");
+            assert!(printed.contains("bad"), "{printed}");
+        }
+        other => panic!("not a failed check: {other:?}"),
+    }
+    assert_eq!(remote.at("main"), Some(commit));
+}
+
+#[test]
+fn a_hand_in_lands_and_is_answered_on_the_remote_sha1() {
+    lands_and_answers_on_the_remote("sha1");
+}
+
+#[test]
+fn a_hand_in_lands_and_is_answered_on_the_remote_sha256() {
+    lands_and_answers_on_the_remote("sha256");
+}
+
+fn hand_ins_that_clash(format: &str) {
+    let mut remote = Remote::new(format);
+    remote.start();
+    // LAND-33 S2: two hand-ins change the same line; one lands, and the other's answer names the clash and the file.
+    let two = remote.agent("claude/two");
+    let three = remote.agent("claude/three");
+    change(&two, "a.txt", "one\nTWO\nthree\n");
+    change(&three, "a.txt", "one\n2\nthree\n");
+    let handed_two = hand_in(&two, "claude/two", vec![]);
+    let handed_three = hand_in(&three, "claude/three", vec![]);
+    let answers = [
+        remote.answer("claude/two", &handed_two),
+        remote.answer("claude/three", &handed_three),
+    ];
+    let landed: Vec<&Told> = answers
+        .iter()
+        .filter(|told| matches!(told, Told::Landed { .. }))
+        .collect();
+    let clashed: Vec<&Vec<String>> = answers
+        .iter()
+        .filter_map(|told| match told {
+            Told::Clash { files, .. } => Some(files),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(landed.len(), 1, "{answers:?}");
+    assert_eq!(clashed, vec![&vec!["a.txt".to_string()]], "{answers:?}");
+}
+
+#[test]
+fn hand_ins_that_clash_sha1() {
+    hand_ins_that_clash("sha1");
+}
+
+#[test]
+fn hand_ins_that_clash_sha256() {
+    hand_ins_that_clash("sha256");
+}
+
+fn hand_ins_while_stopped(format: &str) {
+    let mut remote = Remote::new(format);
+    let before = remote.at("main").unwrap();
+    // LAND-33 S5: three hand-ins arrive while the server is stopped; each is answered once it starts, and none lands twice.
+    let mut handed = vec![];
+    for name in ["claude/four", "claude/five", "claude/six"] {
+        let folder = remote.agent(name);
+        change(&folder, &format!("{}.txt", &name[7..]), "mine\n");
+        handed.push((name, hand_in(&folder, name, vec![])));
+    }
+    remote.start();
+    for (name, hand_in) in &handed {
+        landed(remote.answer(name, hand_in));
+    }
+    let landings = |remote: &Remote| {
+        git(
+            &remote.github,
+            &["rev-list", "--first-parent", "--count", &format!("{before}..main")],
+        )
+    };
+    let started = Instant::now();
+    while landings(&remote) != "3" {
+        assert!(started.elapsed() < Duration::from_secs(10), "main has {}", landings(&remote));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let answers: Vec<Option<String>> = handed
+        .iter()
+        .map(|(name, _)| remote.at(&format!("refs/landfall/answers/{name}")))
+        .collect();
+    remote.stop();
+    remote.start();
+    // Two rounds of asking pass, and nothing lands or is answered again.
+    std::thread::sleep(Duration::from_secs(5));
+    assert_eq!(landings(&remote), "3");
+    let again: Vec<Option<String>> = handed
+        .iter()
+        .map(|(name, _)| remote.at(&format!("refs/landfall/answers/{name}")))
+        .collect();
+    assert_eq!(again, answers);
+}
+
+#[test]
+fn hand_ins_while_stopped_are_answered_once_sha1() {
+    hand_ins_while_stopped("sha1");
+}
+
+#[test]
+fn hand_ins_while_stopped_are_answered_once_sha256() {
+    hand_ins_while_stopped("sha256");
+}

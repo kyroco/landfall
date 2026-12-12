@@ -71,7 +71,7 @@ the program chooses each part, and the core never does.
 | Running a check | `CheckRunner` | On the agent's own machine, through the helper: `crates/checks` (ADR-0007) | LAND-5 |
 | Keeping an agent's news | `NewsDesk` | One SQLite file on the server; the core answers open waits | LAND-8 |
 | Keeping each agent's open work | `WorkBook` | One SQLite file on the server: `crates/work` (ADR-0015) | LAND-20 |
-| Taking requests from agents | `FrontDoor` | Five requests over HTTP, each with an agent's name, carried by the helper from the command line or from MCP tools: `WebDoor` in `crates/door` (ADR-0012, ADR-0013) | LAND-13, LAND-14 |
+| Taking requests from agents | `FrontDoor` | Five requests over HTTP, each with an agent's name, carried by the helper from the command line or from MCP tools: `WebDoor` in `crates/door` (ADR-0012, ADR-0013); or hand-ins on agents' branches of the repository's remote, answered there: `RemoteDoor` in `crates/door/src/remote.rs` (ADR-0024) | LAND-13, LAND-14, LAND-33 |
 
 A real part is a crate of its own under `crates/`. It depends on the core and
 fills one point. Adding, removing or swapping a part changes no line of the
@@ -82,10 +82,11 @@ core.
 | Body of data | Its door | What it hands back |
 |---|---|---|
 | The repository's files, commits and branches | `GitWork` | Commit ids, content ids, the bytes of a file at a commit, a merge or a clash, a move or "someone moved it", a git pack of commits, a count of landings, the commit the copy out last held; it takes an agent's commits in as a git pack |
-| The results of checks | `ResultStore` | Passed or failed with the paths that run read (and for a failure what it printed last), or unknown, for a check and its inputs |
+| The results of checks | `ResultStore` | Passed or failed with the paths that run read (and for a failure what it printed last), or unknown, for a check and its inputs; every kept result as the bytes of one file (`export`) |
 | The news kept for each agent | `NewsDesk` | The agent's news, oldest first, taken once |
 | Each agent's open work | `WorkBook` (`crates/work`) | Every agent's open work as last kept: where it started, the landings since, the checks it shares |
 | An agent's folder and the checkout behind it | `AgentFiles` (`crates/folder`) | The folder's path, the commit handed in, the content id and bytes of a path in it now, and what a run read; it takes a merge in as a git pack. The folder is a git repository, so the pack of an agent's new commits comes from the git part (`GitWork`) opened on it, not from here |
+| The door's copy of the remote (`remote.git` and the landing checkouts under `landing/` in the server's data folder) | `crates/door/src/remote.rs` | The work each agent handed in; it fetches hand-ins, writes answers and the results commit, and pushes them with the shared branch (ADR-0024) |
 | The machine key and the lock's settings (`machine-key` and `lock.toml` in the server's data folder) | `crates/landfall/src/bin/landfall-server/lock.rs`, which `setup` and `start` call | The lock for an address, if this Mac holds it; it makes or mends the lock in Cloudflare, and proves it holds (ADR-0022) |
 
 No other part reads or writes these. The results part never reads a file of
@@ -140,6 +141,16 @@ content of a path in the merged commit.
   helpers, which the front door is handed and does not own. The same five
   requests are MCP tools through `landfall mcp`, which hands each call to the
   helper as the command line does and answers in the same words (ADR-0013).
+- With `landfall-server serve --remote <name>`, the door is the repository's
+  remote (ADR-0024). Agents hand work in by pushing their own branch with a
+  hand-in commit on top, and the server asks the remote every 2 seconds,
+  lands each hand-in, and pushes the answer to `refs/landfall/answers/<branch>`
+  with the shared branch, and the kept results to `refs/landfall/results`.
+  It signs in as the machine's git does. On the server, `HandIns` fills
+  `AgentFiles` and `FolderChecks` over it fills `CheckRunner`, so a check with
+  no kept result runs at landing on the server, in a plain checkout of the
+  merge. That folder cannot see what a check reads, so the run names no
+  inputs, and the flow keeps no run that read nothing.
 - Settings live in two files (ADR-0014). `landfall.toml`, at the top of the
   repository and read from the shared branch, holds only the checks, and is
   an input of every check. The server's own settings (the branch, the address

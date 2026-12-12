@@ -223,6 +223,12 @@ pub trait ResultStore: Send + Sync {
     fn paths(&self, _check: &CheckName) -> Result<Vec<String>, Fault> {
         Ok(vec![])
     }
+    /// Every kept result as the bytes of one file that the same part can open
+    /// again, so agents far away can look up with it.
+    fn export(&self) -> Result<Vec<u8>, Fault> {
+        // Only a store kept in a file can hand one out.
+        Err(Fault("these results cannot be handed out as a file".to_string()))
+    }
 }
 
 /// Giving an agent its files.

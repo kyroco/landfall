@@ -44,7 +44,9 @@ ref.
 ### The refs (LAND-34 builds the agent's side against these)
 
 1. **An agent's branch.** Every branch of the remote other than the shared
-   branch can hand work in. The agent's name is the branch's name.
+   branch can hand work in. The agent's name is the branch's name, so an
+   agent's landing folder is named with `:landing` after it, since git
+   refuses a colon in a branch name and a branch may end in `/landing`.
 2. **A hand-in** is a push of the agent's branch whose newest commit is a
    hand-in commit:
    - its subject is exactly `landfall: hand in`;

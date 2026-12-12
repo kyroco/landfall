@@ -17,15 +17,16 @@ pub struct AgentName(pub String);
 
 impl AgentName {
     /// The name of the agent's landing folder, where checks run on a merge at
-    /// landing; no agent has it, since an agent's name holds no slash.
+    /// landing; no agent has it, since an agent's name is a git branch name at
+    /// most, and git refuses a colon in one.
     pub fn landing(&self) -> AgentName {
-        AgentName(format!("{}/landing", self.0))
+        AgentName(format!("{}:landing", self.0))
     }
 
     /// The agent whose landing folder this name is, or `None` for an agent's own name.
     pub fn landing_of(&self) -> Option<AgentName> {
         self.0
-            .strip_suffix("/landing")
+            .strip_suffix(":landing")
             .map(|name| AgentName(name.to_string()))
     }
 }

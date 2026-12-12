@@ -229,15 +229,12 @@ fn lands_and_answers_on_the_remote(format: &str) {
     let one = remote.agent("claude/landing");
     change(&one, "b.txt", "new\n");
     let work = git(&one, &["rev-parse", "HEAD"]);
+    let a_txt = format!("file:{}", git(&one, &["rev-parse", "HEAD:a.txt"]));
     let reported = Reported {
         check: "good".to_string(),
         ran: Ran {
             passed: true,
-            inputs: vec![(
-                "a.txt".to_string(),
-                Some("file:reported".to_string()),
-                false,
-            )],
+            inputs: vec![("a.txt".to_string(), Some(a_txt.clone()), false)],
             printed_last: String::new(),
         },
     };
@@ -277,15 +274,27 @@ fn lands_and_answers_on_the_remote(format: &str) {
     let results = landfall_results::SqliteResults::open(&kept).unwrap();
     let known = results
         .lookup(&CheckName("good".to_string()), &mut |path| {
-            Ok((path == "a.txt").then(|| "file:reported".to_string()))
+            Ok((path == "a.txt").then(|| a_txt.clone()))
         })
         .unwrap();
     assert!(matches!(known, Known::Passed { .. }), "{known:?}");
 
-    // LAND-33 S3: a check that fails on the merge is named, with what it printed.
+    // LAND-33 S3: a check whose kept result failed on the merge's files is named, with what it printed.
     let bad = remote.agent("claude/bad");
     change(&bad, "a.txt", "one\nbad\nthree\n");
-    let handed = hand_in(&bad, "claude/bad", vec![]);
+    let failed = Reported {
+        check: "good".to_string(),
+        ran: Ran {
+            passed: false,
+            inputs: vec![(
+                "a.txt".to_string(),
+                Some(format!("file:{}", git(&bad, &["rev-parse", "HEAD:a.txt"]))),
+                false,
+            )],
+            printed_last: "one\nbad\nthree\n".to_string(),
+        },
+    };
+    let handed = hand_in(&bad, "claude/bad", vec![failed]);
     match remote.answer("claude/bad", &handed) {
         Told::CheckFailed { check, printed, .. } => {
             assert_eq!(check, "good");
@@ -294,33 +303,6 @@ fn lands_and_answers_on_the_remote(format: &str) {
         other => panic!("not a failed check: {other:?}"),
     }
     assert_eq!(remote.at("main"), Some(commit));
-
-    // A mistake in landfall.toml is told to the owner at start, not to every agent at landing.
-    remote.stop();
-    change(&bad, "landfall.toml", "[checks\n");
-    let server = remote.server.to_str().unwrap().to_string();
-    git(&bad, &["push", "-q", "--force", &server, "HEAD:main"]);
-    let mut serving = Command::new(SERVER)
-        .args(["serve", "--remote", "origin"])
-        .current_dir(&remote.server)
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let begun = Instant::now();
-    let ended = loop {
-        if let Some(ended) = serving.try_wait().unwrap() {
-            break ended;
-        }
-        if begun.elapsed() > Duration::from_secs(10) {
-            let _ = serving.kill();
-            panic!("the server started with a mistake in landfall.toml");
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    };
-    let said = std::io::read_to_string(serving.stderr.take().unwrap()).unwrap();
-    assert!(!ended.success());
-    assert!(said.contains("landfall.toml line 1"), "{said}");
 }
 
 #[test]
@@ -387,10 +369,22 @@ fn hand_ins_while_stopped(format: &str) {
     // The server was stopped after it landed four's work and before it wrote the answer.
     let four = git(&folders[0], &["rev-parse", "HEAD"]);
     let server = remote.server.clone();
-    git(&server, &["fetch", "-q", folders[0].to_str().unwrap(), "claude/four"]);
+    git(
+        &server,
+        &["fetch", "-q", folders[0].to_str().unwrap(), "claude/four"],
+    );
     let merged = git(
         &server,
-        &["commit-tree", &format!("{four}^{{tree}}"), "-p", &before, "-p", &four, "-m", "Land four"],
+        &[
+            "commit-tree",
+            &format!("{four}^{{tree}}"),
+            "-p",
+            &before,
+            "-p",
+            &four,
+            "-m",
+            "Land four",
+        ],
     );
     git(&server, &["update-ref", "refs/heads/main", &merged]);
     remote.start();
@@ -449,9 +443,22 @@ fn runs_nothing_from_a_hand_in(format: &str) {
     // LAND-33 S6: a hand-in that changes landfall.toml and a check's code makes the server run nothing, and its answer names the checks to run on top of the shared commit.
     let seven = remote.agent("claude/seven");
     let ran = remote.place.join("ran-on-the-server");
-    fs::write(seven.join("check.sh"), format!("touch {}\ncat a.txt\n", ran.display())).unwrap();
-    change(&seven, "landfall.toml", "[checks]\ngood = \"sh check.sh\"\n");
-    let blob = |path: &str| format!("file:{}", git(&seven, &["rev-parse", &format!("HEAD:{path}")]));
+    fs::write(
+        seven.join("check.sh"),
+        format!("touch {}\ncat a.txt\n", ran.display()),
+    )
+    .unwrap();
+    change(
+        &seven,
+        "landfall.toml",
+        "[checks]\ngood = \"sh check.sh\"\n",
+    );
+    let blob = |path: &str| {
+        format!(
+            "file:{}",
+            git(&seven, &["rev-parse", &format!("HEAD:{path}")])
+        )
+    };
     let reported = Reported {
         check: "good".to_string(),
         ran: Ran {
@@ -473,7 +480,11 @@ fn runs_nothing_from_a_hand_in(format: &str) {
     assert!(!ran.exists(), "the server ran the hand-in's check");
     assert_eq!(answer["answer"]["answer"], "run_checks", "{answer}");
     assert_eq!(answer["answer"]["on"], shared.as_str(), "{answer}");
-    assert_eq!(answer["answer"]["checks"], serde_json::json!(["good"]), "{answer}");
+    assert_eq!(
+        answer["answer"]["checks"],
+        serde_json::json!(["good"]),
+        "{answer}"
+    );
     assert_eq!(remote.at("main"), Some(shared));
 }
 

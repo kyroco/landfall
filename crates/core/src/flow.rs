@@ -6,8 +6,8 @@ use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use crate::points::{
-    AgentName, CheckName, CheckRun, CommitId, CopyState, Fault, Folder, Input, Known, Landing,
-    Merge, Move, News, OpenWork, Parts, counted,
+    AgentName, CheckName, CommitId, CopyState, Fault, Folder, Input, Known, Landing, Merge, Move,
+    News, OpenWork, Parts, counted,
 };
 
 /// The five things an agent can ask for.
@@ -61,6 +61,12 @@ pub enum Answer {
         printed: String,
         with: Vec<AgentName>,
     },
+    /// Not landed: these checks have no kept result for the work merged onto
+    /// the shared commit `on`, and the agent runs them on top of it, then hands in again.
+    RunChecks {
+        on: CommitId,
+        checks: Vec<CheckName>,
+    },
     /// The shared branch's newest commit, the asker's open work, every other
     /// agent with open work, and how the copy out stands.
     State {
@@ -108,6 +114,8 @@ enum Stop {
     Clash(Vec<String>),
     /// The check, what it printed last, and everything its failing run read.
     Failed(CheckName, String, Vec<Input>),
+    /// These checks have no kept result, and the runner does not run checks at landing.
+    RunFirst(Vec<CheckName>),
 }
 
 /// The open "wait for news" requests: how many each agent has open, and the
@@ -284,7 +292,7 @@ impl Flow {
                 fresh = false;
                 // The agents nearby are told before the result is kept, so a run whose news could not be kept runs again.
                 self.tell_nearby(agent, check, &run.inputs)?;
-                self.keep(check, &run)?;
+                self.parts.results.keep(check, &run)?;
                 CheckAnswer {
                     check: check.clone(),
                     passed: run.passed,
@@ -308,7 +316,7 @@ impl Flow {
             let stop = match self.parts.git.merge(&tip, &work)? {
                 Merge::Clash(files) => Stop::Clash(files),
                 Merge::Merged(merged) => match self.first_failing_check(agent, &tip, &merged)? {
-                    Some((check, printed, read)) => Stop::Failed(check, printed, read),
+                    Some(stop) => stop,
                     None => {
                         if self.land(agent, &tip, &merged)? == Move::Moved {
                             break merged;
@@ -318,6 +326,10 @@ impl Flow {
                     }
                 },
             };
+            if let Stop::RunFirst(checks) = stop {
+                // Nothing failed and nobody else's work is in question, so only the agent hears of it.
+                return Ok(Answer::RunChecks { on: tip, checks });
+            }
             return self.tell_both(agent, &tip, stop);
         };
         if let Some(copy_out) = &self.parts.copy_out {
@@ -510,6 +522,7 @@ impl Flow {
                 })
                 .collect(),
             Stop::Failed(_, _, read) => read.clone(),
+            Stop::RunFirst(_) => vec![],
         };
         let with = self.met(agent, tip, &read)?;
         let news = |with: Vec<AgentName>| match &stop {
@@ -522,6 +535,7 @@ impl Flow {
                 printed: printed.clone(),
                 with,
             },
+            Stop::RunFirst(_) => unreachable!("done answers RunFirst itself"),
         };
         for other in &with {
             self.tell(other, news(vec![agent.clone()]))?;
@@ -534,6 +548,7 @@ impl Flow {
                 printed,
                 with,
             },
+            Stop::RunFirst(_) => unreachable!("done answers RunFirst itself"),
         })
     }
 
@@ -577,17 +592,21 @@ impl Flow {
     }
 
     /// Looks up every check on the merged files, runs only those with no kept
-    /// result, and gives the first that fails, what it printed, and every path that run read.
+    /// result, and gives the first that fails, what it printed, and every path
+    /// that run read; or, when the runner does not run checks at landing, every
+    /// check with no kept result.
     fn first_failing_check(
         &self,
         agent: &AgentName,
         tip: &CommitId,
         merged: &CommitId,
-    ) -> Result<Option<(CheckName, String, Vec<Input>)>, Fault> {
+    ) -> Result<Option<Stop>, Fault> {
         let git = &self.parts.git;
+        let runner = &self.parts.runner;
         // The agent's machine holds the shared branch up to `tip` at least, so the merge's own commits are all it lacks.
         let pack = git.pack(merged, Some(tip))?;
-        for check in self.parts.runner.checks_on(agent, merged, &pack)? {
+        let mut unknown = vec![];
+        for check in runner.checks_on(agent, merged, &pack)? {
             let known = self
                 .parts
                 .results
@@ -595,27 +614,22 @@ impl Flow {
             let (printed, read) = match known {
                 Known::Passed { .. } => continue,
                 Known::Failed { printed, read } => (printed, read),
+                Known::Unknown if !runner.runs_at_landing() => {
+                    unknown.push(check);
+                    continue;
+                }
                 Known::Unknown => {
-                    let run = self.parts.runner.run_on(agent, &check, merged, &pack)?;
-                    self.keep(&check, &run)?;
+                    let run = runner.run_on(agent, &check, merged, &pack)?;
+                    self.parts.results.keep(&check, &run)?;
                     if run.passed {
                         continue;
                     }
                     (run.printed_last, run.inputs)
                 }
             };
-            return Ok(Some((check, printed, read)));
+            return Ok(Some(Stop::Failed(check, printed, read)));
         }
-        Ok(None)
-    }
-
-    /// Keeps a run that read something. A runner that cannot see what a check
-    /// reads hands back no inputs, and a run kept with none would answer every later lookup.
-    fn keep(&self, check: &CheckName, run: &CheckRun) -> Result<(), Fault> {
-        if run.inputs.is_empty() {
-            return Ok(());
-        }
-        self.parts.results.keep(check, run)
+        Ok((!unknown.is_empty()).then_some(Stop::RunFirst(unknown)))
     }
 
     fn state(&self, agent: &AgentName) -> Result<Answer, Fault> {

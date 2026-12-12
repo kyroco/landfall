@@ -356,6 +356,7 @@ fn outcome(said: &Said) -> String {
         Told::Landed { commit } => format!("landed as {commit}"),
         Told::Clash { .. } => "not landed, a clash".to_string(),
         Told::CheckFailed { .. } => "not landed, a check failed".to_string(),
+        Told::RunChecks { .. } => "not landed, checks to run".to_string(),
         Told::State { .. } => "answered".to_string(),
         Told::News { news } => format!("{} pieces of news", news.len()),
         Told::Refused { .. } => "refused".to_string(),

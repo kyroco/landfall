@@ -102,6 +102,10 @@ pub enum Told {
         printed: String,
         with: Vec<String>,
     },
+    RunChecks {
+        on: String,
+        checks: Vec<String>,
+    },
     State {
         shared: String,
         /// The shared commit the asker's open work started from, and the landings since.
@@ -195,6 +199,10 @@ impl From<Answer> for Told {
                 check: check.0,
                 printed,
                 with: names(with),
+            },
+            Answer::RunChecks { on, checks } => Told::RunChecks {
+                on: on.0,
+                checks: checks.into_iter().map(|check| check.0).collect(),
             },
             Answer::State {
                 shared,

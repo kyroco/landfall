@@ -57,7 +57,7 @@ started from and its own commits, but not the merge.
    gives the agent a landing folder at the merge from that pack
    (`AgentFiles::give_with`), and keeps it while the merge is the same. The
    landing folder comes from the same folder part as the agent's own, under
-   the name `AgentName::landing` makes (the agent's name and `/landing`),
+   the name `AgentName::landing` makes (the agent's name and `:landing`, since ADR-0024),
    which no agent has, so it never replaces the agent's own folder.
 6. `AgentFiles` gains `read`, the bytes of a file in the folder, for the
    settings file, and `give_with`. Both refuse by default.

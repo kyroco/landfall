@@ -409,26 +409,27 @@ fn serve_remote(place: &Place, settings: &ServerSettings, name: &str) -> Result<
     let git: Arc<dyn GitWork> = Arc::new(
         landfall_git::Git::open(&place.repo.git_folder, &settings.branch).map_err(|f| f.0)?,
     );
-    let tip = git.tip().map_err(|_| {
+    // The server runs no check with --remote, so it reads no landfall.toml; the agents' side does.
+    git.tip().map_err(|_| {
         format!(
             "The repository has no branch named {}; set branch in {} or give --branch a branch it has.",
             settings.branch,
             data.join(SERVER_SETTINGS).display()
         )
     })?;
-    checks_read(&*git, &tip, &settings.branch)?;
     let results: Arc<dyn landfall_core::ResultStore> = Arc::new(
         landfall_results::SqliteResults::open(&data.join("results.sqlite")).map_err(|f| f.0)?,
     );
     let remote =
         landfall_door::remote::open(data, &url, &settings.branch, git.clone()).map_err(|f| f.0)?;
     let files = Arc::new(landfall_door::remote::HandIns(remote.clone()));
+    let runner = Arc::new(landfall_door::remote::ReportedChecks(remote.clone()));
     let parts = Parts {
         git,
         copy_out: None,
         results: results.clone(),
-        files: files.clone(),
-        runner: Arc::new(landfall_checks::FolderChecks::new(files)),
+        files,
+        runner,
         news: Arc::new(
             landfall_news::SqliteNews::open(&data.join("news.sqlite")).map_err(|f| f.0)?,
         ),

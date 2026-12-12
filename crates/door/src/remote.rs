@@ -5,9 +5,10 @@
 //! bare git folder of its own and is the only thing that touches it; the
 //! server's repository is reached only through `GitWork`, by git packs.
 //!
-//! On the server, `HandIns` fills `AgentFiles`: it names the work each agent
-//! handed in, and gives each landing a plain checkout of the merge, where the
-//! server runs the checks it has no kept result for.
+//! On the server, `HandIns` fills `AgentFiles` with the work each agent handed
+//! in, and `ReportedChecks` fills `CheckRunner` with the checks it reported. The
+//! server runs no command and no code of the repository: a check with no kept
+//! result for the merge is left to the agent, which is told to run it.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
@@ -17,7 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use landfall_core::{
-    AgentFiles, AgentName, Answer, CheckName, CheckRun, CommitId, Fault, Flow, Folder, FolderRun,
+    AgentFiles, AgentName, Answer, CheckName, CheckRun, CheckRunner, CommitId, Fault, Flow, Folder,
     FrontDoor, GitWork, Request, ResultStore,
 };
 use serde::{Deserialize, Serialize};
@@ -58,14 +59,12 @@ pub struct Reported {
 /// The door's own git folder and what it knows of the remote.
 pub struct Remote {
     folder: PathBuf,
-    landings: PathBuf,
     url: String,
     shared: String,
     git: Arc<dyn GitWork>,
-    /// The work each agent handed in, as the first parent of its hand-in commit.
-    handed: Mutex<HashMap<AgentName, CommitId>>,
-    /// The commit each landing folder holds.
-    checked_out: Mutex<HashMap<AgentName, CommitId>>,
+    /// The work each agent handed in, as the first parent of its hand-in
+    /// commit, and the checks it reported with it.
+    handed: Mutex<HashMap<AgentName, (CommitId, Vec<CheckName>)>>,
     /// Held while pushing, so two pushes never race each other.
     pushing: Mutex<()>,
 }
@@ -80,12 +79,10 @@ pub fn open(
 ) -> Result<Arc<Remote>, Fault> {
     let remote = Remote {
         folder: data.join("remote.git"),
-        landings: data.join("landing"),
         url: url.to_string(),
         shared: shared.to_string(),
         git,
         handed: Mutex::default(),
-        checked_out: Mutex::default(),
         pushing: Mutex::default(),
     };
     if !remote.folder.join("HEAD").exists() {
@@ -109,7 +106,6 @@ pub fn open(
             )));
         }
     }
-    let _ = std::fs::remove_dir_all(&remote.landings);
     Ok(Arc::new(remote))
 }
 
@@ -121,13 +117,6 @@ impl Remote {
         let mut git = Command::new("git");
         git.arg("--git-dir").arg(&self.folder);
         self.run_as(git, args, input)
-    }
-
-    /// Runs git in the checkout `folder`, one of the door's landing folders.
-    fn run_in(&self, folder: &Path, args: &[&str]) -> Result<Vec<u8>, Fault> {
-        let mut git = Command::new("git");
-        git.arg("-C").arg(folder);
-        self.run_as(git, args, None)
     }
 
     fn run_as(
@@ -283,7 +272,7 @@ impl Remote {
         Ok(on.then_some(tip))
     }
 
-    fn handed(&self) -> MutexGuard<'_, HashMap<AgentName, CommitId>> {
+    fn handed(&self) -> MutexGuard<'_, HashMap<AgentName, (CommitId, Vec<CheckName>)>> {
         lock(&self.handed)
     }
 }
@@ -455,7 +444,12 @@ impl RemoteDoor {
         }
         let work = CommitId(remote.text(&["rev-parse", "--verify", &format!("{hand_in}^1")])?);
         let agent = AgentName(branch.to_string());
-        remote.handed().insert(agent.clone(), work);
+        let checks = reported
+            .results
+            .iter()
+            .map(|one| CheckName(one.check.clone()))
+            .collect();
+        remote.handed().insert(agent.clone(), (work, checks));
         flow.handle(&agent, Request::StartWork)?;
         Ok(())
     }
@@ -479,7 +473,7 @@ impl RemoteDoor {
         let work = remote
             .handed()
             .get(agent)
-            .cloned()
+            .map(|(work, _)| work.clone())
             .ok_or_else(|| Fault("the hand-in was not opened".to_string()))?;
         let wanted = format!("{}\n^{}\n", work.0, remote.remote_shared()?.0);
         let pack = remote.run(
@@ -503,21 +497,9 @@ fn refused(fault: &Fault) -> Said {
     }
 }
 
-/// On the server, the files of each hand-in and of each landing: an agent's
-/// folder is on its own machine, so only the work it handed in is known here,
-/// and a landing folder is a plain checkout of the merge.
+/// On the server, the files of each hand-in: an agent's folder is on its own
+/// machine, so only the work it handed in is known here.
 pub struct HandIns(pub Arc<Remote>);
-
-impl HandIns {
-    fn landing_folder(&self, agent: &AgentName) -> Result<PathBuf, Fault> {
-        let owner = agent
-            .landing_of()
-            .ok_or_else(|| Fault(format!("{}'s folder is on its own machine", agent.0)))?;
-        // A branch name can hold slashes, and one folder stands for each name.
-        let name = owner.0.replace('%', "%25").replace('/', "%2F");
-        Ok(self.0.landings.join(name))
-    }
-}
 
 impl AgentFiles for HandIns {
     fn give(&self, agent: &AgentName, _at: &CommitId) -> Result<Folder, Fault> {
@@ -526,12 +508,11 @@ impl AgentFiles for HandIns {
     }
 
     fn handed_in(&self, agent: &AgentName) -> Result<CommitId, Fault> {
-        let held = if agent.landing_of().is_some() {
-            lock(&self.0.checked_out).get(agent).cloned()
-        } else {
-            self.0.handed().get(agent).cloned()
-        };
-        held.ok_or_else(|| Fault(format!("{} has handed nothing in", agent.0)))
+        self.0
+            .handed()
+            .get(agent)
+            .map(|(work, _)| work.clone())
+            .ok_or_else(|| Fault(format!("{} has handed nothing in", agent.0)))
     }
 
     fn content(&self, agent: &AgentName, _path: &str) -> Result<Option<String>, Fault> {
@@ -540,49 +521,55 @@ impl AgentFiles for HandIns {
             agent.0
         )))
     }
+}
 
-    fn read(&self, agent: &AgentName, path: &str) -> Result<Option<Vec<u8>>, Fault> {
-        let Ok(folder) = self.landing_folder(agent) else {
-            // The server sees no file of an agent's own folder, so it lists the checks only at landing.
-            return Ok(None);
-        };
-        match std::fs::read(folder.join(path)) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(Fault(format!("could not read {path} at landing: {e}"))),
-        }
+/// On the server, the checks of each hand-in: those the agent reported, since
+/// listing them can take running a command, and the server runs none.
+pub struct ReportedChecks(pub Arc<Remote>);
+
+impl ReportedChecks {
+    fn checks_of(&self, agent: &AgentName) -> Vec<CheckName> {
+        self.0
+            .handed()
+            .get(agent)
+            .map(|(_, checks)| checks.clone())
+            .unwrap_or_default()
     }
 
-    fn give_with(&self, agent: &AgentName, at: &CommitId, _pack: &[u8]) -> Result<Folder, Fault> {
-        let folder = self.landing_folder(agent)?;
-        let remote = &self.0;
-        remote.bring(at)?;
-        let place = folder.to_string_lossy().into_owned();
-        if folder.exists() {
-            remote.run_in(&folder, &["checkout", "-q", "--force", "--detach", &at.0])?;
-            remote.run_in(&folder, &["clean", "-q", "-ffdx"])?;
-        } else {
-            remote.run(
-                &[
-                    "worktree", "add", "-q", "--force", "--detach", &place, &at.0,
-                ],
-                None,
-            )?;
-        }
-        lock(&remote.checked_out).insert(agent.clone(), at.clone());
-        Ok(Folder(place))
+    fn not_here() -> Fault {
+        Fault("the server runs no check; the agent runs its checks on its own machine".to_string())
+    }
+}
+
+impl CheckRunner for ReportedChecks {
+    fn checks(&self, agent: &AgentName) -> Result<Vec<CheckName>, Fault> {
+        Ok(self.checks_of(agent))
     }
 
-    fn run(&self, agent: &AgentName, command: &mut Command) -> Result<FolderRun, Fault> {
-        let folder = self.landing_folder(agent)?;
-        let status = command
-            .current_dir(&folder)
-            .status()
-            .map_err(|e| Fault(format!("could not run the check: {e}")))?;
-        // A plain folder cannot see what the command read, so the run names nothing and is not kept.
-        Ok(FolderRun {
-            status,
-            inputs: vec![],
-        })
+    fn run_in_folder(&self, _agent: &AgentName, _check: &CheckName) -> Result<CheckRun, Fault> {
+        Err(ReportedChecks::not_here())
+    }
+
+    fn checks_on(
+        &self,
+        agent: &AgentName,
+        _at: &CommitId,
+        _pack: &[u8],
+    ) -> Result<Vec<CheckName>, Fault> {
+        Ok(self.checks_of(agent))
+    }
+
+    fn runs_at_landing(&self) -> bool {
+        false
+    }
+
+    fn run_on(
+        &self,
+        _agent: &AgentName,
+        _check: &CheckName,
+        _at: &CommitId,
+        _pack: &[u8],
+    ) -> Result<CheckRun, Fault> {
+        Err(ReportedChecks::not_here())
     }
 }

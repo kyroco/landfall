@@ -286,6 +286,11 @@ pub trait CheckRunner: Send + Sync {
         at: &CommitId,
         pack: &[u8],
     ) -> Result<Vec<CheckName>, Fault>;
+    /// Whether `run_on` runs a check at landing. A runner that does not leaves
+    /// every check with no kept result to the agent, which is told to run it.
+    fn runs_at_landing(&self) -> bool {
+        true
+    }
     /// Runs `check` on the files of commit `at`, on the machine of `agent`, with
     /// `pack` holding the commits that machine may lack.
     fn run_on(

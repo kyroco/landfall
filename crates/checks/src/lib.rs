@@ -233,8 +233,8 @@ fn run(files: &dyn AgentFiles, agent: &AgentName, check: &CheckName) -> Result<C
     };
     let (ran, printed) = command(files, agent, &run, Some(&check.0), true)?;
     let mut inputs = ran.inputs;
-    // The settings file names the command, so a change to it must run the check again; a folder that names no input cannot see reads, and its run is not kept.
-    if !inputs.is_empty() && !inputs.iter().any(|input| input.path == SETTINGS) {
+    // The settings file names the command, so a change to it must run the check again.
+    if !inputs.iter().any(|input| input.path == SETTINGS) {
         inputs.push(Input {
             path: SETTINGS.to_string(),
             content: files.content(agent, SETTINGS)?,

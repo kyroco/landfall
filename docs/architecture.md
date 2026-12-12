@@ -147,10 +147,11 @@ content of a path in the merged commit.
   lands each hand-in, and pushes the answer to `refs/landfall/answers/<branch>`
   with the shared branch, and the kept results to `refs/landfall/results`.
   It signs in as the machine's git does. On the server, `HandIns` fills
-  `AgentFiles` and `FolderChecks` over it fills `CheckRunner`, so a check with
-  no kept result runs at landing on the server, in a plain checkout of the
-  merge. That folder cannot see what a check reads, so the run names no
-  inputs, and the flow keeps no run that read nothing.
+  `AgentFiles` and `ReportedChecks` fills `CheckRunner`, which runs nothing:
+  the server never runs a command or any code from the repository. A check
+  the agent reported that has no kept result for the merge is answered
+  "run these checks on top of shared commit X", and the agent runs them on
+  its own machine and hands in again.
 - Settings live in two files (ADR-0014). `landfall.toml`, at the top of the
   repository and read from the shared branch, holds only the checks, and is
   an input of every check. The server's own settings (the branch, the address

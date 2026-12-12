@@ -83,6 +83,13 @@ fn render_said(said: &Said) -> (String, i32) {
             ),
             1,
         ),
+        Told::RunChecks { on, checks } => (
+            format!(
+                "Not landed: the shared branch moved in files these checks read, and no result is kept for your work on top of it: {}. Merge shared commit {on} into your work, run those checks, and hand in again.\n",
+                checks.join(", ")
+            ),
+            1,
+        ),
         Told::State {
             shared,
             open_work,

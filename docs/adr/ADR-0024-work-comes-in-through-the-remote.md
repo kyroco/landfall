@@ -4,10 +4,12 @@
 
 Accepted, December 12, 2026 (LAND-33).
 
+Revised December 12, 2026, 11 AM Eastern: the server runs no command, and answers `run_checks` instead (foreman ruling below); a landing folder is named with `:landing`.
+
 ## Principle Alignment
 
-- **R1 (the core names no part)**: conforms. The core gains one rule (a run that read nothing is not kept) and one call on a point; it names no part.
-- **R2 (every job is a declared point with a stand-in)**: conforms. The new door fills `FrontDoor`, and on the server `AgentFiles` and `CheckRunner` get new fills. `ResultStore` gains `export`, which the stand-in leaves to its default.
+- **R1 (the core names no part)**: conforms. The core gains one answer (run these checks first) and two calls on points; it names no part.
+- **R2 (every job is a declared point with a stand-in)**: conforms. The new door fills `FrontDoor`, and on the server `AgentFiles` and `CheckRunner` get new fills. `ResultStore` gains `export` and `CheckRunner` gains `runs_at_landing`, which the stand-ins leave to their defaults.
 - **R3 (one way in and out of each body of data)**: conforms. The door keeps its own git folder for the remote, and the server's repository is still touched only by the git part: commits pass between the two as git packs.
 - **R4 (the simplest thing that meets the results)**: conforms. Plain git commands against the remote the repository already has, asked every 2 seconds, with no token and no listening address.
 
@@ -21,10 +23,15 @@ check at 1.086 of a plain run (limit 1.2).
 
 Foreman rulings (not Robert's words): there is one way in for every agent,
 on the same machine or in the cloud, and it is the repository's remote. The
-server signs in with the git sign-in the machine already has. The checks the
-server asked an agent's helper to run at landing, the server runs itself.
-Whoever can push to the repository can hand work in, and the results it
-reports are trusted (Korium 864a79cc).
+server signs in with the git sign-in the machine already has. Whoever can
+push to the repository can hand work in, and the results it reports are
+trusted (Korium 864a79cc).
+
+Foreman ruling, December 12, 2026, 10:47 AM Eastern, after the security
+review showed that running landing checks on the owner's machine would let
+anyone who can push one branch run any command there with the owner's git
+sign-in: the server never runs a command or any code from the repository.
+It only merges, looks up kept results, lands and answers.
 
 A cloud session may push only its own work branch, so everything an agent
 sends rides on that branch. The server, on the owner's machine, may push any
@@ -55,7 +62,9 @@ ref.
      for each check the agent ran, each
      `{"check": name, "passed": bool, "inputs": [[path, content id or null, looked], ...], "printed_last": text}`
      (the `Ran` shape of `crates/door/src/wire.rs` with its check's name). The
-     list may be empty.
+     server looks up at landing only the checks named here, since listing a
+     repository's checks can take running a command, so the agent reports
+     every check the repository lists. The list may be empty.
 
    The server lands the first parent, never the hand-in commit itself. A
    branch whose newest commit is anything else is not handed in, and the
@@ -65,7 +74,13 @@ ref.
    subject `landfall: answer`, and, after one blank line, the reply as JSON in
    the `Said` shape of `crates/door/src/wire.rs`, the same reply the helper
    hands the command line today (landed with the commit, a clash with the
-   files, a failed check with what it printed, or refused with why). An agent
+   files, a failed check with what it printed, or refused with why), or one
+   more: `{"answer": "run_checks", "on": <shared commit>, "checks": [names]}`,
+   not landed because these checks have no kept result for the work merged
+   onto that shared commit. The agent then merges that commit into its work
+   with git, runs those checks on its own machine, and hands in again with
+   their results. If the shared branch moved again in files those checks
+   read, that is one more round. An agent
    knows the answer is to its hand-in when the answer's parent is its hand-in
    commit.
 4. **A landing** moves the shared branch on the remote to the landed commit,
@@ -102,11 +117,11 @@ branch's push is the one the copy out made before (ADR-0006).
   it is pushed, and a stop and start reads it there. A hand-in whose work the
   shared branch already holds, because the server stopped after landing it
   and before answering, is answered landed and not landed again.
-- At landing, a check with no kept result runs on the server, with `sh`, in a
-  plain checkout of the merge under `<data>/landing/`. That folder cannot see
-  what a command reads, so the run hands back no inputs, and the flow keeps
-  no run that read nothing: a kept run with no inputs would answer every
-  later lookup.
+- At landing, the flow looks up each reported check on the merged files. A
+  kept failure is answered as a failed check; a check with no kept result is
+  not run, since `ReportedChecks`, the server's `CheckRunner`, says it runs
+  nothing at landing, and the answer is `run_checks`. The server runs no
+  command and no code from the repository, and never reads `landfall.toml`.
 - The server signs in with the machine's own git: its credential helper or
   its SSH key. It holds no token.
 
@@ -126,9 +141,9 @@ same part, at 26 KB a fetch in the trial.
 - **The refs**: conforms. They are written only by the remote door, under
   `refs/landfall/` and the shared branch.
 - **The server**: conforms. The remote door, its `AgentFiles` fill
-  (`HandIns`) and its folder live in `crates/door`, which names no other
-  part. Only `crates/landfall` picks them, with `FolderChecks` over `HandIns`
-  as the server's `CheckRunner`.
+  (`HandIns`), its `CheckRunner` fill (`ReportedChecks`) and its folder live
+  in `crates/door`, which names no other part. Only `crates/landfall` picks
+  them.
 - **One way in and out of each body of data**: conforms. The door's own git
   folder is a new body of data whose door is `crates/door/src/remote.rs`.
   The server's repository is reached only through `GitWork` (`take_in`,
@@ -144,17 +159,20 @@ Builds: Linux x86_64 and Mac arm64. The server's machine needs git.
   the shared branch and the answer `landed` with the commit is on the remote.
 - AC-2: Two hand-ins that change the same lines arrive together; one lands,
   and the other's answer names the clash and its files.
-- AC-3: A hand-in whose check fails on the merge; the answer names the check
-  and what it printed.
+- AC-3: A hand-in whose check has a kept failure on the merge's files; the
+  answer names the check and what it printed.
 - AC-4: Results reported with a hand-in are kept, and the remote's
   `refs/landfall/results` holds them.
 - AC-5: Three hand-ins arrive while the server is stopped; after it starts,
   each has its answer, and none lands twice.
-- AC-6: All of these in SHA-1 and SHA-256 repositories.
+- AC-6: A hand-in that changes `landfall.toml` and a check's code, merged
+  onto a shared branch that moved in a file the check reads; the server runs
+  nothing, and the answer is `run_checks` on that shared commit, naming the check.
+- AC-7: All of these in SHA-1 and SHA-256 repositories.
 
 ## You Are Done When
 
-- AC-1 to AC-6: `crates/landfall/tests/remote.rs` passes in
+- AC-1 to AC-7: `crates/landfall/tests/remote.rs` passes in
   `cargo test --workspace --locked`, with a local bare repository standing
   in for GitHub.
 - Not done here: the agent's side (LAND-34), and taking away the web door and

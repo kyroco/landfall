@@ -41,13 +41,19 @@ push only its own work branch.
 - **check** reads `refs/landfall/results` again only when its id on the
   remote changed, looks each check up there, runs only the rest in the
   folder, and keeps those runs to report with the next hand-in.
-- **done** makes the hand-in commit of ADR-0024 in the mirror, with the runs
-  not yet reported, and pushes it to the agent's branch, replacing what the
-  branch held: the branch is the agent's drop box. Saying done again for the
-  same work sends no second hand-in and reads the answer again. It asks for
-  the answer every second, for 10 minutes unless `--answer-wait` says
-  otherwise, since a check with no kept result runs on the server first. When
-  none comes, it says so, and that the work is safe on the branch.
+- **done** looks up every check the repository lists, runs those with no
+  kept result for exactly the folder's files, and reports all of them, passed
+  or failed, since the server looks up only the checks a hand-in reports
+  (ADR-0024). It makes the hand-in commit of ADR-0024 in the mirror and pushes
+  it to the agent's branch, replacing what the branch held: the branch is the
+  agent's drop box. Saying done again for the same work sends no second
+  hand-in and reads the answer again. It asks for the answer every second, for
+  2 minutes unless `--answer-wait` says otherwise; when none comes, it says
+  so, and that the work is safe on the branch.
+- When the answer is "run these checks on top of shared commit X", done
+  merges X into the folder with git, runs the checks again there and hands in
+  again, up to 3 hand-ins, then gives the last answer. A merge that clashes is
+  undone, and the agent is told to merge X itself.
 - **wait** asks the remote every second, for up to 30 seconds, whether the
   shared branch moved. When a landing changed a path one of the agent's checks
   read (or added or removed a name in a folder it listed), the agent hears
@@ -79,7 +85,8 @@ arm64 (the program builds there and its helper says it needs Linux, as before).
 ## Acceptance Criteria
 
 - AC-1: With push rights to its own branch only, done pushes the work and its
-  new results there and gives the server's answer (LAND-34 S1).
+  results there and gives the server's answer; asked to run checks on a newer
+  shared commit, it merges it, runs them and hands in again (LAND-34 S1).
 - AC-2: A check whose exact files passed is answered from the kept results
   (S2).
 - AC-3: A landing that changes a file the agent's check read is heard within
@@ -95,6 +102,6 @@ arm64 (the program builds there and its helper says it needs Linux, as before).
 
 ## Falsifiability
 
-If a full check on the server often takes longer than 10 minutes, done's
+If a server often takes longer than 2 minutes to answer a hand-in, done's
 default wait grows. If asking the remote every second slows GitHub's answers,
 the asking slows to every 2 seconds, as the server's does.

@@ -134,6 +134,32 @@ impl Remote {
         Agent { socket }
     }
 
+    /// The same remote, for a thread that plays the server, which never clears the test's folder.
+    fn server(&self) -> std::mem::ManuallyDrop<Remote> {
+        std::mem::ManuallyDrop::new(Remote {
+            place: self.place.clone(),
+            origin: self.origin.clone(),
+            helpers: vec![],
+        })
+    }
+
+    /// Plays the server: waits for a hand-in on `branch` other than `old`, and hands back its id.
+    fn next_hand_in(&self, branch: &str, old: Option<&str>) -> String {
+        let started = Instant::now();
+        loop {
+            if let Some((hand_in, _, _)) = self.hand_in(branch)
+                && Some(hand_in.as_str()) != old
+            {
+                return hand_in;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(20),
+                "no hand-in came"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     /// The hand-in on `branch`: its id, the work it carries, and its JSON.
     fn hand_in(&self, branch: &str) -> Option<(String, String, serde_json::Value)> {
         let there = Command::new("git")
@@ -382,14 +408,34 @@ fn hand_in_and_hear_back(format: &str) {
         results[0]["inputs"].to_string().contains("a.txt"),
         "{reported}"
     );
-    let merged = remote.land("claude/agent-a");
+    // LAND-34 S1: asked to run checks on a newer shared commit, done merges it in, runs them here and hands in again.
+    remote.others_land("a.txt", "second\n");
+    let main = git(&remote.origin, &["rev-parse", "main"]);
+    let (first, _, _) = remote.hand_in("claude/agent-a").unwrap();
+    remote.answer(
+        "claude/agent-a",
+        &first,
+        &format!(
+            r#"{{"answer":{{"answer":"run_checks","on":"{main}","checks":["good"]}},"news":[]}}"#
+        ),
+    );
+    let landing = {
+        let server = remote.server();
+        std::thread::spawn(move || {
+            server.next_hand_in("claude/agent-a", Some(&first));
+            server.land("claude/agent-a")
+        })
+    };
     let said = a.ask("done");
+    let merged = landing.join().unwrap();
     assert_eq!(said.code, 0, "{}", said.text);
     assert!(
         said.text.contains(&format!("as commit {merged}")),
         "{}",
         said.text
     );
+    assert_eq!(git(&remote.origin, &["show", "main:a.txt"]), "second");
+    assert_eq!(git(&remote.origin, &["show", "main:b.txt"]), "from a");
 
     // LAND-34 S2: another agent's check whose exact files already passed is answered from the kept results.
     let b = remote.agent("claude/agent-b", 20);
@@ -410,7 +456,7 @@ fn hand_in_and_hear_back(format: &str) {
     let waiting = b.command("wait").stdout(Stdio::piped()).spawn().unwrap();
     std::thread::sleep(Duration::from_millis(500));
     let landed = Instant::now();
-    remote.others_land("a.txt", "second\n");
+    remote.others_land("a.txt", "third\n");
     let out = waiting.wait_with_output().unwrap();
     let heard = landed.elapsed();
     let news = String::from_utf8_lossy(&out.stdout);
@@ -426,32 +472,14 @@ fn hand_in_and_hear_back(format: &str) {
     // LAND-34 S1: an answer that comes while done waits is given, here a clash with its files.
     commit(&folder, "c.txt", "from b\n");
     let answering = {
-        let origin = remote.origin.clone();
-        let place = remote.place.clone();
+        let server = remote.server();
         std::thread::spawn(move || {
-            let server = Remote {
-                place,
-                origin,
-                helpers: vec![],
-            };
-            let started = Instant::now();
-            let hand_in = loop {
-                if let Some((hand_in, _, _)) = server.hand_in("claude/agent-b") {
-                    break hand_in;
-                }
-                assert!(
-                    started.elapsed() < Duration::from_secs(20),
-                    "no hand-in came"
-                );
-                std::thread::sleep(Duration::from_millis(100));
-            };
+            let hand_in = server.next_hand_in("claude/agent-b", None);
             server.answer(
                 "claude/agent-b",
                 &hand_in,
                 r#"{"answer":{"answer":"clash","files":["c.txt"],"with":["claude/agent-a"]},"news":[]}"#,
             );
-            // The stand-in server shares the test's folder, which the test itself clears.
-            std::mem::forget(server);
         })
     };
     let said = b.ask("done");

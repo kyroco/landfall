@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use landfall_core::{
-    AgentFiles, AgentName, CheckName, CheckRunner, CommitId, Fault, Known, ResultStore,
+    AgentFiles, AgentName, CheckName, CheckRun, CheckRunner, CommitId, Fault, Known, ResultStore,
 };
 use serde::{Deserialize, Serialize};
 
@@ -32,7 +32,10 @@ const ASK_EVERY: Duration = Duration::from_secs(1);
 const WAIT_LIMIT: Duration = Duration::from_secs(30);
 
 /// How long "I am done" waits for a server's answer, unless the helper is told otherwise.
-pub const ANSWER_WAIT: Duration = Duration::from_secs(600);
+pub const ANSWER_WAIT: Duration = Duration::from_secs(120);
+
+/// How many times "I am done" hands in, merging the shared branch and running the checks the server asks for between.
+const ROUNDS: usize = 3;
 
 /// The repository's remote, as this agent reaches it with plain git and the
 /// sign-in git already has.
@@ -150,7 +153,7 @@ impl Remote {
             .collect())
     }
 
-    fn shared_ref(&self) -> String {
+    pub fn shared_ref(&self) -> String {
         format!("refs/heads/{}", self.shared)
     }
 
@@ -419,8 +422,8 @@ struct Work {
     seen: Option<CommitId>,
     /// The kept results this helper last read, by their id on the remote.
     results: Option<(String, Arc<dyn ResultStore>)>,
-    /// The runs not yet handed in.
-    reported: Vec<Reported>,
+    /// The runs made here and not yet on the remote, kept again whenever the kept results are read afresh.
+    unsent: Vec<Reported>,
     /// Every path each check read, as last looked up or run.
     reads: BTreeMap<String, BTreeSet<String>>,
     /// The last hand-in and the work it carries, so saying done again for the same work sends no second one.
@@ -540,17 +543,32 @@ impl OnBranch {
         if lock(&self.work).started.is_none() {
             return Ok(refused_without_work());
         }
-        let store = self.fresh_results()?;
-        let files = &self.local.files;
         let names = match check {
             Some(name) => vec![CheckName(name)],
-            None => self
-                .local
-                .runner
-                .checks(&self.agent)
-                .map_err(lists_no_checks)?,
+            None => self.listed()?,
         };
-        let mut told = vec![];
+        let (told, _) = self.look_up_or_run(names)?;
+        Ok(Told::Checks { checks: told })
+    }
+
+    /// Every check the repository lists in the agent's folder.
+    fn listed(&self) -> Result<Vec<CheckName>, String> {
+        self.local
+            .runner
+            .checks(&self.agent)
+            .map_err(lists_no_checks)
+    }
+
+    /// Looks up each of `names` in the kept results and runs only those not
+    /// passed with exactly the folder's files: how each went, and each one's
+    /// result as the server is told it.
+    fn look_up_or_run(
+        &self,
+        names: Vec<CheckName>,
+    ) -> Result<(Vec<CheckTold>, Vec<Reported>), String> {
+        let store = self.fresh_results()?;
+        let files = &self.local.files;
+        let (mut told, mut reported) = (vec![], vec![]);
         for name in names {
             let known = store
                 .lookup(&name, &mut |path| files.content(&self.agent, path))
@@ -560,8 +578,15 @@ impl OnBranch {
                         name.0
                     )
                 })?;
-            let (passed, already_known, printed, read) = match known {
-                Known::Passed { read } => (true, true, String::new(), read),
+            let (run, already_known) = match known {
+                Known::Passed { read } => (
+                    CheckRun {
+                        passed: true,
+                        inputs: read,
+                        printed_last: String::new(),
+                    },
+                    true,
+                ),
                 _ => {
                     let run = self
                         .local
@@ -574,25 +599,29 @@ impl OnBranch {
                             name.0
                         )
                     })?;
-                    lock(&self.work).reported.push(Reported {
+                    lock(&self.work).unsent.push(Reported {
                         check: name.0.clone(),
                         ran: run.clone().into(),
                     });
-                    (run.passed, false, run.printed_last, run.inputs)
+                    (run, false)
                 }
             };
             lock(&self.work).reads.insert(
                 name.0.clone(),
-                read.into_iter().map(|input| input.path).collect(),
+                run.inputs.iter().map(|input| input.path.clone()).collect(),
             );
             told.push(CheckTold {
-                check: name.0,
-                passed,
+                check: name.0.clone(),
+                passed: run.passed,
                 already_known,
-                printed,
+                printed: run.printed_last.clone(),
+            });
+            reported.push(Reported {
+                check: name.0,
+                ran: run.into(),
             });
         }
-        Ok(Told::Checks { checks: told })
+        Ok((told, reported))
     }
 
     /// The kept results as the remote has them now, with this helper's own runs not yet handed in.
@@ -617,7 +646,7 @@ impl OnBranch {
                 // The old file is let go before it is replaced.
                 work.results = None;
                 let store = self.fresh_file(Some(&bytes)).map_err(could_not)?;
-                for reported in &work.reported {
+                for reported in &work.unsent {
                     store
                         .keep(
                             &CheckName(reported.check.clone()),
@@ -657,32 +686,51 @@ impl OnBranch {
         let Some((folder, at)) = lock(&self.given).clone() else {
             return Ok(refused_without_work());
         };
-        let head = self.local.files.handed_in(&self.agent).map_err(|f| {
-            format!("The helper could not read your folder: {f}; check that the folder is a git repository with your commits, then say done again.")
-        })?;
+        let read_head = || {
+            self.local.files.handed_in(&self.agent).map_err(|f| {
+                format!("The helper could not read your folder: {f}; check that the folder is a git repository with your commits, then say done again.")
+            })
+        };
+        let mut head = read_head()?;
         if head == at {
             return Err("Your folder has no new commits, so there is nothing to hand in; commit your work in the folder, then say done again.".to_string());
         }
-        let handed = lock(&self.work).handed.clone();
-        let hand_in = match handed {
-            // The same work was handed in already, so its answer is read and no second hand-in is sent.
-            Some((work, hand_in)) if work == head => hand_in,
-            _ => {
-                let reported = lock(&self.work).reported.clone();
-                let hand_in = self.remote.hand_in(&folder, &head, reported)?;
-                let mut work = lock(&self.work);
-                work.reported.clear();
-                work.handed = Some((head.clone(), hand_in.clone()));
-                hand_in
+        let mut said = None;
+        for _ in 0..ROUNDS {
+            let handed = lock(&self.work).handed.clone();
+            let hand_in = match handed {
+                // The same work was handed in already, so its answer is read and no second hand-in is sent.
+                Some((work, hand_in)) if work == head => hand_in,
+                _ => {
+                    // The server looks up only the checks a hand-in reports, so every listed check is reported.
+                    let (_, results) = self.look_up_or_run(self.listed()?)?;
+                    let hand_in = self.remote.hand_in(&folder, &head, results)?;
+                    let mut work = lock(&self.work);
+                    work.unsent.clear();
+                    work.handed = Some((head.clone(), hand_in.clone()));
+                    hand_in
+                }
+            };
+            let Some(answered) = self.remote.answer_to(&hand_in, self.local.answer_wait)? else {
+                return Err(format!(
+                    "No Landfall server answered within {} seconds. Your work is safe on branch {} of the remote, handed in, and a server lands it and answers there when it runs; say done again to read its answer.",
+                    self.local.answer_wait.as_secs(),
+                    self.remote.branch()
+                ));
+            };
+            let again = matches!(answered.answer, Told::RunChecks { .. });
+            if let Told::RunChecks { on, .. } = &answered.answer {
+                // The checks run here, on the work merged with the shared commit the server named.
+                self.merge_in(&folder, &CommitId(on.clone()))?;
+                head = read_head()?;
+                lock(&self.work).handed = None;
             }
-        };
-        let Some(said) = self.remote.answer_to(&hand_in, self.local.answer_wait)? else {
-            return Err(format!(
-                "No Landfall server answered within {} seconds. Your work is safe on branch {} of the remote, handed in, and a server lands it and answers there when it runs; say done again to read its answer.",
-                self.local.answer_wait.as_secs(),
-                self.remote.branch()
-            ));
-        };
+            said = Some(answered);
+            if !again {
+                break;
+            }
+        }
+        let said = said.expect("at least one round");
         if let Told::Landed { commit } = &said.answer {
             // Landed commits are handed in, so the folder is free to be replaced by a new start.
             write_given(&self.local.given_at, &folder, &head);
@@ -694,6 +742,42 @@ impl OnBranch {
             work.seen = Some(CommitId(commit.clone()));
         }
         Ok(said.answer)
+    }
+
+    /// Merges shared commit `on` into the work in `folder`, with git there.
+    fn merge_in(&self, folder: &Path, on: &CommitId) -> Result<(), String> {
+        self.remote.fetch_shared()?;
+        let fetched = git(
+            folder,
+            &[
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "origin",
+                &format!("+{}", self.remote.shared_ref()),
+            ],
+        );
+        let merged = fetched.and_then(|_| {
+            ran(Command::new("git")
+                .arg("-C")
+                .arg(folder)
+                .args([
+                    "-c",
+                    "user.name=Landfall",
+                    "-c",
+                    "user.email=landfall@localhost",
+                ])
+                .args(["merge", "--quiet", "--no-edit", "--no-gpg-sign", &on.0])
+                .output())
+        });
+        if let Err(e) = merged {
+            let _ = git(folder, &["merge", "--abort"]);
+            return Err(format!(
+                "Merging shared commit {} into your folder clashed ({e}); merge it yourself in the folder with git merge {}, commit, then say done again.",
+                on.0, on.0
+            ));
+        }
+        Ok(())
     }
 
     fn state(&self) -> Result<Told, String> {

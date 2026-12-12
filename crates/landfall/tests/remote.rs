@@ -603,3 +603,69 @@ fn an_old_setup_is_taken_away_sha1() {
 fn an_old_setup_is_taken_away_sha256() {
     an_old_setup_is_taken_away("sha256");
 }
+
+/// Starts the server with `releases` as where it reads Landfall's releases, and hands back what it said before it served.
+fn said_at_start(remote: &mut Remote, releases: &Path) -> String {
+    remote.stop();
+    let log = remote.place.join("server.log");
+    let _ = fs::remove_file(&log);
+    remote.start_with(&[("LANDFALL_RELEASES", releases)]);
+    let serving = "Landfall is taking work in";
+    let started = Instant::now();
+    loop {
+        let said = fs::read_to_string(&log).unwrap_or_default();
+        if let Some(at) = said.find(serving) {
+            return said[..at].to_string();
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "never served: {said}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn says_when_a_newer_landfall_is_out(format: &str) {
+    let mut remote = Remote::new(format);
+    let releases = remote.place.join("source");
+    let version = env!("CARGO_PKG_VERSION");
+    let install =
+        "curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh";
+
+    // LAND-41 S2: a newer release is out, so serve names both versions and the install line, and serves.
+    git(&releases, &["tag", "v99.0.0"]);
+    let said = said_at_start(&mut remote, &releases);
+    let notice: Vec<_> = said
+        .lines()
+        .filter(|line| line.contains("99.0.0"))
+        .collect();
+    assert_eq!(notice.len(), 1, "{said}");
+    assert!(
+        notice[0].contains(version) && notice[0].contains(install),
+        "{said}"
+    );
+
+    // LAND-41 S3: the newest release is the one running, so nothing is said about it.
+    git(&releases, &["tag", "-d", "v99.0.0"]);
+    git(&releases, &["tag", &format!("v{version}")]);
+    let said = said_at_start(&mut remote, &releases);
+    assert!(!said.contains(install), "{said}");
+
+    // LAND-41 S4: the releases cannot be reached, and serve serves with no error from asking.
+    let unreachable = remote.place.join("unreachable");
+    let said = said_at_start(&mut remote, &unreachable);
+    assert!(!said.contains(install), "{said}");
+    let one = remote.agent("claude/offline");
+    change(&one, "b.txt", "new\n");
+    landed(remote.answer("claude/offline", &hand_in(&one, "claude/offline", vec![])));
+}
+
+#[test]
+fn says_when_a_newer_landfall_is_out_sha1() {
+    says_when_a_newer_landfall_is_out("sha1");
+}
+
+#[test]
+fn says_when_a_newer_landfall_is_out_sha256() {
+    says_when_a_newer_landfall_is_out("sha256");
+}

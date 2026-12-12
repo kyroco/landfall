@@ -126,3 +126,66 @@ fn a_machine_that_cannot_run_the_programs_is_told_so_and_keeps_what_it_had() {
         .collect();
     assert!(left.is_empty(), "{left:?}");
 }
+
+#[test]
+fn the_install_leaves_one_landfall_on_the_path() {
+    // LAND-41 S1: an older Landfall first on PATH, and another in a second PATH folder, as a Mac had after the 0.1 install and a later one.
+    let place = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("install-older-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&place);
+    let download = released::release(&place.join("release"));
+    let home = place.join("home");
+    let first = home.join(".local/bin");
+    let second = place.join("homebrew-bin");
+    for folder in [&first, &second] {
+        std::fs::create_dir_all(folder).unwrap();
+        for program in ["landfall", "landfall-server"] {
+            let old = folder.join(program);
+            std::fs::write(&old, format!("#!/bin/sh\necho \"{program} 0.1.4\"\n")).unwrap();
+            std::fs::set_permissions(&old, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+                .unwrap();
+        }
+    }
+    let tools = released::bare_path(&place.join("tools"), &[]);
+    let path = std::env::join_paths([&first, &second, &tools]).unwrap();
+    let path = Path::new(&path);
+
+    let out = released::paste(
+        "curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh",
+        &home,
+        path,
+        &download,
+        &[],
+    );
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.status.success(), "{said}");
+    assert!(
+        said.contains(&format!("in {}, in place of", first.display())),
+        "{said}"
+    );
+    for program in ["landfall", "landfall-server"] {
+        assert!(
+            said.contains(&second.join(program).display().to_string()),
+            "{said}"
+        );
+        assert!(!second.join(program).exists(), "{program} left behind");
+    }
+
+    // A new terminal, with the same PATH, runs the new version of both.
+    let version = env!("CARGO_PKG_VERSION");
+    let typed = Command::new("/bin/sh")
+        .args(["-c", "landfall --version; landfall-server --version"])
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&typed.stdout),
+        format!("landfall {version}\nlandfall-server {version}\n")
+    );
+}

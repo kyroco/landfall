@@ -97,7 +97,6 @@ pub fn paste(
         .env("HOME", home)
         .env("PATH", path)
         .env("LANDFALL_DOWNLOAD", download)
-        .env("LANDFALL_INSTALL_DIR", home.join("bin"))
         .envs(settings.iter().copied())
         .output()
         .unwrap()

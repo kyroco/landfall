@@ -31,9 +31,12 @@ fn the_install_command_installs_both_programs_from_a_release() {
     assert!(out.status.success(), "{said}");
     let version = env!("CARGO_PKG_VERSION");
     assert!(said.starts_with(&format!("landfall {version}\n")), "{said}");
-    assert!(said.contains("is not on your PATH"), "{said}");
-    let server = Command::new(home.join("bin").join("landfall-server"))
-        .arg("--version")
+    // No folder this user may write is on their PATH, yet a new terminal finds the programs by name with nothing set by hand (LAND-35 S1).
+    let server = Command::new("/bin/sh")
+        .args(["-l", "-c", "landfall-server --version"])
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", &path)
         .output()
         .unwrap();
     assert_eq!(
@@ -107,7 +110,7 @@ fn a_machine_that_cannot_run_the_programs_is_told_so_and_keeps_what_it_had() {
         )),
         "{said}"
     );
-    let left: Vec<_> = std::fs::read_dir(home.join("bin"))
+    let left: Vec<_> = std::fs::read_dir(home.join(".local/bin"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name())
         .collect();

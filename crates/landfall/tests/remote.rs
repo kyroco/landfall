@@ -231,8 +231,10 @@ fn landed(told: Told) -> String {
 
 fn lands_and_answers_on_the_remote(format: &str) {
     let mut remote = Remote::new(format);
-    remote.start();
+    // The owner's clone holds a commit on main that was never pushed, handed in or checked, so it must never reach the remote.
+    change(&remote.server, "unpushed.txt", "mine\n");
     let before = remote.at("main").unwrap();
+    remote.start();
 
     // LAND-35 S1, LAND-33 S1 and S4: with the server started by plain `serve` in a clone, a hand-in lands within 10 seconds, on any branch name, and its reported results are kept on the remote.
     let one = remote.agent("claude/landing");

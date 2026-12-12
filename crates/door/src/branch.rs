@@ -188,6 +188,11 @@ impl Remote {
             return Ok(None);
         }
         self.fetch(&name)?;
+        // The server may have kept newer results since the remote was asked, so read what was fetched.
+        let id = self.held(&name)?.0;
+        if Some(id.as_str()) == known {
+            return Ok(None);
+        }
         let bytes = git(&self.mirror, &["cat-file", "blob", &format!("{id}:{RESULTS_FILE}")])
             .map_err(|e| format!("The kept results on the remote could not be read ({e}); tell the person who runs Landfall."))?;
         Ok(Some((id, bytes)))

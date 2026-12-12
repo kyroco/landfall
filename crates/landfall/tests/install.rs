@@ -14,6 +14,8 @@ fn the_install_command_installs_both_programs_from_a_release() {
     let download = released::release(&place.join("release"));
     let home = place.join("home");
     std::fs::create_dir_all(&home).unwrap();
+    // The person's own login settings, which bash stops reading once a .bash_profile exists.
+    std::fs::write(home.join(".profile"), "export LANDFALL_MARK=kept\n").unwrap();
     let path = released::bare_path(&place.join("tools"), &[]);
 
     let out = released::paste(
@@ -21,7 +23,7 @@ fn the_install_command_installs_both_programs_from_a_release() {
         &home,
         &path,
         &download,
-        &[],
+        &[("SHELL", "/bin/bash")],
     );
     let said = format!(
         "{}{}",
@@ -31,18 +33,26 @@ fn the_install_command_installs_both_programs_from_a_release() {
     assert!(out.status.success(), "{said}");
     let version = env!("CARGO_PKG_VERSION");
     assert!(said.starts_with(&format!("landfall {version}\n")), "{said}");
-    // No folder this user may write is on their PATH, yet a new terminal finds the programs by name with nothing set by hand (LAND-35 S1).
-    let server = Command::new("/bin/sh")
-        .args(["-l", "-c", "landfall-server --version"])
-        .env_clear()
-        .env("HOME", &home)
-        .env("PATH", &path)
-        .output()
-        .unwrap();
-    assert_eq!(
-        String::from_utf8_lossy(&server.stdout),
-        format!("landfall-server {version}\n")
-    );
+    // No folder this user may write is on their PATH, yet a new terminal, login or not, finds the programs by name and keeps the person's own settings (LAND-35 S1).
+    for start in ["-l", "-i"] {
+        let server = Command::new("/bin/bash")
+            .args([
+                start,
+                "-c",
+                "echo \"$LANDFALL_MARK\"; landfall-server --version",
+            ])
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        let expected = if start == "-l" { "kept\n" } else { "\n" };
+        assert_eq!(
+            String::from_utf8_lossy(&server.stdout),
+            format!("{expected}landfall-server {version}\n"),
+            "bash {start}"
+        );
+    }
 
     // Run again over what it installed, as a person does to update, it still works.
     let again = released::paste(

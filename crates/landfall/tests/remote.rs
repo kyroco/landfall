@@ -140,6 +140,13 @@ impl Remote {
 
     /// Waits for the answer on the remote to the hand-in commit `hand_in` of `branch`.
     fn answer(&self, branch: &str, hand_in: &str) -> Told {
+        serde_json::from_value::<Said>(self.answer_json(branch, hand_in))
+            .unwrap()
+            .answer
+    }
+
+    /// The same answer, as the JSON the server wrote.
+    fn answer_json(&self, branch: &str, hand_in: &str) -> serde_json::Value {
         let answers = format!("refs/landfall/answers/{branch}");
         let started = Instant::now();
         loop {
@@ -152,8 +159,7 @@ impl Remote {
                 let parent = lines.next().unwrap();
                 if parent == hand_in {
                     assert_eq!(lines.next(), Some("landfall: answer"));
-                    let said: Said = serde_json::from_str(lines.next().unwrap()).unwrap();
-                    return said.answer;
+                    return serde_json::from_str(lines.next().unwrap()).unwrap();
                 }
             }
             assert!(
@@ -435,4 +441,48 @@ fn hand_ins_while_stopped_are_answered_once_sha1() {
 #[test]
 fn hand_ins_while_stopped_are_answered_once_sha256() {
     hand_ins_while_stopped("sha256");
+}
+
+fn runs_nothing_from_a_hand_in(format: &str) {
+    let mut remote = Remote::new(format);
+    remote.start();
+    // LAND-33 S6: a hand-in that changes landfall.toml and a check's code makes the server run nothing, and its answer names the checks to run on top of the shared commit.
+    let seven = remote.agent("claude/seven");
+    let ran = remote.place.join("ran-on-the-server");
+    fs::write(seven.join("check.sh"), format!("touch {}\ncat a.txt\n", ran.display())).unwrap();
+    change(&seven, "landfall.toml", "[checks]\ngood = \"sh check.sh\"\n");
+    let blob = |path: &str| format!("file:{}", git(&seven, &["rev-parse", &format!("HEAD:{path}")]));
+    let reported = Reported {
+        check: "good".to_string(),
+        ran: Ran {
+            passed: true,
+            inputs: ["a.txt", "check.sh", "landfall.toml"]
+                .iter()
+                .map(|path| (path.to_string(), Some(blob(path)), false))
+                .collect(),
+            printed_last: String::new(),
+        },
+    };
+    // Another agent lands a change to a file the check reads first.
+    let eight = remote.agent("claude/eight");
+    change(&eight, "a.txt", "one\ntwo\nthree\nfour\n");
+    let handed = hand_in(&eight, "claude/eight", vec![]);
+    let shared = landed(remote.answer("claude/eight", &handed));
+    let handed = hand_in(&seven, "claude/seven", vec![reported]);
+    let answer = remote.answer_json("claude/seven", &handed);
+    assert!(!ran.exists(), "the server ran the hand-in's check");
+    assert_eq!(answer["answer"]["answer"], "run_checks", "{answer}");
+    assert_eq!(answer["answer"]["on"], shared.as_str(), "{answer}");
+    assert_eq!(answer["answer"]["checks"], serde_json::json!(["good"]), "{answer}");
+    assert_eq!(remote.at("main"), Some(shared));
+}
+
+#[test]
+fn a_hand_in_runs_nothing_on_the_server_sha1() {
+    runs_nothing_from_a_hand_in("sha1");
+}
+
+#[test]
+fn a_hand_in_runs_nothing_on_the_server_sha256() {
+    runs_nothing_from_a_hand_in("sha256");
 }

@@ -371,11 +371,22 @@ fn hand_ins_while_stopped(format: &str) {
     let before = remote.at("main").unwrap();
     // LAND-33 S5: three hand-ins arrive while the server is stopped; each is answered once it starts, and none lands twice.
     let mut handed = vec![];
+    let mut folders = vec![];
     for name in ["claude/four", "claude/five", "claude/six"] {
         let folder = remote.agent(name);
         change(&folder, &format!("{}.txt", &name[7..]), "mine\n");
         handed.push((name, hand_in(&folder, name, vec![])));
+        folders.push(folder);
     }
+    // The server was stopped after it landed four's work and before it wrote the answer.
+    let four = git(&folders[0], &["rev-parse", "HEAD"]);
+    let server = remote.server.clone();
+    git(&server, &["fetch", "-q", folders[0].to_str().unwrap(), "claude/four"]);
+    let merged = git(
+        &server,
+        &["commit-tree", &format!("{four}^{{tree}}"), "-p", &before, "-p", &four, "-m", "Land four"],
+    );
+    git(&server, &["update-ref", "refs/heads/main", &merged]);
     remote.start();
     for (name, hand_in) in &handed {
         landed(remote.answer(name, hand_in));

@@ -368,6 +368,18 @@ fn hand_ins_that_clash_sha256() {
 fn hand_ins_while_stopped(format: &str) {
     let mut remote = Remote::new(format);
     let before = remote.at("main").unwrap();
+    // The server ran once, so it has its own copy of the repository, where it lands.
+    remote.start();
+    let server = remote.server.join(".git/landfall/repo.git");
+    let started = Instant::now();
+    while !remote.server.join(".git/landfall/remote.git/HEAD").exists() {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "the server never made its copy"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    remote.stop();
     // LAND-33 S5: three hand-ins arrive while the server is stopped; each is answered once it starts, and none lands twice.
     let mut handed = vec![];
     let mut folders = vec![];
@@ -379,7 +391,6 @@ fn hand_ins_while_stopped(format: &str) {
     }
     // The server was stopped after it landed four's work and before it wrote the answer.
     let four = git(&folders[0], &["rev-parse", "HEAD"]);
-    let server = remote.server.clone();
     git(
         &server,
         &["fetch", "-q", folders[0].to_str().unwrap(), "claude/four"],

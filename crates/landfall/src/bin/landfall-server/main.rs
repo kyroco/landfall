@@ -189,33 +189,16 @@ fn serve(args: &[String]) -> Result<(), String> {
         .map_err(|f| f.0)
 }
 
-/// The server's own bare copy of the repository in the data folder, made from
-/// the clone the first time, with its shared branch brought level with the
-/// remote's, so the person's own clone and branches are never moved.
+/// The server's own bare copy of the repository in the data folder. It takes
+/// its files from the clone the first time, but its shared branch only from
+/// the remote, so the only commits it holds that the remote lacks are its own
+/// landings, and the person's own clone and branches are never moved.
 fn copy(place: &Place, url: &str, name: &str, branch: &str) -> Result<landfall_git::Git, String> {
     let copy = place.data.join("repo.git");
     let again = "then run serve again";
-    if !copy.join("HEAD").is_file() {
-        let made = Command::new("git")
-            .args(["clone", "--bare", "--quiet"])
-            .arg(place.folder())
-            .arg(&copy)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map_err(|e| format!("git could not start ({e}); install git, {again}."))?;
-        if !made.success() {
-            let _ = std::fs::remove_dir_all(&copy);
-            return Err(format!(
-                "Could not make Landfall's copy of this clone in {}; check there is room and who may write there, {again}.",
-                copy.display()
-            ));
-        }
-    }
     let shared = format!("refs/heads/{branch}");
-    let open = || {
-        landfall_git::Git::open(&copy, branch).map_err(|_| {
+    let open = |at: &Path| {
+        landfall_git::Git::open(at, branch).map_err(|_| {
             format!("{branch:?} is not a branch name git accepts; give --branch another, {again}.")
         })
     };
@@ -224,7 +207,40 @@ fn copy(place: &Place, url: &str, name: &str, branch: &str) -> Result<landfall_g
             "Could not read the branch {branch} from {name} ({e}); check this machine's network and git sign-in, and that {name} has {branch}, {again}."
         )
     };
-    let repo = open()?;
+    let listed = git(place.folder(), &["ls-remote", url, &shared]).map_err(unreached)?;
+    let theirs = listed
+        .lines()
+        .find_map(|line| line.strip_suffix(&format!("\t{shared}")))
+        .map(|id| CommitId(id.to_string()))
+        .ok_or_else(|| unreached("no such branch".to_string()))?;
+    if !copy.join("HEAD").is_file() {
+        // Made beside it and moved in whole, so a copy cut off halfway is never taken for a finished one.
+        let new = place.data.join("repo.git.new");
+        let _ = std::fs::remove_dir_all(&new);
+        let _ = std::fs::create_dir_all(&place.data);
+        git(place.folder(), &["clone", "--bare", "--quiet", ".", &new.to_string_lossy()]).map_err(
+            |_| {
+                format!(
+                    "Could not make Landfall's copy of this clone in {}; check there is room and who may write there, {again}.",
+                    copy.display()
+                )
+            },
+        )?;
+        // The clone's own shared branch may hold commits nobody handed in, so the remote's replaces it.
+        git(
+            &new,
+            &["fetch", "--quiet", url, &format!("+{shared}:{shared}")],
+        )
+        .map_err(unreached)?;
+        std::fs::rename(&new, &copy).map_err(|e| {
+            format!(
+                "Could not move Landfall's copy into {} ({e}); check who may write there, {again}.",
+                copy.display()
+            )
+        })?;
+        return open(&copy);
+    }
+    let repo = open(&copy)?;
     let Ok(tip) = repo.tip() else {
         // A branch the copy has never had is made as a clone would have made it.
         git(
@@ -232,20 +248,26 @@ fn copy(place: &Place, url: &str, name: &str, branch: &str) -> Result<landfall_g
             &["fetch", "--quiet", url, &format!("{shared}:{shared}")],
         )
         .map_err(unreached)?;
-        return open();
+        return open(&copy);
     };
     git(&copy, &["fetch", "--quiet", url, &shared]).map_err(unreached)?;
-    let theirs = CommitId(git(&copy, &["rev-parse", "FETCH_HEAD"]).map_err(unreached)?);
-    let holds = |older: &CommitId, newer: &CommitId| {
-        git(&copy, &["merge-base", "--is-ancestor", &older.0, &newer.0]).is_ok()
-    };
-    if holds(&theirs, &tip) {
+    let faulted =
+        |f: landfall_core::Fault| format!("Could not read Landfall's copy ({f}); {again}.");
+    if repo
+        .landings_between(&theirs, &tip)
+        .map_err(faulted)?
+        .is_some()
+    {
         // Landings the remote has not had yet go out with the first push.
         return Ok(repo);
     }
-    if !holds(&tip, &theirs) {
+    if repo
+        .landings_between(&tip, &theirs)
+        .map_err(faulted)?
+        .is_none()
+    {
         return Err(format!(
-            "{name}'s {branch} and Landfall's copy of it in {} each hold commits the other lacks, so Landfall cannot tell which is right; put what you need of Landfall's on {branch} at {name}, delete that copy, {again}.",
+            "{name}'s {branch} and Landfall's landings on it in {} each hold commits the other lacks, so Landfall cannot tell which is right; put the landings you need on {branch} at {name}, delete that copy, {again}.",
             copy.display()
         ));
     }

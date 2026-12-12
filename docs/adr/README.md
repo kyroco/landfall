@@ -42,3 +42,4 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0021](ADR-0021-stop-and-start-on-the-mac.md) | `landfall-server stop` and `start` turn the server and tunnel setup made off and on | Accepted |
 | [ADR-0022](ADR-0022-machine-key-lock-at-cloudflare.md) | A machine key at Cloudflare's edge in front of the tunnel, which checks Access too | Accepted |
 | [ADR-0023](ADR-0023-one-key-at-cloudflare.md) | One key, the machine key at Cloudflare, and the server on this Mac only | Accepted |
+| [ADR-0024](ADR-0024-work-comes-in-through-the-remote.md) | Work comes in through the repository's remote, and the answer goes back there | Accepted |

@@ -4,6 +4,8 @@
 
 Accepted, December 7, 2026 (LAND-5).
 
+Revised December 13, 2026 by ADR-0029 (LAND-49): checks no longer run at landing, so decision 5, the landing folder and `give_with` of decision 6, and AC-4 end. `landfall.toml`, running with `sh -c` in the agent's folder, and results kept by what each run read stand, for an agent's own checks.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The runner is its own crate, `crates/checks`, and the core does not name it.

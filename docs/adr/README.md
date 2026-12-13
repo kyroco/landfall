@@ -23,9 +23,9 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0002](ADR-0002-git-part.md) | The git part uses gitoxide and takes an agent's work in as a git pack | Accepted |
 | [ADR-0003](ADR-0003-results-in-one-sqlite-file.md) | The results of checks are kept in one SQLite file, found by a key of their exact inputs | Accepted |
 | [ADR-0004](ADR-0004-agent-folder-on-linux.md) | An agent's folder on Linux is a FUSE mount over a plain checkout, and the kernel moves file contents | Accepted |
-| [ADR-0005](ADR-0005-the-lander.md) | The lander takes the pack in with "I am done", and names the agents whose landed work it met | Accepted |
+| [ADR-0005](ADR-0005-the-lander.md) | The lander takes the pack in with "I am done", and names the agents whose landed work it met | Accepted, revised by ADR-0029 |
 | [ADR-0006](ADR-0006-copy-out-to-github.md) | Each landing is copied out by pushing the newest landed commit to GitHub, forward only | Replaced by ADR-0026 |
-| [ADR-0007](ADR-0007-checks-run-through-the-helper.md) | Checks are listed in landfall.toml and run with sh in a folder, and at landing in a second folder made from a pack | Accepted |
+| [ADR-0007](ADR-0007-checks-run-through-the-helper.md) | Checks are listed in landfall.toml and run with sh in a folder, and at landing in a second folder made from a pack | Accepted, revised by ADR-0029 |
 | [ADR-0008](ADR-0008-names-looked-at.md) | A name a check only looked at is an input: a file by its content, anything else by its kind | Accepted |
 | [ADR-0009](ADR-0009-news-at-once.md) | News reaches an agent at once, with its open wait or its next request, and is kept in one SQLite file | Accepted |
 | [ADR-0010](ADR-0010-inputs-as-the-run-found-them.md) | A check's inputs are named as the run found them, noted just before its first change to each path | Accepted |
@@ -42,8 +42,9 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0021](ADR-0021-stop-and-start-on-the-mac.md) | `landfall-server stop` and `start` turn the server and tunnel setup made off and on | Replaced by ADR-0026 |
 | [ADR-0022](ADR-0022-machine-key-lock-at-cloudflare.md) | A machine key at Cloudflare's edge in front of the tunnel, which checks Access too | Replaced by ADR-0026 |
 | [ADR-0023](ADR-0023-one-key-at-cloudflare.md) | One key, the machine key at Cloudflare, and the server on this Mac only | Replaced by ADR-0026 |
-| [ADR-0024](ADR-0024-work-comes-in-through-the-remote.md) | Work comes in through the repository's remote, and the answer goes back there | Accepted |
+| [ADR-0024](ADR-0024-work-comes-in-through-the-remote.md) | Work comes in through the repository's remote, and the answer goes back there | Accepted, revised by ADR-0029 |
 | [ADR-0025](ADR-0025-the-agent-hands-in-on-its-own-branch.md) | The agent's side hands in on its own branch of the remote and reads the answer there, talking to no server | Accepted |
 | [ADR-0026](ADR-0026-one-command-in-a-clone.md) | One command in a clone starts the server, and the web door and the Cloudflare setup are gone | Accepted, revised by LAND-43 |
 | [ADR-0027](ADR-0027-say-when-landfall-is-out-of-date.md) | Landfall says at start when a newer one is out or another copy hides it, and the install leaves one copy on PATH | Accepted |
 | [ADR-0028](ADR-0028-say-each-step-while-an-agent-waits.md) | The helper says each step while an agent checks and waits | Accepted |
+| [ADR-0029](ADR-0029-work-lands-at-once.md) | Work lands the moment git can merge it, with no check at the door, and a text clash goes to the merge step | Accepted |

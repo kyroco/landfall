@@ -14,16 +14,18 @@ The README gets you from nothing to a first landing. This page has the rest.
    branch with one extra commit on top, the hand-in, which carries the
    results.
 4. The server sees the new hand-in within about 2 seconds, merges the work
-   onto the newest shared branch, and looks up each check's result for the
-   merged files. When every check is known and passed, it moves the shared
-   branch and pushes it, with its answer, back to the repository.
-5. The helper reads the answer and tells the agent: landed, with the commit;
-   a clash, with the files; a failed check, with what it printed; or "run
-   these checks again on top of the newer shared branch", which `done` does by
-   itself and hands in again.
+   onto the newest shared branch, moves the shared branch and pushes it, with
+   its answer, back to the repository. It looks up and runs no check to land
+   work. When several hand-ins arrive together, each lands on top of the
+   others. The landing's message lists the subjects of the agent's own
+   commits.
+5. The helper reads the answer and tells the agent: landed, with the commit,
+   or a clash, with the files, when git cannot merge the work as text.
 
 The server never runs a command or any code from the repository. Checks run
-only on the agents' machines.
+only on the agents' machines, and the shared branch may hold work that fails
+a check for a while; the full checks run before `main` moves, the
+repository's own way (ADR-0029).
 
 ## Listing your checks
 

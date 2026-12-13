@@ -18,15 +18,14 @@ Decisions are in `docs/adr`. Written December 7, 2026 for LAND-1.
    content of those inputs (for a folder or link only looked at, its kind).
    A path git ignores, such as build output, is not an input (ADR-0011).
 3. The agent says **I am done**. Landfall merges the work onto the newest
-   shared branch without a checkout. For every check it looks up whether a
-   result is kept for that check with exactly the inputs the merged files
-   give. Only a check with no kept result runs, on the merged files, on the
-   machine of the agent that said it was done.
-4. When every check is known and passing, the shared branch moves, only if
-   nobody moved it in between (if someone did, Landfall merges onto their work
-   and looks again). The landing is a merge commit, so the agent's own commits
-   keep their ids. When the work clashes or a check fails, the shared branch
-   does not move and the agent is told.
+   shared branch without a checkout. No check is looked up, asked for or run
+   to land it (ADR-0029).
+4. The shared branch moves at once, only if nobody moved it in between (if
+   someone did, Landfall merges onto their work and moves again). The landing
+   is a merge commit, so the agent's own commits keep their ids, and its
+   message lists their subjects. Work that git cannot merge as text goes to
+   the merge step (`MergeStep`); when that cannot combine it either, the
+   shared branch does not move and the agent is told of the clash.
 5. The server pushes the shared branch and its answer back to the
    repository's remote, where the agent reads it.
 
@@ -67,6 +66,7 @@ the program chooses each part, and the core never does.
 | Keeping the results of checks | `ResultStore` | One SQLite file on the server | LAND-4 |
 | Giving an agent its files | `AgentFiles` | A folder on Linux that the helper serves file by file: `crates/folder` (ADR-0004) | LAND-2 |
 | Running a check | `CheckRunner` | On the agent's own machine, through the helper: `crates/checks` (ADR-0007) | LAND-5 |
+| Combining work that clashes as text | `MergeStep` | None yet: the stand-in answers the clash (ADR-0029) | LAND-51 |
 | Keeping an agent's news | `NewsDesk` | One SQLite file on the server; the core answers open waits | LAND-8 |
 | Keeping each agent's open work | `WorkBook` | One SQLite file on the server: `crates/work` (ADR-0015) | LAND-20 |
 | Taking requests from agents | `FrontDoor` | Hand-ins on agents' branches of the repository's remote, answered there: `RemoteDoor` in `crates/door/src/remote.rs` (ADR-0024, ADR-0026) | LAND-33, LAND-35 |
@@ -141,9 +141,9 @@ content of a path in the merged commit.
   results to `refs/landfall/results`. It signs in as the machine's git does.
   On the server, `HandIns` fills `AgentFiles` and `ReportedChecks` fills
   `CheckRunner`, which runs nothing: the server never runs a command or any
-  code from the repository. A check the agent reported that has no kept
-  result for the merge is answered "run these checks on top of shared commit
-  X", and the agent runs them on its own machine and hands in again.
+  code from the repository. It lands each hand-in git can merge with no check
+  looked up, and keeps the results the agent reported only for other agents'
+  own checks (ADR-0029). `MergeStep` is filled by its stand-in until LAND-51.
 - The server keeps its data, and a bare copy of the repository that only the
   git part reads and moves, in `<git folder>/landfall` of the clone it runs
   in, so the person's own branches never move. At each start the copy's

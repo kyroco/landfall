@@ -8,6 +8,8 @@ Revised December 12, 2026, 11 AM Eastern: the server runs no command, and answer
 
 Revised December 12, 2026 by ADR-0026 (LAND-35): plain `serve` in a clone uses this door, with `origin` unless `--remote` names another, and the web door is gone.
 
+Revised December 13, 2026 by ADR-0029 (LAND-49): the server looks up no check at landing and never answers `run_checks`, so AC-3 and AC-6's answer end. The reported results are still kept on `refs/landfall/results`, and the server still runs no command and no code from the repository.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core gains one answer (run these checks first) and two calls on points; it names no part.

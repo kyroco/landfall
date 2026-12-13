@@ -5,15 +5,16 @@ repository at the same time, with no waiting line.
 
 Each agent pushes its finished work to a branch of its own. Landfall, running
 on one machine you pick, merges that work onto the shared branch and pushes
-it back. The checks you list, such as your tests, must pass first, and a
-check that already passed on exactly the same files is not run again, so most
-work lands in seconds.
+it back at once, in seconds. Each agent runs the checks you list, such as
+your tests, on its own machine before it hands in, and a check that already
+passed on exactly the same files is not run again. Landfall checks nothing at
+the door: work that git can merge lands, and work that clashes is handed back.
 
 ```mermaid
 flowchart LR
   subgraph with["With Landfall"]
     direction LR
-    B1["Agent 1"] -->|"pushes its branch"| L["Landfall<br/>merges each at once,<br/>skips checks already<br/>passed on the same files"]
+    B1["Agent 1"] -->|"pushes its branch"| L["Landfall<br/>merges and lands<br/>each at once"]
     B2["Agent 2"] -->|"pushes its branch"| L
     B3["Agent 3"] -->|"pushes its branch"| L
     L -->|"all together,<br/>seconds each"| M2["shared branch"]
@@ -48,9 +49,9 @@ own.
    `landfall-server stop` stops it. (`--stay-up` is for a Mac; leave it off
    to run Landfall only while that terminal is open.)
 
-3. **List your checks**, such as your tests, so nothing lands without
-   passing them. Run `landfall-server init` in the clone, fill in the file it
-   writes, `landfall.toml`, and commit it. With no list, work lands with no
+3. **List your checks**, such as your tests, so every agent runs them before
+   it hands in. Run `landfall-server init` in the clone, fill in the file it
+   writes, `landfall.toml`, and commit it. With no list, agents run no
    checks.
 
 4. **Tell your agents to use it.** Install Landfall with the same line
@@ -62,13 +63,13 @@ own.
 
 - An agent finishes a piece of work and hands it in by pushing its own
   branch.
-- Landfall, on your machine, merges it onto the newest shared branch, makes
-  sure every check has passed on exactly those files, and pushes the result.
+- Landfall, on your machine, merges it onto the newest shared branch and
+  pushes the result at once, with no check run or looked up. The landing's
+  message lists the subjects of the agent's own commits.
   Work lands on the branch `landing` if your repository has one, or else on
   its default branch, such as `main`.
-- The agent hears back in seconds: landed, or what to fix (a clash with
-  another agent's work, or a check that failed). It fixes that and hands in
-  again.
+- The agent hears back in seconds: landed, or a clash with another agent's
+  work, with the files. It fixes that and hands in again.
 
 You approve nothing along the way. You see the landed work on the shared
 branch, as you see any commit.

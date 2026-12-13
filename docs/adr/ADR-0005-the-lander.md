@@ -4,6 +4,8 @@
 
 Accepted, December 7, 2026 (LAND-6).
 
+Revised December 13, 2026 by ADR-0029 (LAND-49): no check is looked up or run at landing, so decision 2's lookup and run, decision 4's `CheckFailed`, and decision 5 end. Taking the pack in, landing with no lock while merging, the short lock around the move, and naming the agents met in a clash stand.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The lander is the core's own flow; it still depends on nothing but Rust's standard library.

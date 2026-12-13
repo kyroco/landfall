@@ -1,9 +1,9 @@
 # Landfall
 
 Landfall is a landing service that sits over any git repository and is used
-only by agents. Agents hand work in, and it lands with no waiting line,
-checked by looking up results kept by the exact files each check read. This
-file holds the rules for every change here. The shape of the code is in
+only by agents. Agents hand work in, and it lands at once with no waiting
+line and no check at the door; an agent's own checks are kept by the exact
+files each one read. This file holds the rules for every change here. The shape of the code is in
 `docs/architecture.md`, and decisions are in `docs/adr`, with the index and
 how to write one in `docs/adr/README.md`.
 

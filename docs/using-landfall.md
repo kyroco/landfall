@@ -9,10 +9,10 @@ The README gets you from nothing to a first landing. This page has the rest.
 2. It changes files there and commits with git. `landfall check` runs the
    checks as it goes. A check that already passed on exactly the same files
    is answered from the kept results and not run again.
-3. It runs `landfall done`. The helper runs every check that has no kept
-   result for the folder's files, then pushes the work to the agent's own
-   branch with one extra commit on top, the hand-in, which carries the
-   results.
+3. It runs `landfall done`. The helper runs no check: it pushes the work
+   once to the agent's own branch with one extra commit on top, the hand-in,
+   which carries the results of the checks the agent ran. Whether to run
+   them first is the agent's own rule (ADR-0030).
 4. The server sees the new hand-in within about 2 seconds, merges the work
    onto the newest shared branch, moves the shared branch and pushes it, with
    its answer, back to the repository. It looks up and runs no check to land

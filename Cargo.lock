@@ -1512,6 +1512,7 @@ dependencies = [
  "landfall-door",
  "landfall-folder",
  "landfall-git",
+ "landfall-merge",
  "landfall-news",
  "landfall-results",
  "landfall-work",
@@ -1560,6 +1561,14 @@ dependencies = [
  "gix",
  "gix-pack",
  "landfall-core",
+]
+
+[[package]]
+name = "landfall-merge"
+version = "0.1.0"
+dependencies = [
+ "landfall-core",
+ "serde_json",
 ]
 
 [[package]]

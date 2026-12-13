@@ -15,6 +15,8 @@ landfall-git = { path = "../git" }
 # The agent's side opens the kept results with the results part, as the server does.
 landfall-results = { path = "../results" }
 # The server's parts; the landfall program links none of them.
+# The merge part starts a Claude Code merge agent on a text clash, when one can start here.
+landfall-merge = { path = "../merge" }
 landfall-news = { path = "../news" }
 landfall-work = { path = "../work" }
 

@@ -206,6 +206,11 @@ fn serve(args: &[String]) -> Result<(), String> {
     };
     // Said before --stay-up goes to the background, so the person who typed the command reads it.
     notice::at_start("landfall-server", say(args));
+    // Said now, so the person who typed start reads it with or without --stay-up.
+    let agents = landfall_merge::ready("claude");
+    if let Err(sentence) = &agents {
+        say(args)(sentence);
+    }
     if args.iter().any(|arg| arg == "--stay-up") {
         return stay_up::start(&place, &name, &branch);
     }
@@ -235,13 +240,23 @@ fn serve(args: &[String]) -> Result<(), String> {
     let remote = landfall_door::remote::open(data, &url, &branch, git.clone()).map_err(|f| f.0)?;
     let files = Arc::new(landfall_door::remote::HandIns(remote.clone()));
     let runner = Arc::new(landfall_door::remote::ReportedChecks(remote.clone()));
+    // A text clash goes to a merge agent only when one can start here, since otherwise it is answered as a clash.
+    let merger: Arc<dyn landfall_core::MergeStep> = if agents.is_ok() {
+        Arc::new(landfall_merge::AgentMerge::new(
+            "claude".to_string(),
+            data.join("merge.git"),
+            git.clone(),
+            landfall_door::remote::say,
+        ))
+    } else {
+        Arc::new(landfall_core::stand_in::StandInMergeStep)
+    };
     let parts = Parts {
         git,
         results: results.clone(),
         files,
         runner,
-        // No merge agent combines a clash yet (LAND-51), so a clash is answered as one.
-        merger: Arc::new(landfall_core::stand_in::StandInMergeStep),
+        merger,
         news: Arc::new(
             landfall_news::SqliteNews::open(&data.join("news.sqlite")).map_err(|f| f.0)?,
         ),

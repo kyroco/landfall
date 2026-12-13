@@ -1,0 +1,520 @@
+//! Landfall's merge part. When a hand-in clashes as text with work already on
+//! the shared branch, one merge agent combines the two in a folder of its own,
+//! and the commit it makes goes back to the server to land. The part keeps a
+//! bare git folder of its own, and brings commits into it only through the git
+//! part.
+
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use landfall_core::{AgentName, CommitId, Fault, GitWork, Merge, MergeStep};
+use serde_json::Value;
+
+/// How long one merge agent may run before it is stopped.
+const LIMIT: Duration = Duration::from_secs(600);
+/// How often a running merge agent is looked at to see whether it has ended.
+const POLL: Duration = Duration::from_millis(500);
+/// Counts the folders made, so each merge agent gets a folder of its own.
+static FOLDERS: AtomicUsize = AtomicUsize::new(0);
+
+/// The arguments of each merge agent: Haiku at high effort, with the owner's settings kept out and only the tools a merge needs.
+const AGENT_ARGS: &[&str] = &[
+    "-p",
+    "--model",
+    "haiku",
+    "--effort",
+    "high",
+    "--output-format",
+    "json",
+    "--no-session-persistence",
+    // The empty argument is real, and keeps the owner's own settings, hooks and plugins out.
+    "--setting-sources",
+    "",
+    "--strict-mcp-config",
+    "--permission-mode",
+    "dontAsk",
+    "--allowedTools",
+    "Bash Read Edit Write Glob Grep",
+    "--disallowedTools",
+    "Bash(git push:*)",
+    "--json-schema",
+    r#"{"type":"object","properties":{"tests_run":{"type":"array","items":{"type":"string"}}},"required":["tests_run"]}"#,
+];
+
+/// Whether `program` can start a merge agent: Ok, or one sentence saying why not and what to do.
+pub fn ready(program: &str) -> Result<(), String> {
+    // The sign-in status prints the owner's email, so its output is never read or kept.
+    let status = Command::new(program)
+        .args(["auth", "status"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    match status {
+        Ok(status) if status.success() => Ok(()),
+        Ok(_) => Err("Merge agents cannot start because claude is not signed in; run claude once to sign in and start Landfall again, and until then a text clash goes back to its agent.".to_string()),
+        Err(_) => Err("Merge agents cannot start because the claude program is not found here; install Claude Code, run claude once to sign in, and start Landfall again, and until then a text clash goes back to its agent.".to_string()),
+    }
+}
+
+/// The merge part that starts a Claude Code merge agent on a text clash.
+pub struct AgentMerge {
+    program: String,
+    store: PathBuf,
+    git: Arc<dyn GitWork>,
+    say: fn(&str),
+    /// Held while commits are brought into the store, so two merges never bring at once.
+    bringing: Mutex<()>,
+}
+
+/// One try at a merge agent: a reason to try again, or a fault that stops at once.
+enum Attempt {
+    Failed(String),
+    Stop(Fault),
+}
+
+impl From<Fault> for Attempt {
+    fn from(fault: Fault) -> Self {
+        Attempt::Stop(fault)
+    }
+}
+
+impl AgentMerge {
+    /// The merge part that runs `program`, keeps its git folder at `store`, and says each step with `say`.
+    pub fn new(program: String, store: PathBuf, git: Arc<dyn GitWork>, say: fn(&str)) -> Self {
+        AgentMerge {
+            program,
+            store,
+            git,
+            say,
+            bringing: Mutex::default(),
+        }
+    }
+
+    /// Makes the store a bare git folder when it is not there yet, with ids as long as the shared branch's.
+    fn ensure_store(&self, onto: &CommitId) -> Result<(), Fault> {
+        if self.store.join("HEAD").exists() {
+            return Ok(());
+        }
+        // The store must hold ids of the same length as the server's repository.
+        let format = if onto.0.len() == 64 { "sha256" } else { "sha1" };
+        let store = self.store.to_string_lossy().into_owned();
+        git_run(
+            Command::new("git"),
+            &[
+                "init",
+                "-q",
+                "--bare",
+                &format!("--object-format={format}"),
+                &store,
+            ],
+            None,
+        )
+        .map(|_| ())
+    }
+
+    /// Brings `onto` and then `work` into the store through the git part, one merge at a time.
+    fn bring(&self, onto: &CommitId, work: &CommitId) -> Result<(), Fault> {
+        let _bringing = lock(&self.bringing);
+        if !holds(&self.store, onto)? {
+            // Only the commits since the last shared commit brought are packed, so the pack stays small.
+            let since = ref_commit(&self.store, "refs/landfall/onto")?;
+            let pack = self.git.pack(onto, since.as_ref())?;
+            index_pack(&self.store, &pack)?;
+            git_run(
+                store_git(&self.store),
+                &["update-ref", "refs/landfall/onto", &onto.0],
+                None,
+            )?;
+        }
+        if !holds(&self.store, work)? {
+            let pack = self.git.pack(work, Some(onto))?;
+            index_pack(&self.store, &pack)?;
+        }
+        Ok(())
+    }
+
+    /// Makes a folder of its own, runs the merge in it, and takes the folder away again whatever happened.
+    fn attempt(
+        &self,
+        agent: &AgentName,
+        onto: &CommitId,
+        work: &CommitId,
+        files: &[String],
+    ) -> Result<CommitId, Attempt> {
+        let number = FOLDERS.fetch_add(1, Ordering::Relaxed);
+        let folder =
+            std::env::temp_dir().join(format!("landfall-merge-{}-{number}", std::process::id()));
+        let tried = self.merge_in(&folder, agent, onto, work, files);
+        let path = folder.to_string_lossy().into_owned();
+        // The folder is taken away even when the try failed, so the next try starts clean.
+        let _ = git_raw(
+            store_git(&self.store),
+            &["worktree", "remove", "--force", &path],
+            None,
+        );
+        let _ = git_raw(store_git(&self.store), &["worktree", "prune"], None);
+        tried
+    }
+
+    /// Sets up the folder with both sides, runs the agent in it, and commits what it made.
+    fn merge_in(
+        &self,
+        folder: &Path,
+        agent: &AgentName,
+        onto: &CommitId,
+        work: &CommitId,
+        files: &[String],
+    ) -> Result<CommitId, Attempt> {
+        let path = folder.to_string_lossy().into_owned();
+        git_run(
+            store_git(&self.store),
+            &["worktree", "add", "-q", "--detach", &path, &onto.0],
+            None,
+        )
+        .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))?;
+        // Git exits non-zero when the merge leaves conflict markers, which the agent is there to fix, so its status is not read.
+        git_raw(
+            folder_git(folder),
+            &["merge", "-q", "--no-ff", "--no-commit", &work.0],
+            None,
+        )
+        .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))?;
+        let landed = history(folder, &format!("{}..{}", work.0, onto.0))?;
+        let handed = history(folder, &format!("{}..{}", onto.0, work.0))?;
+        let listed = files.join(", ");
+        let prompt = format!(
+            "You are Landfall's merge agent. The work of agent {} clashes as text with work already landed on the shared branch, in these files: {listed}.\n\n\
+             This folder holds the shared branch with that work merged in, and git's conflict markers are in those files. Combine both sides so each keeps what it did, and never undo a landed change.\n\n\
+             Then run only the tests that cover the clashed files, the few that show the combination works, not the whole suite. Do not commit and do not push, since Landfall commits and lands the result. Report the tests you ran.\n\n\
+             What each landing you combine with says it did and why:\n{landed}\n\n\
+             What the work being handed in says it did and why:\n{handed}\n",
+            agent.0
+        );
+        (self.say)(&format!(
+            "{} clashed with the shared branch in {listed}; a merge agent started on it.",
+            agent.0
+        ));
+        let (answer, secs) = run_agent(&self.program, folder, prompt)?;
+        // Git's list of clashed files is read before the add, since the add clears it.
+        let unmerged = git_text(
+            folder_git(folder),
+            &["diff", "--name-only", "--diff-filter=U"],
+        )
+        .map_err(|_| Attempt::Failed("its folder could not be read".to_string()))?;
+        git_run(folder_git(folder), &["add", "-A"], None)
+            .map_err(|_| Attempt::Failed("its folder could not be staged".to_string()))?;
+        let mut checked: Vec<String> = unmerged
+            .lines()
+            .map(str::to_string)
+            .chain(files.iter().cloned())
+            .collect();
+        checked.sort();
+        checked.dedup();
+        for file in checked {
+            // A file the agent deleted has no markers left, so it is not read.
+            let Ok(bytes) = std::fs::read(folder.join(&file)) else {
+                continue;
+            };
+            let markers = String::from_utf8_lossy(&bytes)
+                .lines()
+                .any(|line| line.starts_with("<<<<<<<") || line.starts_with(">>>>>>>"));
+            if markers {
+                return Err(Attempt::Failed(format!(
+                    "it left conflict markers in {file}"
+                )));
+            }
+        }
+        // Hooks are switched off for this one commit, so only Landfall's own commit is made.
+        let mut commit = folder_git(folder);
+        commit.args(["-c", "core.hooksPath=/dev/null"]);
+        let subjects = git_text(
+            folder_git(folder),
+            &[
+                "log",
+                "--reverse",
+                "--format=%s",
+                &format!("{}..{}", onto.0, work.0),
+            ],
+        )?;
+        let mut message = format!("Land {}\n\nCombined by Landfall's merge agent.\n", work.0);
+        if !subjects.is_empty() {
+            message.push('\n');
+            for subject in subjects.lines() {
+                message.push_str(subject);
+                message.push('\n');
+            }
+        }
+        git_run(
+            commit,
+            &["commit", "-q", "--no-verify", "-m", &message],
+            None,
+        )?;
+        let combined = CommitId(git_text(folder_git(folder), &["rev-parse", "HEAD"])?);
+        let wanted = format!("{}\n^{}\n^{}\n", combined.0, onto.0, work.0);
+        let pack = git_run(
+            store_git(&self.store),
+            &["pack-objects", "--revs", "--stdout", "-q"],
+            Some(wanted.as_bytes()),
+        )?;
+        self.git.take_in(&pack)?;
+        let tests = tests_of(&answer);
+        let ran = if tests.is_empty() {
+            "no tests".to_string()
+        } else {
+            tests.join(", ")
+        };
+        (self.say)(&format!(
+            "{}: the merge agent combined the work in {secs} seconds, ran {ran}, and used {} tokens.",
+            agent.0,
+            tokens_of(&answer)
+        ));
+        Ok(combined)
+    }
+}
+
+impl MergeStep for AgentMerge {
+    /// Combines `work` onto `onto` with a merge agent, and hands back the combined commit, or a fault that says why it did not land.
+    fn combine(
+        &self,
+        agent: &AgentName,
+        onto: &CommitId,
+        work: &CommitId,
+        files: &[String],
+    ) -> Result<Merge, Fault> {
+        self.ensure_store(onto)?;
+        self.bring(onto, work)?;
+        let combined = match self.attempt(agent, onto, work, files) {
+            Ok(combined) => combined,
+            Err(Attempt::Stop(fault)) => return Err(fault),
+            Err(Attempt::Failed(reason)) => {
+                (self.say)(&format!(
+                    "{}: the merge agent failed ({reason}); starting another.",
+                    agent.0
+                ));
+                match self.attempt(agent, onto, work, files) {
+                    Ok(combined) => combined,
+                    Err(Attempt::Stop(fault)) => return Err(fault),
+                    Err(Attempt::Failed(reason)) => {
+                        return Err(Fault(format!(
+                            "not landed, needs a person: the merge agent failed twice ({reason})"
+                        )));
+                    }
+                }
+            }
+        };
+        Ok(Merge::Merged(combined))
+    }
+}
+
+/// Starts the merge agent in `folder` with `prompt` on its standard input, and hands back its answer and the seconds it ran, or why it failed.
+fn run_agent(program: &str, folder: &Path, prompt: String) -> Result<(Value, u64), Attempt> {
+    let started = Instant::now();
+    let mut child = Command::new(program)
+        .args(AGENT_ARGS)
+        .current_dir(folder)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| Attempt::Failed("it could not start".to_string()))?;
+    // The prompt goes in on standard input, never in the command line where other programs can read it.
+    if let Some(mut stdin) = child.stdin.take() {
+        let prompt = prompt.into_bytes();
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&prompt);
+        });
+    }
+    // The answer is read on its own thread, so a full pipe never holds the agent still.
+    let reader: Option<JoinHandle<Vec<u8>>> = child.stdout.take().map(|mut out| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = out.read_to_end(&mut bytes);
+            bytes
+        })
+    });
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() < LIMIT => std::thread::sleep(POLL),
+            Ok(None) => {
+                stop(&mut child);
+                return Err(Attempt::Failed("it ran past 10 minutes".to_string()));
+            }
+            Err(_) => {
+                stop(&mut child);
+                return Err(Attempt::Failed("it could not be watched".to_string()));
+            }
+        }
+    };
+    let printed = reader
+        .and_then(|reader| reader.join().ok())
+        .unwrap_or_default();
+    let secs = started.elapsed().as_secs();
+    if !status.success() {
+        return Err(Attempt::Failed(match status.code() {
+            Some(code) => format!("it ended with exit status {code}"),
+            None => "it was stopped by a signal".to_string(),
+        }));
+    }
+    let answer: Value = serde_json::from_slice(&printed)
+        .map_err(|_| Attempt::Failed("its answer was not JSON".to_string()))?;
+    if answer
+        .get("is_error")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        return Err(Attempt::Failed("it reported an error".to_string()));
+    }
+    Ok((answer, secs))
+}
+
+/// The names of the tests the agent said it ran, from its structured answer.
+fn tests_of(answer: &Value) -> Vec<String> {
+    answer
+        .get("structured_output")
+        .and_then(|out| out.get("tests_run"))
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|test| test.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The tokens the agent used, counting input, output and both kinds of cache, with a missing count as none.
+fn tokens_of(answer: &Value) -> u64 {
+    let usage = answer.get("usage");
+    [
+        "input_tokens",
+        "output_tokens",
+        "cache_creation_input_tokens",
+        "cache_read_input_tokens",
+    ]
+    .iter()
+    .map(|key| {
+        usage
+            .and_then(|usage| usage.get(*key))
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+    })
+    .sum()
+}
+
+/// The log of the commits in `range` as the folder sees them, each with its full message.
+fn history(folder: &Path, range: &str) -> Result<String, Attempt> {
+    git_text(
+        folder_git(folder),
+        &["log", "--format=commit %H%n%B", range],
+    )
+    .map_err(|_| Attempt::Failed("its history could not be read".to_string()))
+}
+
+/// Stores a git pack in the store, fixing its thin deltas against what the store holds.
+fn index_pack(store: &Path, pack: &[u8]) -> Result<(), Fault> {
+    git_run(
+        store_git(store),
+        &["index-pack", "--stdin", "--fix-thin"],
+        Some(pack),
+    )
+    .map(|_| ())
+}
+
+/// Whether the store holds `id` as a commit.
+fn holds(store: &Path, id: &CommitId) -> Result<bool, Fault> {
+    let wanted = format!("{}^{{commit}}", id.0);
+    let (status, _) = git_raw(store_git(store), &["cat-file", "-e", &wanted], None)?;
+    Ok(status.success())
+}
+
+/// The commit a ref names in the store, or `None` when the ref is not there.
+fn ref_commit(store: &Path, name: &str) -> Result<Option<CommitId>, Fault> {
+    let (status, out) = git_raw(
+        store_git(store),
+        &["rev-parse", "--verify", "-q", name],
+        None,
+    )?;
+    Ok(status
+        .success()
+        .then(|| CommitId(String::from_utf8_lossy(&out).trim().to_string())))
+}
+
+/// Git on the store, the bare folder this part keeps for itself.
+fn store_git(store: &Path) -> Command {
+    let mut git = Command::new("git");
+    git.arg("--git-dir").arg(store);
+    git
+}
+
+/// Git in an agent's folder, a worktree of the store.
+fn folder_git(folder: &Path) -> Command {
+    let mut git = Command::new("git");
+    git.arg("-C").arg(folder);
+    git
+}
+
+/// Runs git with `args`, and `input` on its standard input when there is some, and hands back its exit status and what it printed.
+/// Git's own errors are never kept, since they can quote an address or a sign-in.
+fn git_raw(
+    mut git: Command,
+    args: &[&str],
+    input: Option<&[u8]>,
+) -> Result<(ExitStatus, Vec<u8>), Fault> {
+    let failed = |e: std::io::Error| Fault(format!("could not run git {}: {e}", args[0]));
+    git.args(args)
+        // A sign-in git cannot make on its own must fail, not wait for a person.
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_AUTHOR_NAME", "Landfall")
+        .env("GIT_AUTHOR_EMAIL", "landfall@localhost")
+        .env("GIT_COMMITTER_NAME", "Landfall")
+        .env("GIT_COMMITTER_EMAIL", "landfall@localhost")
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = git.spawn().map_err(failed)?;
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        stdin.write_all(input).map_err(failed)?;
+    }
+    let out = child.wait_with_output().map_err(failed)?;
+    Ok((out.status, out.stdout))
+}
+
+/// Runs git the way `git_raw` does, and hands back what it printed when it succeeded, or a fault that names the command.
+fn git_run(git: Command, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, Fault> {
+    let (status, out) = git_raw(git, args, input)?;
+    if status.success() {
+        Ok(out)
+    } else {
+        Err(Fault(format!("git {} failed ({status})", args[0])))
+    }
+}
+
+/// What git printed, as text with its ends trimmed, or a fault when git did not succeed.
+fn git_text(git: Command, args: &[&str]) -> Result<String, Fault> {
+    Ok(String::from_utf8_lossy(&git_run(git, args, None)?)
+        .trim()
+        .to_string())
+}
+
+/// Stops a merge agent that is still running, and waits for it to end.
+fn stop(child: &mut Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Takes the lock, carrying on when an earlier holder panicked, since the value is still whole.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}

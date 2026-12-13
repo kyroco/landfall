@@ -1,0 +1,11 @@
+[package]
+name = "landfall-merge"
+version = "0.1.0"
+description = "Landfall's merge part: starts one Claude Code merge agent on a text clash and hands back the commit it combines."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+landfall-core = { path = "../core" }
+serde_json = "1"

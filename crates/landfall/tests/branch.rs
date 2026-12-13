@@ -124,8 +124,11 @@ impl Remote {
 
     /// Starts a helper for `agent` in its clone.
     fn helper(&self, agent: &Agent) -> Child {
+        // A relative folder comes first on PATH, as a helper may be started with; sh looks it up from the check's folder.
+        let path = format!("bin:{}", std::env::var("PATH").unwrap());
         let mut helper = Command::new(LANDFALL)
             .current_dir(&agent.clone)
+            .env("PATH", path)
             .args([
                 "helper",
                 "--answer-wait",
@@ -500,31 +503,42 @@ fn commit(folder: &Path, file: &str, text: &str) {
 }
 
 fn hand_in_and_hear_back(format: &str) {
-    // Two checks read a.txt, so a landing that changes it concerns both.
+    // Two checks read a.txt, so a landing that changes it concerns both; only again lists the top folder.
     let mut remote = Remote::with_checks(
         format,
-        "[checks]\nagain = \"cat a.txt\"\ngood = \"cat a.txt\"\n",
+        "[checks]\nagain = \"cat a.txt; ls\"\ngood = \"cat a.txt\"\n",
     );
 
     // LAND-34 S4: with no server running, done says so and the work waits, handed in, on the agent's branch.
     // Only this agent's helper waits just 2 seconds for an answer, since no server will give one.
     let z = remote.agent("claude/agent-z", 2);
     let folder = z.start();
-    // LAND-47 S4: a check whose command fails names the full path of the program that ran it.
+    // LAND-47 S4: a check whose command fails on its second line names the full path of each program that ran.
+    // The helper's clone holds a bin/cat, which the relative PATH folder does not reach from the check's folder.
+    fs::create_dir_all(z.clone.join("bin")).unwrap();
+    fs::write(z.clone.join("bin/cat"), "#!/bin/sh\n").unwrap();
+    fs::set_permissions(z.clone.join("bin/cat"), fs::Permissions::from_mode(0o755)).unwrap();
     fs::write(
         folder.join("landfall.toml"),
-        "[checks]\nbroken = \"cat missing.txt\"\n",
+        "[checks]\nbroken = \"\"\"\nls >/dev/null\ncat missing.txt\"\"\"\n",
     )
     .unwrap();
-    let cat = Command::new("sh")
-        .args(["-c", "command -v cat"])
-        .output()
-        .unwrap();
-    let cat = String::from_utf8(cat.stdout).unwrap();
+    let found = |program: &str| {
+        let at = Command::new("sh")
+            .args(["-c", &format!("command -v {program}")])
+            .output()
+            .unwrap();
+        String::from_utf8(at.stdout).unwrap().trim().to_string()
+    };
     let said = z.ask("check");
     assert_eq!(said.code, 1, "{}", said.text);
     assert!(
-        said.text.contains("failed broken (ran)") && said.text.contains(cat.trim()),
+        said.text.contains("failed broken (ran)")
+            && said.text.contains(&format!(
+                "found on the helper's PATH: {}, {}.\n",
+                found("ls"),
+                found("cat")
+            )),
         "{}",
         said.text
     );
@@ -543,6 +557,16 @@ fn hand_in_and_hear_back(format: &str) {
         said.text
     );
     commit(&folder, "z.txt", "from z\n");
+    // LAND-47 S1: a new file changes only what again lists, so good is kept and again runs.
+    let said = z.ask("check");
+    assert!(
+        said.text
+            .contains("passed again (ran)\npassed good (kept result, nothing ran)\n")
+            && said.text.ends_with("s.\n")
+            && said.text.contains("\n2 checks: 1 kept, 1 ran, in "),
+        "{}",
+        said.text
+    );
     let said = z.ask("done");
     assert_eq!(said.code, 2, "{}", said.text);
     assert!(

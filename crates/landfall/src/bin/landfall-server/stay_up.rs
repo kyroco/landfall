@@ -96,6 +96,8 @@ pub fn start(place: &Place, remote: &str, branch: &str) -> Result<(), String> {
     let settings: String = ["PATH", "SSH_AUTH_SOCK"]
         .iter()
         .filter_map(|name| Some((name, std::env::var(name).ok()?)))
+        // The Mac's own agent socket moves at each restart, and launchd hands the new one to the server itself.
+        .filter(|(_, value)| !value.contains("/com.apple.launchd."))
         .map(|(name, value)| {
             format!(
                 "    <key>{name}</key>\n    <string>{}</string>\n",

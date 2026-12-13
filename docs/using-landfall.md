@@ -45,7 +45,7 @@ that prints the check names and a command that runs one. With no
 
 ## The server
 
-    landfall-server serve [--stay-up] [--remote <name>] [--branch <name>]
+    landfall-server start [--stay-up] [--remote <name>] [--branch <name>]
 
 - Run it in a clone of the repository. It talks to the clone's remote
   `origin`, or the one `--remote` names.
@@ -107,7 +107,7 @@ nothing. Run it again to update. To put the programs elsewhere, set
 ## Coming from Landfall 0.1
 
 Landfall 0.1 reached the server through a Cloudflare Tunnel. 0.2 needs none
-of it. The first `landfall-server serve` after the update stops and removes
+of it. The first `landfall-server start` after the update stops and removes
 the server and tunnel that 0.1's setup started at each login, and says so.
 The tunnel and its lock stay listed in your Cloudflare account until you
 delete them there, and the network secret you added in Claude's cloud

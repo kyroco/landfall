@@ -54,6 +54,58 @@ fn the_install_command_installs_both_programs_from_a_release() {
         );
     }
 
+    // LAND-43 S1 to S3: in a new terminal, a person types a server command at landfall, the server with no command, and a command that is not there.
+    // The PATH a new terminal has, as the install wrote it.
+    let terminal = std::env::join_paths(
+        std::iter::once(home.join(".local/bin")).chain(std::env::split_paths(&path)),
+    )
+    .unwrap();
+    let typed = |line: &str| {
+        let out = Command::new("/bin/sh")
+            .args(["-c", line])
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", &terminal)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{line}");
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    };
+    let stop = typed("landfall stop");
+    assert!(
+        stop.lines().count() == 1 && stop.contains("landfall-server stop"),
+        "{stop}"
+    );
+    let server = typed("landfall-server");
+    assert!(server.lines().count() <= 10, "{server}");
+    for command in ["start --stay-up", "start", "stop", "init"] {
+        let line = format!("landfall-server {command} ");
+        assert!(
+            server
+                .lines()
+                .any(|said| said.trim_start().starts_with(&line)),
+            "{server}"
+        );
+    }
+    let bogus = typed("landfall bogus");
+    assert!(
+        bogus.lines().next().unwrap_or("").contains("\"bogus\""),
+        "{bogus}"
+    );
+    for command in ["helper", "start", "check", "done", "state", "wait"] {
+        let line = format!("landfall {command} ");
+        assert!(
+            bogus
+                .lines()
+                .any(|said| said.trim_start().starts_with(&line)),
+            "{bogus}"
+        );
+    }
+
     // Run again over what it installed, as a person does to update, it still works.
     let again = released::paste(
         "curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh",

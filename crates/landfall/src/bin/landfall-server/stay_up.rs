@@ -1,4 +1,4 @@
-//! `landfall-server serve --stay-up` and `landfall-server stop`: a Mac launch
+//! `landfall-server start --stay-up` and `landfall-server stop`: a Mac launch
 //! agent that runs the server for one clone now and after each restart, and
 //! taking away what the Cloudflare setup of Landfall 0.1.2 to 0.1.4 left.
 
@@ -61,7 +61,7 @@ fn xml(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// Writes the launch agent that runs serve for this clone at each login and again if it stops, and starts it now.
+/// Writes the launch agent that runs start for this clone at each login and again if it stops, and starts it now.
 pub fn start(place: &Place, remote: &str, branch: &str) -> Result<(), String> {
     let home = home()?;
     let me = std::env::current_exe().map_err(|e| {
@@ -72,7 +72,7 @@ pub fn start(place: &Place, remote: &str, branch: &str) -> Result<(), String> {
     let log = place.data().join("server.log");
     let program: String = [
         me.display().to_string(),
-        "serve".to_string(),
+        "start".to_string(),
         "--repo".to_string(),
         place.folder().display().to_string(),
         "--data".to_string(),
@@ -123,7 +123,7 @@ pub fn start(place: &Place, remote: &str, branch: &str) -> Result<(), String> {
     if !started.is_ok_and(|status| status.success()) {
         let _ = std::fs::remove_file(&plist);
         return Err(
-            "Staying up after a restart needs a Mac's launchctl, which did not start the server; on this machine, run landfall-server serve from your own service manager."
+            "Staying up after a restart needs a Mac's launchctl, which did not start the server; on this machine, run landfall-server start from your own service manager."
                 .to_string(),
         );
     }
@@ -139,7 +139,7 @@ pub fn stop(place: &Place) -> Result<(), String> {
     let plist = agents(&home()?).join(format!("{label}.plist"));
     if !plist.is_file() {
         return Err(
-            "Landfall was not started with --stay-up for this clone, so there is nothing to stop; a server started with serve alone stops with Ctrl-C."
+            "Landfall was not started with --stay-up for this clone, so there is nothing to stop; a server started with start alone stops with Ctrl-C."
                 .to_string(),
         );
     }

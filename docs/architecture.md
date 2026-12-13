@@ -133,7 +133,7 @@ content of a path in the merged commit.
   has one, `crates/news` (ADR-0009), and `WorkBook` has one, `crates/work`
   (ADR-0015). The `CopyOut` point is gone since ADR-0026: the remote door
   pushes the shared branch itself.
-- `landfall-server serve`, run in a clone, takes work in through the clone's
+- `landfall-server start`, run in a clone, takes work in through the clone's
   remote (ADR-0024, ADR-0026). Agents hand work in by pushing their own branch
   with a hand-in commit on top, and the server asks the remote every 2
   seconds, lands each hand-in, and pushes the answer to
@@ -152,7 +152,7 @@ content of a path in the merged commit.
   branch by the agents' helpers, holds only the checks, and is an input of
   every check. The server has no settings file: `--remote` and `--branch`
   name what the clone does not say.
-- The owner's commands are on `landfall-server`: `serve`, `serve --stay-up`
+- The owner's commands are on `landfall-server`: `start`, `start --stay-up`
   and `stop`, which run it from a Mac launch agent at each login, and `init`,
   which writes `landfall.toml` (ADR-0026).
 - On the agent's machine, `landfall helper` runs in the agent's clone on its

@@ -1,4 +1,4 @@
-//! What `landfall-server serve` and `landfall helper` say when they start
+//! What `landfall-server start` and `landfall helper` say when they start
 //! about the Landfall they are (ADR-0027): a newer release that is out, and
 //! another copy of the same program that typing its name would run instead.
 //! Both are notices only, and the program starts either way.

@@ -16,17 +16,46 @@ mod notice;
 mod stay_up;
 
 const USAGE: &str = "\
-landfall-server serve [--stay-up] [--remote <name>] [--branch <name>]
-landfall-server stop
-landfall-server init
-landfall-server --version
-    Run each in a clone of the repository; --repo <path> names another clone.
-    serve takes work in through the clone's remote (origin unless --remote names
-    another), signed in as git on this machine is, and lands it on the shared
-    branch: landing when the remote has it, else the remote's default branch.
-    --stay-up starts it in the background now and after each restart, and stop
-    stops that.
+landfall-server start --stay-up   start the server, and again after each restart
+landfall-server start             run the server in this terminal
+landfall-server stop              stop the server that --stay-up started
+landfall-server init              write the checks file, landfall.toml
+landfall-server --version         show which version this is
+
+Run each in a clone of the repository. For flags: landfall-server <command> --help
 ";
+
+/// The flags of one command, shown for `landfall-server <command> --help`.
+fn flags_of(command: &str) -> Option<&'static str> {
+    Some(match command {
+        "start" | "serve" => {
+            "\
+landfall-server start [--stay-up] [--remote <name>] [--branch <name>] [--repo <path>]
+  --stay-up  run in the background, now and after each restart (a Mac)
+  --remote   the remote work comes in through (origin)
+  --branch   the shared branch (landing when the remote has it, else its default branch)
+  --repo     the clone to run in, when it is not this folder
+"
+        }
+        "stop" | "init" => {
+            "\
+landfall-server stop | init  [--repo <path>]
+  --repo  the clone to run in, when it is not this folder
+"
+        }
+        _ => return None,
+    })
+}
+
+/// The sentence for an agent's command typed at this program.
+fn agent_command(command: &str) -> Option<String> {
+    match command {
+        "check" | "done" | "state" | "wait" | "helper" | "mcp" => Some(format!(
+            "{command} is an agent's command; run landfall {command}."
+        )),
+        _ => None,
+    }
+}
 
 /// What `init` writes into the repository's working folder.
 const CHECKS_TEMPLATE: &str = r#"# Landfall's settings for this repository. Landfall reads this file from the
@@ -47,20 +76,34 @@ const CHECKS_TEMPLATE: &str = r#"# Landfall's settings for this repository. Land
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(flags) = args
+        .first()
+        .filter(|_| args[1..].iter().any(|arg| arg == "--help"))
+        .and_then(|command| flags_of(command))
+    {
+        print!("{flags}");
+        return ExitCode::SUCCESS;
+    }
     let ended = match args.first().map(String::as_str) {
-        Some("serve") => serve(&args[1..]),
+        // serve is the old name, kept so a launch agent written before 0.2.3 still starts.
+        Some("start" | "serve") => serve(&args[1..]),
         Some("stop") => place(&args[1..]).and_then(|place| stay_up::stop(&place)),
         Some("init") => init(&args[1..]),
         Some("--version" | "version") => {
             println!("landfall-server {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        Some(other) => Err(format!(
-            "landfall-server has no command {other:?}; the commands are:\n{USAGE}"
-        )),
-        None => Err(format!(
-            "landfall-server needs a command; the commands are:\n{USAGE}"
-        )),
+        Some("--help" | "help") => {
+            print!("{USAGE}");
+            Ok(())
+        }
+        Some(other) => Err(agent_command(other).unwrap_or_else(|| {
+            format!(
+                "landfall-server has no command {other:?}.\n\n{}",
+                USAGE.trim_end()
+            )
+        })),
+        None => Err(USAGE.trim_end().to_string()),
     };
     match ended {
         Ok(()) => ExitCode::SUCCESS,
@@ -142,7 +185,7 @@ fn serve(args: &[String]) -> Result<(), String> {
     let name = flag(args, "--remote").unwrap_or_else(|| "origin".to_string());
     let url = git(place.folder(), &["remote", "get-url", &name]).map_err(|_| {
         format!(
-            "This clone has no remote named {name}; run serve in a clone of the repository, or give --remote one that `git remote` lists."
+            "This clone has no remote named {name}; run start in a clone of the repository, or give --remote one that `git remote` lists."
         )
     })?;
     let branch = match flag(args, "--branch") {
@@ -198,7 +241,7 @@ fn serve(args: &[String]) -> Result<(), String> {
 /// landings, and the person's own clone and branches are never moved.
 fn copy(place: &Place, url: &str, name: &str, branch: &str) -> Result<landfall_git::Git, String> {
     let copy = place.data.join("repo.git");
-    let again = "then run serve again";
+    let again = "then run start again";
     let shared = format!("refs/heads/{branch}");
     let open = |at: &Path| {
         landfall_git::Git::open(at, branch).map_err(|_| {

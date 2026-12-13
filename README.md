@@ -42,7 +42,7 @@ own.
 
 2. **Start it** in a clone of your repository on that machine:
 
-       landfall-server serve --stay-up
+       landfall-server start --stay-up
 
    It keeps running, and starts again after the machine restarts.
    `landfall-server stop` stops it. (`--stay-up` is for a Mac; leave it off

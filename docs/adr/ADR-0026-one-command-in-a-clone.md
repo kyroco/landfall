@@ -4,6 +4,12 @@
 
 Accepted, December 12, 2026 (LAND-35).
 
+Revised December 12, 2026 (LAND-43): `serve` is renamed `start`, so it pairs
+with `stop`. Robert, 10:56 PM Eastern: "serve makes no sense if stopping says
+stop. change to start". `serve` still works but is not shown, so a launch
+agent written by 0.2.2 still starts the server after the upgrade (the
+foreman's ruling).
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core only loses the `CopyOut` point and the git part's `landings_between`.
@@ -31,7 +37,7 @@ nothing needs a tunnel, a key or an open port.
 
 ## Decision
 
-- `landfall-server serve`, run in a clone with no flags, takes work in through
+- `landfall-server start`, run in a clone with no flags, takes work in through
   the clone's remote `origin`. The shared branch is `landing` when the remote
   has it, else the remote's default branch, read the same way the agent's
   helper reads it. `--remote` and `--branch` name others.
@@ -44,8 +50,8 @@ nothing needs a tunnel, a key or an open port.
   moved forward when the remote is ahead, kept when it
   holds landings the remote lacks, and refused with what to do when each has
   moved.
-- `serve --stay-up` writes a Mac launch agent, `landfall-server.<folder>`,
-  that runs `serve` for that clone at each login and again if it stops, with
+- `start --stay-up` writes a Mac launch agent, `landfall-server.<folder>`,
+  that runs `start` for that clone at each login and again if it stops, with
   the same PATH, and starts it. `landfall-server stop` stops it and removes it.
 - Each `serve` first stops and removes any launch agent named `landfall.*`,
   which only the setup of 0.1.2 to 0.1.4 made (its server and its tunnel), and

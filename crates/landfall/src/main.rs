@@ -12,16 +12,49 @@ use landfall_door::wire::{Ask, Back};
 mod notice;
 
 const USAGE: &str = "\
-landfall helper [--remote <name>] [--branch <shared branch>] [--answer-wait <seconds>] [--folders <folder>] [--socket <path>]
-    Run inside a clone of the repository, on your work branch: the helper hands work in on that branch
-    of the clone's remote (origin unless --remote names another) and reads the server's answer there.
-    The shared branch is landing when the remote has it, or else the remote's default branch.
-landfall start | check [<name>] | done | state | wait  [--socket <path>]
-landfall mcp [--socket <path>]
-    The five requests as MCP tools over standard input and output, for the agent to start.
-    The helper's socket is --socket, or LANDFALL_HELPER, or ~/.landfall/helper.sock.
-landfall --version
+landfall helper      start this first, in your clone, on your work branch
+landfall start       get a folder holding the newest shared branch
+landfall check       run the project's checks on your work
+landfall done        hand your work in
+landfall state       see where your work is
+landfall wait        wait for news on your work
+landfall mcp         the five requests as MCP tools, for an agent
+landfall --version   show which version this is
+
+The server is landfall-server. For a command's flags: landfall <command> --help
 ";
+
+/// The flags of one command, shown for `landfall <command> --help`.
+fn flags_of(command: &str) -> Option<&'static str> {
+    Some(match command {
+        "helper" => "\
+landfall helper [--remote <name>] [--branch <name>] [--answer-wait <seconds>] [--folders <folder>] [--socket <path>]
+  --remote       the remote work goes through (origin)
+  --branch       the shared branch (landing when the remote has it, else its default branch)
+  --answer-wait  how long to wait for the server's answer, in seconds
+  --folders      where the agents' folders go (~/landfall)
+  --socket       where agents reach the helper (LANDFALL_HELPER, else ~/.landfall/helper.sock)
+",
+        "start" | "check" | "done" | "state" | "wait" | "mcp" => "\
+landfall start | check [<name>] | done | state | wait | mcp  [--socket <path>]
+  --socket  where the helper listens (LANDFALL_HELPER, else ~/.landfall/helper.sock)
+",
+        _ => return None,
+    })
+}
+
+/// The sentence for a server command typed at this program.
+fn server_command(command: &str) -> Option<String> {
+    let (server, does) = match command {
+        "serve" | "start" => ("start", "starts the server"),
+        "stop" => ("stop", "stops the server"),
+        "init" => ("init", "writes the checks file"),
+        _ => return None,
+    };
+    Some(format!(
+        "landfall-server {server} {does}; run it in the clone the server keeps."
+    ))
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -29,7 +62,17 @@ fn main() -> ExitCode {
         eprint!("{USAGE}");
         return ExitCode::from(2);
     };
+    if args[1..].iter().any(|arg| arg == "--help") {
+        if let Some(flags) = flags_of(command) {
+            print!("{flags}");
+            return ExitCode::SUCCESS;
+        }
+    }
     let ended = match command.as_str() {
+        "--help" | "help" => {
+            print!("{USAGE}");
+            Ok(())
+        }
         "--version" | "version" => {
             println!("landfall {}", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -44,9 +87,12 @@ fn main() -> ExitCode {
             landfall_door::mcp::serve(&socket(&args[1..]), stdin, std::io::stdout());
             Ok(())
         }
-        _ => Err(format!(
-            "landfall has no command {command:?}; the commands are:\n{USAGE}"
-        )),
+        _ => Err(server_command(command).unwrap_or_else(|| {
+            format!(
+                "landfall has no command {command:?}.\n\n{}",
+                USAGE.trim_end()
+            )
+        })),
     };
     match ended {
         Ok(()) => ExitCode::SUCCESS,

@@ -142,6 +142,7 @@ impl Remote {
         fs::remove_file(self.origin.join("hooks").join("pre-receive")).unwrap();
         git(&self.place, &["clone", "-q", "--bare", "origin", "server"]);
         let log = fs::File::create(self.place.join("server.log")).unwrap();
+        // LAND-43 S5: started by its old name, serve, as a launch agent written by 0.2.2 starts it after a restart.
         let serving = Command::new(SERVER)
             .args(["serve", "--remote", "origin"])
             .current_dir(self.place.join("server"))

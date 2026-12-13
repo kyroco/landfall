@@ -1,5 +1,5 @@
 // Agents hand work in on their own branches of the repository's remote, and
-// the server, started with plain `serve` in a clone, lands it and writes the
+// the server, started with plain `start` in a clone, lands it and writes the
 // answer back there (LAND-33, LAND-35, ADR-0024, ADR-0026). A local bare
 // repository stands in for GitHub, and each agent is a plain clone that
 // pushes with git.
@@ -105,7 +105,7 @@ impl Remote {
             .open(self.place.join("server.log"))
             .unwrap();
         let serving = Command::new(SERVER)
-            .arg("serve")
+            .arg("start")
             .current_dir(&self.server)
             .envs(envs.iter().copied())
             .stdin(Stdio::null())
@@ -236,7 +236,7 @@ fn lands_and_answers_on_the_remote(format: &str) {
     let before = remote.at("main").unwrap();
     remote.start();
 
-    // LAND-35 S1, LAND-33 S1 and S4: with the server started by plain `serve` in a clone, a hand-in lands within 10 seconds, on any branch name, and its reported results are kept on the remote.
+    // LAND-35 S1, LAND-33 S1 and S4: with the server started by plain `start` in a clone, a hand-in lands within 10 seconds, on any branch name, and its reported results are kept on the remote.
     let one = remote.agent("claude/landing");
     change(&one, "b.txt", "new\n");
     let work = git(&one, &["rev-parse", "HEAD"]);
@@ -592,6 +592,43 @@ fn an_old_setup_is_taken_away(format: &str) {
             "{asked}"
         );
     }
+
+    // LAND-43 S4: start --stay-up hands the server to launchctl, to run start for this clone at each login, and stop takes it back.
+    let owner = |args: &[&str]| {
+        let out = Command::new(SERVER)
+            .args(args)
+            .current_dir(&remote.server)
+            .env("HOME", &home)
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    owner(&["start", "--stay-up"]);
+    let plist = agents.join("landfall-server.server.plist");
+    let runs = fs::read_to_string(&plist).unwrap();
+    assert!(runs.contains("<string>start</string>"), "{runs}");
+    let asked = fs::read_to_string(remote.place.join("launchctl.txt")).unwrap();
+    assert!(
+        asked.lines().any(|line| line.starts_with("bootstrap gui/")
+            && line.ends_with("landfall-server.server.plist")),
+        "{asked}"
+    );
+    owner(&["stop"]);
+    assert!(!plist.exists());
+    let asked = fs::read_to_string(remote.place.join("launchctl.txt")).unwrap();
+    assert!(
+        asked
+            .lines()
+            .last()
+            .is_some_and(|line| line.starts_with("bootout gui/")
+                && line.ends_with("/landfall-server.server")),
+        "{asked}"
+    );
 }
 
 #[test]

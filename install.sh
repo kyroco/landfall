@@ -132,4 +132,4 @@ case ":$PATH:" in
     echo "Added $into to your PATH in $(echo $profiles | sed 's/ / and /'), so a new terminal finds landfall-server; in this one, run $into/landfall-server."
     ;;
 esac
-
+echo "To start the server, run landfall-server start in a clone of your repository, with --stay-up on a Mac to keep it running."

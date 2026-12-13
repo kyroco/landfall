@@ -44,5 +44,5 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0023](ADR-0023-one-key-at-cloudflare.md) | One key, the machine key at Cloudflare, and the server on this Mac only | Replaced by ADR-0026 |
 | [ADR-0024](ADR-0024-work-comes-in-through-the-remote.md) | Work comes in through the repository's remote, and the answer goes back there | Accepted |
 | [ADR-0025](ADR-0025-the-agent-hands-in-on-its-own-branch.md) | The agent's side hands in on its own branch of the remote and reads the answer there, talking to no server | Accepted |
-| [ADR-0026](ADR-0026-one-command-in-a-clone.md) | One command in a clone starts the server, and the web door and the Cloudflare setup are gone | Accepted |
+| [ADR-0026](ADR-0026-one-command-in-a-clone.md) | One command in a clone starts the server, and the web door and the Cloudflare setup are gone | Accepted, revised by LAND-43 |
 | [ADR-0027](ADR-0027-say-when-landfall-is-out-of-date.md) | Landfall says at start when a newer one is out or another copy hides it, and the install leaves one copy on PATH | Accepted |

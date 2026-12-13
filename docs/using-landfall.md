@@ -81,11 +81,12 @@ check results an agent reports are trusted.
 - `start` gives a folder under `~/landfall`, holding the newest shared
   branch. `check` runs every check, or the one named, and says for each
   whether its result was kept or it ran, then the totals. `done` hands the
-  work in and says each step as it happens: each hand-in, and each time the
-  shared branch moved so the checks run again on top. It waits up to 2
-  minutes for each answer; when none comes, it says so, and the work stays
+  work in once, with the results of the checks you ran, and runs none
+  itself. It says when the work is handed in, then gives the one answer:
+  landed, with the landing commit, or a clash, with its files. It waits up to
+  2 minutes for that answer; when none comes, it says so, and the work stays
   safe on the branch. `state` says where the shared branch is, what landed
-  since the work started, and the round a hand-in in flight is on. `wait`
+  since the work started, and whether a hand-in is in flight. `wait`
   waits up to 30 seconds for a landing that changed a file one of the
   agent's checks read, and answers at once after the agent's own landing.
 - Checks run with the PATH and locale the helper started with, not those of

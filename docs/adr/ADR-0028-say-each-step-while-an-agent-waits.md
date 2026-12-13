@@ -4,6 +4,8 @@
 
 Accepted, December 13, 2026 (LAND-47).
 
+Revised December 13, 2026 by ADR-0030 (LAND-50): with no rerun, done says one step, that the work was handed in, and no round; state says a hand-in is in flight with no round; and wait no longer says a hand-in in flight takes a landing up. Decisions 4 and 5 stand.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core is not touched.

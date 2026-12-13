@@ -38,9 +38,9 @@ answers each one.
 - **The server** keeps the repository and the results of checks, and is the
   only thing that moves the shared branch.
 - **The helper** runs beside each agent, on the agent's own machine. It serves
-  the agent's folder, runs the agent's checks there, and hands the work in on
-  the agent's own branch of the remote with what each check read and whether
-  it passed. The two never talk directly: the remote is the meeting place
+  the agent's folder, runs the agent's checks there, and hands the work in once
+  on the agent's own branch of the remote, with what each check the agent ran
+  read and whether it passed (ADR-0030). The two never talk directly: the remote is the meeting place
   (ADR-0024, ADR-0025).
 
 Both are built from `crates/landfall`, the only crate that names the parts,

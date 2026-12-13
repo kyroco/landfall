@@ -4,6 +4,8 @@
 
 Accepted, December 13, 2026 (LAND-49).
 
+Revised December 13, 2026 by ADR-0030 (LAND-50): decision 6 is done; the wire no longer carries `run_checks` or `check_failed`.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core gains one point, `MergeStep`, and loses the lookup at landing; it names no part.

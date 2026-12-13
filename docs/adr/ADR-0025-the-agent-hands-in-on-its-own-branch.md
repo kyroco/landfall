@@ -4,6 +4,8 @@
 
 Accepted, December 12, 2026 (LAND-34).
 
+Revised December 13, 2026 by ADR-0030 (LAND-50): done runs and looks up no check, hands in once with the runs the agent made with check, and gives the one answer; the loop that merged a newer shared commit and handed in again, and AC-1's rerun, end.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core is not changed.

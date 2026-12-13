@@ -43,8 +43,9 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0022](ADR-0022-machine-key-lock-at-cloudflare.md) | A machine key at Cloudflare's edge in front of the tunnel, which checks Access too | Replaced by ADR-0026 |
 | [ADR-0023](ADR-0023-one-key-at-cloudflare.md) | One key, the machine key at Cloudflare, and the server on this Mac only | Replaced by ADR-0026 |
 | [ADR-0024](ADR-0024-work-comes-in-through-the-remote.md) | Work comes in through the repository's remote, and the answer goes back there | Accepted, revised by ADR-0029 |
-| [ADR-0025](ADR-0025-the-agent-hands-in-on-its-own-branch.md) | The agent's side hands in on its own branch of the remote and reads the answer there, talking to no server | Accepted |
+| [ADR-0025](ADR-0025-the-agent-hands-in-on-its-own-branch.md) | The agent's side hands in on its own branch of the remote and reads the answer there, talking to no server | Accepted, revised by ADR-0030 |
 | [ADR-0026](ADR-0026-one-command-in-a-clone.md) | One command in a clone starts the server, and the web door and the Cloudflare setup are gone | Accepted, revised by LAND-43 |
 | [ADR-0027](ADR-0027-say-when-landfall-is-out-of-date.md) | Landfall says at start when a newer one is out or another copy hides it, and the install leaves one copy on PATH | Accepted |
-| [ADR-0028](ADR-0028-say-each-step-while-an-agent-waits.md) | The helper says each step while an agent checks and waits | Accepted |
-| [ADR-0029](ADR-0029-work-lands-at-once.md) | Work lands the moment git can merge it, with no check at the door, and a text clash goes to the merge step | Accepted |
+| [ADR-0028](ADR-0028-say-each-step-while-an-agent-waits.md) | The helper says each step while an agent checks and waits | Accepted, revised by ADR-0030 |
+| [ADR-0029](ADR-0029-work-lands-at-once.md) | Work lands the moment git can merge it, with no check at the door, and a text clash goes to the merge step | Accepted, revised by ADR-0030 |
+| [ADR-0030](ADR-0030-the-agent-hands-in-once.md) | The agent hands in once, runs no check to do it, and is told landed or clash | Accepted |

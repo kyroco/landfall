@@ -69,22 +69,43 @@ pub fn plain(printed: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Whether the log last said the remote could not be reached, and why, so the
-/// same reason is written once and not every round.
-#[derive(Default)]
-pub struct Reach(Option<String>);
+/// Whether the log last said the remote could not be reached, or pushed to,
+/// and why, so the same reason is written once and not every round.
+pub struct Reach {
+    failed: &'static str,
+    again: &'static str,
+    why: Option<String>,
+}
+
+impl Default for Reach {
+    fn default() -> Self {
+        Reach {
+            failed: UNREACHED,
+            again: "Landfall reached the remote again.",
+            why: None,
+        }
+    }
+}
 
 impl Reach {
+    fn pushing() -> Self {
+        Reach {
+            failed: "Landfall could not push to the remote",
+            again: "Landfall pushed to the remote again.",
+            why: None,
+        }
+    }
+
     pub fn failed(&mut self, why: &str) {
-        if self.0.as_deref() != Some(why) {
-            say(&format!("{UNREACHED}: {why}"));
-            self.0 = Some(why.to_string());
+        if self.why.as_deref() != Some(why) {
+            say(&format!("{}: {why}", self.failed));
+            self.why = Some(why.to_string());
         }
     }
 
     pub fn reached(&mut self) {
-        if self.0.take().is_some() {
-            say("Landfall reached the remote again.");
+        if self.why.take().is_some() {
+            say(self.again);
         }
     }
 }
@@ -113,8 +134,8 @@ pub struct Remote {
     /// The work each agent handed in, as the first parent of its hand-in
     /// commit, and the checks it reported with it.
     handed: Mutex<HashMap<AgentName, (CommitId, Vec<CheckName>)>>,
-    /// Held while pushing, so two pushes never race each other.
-    pushing: Mutex<()>,
+    /// Held while pushing, so two pushes never race each other, with what the log last said of a push.
+    pushing: Mutex<Reach>,
 }
 
 /// Opens the door's own folder under `data` for the remote at `url`, whose
@@ -131,7 +152,7 @@ pub fn open(
         shared: shared.to_string(),
         git,
         handed: Mutex::default(),
-        pushing: Mutex::default(),
+        pushing: Mutex::new(Reach::pushing()),
     };
     if !remote.folder.join("HEAD").exists() {
         // The folder must hold ids of the same length as the server's repository.
@@ -263,7 +284,7 @@ impl Remote {
 
     /// Pushes the server's shared branch, every answer and the kept results to the remote.
     fn publish(&self) -> Result<(), Fault> {
-        let _pushing = lock(&self.pushing);
+        let mut pushing = lock(&self.pushing);
         let tip = self.git.tip()?;
         self.bring(&tip)?;
         let shared = format!("{}:refs/heads/{}", tip.0, self.shared);
@@ -275,7 +296,11 @@ impl Remote {
             args.push("+refs/landfall/results:refs/landfall/results");
         }
         // The remote may move its branch on its own, and the answers still go out beside it.
-        let pushed = self.run(&args, None);
+        let pushed = self.reach(&args);
+        match &pushed {
+            Ok(_) => pushing.reached(),
+            Err(fault) => pushing.failed(&fault.0),
+        }
         let _ = self.run(
             &["update-ref", &format!("{IN}{}", self.shared), &tip.0],
             None,

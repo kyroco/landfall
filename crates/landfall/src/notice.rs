@@ -13,13 +13,13 @@ const RELEASES: &str = "https://github.com/kyroco/landfall/releases/latest";
 const INSTALL: &str =
     "curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh";
 
-/// Says, each in one sentence on standard error, what `program` should know about itself before it starts.
-pub fn at_start(program: &str) {
+/// Says with `say`, each in one sentence, what `program` should know about itself before it starts.
+pub fn at_start(program: &str, say: fn(&str)) {
     if let Some(sentence) = hidden(program) {
-        eprintln!("{sentence}");
+        say(&sentence);
     }
     if let Some(sentence) = newer(program) {
-        eprintln!("{sentence}");
+        say(&sentence);
     }
 }
 

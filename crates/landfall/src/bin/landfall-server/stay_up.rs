@@ -170,8 +170,17 @@ pub fn start(place: &Place, remote: &str, branch: &str) -> Result<(), String> {
         }
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
+    let said = std::fs::read(&log).unwrap_or_default();
+    let said = String::from_utf8_lossy(said.get(before as usize..).unwrap_or_default());
+    // A server that stopped before reaching the remote says why last, so that is passed on; a first copy of a big repository may still be under way.
+    let last = said
+        .lines()
+        .last()
+        .map(|line| format!(" It last said: {}", line.trim()))
+        .unwrap_or_default();
     println!(
-        "Landfall started in the background but has not reached {remote} yet; it keeps trying, and writes to {}. {stop}.",
+        "Landfall started in the background but has not reached {remote} after {} seconds; it writes to {}, and {stop}.{last}",
+        WAIT.as_secs(),
         log.display()
     );
     Ok(())

@@ -60,7 +60,8 @@ nothing needs a tunnel, a key or an open port.
   hand-in that arrives and how it was answered, by branch names and commit ids
   only, and says once, in git's own words with any sign-in taken out of
   addresses, why the remote cannot be reached, until the reason changes or
-  the remote is reached again. A server that cannot reach the remote at start
+  the remote is reached again, and the same for a push the remote refuses. A
+  server that knows its shared branch and cannot reach the remote at start
   waits for it instead of stopping (LAND-44).
 - Each `serve` first stops and removes any launch agent named `landfall.*`,
   which only the setup of 0.1.2 to 0.1.4 made (its server and its tunnel), and

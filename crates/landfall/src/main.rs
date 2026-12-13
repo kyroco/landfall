@@ -78,7 +78,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         "helper" => {
-            notice::at_start("landfall");
+            notice::at_start("landfall", |sentence| eprintln!("{sentence}"));
             helper(&args[1..])
         }
         "start" | "check" | "done" | "state" | "wait" => return request(command, &args[1..]),

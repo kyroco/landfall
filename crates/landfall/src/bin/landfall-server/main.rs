@@ -111,9 +111,18 @@ fn main() -> ExitCode {
     match ended {
         Ok(()) => ExitCode::SUCCESS,
         Err(sentence) => {
-            eprintln!("{sentence}");
+            say(&args)(&sentence);
             ExitCode::from(2)
         }
+    }
+}
+
+/// How the server says a sentence: in its log, after the time, when the launch agent started it, else plainly.
+fn say(args: &[String]) -> fn(&str) {
+    if args.iter().any(|arg| arg == stay_up::IN_BACKGROUND) {
+        landfall_door::remote::say
+    } else {
+        |sentence| eprintln!("{sentence}")
     }
 }
 
@@ -196,7 +205,7 @@ fn serve(args: &[String]) -> Result<(), String> {
         None => landfall_door::branch::default_shared(&url)?,
     };
     // Said before --stay-up goes to the background, so the person who typed the command reads it.
-    notice::at_start("landfall-server");
+    notice::at_start("landfall-server", say(args));
     if args.iter().any(|arg| arg == "--stay-up") {
         return stay_up::start(&place, &name, &branch);
     }
@@ -265,6 +274,7 @@ fn copy(place: &Place, url: &str, name: &str, branch: &str) -> Result<landfall_g
         })
     };
     let unreached = |e: String| {
+        let e = landfall_door::remote::plain(&e);
         format!(
             "Could not read the branch {branch} from {name} ({e}); check this machine's network and git sign-in, and that {name} has {branch}, {again}."
         )

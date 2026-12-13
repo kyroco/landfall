@@ -45,14 +45,26 @@ pub fn render(back: &Back) -> (String, i32) {
 
 fn render_said(said: &Said) -> (String, i32) {
     let (mut out, code) = match &said.answer {
-        Told::Started { folder, checks } => {
+        Told::Started {
+            folder,
+            checks,
+            kept,
+        } => {
             let checks = if checks.is_empty() {
                 "The repository lists no checks.".to_string()
             } else {
                 format!("Its checks: {}.", checks.join(", "))
             };
             (
-                format!("Your folder is {folder}. It holds the newest shared branch. {checks}\n"),
+                if *kept {
+                    format!(
+                        "Your folder is {folder}. It holds your commits that are not handed in, which are your open work; check them and hand them in with landfall done. {checks}\n"
+                    )
+                } else {
+                    format!(
+                        "Your folder is {folder}. It holds the newest shared branch. {checks}\n"
+                    )
+                },
                 0,
             )
         }

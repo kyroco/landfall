@@ -511,7 +511,10 @@ impl OnBranch {
 
     fn start(&self) -> Result<Told, String> {
         let _busy = lock(&self.busy);
-        if let Some(problem) = self.not_handed_in().or_else(|| in_use(&self.given)) {
+        if let Some((folder, at)) = self.not_handed_in() {
+            return self.take_up(folder, at);
+        }
+        if let Some(problem) = in_use(&self.given) {
             return Err(problem);
         }
         let tip = self.remote.fetch_shared()?;
@@ -537,6 +540,23 @@ impl OnBranch {
         Ok(Told::Started {
             folder: folder.0,
             checks: checks.into_iter().map(|check| check.0).collect(),
+            kept: false,
+        })
+    }
+
+    /// Makes the commits not handed in at `folder` the open work, started from
+    /// shared commit `at`, since a helper that stopped may have left them there.
+    fn take_up(&self, folder: PathBuf, at: CommitId) -> Result<Told, String> {
+        {
+            let mut work = lock(&self.work);
+            work.started = Some(at.clone());
+            work.seen.get_or_insert(at);
+        }
+        let checks = self.listed()?;
+        Ok(Told::Started {
+            folder: folder.to_string_lossy().into_owned(),
+            checks: checks.into_iter().map(|check| check.0).collect(),
+            kept: true,
         })
     }
 
@@ -856,19 +876,13 @@ impl OnBranch {
             .collect())
     }
 
-    /// Says so in one sentence when the agent's folder holds commits it has not
-    /// handed in, since a new start would replace the folder and lose them.
-    fn not_handed_in(&self) -> Option<String> {
+    /// The folder the helper last gave and the shared commit it started from,
+    /// when the folder holds commits not handed in, which a new start must keep.
+    fn not_handed_in(&self) -> Option<(PathBuf, CommitId)> {
         let (folder, at) = lock(&self.given).clone()?;
         // A folder that is gone or unreadable holds nothing to lose.
         let head = self.local.files.handed_in(&self.agent).ok()?;
-        (head != at).then(|| {
-            format!(
-                "Your folder {} holds commits that are not handed in, so it was kept as it is; hand them in with landfall done, or drop them with git reset --keep {} in the folder, then start work again.",
-                folder.display(),
-                at.0
-            )
-        })
+        (head != at).then_some((folder, at))
     }
 }
 

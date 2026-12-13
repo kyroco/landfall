@@ -50,6 +50,9 @@ pub enum Told {
     Started {
         folder: String,
         checks: Vec<String>,
+        /// The folder was kept with its commits not handed in, rather than made afresh.
+        #[serde(default)]
+        kept: bool,
     },
     Checks {
         checks: Vec<CheckTold>,
@@ -132,6 +135,7 @@ impl From<Answer> for Told {
             Answer::Started { folder, checks } => Told::Started {
                 folder: folder.0,
                 checks: checks.into_iter().map(|check| check.0).collect(),
+                kept: false,
             },
             Answer::Checks(checks) => Told::Checks {
                 checks: checks

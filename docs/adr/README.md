@@ -33,7 +33,7 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0012](ADR-0012-front-door-and-helper.md) | The server takes the five requests over HTTP with a name and token per agent, and reaches each agent's folder through its helper, which asks for calls | Replaced by ADR-0026 |
 | [ADR-0013](ADR-0013-five-requests-as-mcp-tools.md) | The five requests are MCP tools through `landfall mcp`, which talks to the helper as the command line does | Accepted |
 | [ADR-0014](ADR-0014-owner-commands-and-settings.md) | The owner starts Landfall in a repository with one command, adds and takes away agents with one more, and settings live in two files | Replaced by ADR-0026 |
-| [ADR-0015](ADR-0015-open-work-kept-across-a-restart.md) | Each agent's open work is kept in one SQLite file, and a start that would replace commits not handed in is refused | Accepted |
+| [ADR-0015](ADR-0015-open-work-kept-across-a-restart.md) | Each agent's open work is kept in one SQLite file, and a start keeps commits not handed in as the open work | Accepted, revised by LAND-46 |
 | [ADR-0016](ADR-0016-install-from-a-release.md) | Landfall installs from a released download with one command, and an agent's machine connects with one more | Accepted, revised by ADR-0026 |
 | [ADR-0017](ADR-0017-every-request-answered-within-a-minute.md) | The server answers every request within 20 seconds, the helper asks again until the answer comes, and a lookup reads its paths in one call | Replaced by ADR-0026 |
 | [ADR-0018](ADR-0018-start-refused-while-a-program-is-inside-the-folder.md) | "Start work" is refused while a program sits inside the agent's folder, and the answer says to leave it | Accepted |

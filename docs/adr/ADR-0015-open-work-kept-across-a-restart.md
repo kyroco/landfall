@@ -1,8 +1,14 @@
-# ADR-0015: Each agent's open work is kept in one SQLite file, and a start that would replace commits not handed in is refused
+# ADR-0015: Each agent's open work is kept in one SQLite file, and a start keeps commits not handed in as the open work
 
 ## Status
 
 Accepted, December 7, 2026 (LAND-20).
+
+Revised December 13, 2026 (LAND-46): decision 5 and AC-3 changed. A start
+that finds commits not handed in no longer refuses: it keeps the folder and
+takes those commits up as the open work, because a helper started again
+after a restart had no other way to hand them in, and the old way out
+(`git reset --keep`) lost them.
 
 ## Principle Alignment
 
@@ -44,13 +50,14 @@ restarted for updates, so this happens in real use (ADR-0012 named the gap).
    rewritten in one transaction, so a restart never finds half a change.
 4. A check that was running when the server stopped is not kept. The agent
    runs it again.
-5. On the agent's machine, "start work" is refused while the folder holds
-   commits that are not handed in, so the folder is not replaced. The answer
-   says in one sentence that it kept the folder, and that the agent can hand
-   them in with `landfall done`, or drop them with `git reset --keep <commit>`
-   in the folder and start work again. When the agent's work lands, the
-   helper notes the landed commit as the folder's own, so a later start is
-   not refused.
+5. On the agent's machine, "start work" never replaces a folder that holds
+   commits not handed in. It keeps the folder and takes those commits up as
+   the open work, started from the shared commit the folder was given at, so
+   "run checks", "I am done" and "what is the state" work on them, also from
+   a helper started again after the old one stopped. The answer says the
+   folder holds the agent's commits that are not handed in. When the agent's
+   work lands, the helper notes the landed commit as the folder's own, so a
+   later start gives a fresh folder.
 
 ## Rationale
 
@@ -73,13 +80,16 @@ Builds: Linux x86_64 and Mac arm64. The part is plain Rust and bundled SQLite.
   starts again, and its work lands by the same rules as without a restart.
 - AC-2: After a restart, "what is the state" shows each agent the same open
   work, landings since it started, and shared checks as before.
-- AC-3: "Start work" with commits not handed in keeps the folder and says so
-  in one sentence, with what to do next.
+- AC-3: "Start work" with commits not handed in keeps the folder and makes
+  those commits the open work, also in a helper started again, and they land
+  by the same rules as any hand-in on an older shared commit.
 
 ## You Are Done When
 
 - AC-1 to AC-3: `open_work_outlives_a_restart_sha1` and `_sha256` in
   `crates/landfall/tests/command_line.rs` pass on Linux.
+- AC-3 as revised: `open_work_is_kept_after_a_helper_restart_sha1` and
+  `_sha256` in `crates/landfall/tests/branch.rs` pass on Linux.
 
 ## Falsifiability
 

@@ -44,18 +44,9 @@ pub fn ask(socket: &Path, ask: &Ask, on_step: &mut dyn FnMut(&str)) -> Back {
 /// One step as a line an agent reads.
 pub fn render_step(step: &Step) -> String {
     match step {
-        Step::HandedIn {
-            round,
-            kept,
-            ran,
-            seconds,
-        } => format!(
-            "Handed in (round {round}): {kept} checks kept, {ran} ran, in {seconds} s; waiting for the server's answer.\n"
-        ),
-        Step::Moved { on, round, checks } => format!(
-            "The shared branch moved to commit {on}; the helper merged it into your work and runs these checks again on top (round {round}): {}.\n",
-            checks.join(", ")
-        ),
+        Step::HandedIn => {
+            "Handed in on your branch; waiting for the server's answer.\n".to_string()
+        }
     }
 }
 
@@ -106,25 +97,6 @@ fn render_said(said: &Said) -> (String, i32) {
                 "Not landed: your work and {} changed the same lines in {}; copy out what you need of your change, then start work, which says how to drop these commits before it gives you a folder with the newest shared branch, and make your change there.\n",
                 whose(with),
                 files.join(", ")
-            ),
-            1,
-        ),
-        Told::CheckFailed {
-            check,
-            printed,
-            with,
-        } => (
-            format!(
-                "Not landed: check {check} failed on your work together with {}; fix the work in your folder, commit, and say done again. It printed:\n{}",
-                whose(with),
-                indent(printed)
-            ),
-            1,
-        ),
-        Told::RunChecks { on, checks } => (
-            format!(
-                "Not landed: the shared branch moved in files these checks read, and no result is kept for your work on top of it: {}. Merge shared commit {on} into your work, run those checks, and hand in again.\n",
-                checks.join(", ")
             ),
             1,
         ),
@@ -186,13 +158,13 @@ fn render_state(
     shared: &str,
     open_work: &Option<(String, usize)>,
     others: &[(String, Vec<String>)],
-    handing_in: Option<usize>,
+    handing_in: bool,
 ) -> String {
     let mut out = format!("The shared branch is at commit {shared}.\n");
-    if let Some(round) = handing_in {
-        out.push_str(&format!(
-            "Your hand-in is in flight, on round {round}; landfall done shows each step as it happens.\n"
-        ));
+    if handing_in {
+        out.push_str(
+            "Your hand-in is in flight; landfall done gives the server's answer when it comes.\n",
+        );
     }
     out.push_str(&match open_work {
         Some((started, 0)) => {
@@ -231,16 +203,6 @@ fn render_news(heard: &Heard) -> String {
             files.join(", "),
             not_landed(with)
         ),
-        Heard::CheckFailed {
-            check,
-            printed,
-            with,
-        } => format!(
-            "News: check {check} failed on your work together with {}, {}. It printed:\n{}",
-            met(with),
-            not_landed(with),
-            indent(printed)
-        ),
         Heard::Nearby { check, with } => format!(
             "News: you and {} are each changing files that check {check} reads.\n",
             with.join(", ")
@@ -249,17 +211,11 @@ fn render_news(heard: &Heard) -> String {
             commit,
             checks,
             files,
-            taken_up,
         } => format!(
-            "News: the shared branch moved to commit {commit}, which changed {}, read by {} {}; {}.\n",
+            "News: the shared branch moved to commit {commit}, which changed {}, read by {} {}; to work on top of it, run git pull in your folder.\n",
             files.join(", "),
             if checks.len() == 1 { "check" } else { "checks" },
             checks.join(", "),
-            if *taken_up {
-                "your hand-in in flight merges it and runs those checks again by itself"
-            } else {
-                "to work on top of it, run git pull in your folder"
-            }
         ),
     }
 }

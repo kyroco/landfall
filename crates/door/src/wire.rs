@@ -33,19 +33,8 @@ pub enum Back {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "step", rename_all = "snake_case")]
 pub enum Step {
-    /// The work went in on the agent's branch, after its checks were looked up or run here.
-    HandedIn {
-        round: usize,
-        kept: usize,
-        ran: usize,
-        seconds: u64,
-    },
-    /// The shared branch moved to `on`, which the helper merged into the work, and `checks` run again on top.
-    Moved {
-        on: String,
-        round: usize,
-        checks: Vec<String>,
-    },
+    /// The work went in on the agent's branch, once, and the server's answer is awaited.
+    HandedIn,
 }
 
 /// The server's reply to one request: the answer, and the news kept for the agent.
@@ -88,24 +77,15 @@ pub enum Told {
         files: Vec<String>,
         with: Vec<String>,
     },
-    CheckFailed {
-        check: String,
-        printed: String,
-        with: Vec<String>,
-    },
-    RunChecks {
-        on: String,
-        checks: Vec<String>,
-    },
     State {
         shared: String,
         /// The shared commit the asker's open work started from, and the landings since.
         open_work: Option<(String, usize)>,
         /// Every other agent with open work, and the checks the asker shares with it.
         others: Vec<(String, Vec<String>)>,
-        /// The round the asker's hand-in is on, while "I am done" carries it.
+        /// Whether "I am done" is carrying the asker's hand-in.
         #[serde(default)]
-        handing_in: Option<usize>,
+        handing_in: bool,
     },
     News {
         news: Vec<Heard>,
@@ -135,23 +115,15 @@ pub enum Heard {
         files: Vec<String>,
         with: Vec<String>,
     },
-    CheckFailed {
-        check: String,
-        printed: String,
-        with: Vec<String>,
-    },
     Nearby {
         check: String,
         with: Vec<String>,
     },
-    /// The shared branch moved to `commit` with a change to `files`, which `checks` read;
-    /// `taken_up` says a hand-in in flight merges it by itself.
+    /// The shared branch moved to `commit` with a change to `files`, which `checks` read.
     LandedNear {
         commit: String,
         checks: Vec<String>,
         files: Vec<String>,
-        #[serde(default)]
-        taken_up: bool,
     },
 }
 
@@ -210,7 +182,7 @@ impl From<Answer> for Told {
                         },
                     )
                     .collect(),
-                handing_in: None,
+                handing_in: false,
             },
             Answer::News(news) => Told::News {
                 news: news.into_iter().map(Heard::from).collect(),

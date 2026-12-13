@@ -578,20 +578,21 @@ fn hand_in_and_hear_back(format: &str) {
         .hand_in("claude/agent-z")
         .expect("a hand-in on the agent's branch");
     assert_eq!(work, git(&folder, &["rev-parse", "HEAD"]));
-    let results = reported["results"].as_array().unwrap();
-    assert_eq!(results.len(), 2, "{reported}");
-    assert_eq!(results[1]["check"], "good");
-    assert!(
-        results[1]["inputs"].to_string().contains("a.txt"),
-        "{reported}"
-    );
-    // LAND-34 S1: asked to run checks on a newer shared commit, done merges it in, runs them here and hands in again.
+    let good = reported["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|run| run["check"] == "good")
+        .unwrap_or_else(|| panic!("no run of good: {reported}"));
+    assert!(good["inputs"].to_string().contains("a.txt"), "{reported}");
+    // LAND-34 S1: done hands the work in and gives the server's answer, here that it landed.
     let a = remote.agent("claude/agent-a", 120);
     let folder = a.start();
     commit(&folder, "b.txt", "from a\n");
-    remote.others_land("a.txt", "second\n");
-    let main = git(&remote.origin, &["rev-parse", "main"]);
-    // LAND-47 S2: state, asked in another shell while the hand-in is in flight, says so with its round.
+    // The results of the agent's own check go with its hand-in, and LAND-34 S2 below reads them.
+    let said = a.ask("check");
+    assert_eq!(said.code, 0, "{}", said.text);
+    // LAND-47 S2: state, asked in another shell while the hand-in is in flight, says so.
     let state = |socket: &Path| {
         let out = Command::new(LANDFALL)
             .arg("state")
@@ -601,37 +602,25 @@ fn hand_in_and_hear_back(format: &str) {
             .unwrap();
         String::from_utf8(out.stdout).unwrap()
     };
-    let (socket, moved_to) = (a.socket.clone(), main.clone());
+    let socket = a.socket.clone();
     let landing = {
         let server = remote.server();
         std::thread::spawn(move || {
-            let first = server.next_hand_in("claude/agent-a", None);
+            server.next_hand_in("claude/agent-a", None);
             let in_flight = state(&socket);
             assert!(
-                in_flight.contains("Your hand-in is in flight, on round 1;"),
+                in_flight.contains("Your hand-in is in flight;"),
                 "{in_flight}"
             );
-            server.answer(
-                "claude/agent-a",
-                &first,
-                &format!(
-                    r#"{{"answer":{{"answer":"run_checks","on":"{main}","checks":["good"]}},"news":[]}}"#
-                ),
-            );
-            server.next_hand_in("claude/agent-a", Some(&first));
             server.land("claude/agent-a")
         })
     };
     let said = a.ask("done");
     let merged = landing.join().unwrap();
     assert_eq!(said.code, 0, "{}", said.text);
-    // LAND-47 S2: done says each step in order: handed in, the move and the rerun, handed in again, landed.
+    // LAND-47 S2: done says the hand-in, then the landing.
     let steps = [
-        "Handed in (round 1):".to_string(),
-        format!(
-            "The shared branch moved to commit {moved_to}; the helper merged it into your work and runs these checks again on top (round 2): good."
-        ),
-        "Handed in (round 2):".to_string(),
+        "Handed in on your branch;".to_string(),
         format!("Landed: your work is on the shared branch as commit {merged}."),
     ];
     let at: Vec<Option<usize>> = steps
@@ -643,7 +632,6 @@ fn hand_in_and_hear_back(format: &str) {
         "{}",
         said.text
     );
-    assert_eq!(git(&remote.origin, &["show", "main:a.txt"]), "second");
     assert_eq!(git(&remote.origin, &["show", "main:b.txt"]), "from a");
     // After the landing, a wait answers at once with it.
     let asked = Instant::now();
@@ -795,7 +783,8 @@ fn open_work_after_a_helper_restart(format: &str) {
     let work = git(&folder, &["rev-parse", "HEAD"]);
     remote.stop_helper(&b);
     remote.others_land("a.txt", "second\n");
-    let main = git(&remote.origin, &["rev-parse", "main"]);
+    // The real server lands b's work on top of that landing.
+    remote.serve();
     remote.start_helper(&b);
     assert_eq!(b.start(), folder);
     assert_eq!(git(&folder, &["rev-parse", "HEAD"]), work);
@@ -807,23 +796,7 @@ fn open_work_after_a_helper_restart(format: &str) {
         "{}",
         said.text
     );
-    let landing = {
-        let server = remote.server();
-        std::thread::spawn(move || {
-            let first = server.next_hand_in("claude/agent-b", None);
-            server.answer(
-                "claude/agent-b",
-                &first,
-                &format!(
-                    r#"{{"answer":{{"answer":"run_checks","on":"{main}","checks":["good"]}},"news":[]}}"#
-                ),
-            );
-            server.next_hand_in("claude/agent-b", Some(&first));
-            server.land("claude/agent-b")
-        })
-    };
     let said = b.ask("done");
-    landing.join().unwrap();
     assert_eq!(said.code, 0, "{}", said.text);
     assert_eq!(git(&remote.origin, &["show", "main:a.txt"]), "second");
     assert_eq!(git(&remote.origin, &["show", "main:c.txt"]), "from b");
@@ -840,31 +813,42 @@ fn open_work_is_kept_after_a_helper_restart_sha256() {
 }
 
 fn ten_agents_at_once(format: &str) {
-    // The check lists the top folder, so every landing of a new file asks the others to run it again on top.
-    let mut remote = Remote::with_checks(format, "[checks]\ngood = \"ls; cat a.txt\"\n");
-    remote.serve();
+    // LAND-50 S4: the one check fails on every agent's work, and no agent runs it.
+    let mut remote = Remote::with_checks(format, "[checks]\nbroken = \"cat missing.txt\"\n");
+    // The remote keeps a log of each branch's moves, so each agent's hand-ins can be counted.
+    git(
+        &remote.origin,
+        &["config", "core.logAllRefUpdates", "always"],
+    );
     let start = git(&remote.origin, &["rev-parse", "main"]);
     // Six agents add files of their own; two pairs each add the same file with different lines.
     let files = [
         "f0.txt", "f1.txt", "f2.txt", "f3.txt", "f4.txt", "f5.txt", "x.txt", "x.txt", "y.txt",
         "y.txt",
     ];
-    let agents: Vec<(Agent, &str)> = files
+    let agents: Vec<(Agent, &str, PathBuf, String)> = files
         .iter()
         .enumerate()
-        .map(|(i, file)| (remote.agent(&format!("claude/agent-{i}"), 120), *file))
+        .map(|(i, file)| {
+            let branch = format!("claude/agent-{i}");
+            let agent = remote.agent(&branch, 120);
+            let folder = agent.start();
+            commit(&folder, file, &format!("from agent {i}\n"));
+            (agent, *file, folder, branch)
+        })
         .collect();
-    for (i, (agent, file)) in agents.iter().enumerate() {
-        let folder = agent.start();
-        commit(&folder, file, &format!("from agent {i}\n"));
-    }
 
     // LAND-34 S7: ten agents hand in within the same few seconds.
+    // LAND-50 S3: every hand-in is on its way before the server first looks, so the shared branch moves under all but the first it lands.
     let answers: Vec<Said> = std::thread::scope(|threads| {
         let asking: Vec<_> = agents
             .iter()
-            .map(|(agent, _)| threads.spawn(|| agent.ask("done")))
+            .map(|(agent, ..)| threads.spawn(|| agent.ask("done")))
             .collect();
+        for (_, _, _, branch) in &agents {
+            remote.next_hand_in(branch, None);
+        }
+        remote.serve();
         asking
             .into_iter()
             .map(|asked| asked.join().unwrap())
@@ -872,11 +856,43 @@ fn ten_agents_at_once(format: &str) {
     });
     let log = || fs::read_to_string(remote.place.join("server.log")).unwrap_or_default();
     let mut landed = 0;
-    for (said, file) in answers.iter().zip(files) {
+    for (said, (_, file, folder, branch)) in answers.iter().zip(&agents) {
+        let work = git(folder, &["rev-parse", "HEAD"]);
+        // LAND-50 S1, S2, S3: each agent handed in exactly once, and the helper merged nothing into its folder.
+        let pushes = git(
+            &remote.origin,
+            &[
+                "reflog",
+                "show",
+                "--format=%H",
+                &format!("refs/heads/{branch}"),
+            ],
+        );
+        assert_eq!(pushes.lines().count(), 1, "{branch}: {pushes}");
+        let (_, handed, reported) = remote.hand_in(branch).expect("a hand-in");
+        assert_eq!(handed, work, "{branch}");
+        // LAND-50 S4: done ran no check, so the hand-in reports none.
+        assert_eq!(reported["results"], serde_json::json!([]), "{reported}");
         if said.text.contains("Landed:") {
             landed += 1;
-            assert_eq!(said.code, 0);
+            // LAND-50 S1: it ends as a success with the landing commit, which is on the shared branch and holds the work.
+            assert_eq!(said.code, 0, "{}", said.text);
+            let commit = said
+                .text
+                .split("as commit ")
+                .nth(1)
+                .and_then(|rest| rest.split('.').next())
+                .unwrap_or_else(|| panic!("no landing commit: {}", said.text));
+            git(
+                &remote.origin,
+                &["merge-base", "--is-ancestor", commit, "main"],
+            );
+            assert_eq!(
+                git(&remote.origin, &["rev-parse", &format!("{commit}^2")]),
+                work
+            );
         } else {
+            // LAND-50 S2: a text clash is told once, naming the file, and the work is not landed.
             assert!(
                 file.starts_with('x') || file.starts_with('y'),
                 "agent of {file}: {}{}",
@@ -940,6 +956,8 @@ fn big_hand_in_and_answer(format: &str) {
     }
 
     // LAND-42 S1: a hand-in whose results are well over 128 KiB reaches the remote and lands.
+    let said = a.ask("check");
+    assert_eq!(said.code, 0, "{}", said.text);
     let said = a.ask("done");
     assert!(said.text.contains("Landed:"), "{}", said.text);
     let (_, _, reported) = remote.hand_in("claude/agent-a").expect("a hand-in");

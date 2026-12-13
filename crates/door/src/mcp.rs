@@ -109,7 +109,7 @@ fn tools() -> Value {
         },
         {
             "name": "done",
-            "description": "I am done: hand in the commits in your folder. Landfall merges them onto the newest shared branch, runs only the checks it has no result for, and lands them, or says why not.",
+            "description": "I am done: hand in the commits in your folder. Landfall merges them onto the newest shared branch and lands them at once, with no check run, or says they clash.",
             "inputSchema": none,
         },
         {

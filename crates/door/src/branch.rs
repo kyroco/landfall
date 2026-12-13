@@ -312,6 +312,17 @@ impl Remote {
         }
     }
 
+    /// Whether `head` is `at` or in its history, so a folder at `head` holds
+    /// nothing that `at` does not; a commit the mirror lacks is not.
+    fn holds(&self, at: &CommitId, head: &CommitId) -> bool {
+        at == head
+            || git(
+                &self.mirror,
+                &["merge-base", "--is-ancestor", &head.0, &at.0],
+            )
+            .is_ok()
+    }
+
     /// Each path that changed from `from` to `to`, and whether it was added or
     /// removed, which changes the listing of the folder it is in.
     pub fn changed(&self, from: &CommitId, to: &CommitId) -> Result<Vec<(String, bool)>, String> {
@@ -714,7 +725,7 @@ impl OnBranch {
             })
         };
         let mut head = read_head()?;
-        if head == at {
+        if self.remote.holds(&at, &head) {
             return Err("Your folder has no new commits, so there is nothing to hand in; commit your work in the folder, then say done again.".to_string());
         }
         let mut said = None;
@@ -756,10 +767,14 @@ impl OnBranch {
         }
         let said = said.expect("at least one round");
         if let Told::Landed { commit } = &said.answer {
-            // Landed commits are handed in, so the folder is free to be replaced by a new start.
-            write_given(&self.local.given_at, &folder, &head);
+            // The landing is on the shared branch and holds the folder's commits, so later work starts from it; without it in the mirror, the folder's own commit stands in.
+            let noted = match self.remote.fetch_shared() {
+                Ok(_) => CommitId(commit.clone()),
+                Err(_) => head,
+            };
+            write_given(&self.local.given_at, &folder, &noted);
             if let Some((_, at)) = lock(&self.given).as_mut() {
-                *at = head;
+                *at = noted;
             }
             let mut work = lock(&self.work);
             work.started = None;
@@ -882,7 +897,7 @@ impl OnBranch {
         let (folder, at) = lock(&self.given).clone()?;
         // A folder that is gone or unreadable holds nothing to lose.
         let head = self.local.files.handed_in(&self.agent).ok()?;
-        (head != at).then_some((folder, at))
+        (!self.remote.holds(&at, &head)).then_some((folder, at))
     }
 }
 

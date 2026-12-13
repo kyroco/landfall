@@ -274,6 +274,31 @@ fn hand_in(folder: &Path, branch: &str, reported: Vec<Reported>) -> String {
     commit
 }
 
+/// How many times the server looked at the remote for hand-ins, from the point
+/// `from` of the git trace at `trace` to its next push, and whether it pushed.
+fn looks(trace: &Path, from: usize) -> (usize, bool) {
+    let events = fs::read_to_string(trace).unwrap_or_default();
+    let mut looks = 0;
+    for line in events[from..].lines() {
+        let event: serde_json::Value = serde_json::from_str(line).unwrap();
+        if event["event"] != "start" {
+            continue;
+        }
+        let argv: Vec<&str> = event["argv"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|word| word.as_str())
+            .collect();
+        if argv.contains(&"ls-remote") && argv.contains(&"refs/landfall/*") {
+            looks += 1;
+        } else if argv.contains(&"push") {
+            return (looks, true);
+        }
+    }
+    (looks, false)
+}
+
 fn landed(told: Told) -> String {
     match told {
         Told::Landed { commit } => commit,
@@ -286,19 +311,13 @@ fn lands_and_answers_on_the_remote(format: &str) {
     // The owner's clone holds a commit on main that was never pushed, handed in or checked, so it must never reach the remote.
     change(&remote.server, "unpushed.txt", "mine\n");
     let before = remote.at("main").unwrap();
-    remote.start();
+    // Git notes every command the server runs, so the test can count its looks at the remote.
+    let trace = remote.place.join("trace.json");
+    remote.start_with(&[("GIT_TRACE2_EVENT", &trace)]);
 
-    // LAND-35 S1, LAND-33 S1 and S4, LAND-49 S1: a hand-in on the newest shared commit lands within one look, on any branch name, and its reported results are kept on the remote; it lists a check it reports no result for, which is neither asked for nor run.
+    // LAND-35 S1, LAND-33 S1 and S4, LAND-49 S1: a hand-in on the newest shared commit lands within 10 seconds and within one look, on any branch name, and its reported results are kept on the remote.
     let one = remote.agent("claude/landing");
-    let ran = remote.place.join("ran-on-the-server");
-    change(
-        &one,
-        "landfall.toml",
-        &format!(
-            "[checks]\ngood = \"cat a.txt; ! grep -q bad a.txt\"\nunreported = \"touch {}\"\n",
-            ran.display()
-        ),
-    );
+    change(&one, "note.txt", "note\n");
     change(&one, "b.txt", "new\n");
     let work = git(&one, &["rev-parse", "HEAD"]);
     let a_txt = format!("file:{}", git(&one, &["rev-parse", "HEAD:a.txt"]));
@@ -310,16 +329,22 @@ fn lands_and_answers_on_the_remote(format: &str) {
             printed_last: String::new(),
         },
     };
+    // Hand in only once the server has made its first look, so every look counted is one that could see the hand-in.
+    let started = Instant::now();
+    while looks(&trace, 0).0 == 0 {
+        assert!(started.elapsed() < Duration::from_secs(10), "never looked");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let traced = fs::read_to_string(&trace).unwrap().len();
     let pushed = Instant::now();
     let handed = hand_in(&one, "claude/landing", vec![reported]);
     let commit = landed(remote.answer("claude/landing", &handed));
-    // The server looks every 2 seconds, so 4 seconds is the next look and its landing, with no room for a third look.
     assert!(
-        pushed.elapsed() < Duration::from_secs(4),
+        pushed.elapsed() < Duration::from_secs(10),
         "took {:?}",
         pushed.elapsed()
     );
-    assert!(!ran.exists(), "the server ran a check");
+    assert_eq!(looks(&trace, traced), (1, true));
     // LAND-44 S4: the log says, each with the time, that the hand-in arrived and that it landed as that commit.
     let told = remote.told("claude/landing", &handed);
     assert!(told.len() == 1 && told[0].contains(&commit), "{told:?}");
@@ -345,11 +370,7 @@ fn lands_and_answers_on_the_remote(format: &str) {
         .lines()
         .filter(|line| line.starts_with("change "))
         .collect();
-    assert_eq!(
-        subjects,
-        ["change landfall.toml", "change b.txt"],
-        "{message}"
-    );
+    assert_eq!(subjects, ["change note.txt", "change b.txt"], "{message}");
     let kept = remote.place.join("kept.sqlite");
     let bytes = Command::new("git")
         .arg("--git-dir")

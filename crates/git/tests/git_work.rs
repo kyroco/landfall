@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex};
 use gix::hash::{Kind, ObjectId};
 use gix::objs::tree::EntryKind;
 use gix::refs::transaction::PreviousValue;
-use landfall_core::stand_in::{StandInNews, StandInResults, StandInRunner, StandInWork};
+use landfall_core::stand_in::{
+    StandInMergeStep, StandInNews, StandInResults, StandInRunner, StandInWork,
+};
 use landfall_core::{
     AgentFiles, AgentName, Answer, CommitId, Fault, Flow, Folder, GitWork, Merge, Move, Parts,
     Request,
@@ -286,8 +288,8 @@ impl AgentFiles for AgentRepos {
     }
 }
 
-/// LAND-6: work handed in as a pack is taken in, merged, checked and landed,
-/// and a clash with it names the files and the agent who landed first.
+/// LAND-6: work handed in as a pack is taken in, merged and landed with no
+/// check run, and a clash with it names the files and the agent who landed first.
 fn lands_work_handed_in_as_a_pack(folder: &Path, kind: Kind) {
     let (server, server_git) = repository(&folder.join("server"), kind);
     let start = commit(&server, None, &[("a.txt", LINES), ("b.txt", "b\n")]);
@@ -305,6 +307,7 @@ fn lands_work_handed_in_as_a_pack(folder: &Path, kind: Kind) {
         results: Arc::new(StandInResults::default()),
         files: files.clone(),
         runner: runner.clone(),
+        merger: Arc::new(StandInMergeStep),
         news: Arc::new(StandInNews::default()),
         work: Arc::new(StandInWork::default()),
     })
@@ -339,7 +342,7 @@ fn lands_work_handed_in_as_a_pack(folder: &Path, kind: Kind) {
     };
     assert_eq!(git.tip().unwrap(), landed);
     assert_eq!(parents(&server, &landed), vec![start.0.clone(), ada_work.0]);
-    assert_eq!(runner.runs().len(), 1);
+    assert_eq!(runner.runs().len(), 0);
 
     let (_, pack) = hand_in(&bob, "1\nbob\n3\n4\n5\n6\n7\n8\n9\n");
     assert_eq!(

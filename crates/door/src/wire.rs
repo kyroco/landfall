@@ -184,19 +184,6 @@ impl From<Answer> for Told {
                 files,
                 with: names(with),
             },
-            Answer::CheckFailed {
-                check,
-                printed,
-                with,
-            } => Told::CheckFailed {
-                check: check.0,
-                printed,
-                with: names(with),
-            },
-            Answer::RunChecks { on, checks } => Told::RunChecks {
-                on: on.0,
-                checks: checks.into_iter().map(|check| check.0).collect(),
-            },
             Answer::State {
                 shared,
                 open_work,
@@ -239,15 +226,6 @@ impl From<News> for Heard {
             News::Landed(commit) => Heard::Landed { commit: commit.0 },
             News::Clash { files, with } => Heard::Clash {
                 files,
-                with: names(with),
-            },
-            News::CheckFailed {
-                check,
-                printed,
-                with,
-            } => Heard::CheckFailed {
-                check: check.0,
-                printed,
                 with: names(with),
             },
             News::Nearby { check, with } => Heard::Nearby {

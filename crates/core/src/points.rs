@@ -15,22 +15,6 @@ pub struct CommitId(pub String);
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct AgentName(pub String);
 
-impl AgentName {
-    /// The name of the agent's landing folder, where checks run on a merge at
-    /// landing; no agent has it, since an agent's name is a git branch name at
-    /// most, and git refuses a colon in one.
-    pub fn landing(&self) -> AgentName {
-        AgentName(format!("{}:landing", self.0))
-    }
-
-    /// The agent whose landing folder this name is, or `None` for an agent's own name.
-    pub fn landing_of(&self) -> Option<AgentName> {
-        self.0
-            .strip_suffix(":landing")
-            .map(|name| AgentName(name.to_string()))
-    }
-}
-
 /// The name of one check of the repository, such as a test file.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CheckName(pub String);
@@ -129,12 +113,6 @@ pub enum News {
         files: Vec<String>,
         with: Vec<AgentName>,
     },
-    /// The check failed on the pieces of work together, and `printed` is the end of what it printed.
-    CheckFailed {
-        check: CheckName,
-        printed: String,
-        with: Vec<AgentName>,
-    },
     /// This agent and the agents in `with` are each changing files that this check reads.
     Nearby {
         check: CheckName,
@@ -222,12 +200,6 @@ pub trait AgentFiles: Send + Sync {
         // Only a folder on disk has bytes to hand back.
         Err(Fault(format!("{}'s folder cannot be read", agent.0)))
     }
-    /// Gives `agent` a folder holding commit `at`, whose commits the repository
-    /// the folder comes from may lack and `pack` holds, as a git pack.
-    fn give_with(&self, agent: &AgentName, _at: &CommitId, _pack: &[u8]) -> Result<Folder, Fault> {
-        // Only a folder that can take in a pack can hold a commit it was not cloned with.
-        Err(Fault(format!("{}'s folder cannot take in a pack", agent.0)))
-    }
     /// Runs `command` in the agent's folder and hands back everything it and the
     /// processes it starts read there, each named as `content` names it now.
     fn run(
@@ -246,28 +218,21 @@ pub trait CheckRunner: Send + Sync {
     fn checks(&self, agent: &AgentName) -> Result<Vec<CheckName>, Fault>;
     /// Runs `check` in the agent's folder as it is now.
     fn run_in_folder(&self, agent: &AgentName, check: &CheckName) -> Result<CheckRun, Fault>;
-    /// The checks the repository lists in commit `at`, a merge the agent's
-    /// machine may lack and `pack` holds, as a git pack.
-    fn checks_on(
+}
+
+/// The merge step: what happens to work that git cannot merge as text onto the
+/// shared branch. Work that merges cleanly never comes here.
+pub trait MergeStep: Send + Sync {
+    /// Combines `agent`'s `work` with `onto`, the shared commit it clashed with
+    /// in `files`, and hands back the combined commit, not yet on the shared
+    /// branch, or the files that still clash.
+    fn combine(
         &self,
         agent: &AgentName,
-        at: &CommitId,
-        pack: &[u8],
-    ) -> Result<Vec<CheckName>, Fault>;
-    /// Whether `run_on` runs a check at landing. A runner that does not leaves
-    /// every check with no kept result to the agent, which is told to run it.
-    fn runs_at_landing(&self) -> bool {
-        true
-    }
-    /// Runs `check` on the files of commit `at`, on the machine of `agent`, with
-    /// `pack` holding the commits that machine may lack.
-    fn run_on(
-        &self,
-        agent: &AgentName,
-        check: &CheckName,
-        at: &CommitId,
-        pack: &[u8],
-    ) -> Result<CheckRun, Fault>;
+        onto: &CommitId,
+        work: &CommitId,
+        files: &[String],
+    ) -> Result<Merge, Fault>;
 }
 
 /// Keeping each agent's news until the agent next asks for anything.
@@ -317,6 +282,7 @@ pub struct Parts {
     pub results: Arc<dyn ResultStore>,
     pub files: Arc<dyn AgentFiles>,
     pub runner: Arc<dyn CheckRunner>,
+    pub merger: Arc<dyn MergeStep>,
     pub news: Arc<dyn NewsDesk>,
     pub work: Arc<dyn WorkBook>,
 }

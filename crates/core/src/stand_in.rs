@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use crate::flow::{Flow, Reply, Request};
 use crate::points::{
     AgentFiles, AgentName, CheckName, CheckRun, CheckRunner, CommitId, Fault, Folder, FrontDoor,
-    GitWork, Input, Known, Merge, Move, News, NewsDesk, OpenWork, Parts, ResultStore, WorkBook,
-    counted,
+    GitWork, Input, Known, Merge, MergeStep, Move, News, NewsDesk, OpenWork, Parts, ResultStore,
+    WorkBook, counted,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -47,6 +47,7 @@ impl StandIns {
             results: results.clone(),
             files: agent_files.clone(),
             runner: runner.clone(),
+            merger: Arc::new(StandInMergeStep),
             news: news.clone(),
             work: Arc::new(StandInWork::default()),
         };
@@ -489,24 +490,20 @@ impl CheckRunner for StandInRunner {
     fn run_in_folder(&self, agent: &AgentName, check: &CheckName) -> Result<CheckRun, Fault> {
         self.run(check, &self.files.handed_in(agent)?)
     }
+}
 
-    fn checks_on(
+/// A merge step that combines nothing: work that clashes as text stays a clash.
+pub struct StandInMergeStep;
+
+impl MergeStep for StandInMergeStep {
+    fn combine(
         &self,
         _agent: &AgentName,
-        _at: &CommitId,
-        _pack: &[u8],
-    ) -> Result<Vec<CheckName>, Fault> {
-        Ok(self.checks.clone())
-    }
-
-    fn run_on(
-        &self,
-        _agent: &AgentName,
-        check: &CheckName,
-        at: &CommitId,
-        _pack: &[u8],
-    ) -> Result<CheckRun, Fault> {
-        self.run(check, at)
+        _onto: &CommitId,
+        _work: &CommitId,
+        files: &[String],
+    ) -> Result<Merge, Fault> {
+        Ok(Merge::Clash(files.to_vec()))
     }
 }
 

@@ -147,10 +147,36 @@ impl GitWork for Git {
             .tree
             .write()
             .map_err(fault("write the merged files"))?;
+        // The next agent reads what landed and why from git alone, so the work's own subjects go in the message.
+        let mut message = format!("Land {work}\n");
+        let new_commits = repo
+            .rev_walk([work])
+            .with_hidden([onto])
+            .all()
+            .map_err(fault("list the work's commits"))?;
+        let mut subjects = vec![];
+        for info in new_commits {
+            let info = info.map_err(fault("list the work's commits"))?;
+            let commit = repo
+                .find_commit(info.id)
+                .map_err(fault("find the work's commit"))?;
+            let summary = commit
+                .message()
+                .map_err(fault("read the work's commit"))?
+                .summary()
+                .to_string();
+            subjects.push(summary);
+        }
+        if !subjects.is_empty() {
+            message.push('\n');
+            for subject in subjects.iter().rev() {
+                message.push_str(subject);
+                message.push('\n');
+            }
+        }
         let mut time = gix::date::parse::TimeBuf::default();
         let landfall = landfall();
         let landfall = landfall.to_ref(&mut time);
-        let message = format!("Land {work}");
         let merged = repo
             .new_commit_as(landfall, landfall, message, tree, [onto, work])
             .map_err(fault("write the merge commit"))?;

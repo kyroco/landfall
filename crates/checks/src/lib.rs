@@ -8,9 +8,7 @@ use std::io::Read;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
-use landfall_core::{
-    AgentFiles, AgentName, CheckName, CheckRun, CheckRunner, CommitId, Fault, Input,
-};
+use landfall_core::{AgentFiles, AgentName, CheckName, CheckRun, CheckRunner, Fault, Input};
 
 /// The settings file, at the top of the repository.
 pub const SETTINGS: &str = "landfall.toml";
@@ -18,8 +16,7 @@ pub const SETTINGS: &str = "landfall.toml";
 /// How much of the end of what a check printed is kept.
 const PRINTED_LAST: usize = 16 * 1024;
 
-/// Runs checks in agents' folders: each agent's own folder, and at landing
-/// the agent's landing folder, which holds the merge the server asks about.
+/// Runs checks in each agent's own folder.
 pub struct FolderChecks {
     files: Arc<dyn AgentFiles>,
 }
@@ -28,20 +25,6 @@ impl FolderChecks {
     /// Runs checks in the folders `files` gives.
     pub fn new(files: Arc<dyn AgentFiles>) -> Self {
         FolderChecks { files }
-    }
-
-    /// The agent's landing folder at `at`, given again only when it holds another commit.
-    fn landing_at(
-        &self,
-        agent: &AgentName,
-        at: &CommitId,
-        pack: &[u8],
-    ) -> Result<AgentName, Fault> {
-        let landing = agent.landing();
-        if self.files.handed_in(&landing).ok().as_ref() != Some(at) {
-            self.files.give_with(&landing, at, pack)?;
-        }
-        Ok(landing)
     }
 }
 
@@ -52,27 +35,6 @@ impl CheckRunner for FolderChecks {
 
     fn run_in_folder(&self, agent: &AgentName, check: &CheckName) -> Result<CheckRun, Fault> {
         run(&*self.files, agent, check)
-    }
-
-    fn checks_on(
-        &self,
-        agent: &AgentName,
-        at: &CommitId,
-        pack: &[u8],
-    ) -> Result<Vec<CheckName>, Fault> {
-        let landing = self.landing_at(agent, at, pack)?;
-        names(&*self.files, &landing)
-    }
-
-    fn run_on(
-        &self,
-        agent: &AgentName,
-        check: &CheckName,
-        at: &CommitId,
-        pack: &[u8],
-    ) -> Result<CheckRun, Fault> {
-        let landing = self.landing_at(agent, at, pack)?;
-        run(&*self.files, &landing, check)
     }
 }
 

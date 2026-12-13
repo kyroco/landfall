@@ -1,4 +1,5 @@
-//! The flow: take work in, merge it, look up the checks, land it or tell the agent.
+//! The flow: take work in, merge it, land it or tell the agent. No check is
+//! looked up or run to land work; checks belong to the agent's own folder.
 //! It knows each part only by the point it fills.
 
 use std::collections::{BTreeMap, HashMap};
@@ -50,22 +51,11 @@ pub enum Answer {
     Checks(Vec<CheckAnswer>),
     /// The work is on the shared branch as `commit`.
     Landed { commit: CommitId },
-    /// The work changed the same lines as the agents in `with`, in these files.
+    /// The work changed the same lines as the agents in `with`, in these files,
+    /// and the merge step could not combine them.
     Clash {
         files: Vec<String>,
         with: Vec<AgentName>,
-    },
-    /// The check failed on this work together with the agents' in `with`.
-    CheckFailed {
-        check: CheckName,
-        printed: String,
-        with: Vec<AgentName>,
-    },
-    /// Not landed: these checks have no kept result for the work merged onto
-    /// the shared commit `on`, and the agent runs them on top of it, then hands in again.
-    RunChecks {
-        on: CommitId,
-        checks: Vec<CheckName>,
     },
     /// The shared branch's newest commit, the asker's open work, and every
     /// other agent with open work.
@@ -107,15 +97,6 @@ pub struct Reply {
 /// How long a "wait for news" stays open when nothing happens, unless the
 /// program that builds the flow sets another limit.
 pub const WAIT_LIMIT: Duration = Duration::from_secs(30);
-
-/// Why a landing stopped short of moving the shared branch.
-enum Stop {
-    Clash(Vec<String>),
-    /// The check, what it printed last, and everything its failing run read.
-    Failed(CheckName, String, Vec<Input>),
-    /// These checks have no kept result, and the runner does not run checks at landing.
-    RunFirst(Vec<CheckName>),
-}
 
 /// The open "wait for news" requests: how many each agent has open, and the
 /// news about the agent's own work handed to them and to no one else.
@@ -312,24 +293,20 @@ impl Flow {
         let work = self.parts.files.handed_in(agent)?;
         let landed = loop {
             let tip = self.parts.git.tip()?;
-            let stop = match self.parts.git.merge(&tip, &work)? {
-                Merge::Clash(files) => Stop::Clash(files),
-                Merge::Merged(merged) => match self.first_failing_check(agent, &tip, &merged)? {
-                    Some(stop) => stop,
-                    None => {
-                        if self.land(agent, &tip, &merged)? == Move::Moved {
-                            break merged;
-                        }
-                        // Someone landed between our merge and our move, so merge onto their work and look again.
-                        continue;
+            let merged = match self.parts.git.merge(&tip, &work)? {
+                Merge::Merged(merged) => merged,
+                // Only work git cannot merge as text goes to the merge step, so clean work never waits on it.
+                Merge::Clash(files) => {
+                    match self.parts.merger.combine(agent, &tip, &work, &files)? {
+                        Merge::Merged(combined) => combined,
+                        Merge::Clash(files) => return self.tell_clash(agent, &tip, files),
                     }
-                },
+                }
             };
-            if let Stop::RunFirst(checks) = stop {
-                // Nothing failed and nobody else's work is in question, so only the agent hears of it.
-                return Ok(Answer::RunChecks { on: tip, checks });
+            if self.land(agent, &tip, &merged)? == Move::Moved {
+                break merged;
             }
-            return self.tell_both(agent, &tip, stop);
+            // Someone landed between our merge and our move, so merge onto their work and land again.
         };
         self.tell_if_waiting(agent, News::Landed(landed.clone()));
         Ok(Answer::Landed { commit: landed })
@@ -505,47 +482,36 @@ impl Flow {
         Ok(moved)
     }
 
-    /// Answers the agent that said it was done, and keeps the same news, with
-    /// that agent's name, for every agent whose landed work it met.
-    fn tell_both(&self, agent: &AgentName, tip: &CommitId, stop: Stop) -> Result<Answer, Fault> {
-        let read = match &stop {
-            Stop::Clash(files) => files
-                .iter()
-                .map(|path| Input {
-                    path: path.clone(),
-                    content: None,
-                    looked: false,
-                })
-                .collect(),
-            Stop::Failed(_, _, read) => read.clone(),
-            Stop::RunFirst(_) => vec![],
-        };
+    /// Answers the agent that said it was done with the clash, and keeps the
+    /// same news, with that agent's name, for every agent whose landed work it met.
+    fn tell_clash(
+        &self,
+        agent: &AgentName,
+        tip: &CommitId,
+        files: Vec<String>,
+    ) -> Result<Answer, Fault> {
+        let read: Vec<Input> = files
+            .iter()
+            .map(|path| Input {
+                path: path.clone(),
+                content: None,
+                looked: false,
+            })
+            .collect();
         let with = self.met(agent, tip, &read)?;
-        let news = |with: Vec<AgentName>| match &stop {
-            Stop::Clash(files) => News::Clash {
-                files: files.clone(),
-                with,
-            },
-            Stop::Failed(check, printed, _) => News::CheckFailed {
-                check: check.clone(),
-                printed: printed.clone(),
-                with,
-            },
-            Stop::RunFirst(_) => unreachable!("done answers RunFirst itself"),
-        };
         for other in &with {
-            self.tell(other, news(vec![agent.clone()]))?;
+            let news = News::Clash {
+                files: files.clone(),
+                with: vec![agent.clone()],
+            };
+            self.tell(other, news)?;
         }
-        self.tell_if_waiting(agent, news(with.clone()));
-        Ok(match stop {
-            Stop::Clash(files) => Answer::Clash { files, with },
-            Stop::Failed(check, printed, _) => Answer::CheckFailed {
-                check,
-                printed,
-                with,
-            },
-            Stop::RunFirst(_) => unreachable!("done answers RunFirst itself"),
-        })
+        let news = News::Clash {
+            files: files.clone(),
+            with: with.clone(),
+        };
+        self.tell_if_waiting(agent, news);
+        Ok(Answer::Clash { files, with })
     }
 
     /// The agents who landed after `agent` started and up to `tip`, the shared
@@ -585,47 +551,6 @@ impl Flow {
             }
         }
         Ok(with)
-    }
-
-    /// Looks up every check on the merged files, runs only those with no kept
-    /// result, and gives the first that fails, what it printed, and every path
-    /// that run read; or, when the runner does not run checks at landing, every
-    /// check with no kept result.
-    fn first_failing_check(
-        &self,
-        agent: &AgentName,
-        tip: &CommitId,
-        merged: &CommitId,
-    ) -> Result<Option<Stop>, Fault> {
-        let git = &self.parts.git;
-        let runner = &self.parts.runner;
-        // The agent's machine holds the shared branch up to `tip` at least, so the merge's own commits are all it lacks.
-        let pack = git.pack(merged, Some(tip))?;
-        let mut unknown = vec![];
-        for check in runner.checks_on(agent, merged, &pack)? {
-            let known = self
-                .parts
-                .results
-                .lookup(&check, &mut |path| git.content(merged, path))?;
-            let (printed, read) = match known {
-                Known::Passed { .. } => continue,
-                Known::Failed { printed, read } => (printed, read),
-                Known::Unknown if !runner.runs_at_landing() => {
-                    unknown.push(check);
-                    continue;
-                }
-                Known::Unknown => {
-                    let run = runner.run_on(agent, &check, merged, &pack)?;
-                    self.parts.results.keep(&check, &run)?;
-                    if run.passed {
-                        continue;
-                    }
-                    (run.printed_last, run.inputs)
-                }
-            };
-            return Ok(Some(Stop::Failed(check, printed, read)));
-        }
-        Ok((!unknown.is_empty()).then_some(Stop::RunFirst(unknown)))
     }
 
     fn state(&self, agent: &AgentName) -> Result<Answer, Fault> {

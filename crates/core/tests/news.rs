@@ -1,5 +1,5 @@
-// An agent hears news at once: its work landed, a clash or a failed check with
-// other work, or another agent changing files the same check reads (LAND-8).
+// An agent hears news at once: its work landed, a clash with other work, or
+// another agent changing files the same check reads (LAND-8).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -171,37 +171,6 @@ fn scenario_1_an_open_wait_hears_at_once_that_the_agents_work_landed() {
 
     assert_eq!(news(waited), vec![News::Landed(landed)]);
     assert_eq!(s.ask(&ada, Request::State).news, vec![], "told once");
-}
-
-#[test]
-fn scenario_2_an_open_wait_hears_at_once_of_a_check_that_failed_with_later_work() {
-    let s = setup();
-    let (ada, bob) = (agent("ada"), agent("bob"));
-    s.work(&ada, "a.txt", "a2");
-    s.work(&bob, "b.txt", "b2");
-    s.landed(&ada);
-    // Each change passes alone; together they fail.
-    s.stand_ins.runner.fail("both");
-
-    let (waited, bob_told) = s.wait_while(&ada, || s.ask(&bob, Request::Done(vec![])));
-
-    assert_eq!(
-        news(waited),
-        vec![News::CheckFailed {
-            check: check("both"),
-            printed: "both failed".to_string(),
-            with: vec![bob.clone()],
-        }]
-    );
-    assert_eq!(
-        bob_told.answer,
-        Answer::CheckFailed {
-            check: check("both"),
-            printed: "both failed".to_string(),
-            with: vec![ada.clone()],
-        }
-    );
-    assert_eq!(bob_told.news, vec![], "bob is told once, in his answer");
 }
 
 #[test]
@@ -391,29 +360,6 @@ fn scenario_5_a_wait_with_nothing_to_tell_ends_with_no_news_and_can_be_asked_aga
             with: vec![bob.clone()],
         }])
     );
-}
-
-#[test]
-fn a_new_name_in_a_folder_a_check_only_passed_through_names_no_one_in_a_failure() {
-    let s = passing_through_docs();
-    let (ada, bob) = (agent("ada"), agent("bob"));
-    s.work(&ada, "c.txt", "c2");
-    s.work(&bob, "docs/b.txt", "b");
-    s.landed(&bob);
-    s.stand_ins.runner.fail("c");
-
-    let ada_told = s.ask(&ada, Request::Done(vec![]));
-
-    // Bob only added a name to a folder the check passed through, which cannot change what the check did.
-    assert_eq!(
-        ada_told.answer,
-        Answer::CheckFailed {
-            check: check("c"),
-            printed: "c failed".to_string(),
-            with: vec![],
-        }
-    );
-    assert_eq!(s.ask(&bob, Request::State).news, vec![]);
 }
 
 #[test]

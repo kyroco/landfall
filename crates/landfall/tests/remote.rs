@@ -288,7 +288,7 @@ fn lands_and_answers_on_the_remote(format: &str) {
     let before = remote.at("main").unwrap();
     remote.start();
 
-    // LAND-35 S1, LAND-33 S1 and S4: with the server started by plain `start` in a clone, a hand-in lands within 10 seconds, on any branch name, and its reported results are kept on the remote.
+    // LAND-35 S1, LAND-33 S1 and S4, LAND-49 S1: a hand-in on the newest shared commit lands within 10 seconds, on any branch name, and its reported results are kept on the remote.
     let one = remote.agent("claude/landing");
     change(&one, "b.txt", "new\n");
     let work = git(&one, &["rev-parse", "HEAD"]);
@@ -328,6 +328,12 @@ fn lands_and_answers_on_the_remote(format: &str) {
         git(&remote.github, &["show", &format!("{commit}:b.txt")]),
         "new"
     );
+    // LAND-49 S6: the landing's message carries the subject of the agent's own commit.
+    let message = git(&remote.github, &["log", "-1", "--format=%B", &commit]);
+    assert!(
+        message.lines().any(|line| line == "change b.txt"),
+        "{message}"
+    );
     let kept = remote.place.join("kept.sqlite");
     let bytes = Command::new("git")
         .arg("--git-dir")
@@ -345,7 +351,7 @@ fn lands_and_answers_on_the_remote(format: &str) {
         .unwrap();
     assert!(matches!(known, Known::Passed { .. }), "{known:?}");
 
-    // LAND-33 S3: a check whose kept result failed on the merge's files is named, with what it printed.
+    // LAND-49 S5: a hand-in whose reported check failed on exactly the files it lands with is not looked up and lands.
     let bad = remote.agent("claude/bad");
     change(&bad, "a.txt", "one\nbad\nthree\n");
     let failed = Reported {
@@ -361,16 +367,12 @@ fn lands_and_answers_on_the_remote(format: &str) {
         },
     };
     let handed = hand_in(&bad, "claude/bad", vec![failed]);
-    match remote.answer("claude/bad", &handed) {
-        Told::CheckFailed { check, printed, .. } => {
-            assert_eq!(check, "good");
-            assert!(printed.contains("bad"), "{printed}");
-        }
-        other => panic!("not a failed check: {other:?}"),
-    }
-    assert_eq!(remote.at("main"), Some(commit.clone()));
-    // LAND-44 S5: a hand-in sent back, or refused, gets one line in the log.
-    remote.told_once("claude/bad", &handed, "sent back");
+    let bad_landed = landed(remote.answer("claude/bad", &handed));
+    assert_eq!(
+        git(&remote.github, &["show", &format!("{bad_landed}:a.txt")]),
+        "one\nbad\nthree"
+    );
+    // LAND-44 S5: a hand-in refused gets one line in the log.
     let odd = remote.agent("claude/odd");
     change(&odd, "d.txt", "odd\n");
     let handed = git(
@@ -406,7 +408,7 @@ fn lands_and_answers_on_the_remote(format: &str) {
     let someone = remote.agent("someone");
     git(&someone, &["reset", "-q", "--hard", &before]);
     change(&someone, "theirs.txt", "theirs\n");
-    git(&someone, &["merge", "-q", "--no-edit", &commit]);
+    git(&someone, &["merge", "-q", "--no-edit", &bad_landed]);
     git(&someone, &["push", "-q", "origin", "HEAD:main"]);
     remote.start();
     let after = remote.agent("claude/after");
@@ -427,13 +429,23 @@ fn a_hand_in_lands_and_is_answered_on_the_remote_sha256() {
 fn hand_ins_that_clash(format: &str) {
     let mut remote = Remote::new(format);
     remote.start();
-    // LAND-33 S2: two hand-ins change the same line; one lands, and the other's answer names the clash and the file.
+    // LAND-33 S2, LAND-49 S4: two hand-ins change the same line; one lands, the other goes to the merge step, whose stand-in answers with the clash and the file, and a third that clashes with neither lands beside them.
     let two = remote.agent("claude/two");
     let three = remote.agent("claude/three");
+    let nine = remote.agent("claude/nine");
     change(&two, "a.txt", "one\nTWO\nthree\n");
     change(&three, "a.txt", "one\n2\nthree\n");
+    change(&nine, "nine.txt", "nine\n");
     let handed_two = hand_in(&two, "claude/two", vec![]);
     let handed_three = hand_in(&three, "claude/three", vec![]);
+    let nine_landed = landed(remote.answer("claude/nine", &hand_in(&nine, "claude/nine", vec![])));
+    assert_eq!(
+        git(
+            &remote.github,
+            &["show", &format!("{nine_landed}:nine.txt")]
+        ),
+        "nine"
+    );
     let answers = [
         remote.answer("claude/two", &handed_two),
         remote.answer("claude/three", &handed_three),
@@ -489,13 +501,36 @@ fn hand_ins_while_stopped(format: &str) {
         std::thread::sleep(Duration::from_millis(50));
     }
     remote.stop();
-    // LAND-33 S5: three hand-ins arrive while the server is stopped; each is answered once it starts, and none lands twice.
+    // LAND-33 S5, LAND-49 S3: three hand-ins arrive while the server is stopped, so it sees them in one look; each lands once it starts, though four moved a.txt, which the check five and six report read, and none lands twice.
+    let a_txt = format!("file:{}", git(&remote.server, &["rev-parse", "HEAD:a.txt"]));
     let mut handed = vec![];
     let mut folders = vec![];
-    for name in ["claude/four", "claude/five", "claude/six"] {
+    for (name, file) in [
+        ("claude/four", "a.txt"),
+        ("claude/five", "five.txt"),
+        ("claude/six", "six.txt"),
+    ] {
         let folder = remote.agent(name);
-        change(&folder, &format!("{}.txt", &name[7..]), "mine\n");
-        handed.push((name, hand_in(&folder, name, vec![])));
+        let text = if file == "a.txt" {
+            "ONE\ntwo\nthree\n"
+        } else {
+            "mine\n"
+        };
+        change(&folder, file, text);
+        let reported = Reported {
+            check: "good".to_string(),
+            ran: Ran {
+                passed: true,
+                inputs: vec![("a.txt".to_string(), Some(a_txt.clone()), false)],
+                printed_last: String::new(),
+            },
+        };
+        let reported = if file == "a.txt" {
+            vec![]
+        } else {
+            vec![reported]
+        };
+        handed.push((name, hand_in(&folder, name, reported)));
         folders.push(folder);
     }
     // The server was stopped after it landed four's work and before it wrote the answer.
@@ -568,10 +603,10 @@ fn hand_ins_while_stopped_are_answered_once_sha256() {
     hand_ins_while_stopped("sha256");
 }
 
-fn runs_nothing_from_a_hand_in(format: &str) {
+fn lands_a_clean_merge_and_runs_nothing(format: &str) {
     let mut remote = Remote::new(format);
     remote.start();
-    // LAND-33 S6: a hand-in that changes landfall.toml and a check's code makes the server run nothing, and its answer names the checks to run on top of the shared commit.
+    // LAND-49 S2 and S5, LAND-33 S6: other work landed in a file this hand-in also changed and its check read; git merges the two as text, so it lands as merged, the server runs nothing, and the answer is never to run checks.
     let seven = remote.agent("claude/seven");
     let ran = remote.place.join("ran-on-the-server");
     fs::write(
@@ -579,6 +614,7 @@ fn runs_nothing_from_a_hand_in(format: &str) {
         format!("touch {}\ncat a.txt\n", ran.display()),
     )
     .unwrap();
+    fs::write(seven.join("a.txt"), "ONE\ntwo\nthree\n").unwrap();
     change(
         &seven,
         "landfall.toml",
@@ -601,34 +637,32 @@ fn runs_nothing_from_a_hand_in(format: &str) {
             printed_last: String::new(),
         },
     };
-    // Another agent lands a change to a file the check reads first.
     let eight = remote.agent("claude/eight");
     change(&eight, "a.txt", "one\ntwo\nthree\nfour\n");
     let handed = hand_in(&eight, "claude/eight", vec![]);
     let shared = landed(remote.answer("claude/eight", &handed));
     let handed = hand_in(&seven, "claude/seven", vec![reported]);
-    let answer = remote.answer_json("claude/seven", &handed);
+    let commit = landed(remote.answer("claude/seven", &handed));
     assert!(!ran.exists(), "the server ran the hand-in's check");
-    assert_eq!(answer["answer"]["answer"], "run_checks", "{answer}");
-    assert_eq!(answer["answer"]["on"], shared.as_str(), "{answer}");
     assert_eq!(
-        answer["answer"]["checks"],
-        serde_json::json!(["good"]),
-        "{answer}"
+        git(&remote.github, &["log", "-1", "--format=%P", &commit]),
+        format!("{shared} {}", git(&seven, &["rev-parse", "HEAD"]))
     );
-    assert_eq!(remote.at("main"), Some(shared));
-    // LAND-44 S5: sent back to run its checks, it gets one line in the log.
-    remote.told_once("claude/seven", &handed, "sent back to run");
+    assert_eq!(
+        git(&remote.github, &["show", &format!("{commit}:a.txt")]),
+        "ONE\ntwo\nthree\nfour"
+    );
+    remote.told_once("claude/seven", &handed, "landed");
 }
 
 #[test]
-fn a_hand_in_runs_nothing_on_the_server_sha1() {
-    runs_nothing_from_a_hand_in("sha1");
+fn a_clean_merge_lands_and_runs_nothing_on_the_server_sha1() {
+    lands_a_clean_merge_and_runs_nothing("sha1");
 }
 
 #[test]
-fn a_hand_in_runs_nothing_on_the_server_sha256() {
-    runs_nothing_from_a_hand_in("sha256");
+fn a_clean_merge_lands_and_runs_nothing_on_the_server_sha256() {
+    lands_a_clean_merge_and_runs_nothing("sha256");
 }
 
 fn an_old_setup_is_taken_away(format: &str) {

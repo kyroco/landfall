@@ -46,11 +46,7 @@ impl LinuxFolders {
     }
 
     fn places(&self, agent: &AgentName) -> Result<(PathBuf, PathBuf), Fault> {
-        let (name, root) = match agent.landing_of() {
-            // A name starting with a dot is never an agent's, so landing folders never meet an agent's own.
-            Some(owner) => (owner.0, self.root.join(".landing")),
-            None => (agent.0.clone(), self.root.clone()),
-        };
+        let name = &agent.0;
         // The name becomes a folder name, so it must not climb out of the root or hide.
         if name.is_empty() || name.starts_with('.') || name.contains('/') || name.contains('\0') {
             return Err(Fault(format!(
@@ -58,17 +54,12 @@ impl LinuxFolders {
                 agent.0
             )));
         }
-        Ok((root.join(&name), root.join(".landfall").join(&name)))
+        Ok((self.root.join(name), self.root.join(".landfall").join(name)))
     }
 }
 
 impl LinuxFolders {
-    fn give_from(
-        &self,
-        agent: &AgentName,
-        at: &CommitId,
-        pack: Option<&[u8]>,
-    ) -> Result<Folder, Fault> {
+    fn give_from(&self, agent: &AgentName, at: &CommitId) -> Result<Folder, Fault> {
         let (folder, checkout) = self.places(agent)?;
         let mut served = self.served();
         // Starting work again gives a fresh folder, so the old one is taken down first.
@@ -79,7 +70,7 @@ impl LinuxFolders {
             std::fs::remove_dir_all(&checkout)
                 .map_err(|e| fault("could not clear the old checkout", &checkout, e))?;
         }
-        checkout::clone_at(&self.source, &checkout, at, pack)?;
+        checkout::clone_at(&self.source, &checkout, at)?;
         self.serve(&mut served, agent, &checkout, &folder)?;
         Ok(Folder(folder.to_string_lossy().into_owned()))
     }
@@ -148,11 +139,7 @@ fn let_go(folder: &Path) {
 
 impl AgentFiles for LinuxFolders {
     fn give(&self, agent: &AgentName, at: &CommitId) -> Result<Folder, Fault> {
-        self.give_from(agent, at, None)
-    }
-
-    fn give_with(&self, agent: &AgentName, at: &CommitId, pack: &[u8]) -> Result<Folder, Fault> {
-        self.give_from(agent, at, Some(pack))
+        self.give_from(agent, at)
     }
 
     fn handed_in(&self, agent: &AgentName) -> Result<CommitId, Fault> {

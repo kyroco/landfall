@@ -7,8 +7,9 @@
 //!
 //! On the server, `HandIns` fills `AgentFiles` with the work each agent handed
 //! in, and `ReportedChecks` fills `CheckRunner` with the checks it reported. The
-//! server runs no command and no code of the repository: a check with no kept
-//! result for the merge is left to the agent, which is told to run it.
+//! server runs no command and no code of the repository, and looks up no check
+//! to land work: the results an agent reports are kept for other agents' own
+//! checks (ADR-0029).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
@@ -601,18 +602,10 @@ impl RemoteDoor {
 fn told(branch: &str, said: &Said) {
     let line = match &said.answer {
         Told::Landed { commit } => format!("{branch} landed as {commit}."),
-        Told::RunChecks { checks, .. } => format!(
-            "{branch} was sent back to run {} check{}.",
-            checks.len(),
-            if checks.len() == 1 { "" } else { "s" }
-        ),
         Told::Clash { with, .. } if with.is_empty() => {
             format!("{branch} clashed with work already on the shared branch.")
         }
         Told::Clash { with, .. } => format!("{branch} clashed with {}.", with.join(", ")),
-        Told::CheckFailed { check, .. } => {
-            format!("{branch} was sent back: its check {check} failed.")
-        }
         Told::Refused { why } => format!("{branch} was refused: {why}."),
         _ => return,
     };
@@ -678,29 +671,6 @@ impl CheckRunner for ReportedChecks {
     }
 
     fn run_in_folder(&self, _agent: &AgentName, _check: &CheckName) -> Result<CheckRun, Fault> {
-        Err(ReportedChecks::not_here())
-    }
-
-    fn checks_on(
-        &self,
-        agent: &AgentName,
-        _at: &CommitId,
-        _pack: &[u8],
-    ) -> Result<Vec<CheckName>, Fault> {
-        Ok(self.checks_of(agent))
-    }
-
-    fn runs_at_landing(&self) -> bool {
-        false
-    }
-
-    fn run_on(
-        &self,
-        _agent: &AgentName,
-        _check: &CheckName,
-        _at: &CommitId,
-        _pack: &[u8],
-    ) -> Result<CheckRun, Fault> {
         Err(ReportedChecks::not_here())
     }
 }

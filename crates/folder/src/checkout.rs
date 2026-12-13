@@ -8,33 +8,15 @@ use std::sync::atomic::AtomicBool;
 use gix::refs::transaction::PreviousValue;
 use landfall_core::{CommitId, Fault};
 
-/// Clones `source` into `into`, takes in `pack` when there is one, and checks
-/// out commit `at` on the branch the clone starts on, so the agent works on
-/// that branch as it always would.
-pub fn clone_at(
-    source: &str,
-    into: &Path,
-    at: &CommitId,
-    pack: Option<&[u8]>,
-) -> Result<(), Fault> {
+/// Clones `source` into `into` and checks out commit `at` on the branch the
+/// clone starts on, so the agent works on that branch as it always would.
+pub fn clone_at(source: &str, into: &Path, at: &CommitId) -> Result<(), Fault> {
     let stop = AtomicBool::new(false);
     let mut clone = gix::prepare_clone(source, into).map_err(|e| failed("prepare the clone", e))?;
     let (mut checkout, _) = clone
         .fetch_then_checkout(gix::progress::Discard, &stop)
         .map_err(|e| failed("fetch", e))?;
     let repo = checkout.repo();
-    if let Some(pack) = pack {
-        gix_pack::Bundle::write_to_directory(
-            &mut &*pack,
-            Some(&repo.objects.store_ref().path().join("pack")),
-            &mut gix::progress::Discard,
-            &stop,
-            Some(&repo.objects),
-            repo.object_hash(),
-            Default::default(),
-        )
-        .map_err(|e| failed("take in the commits the clone lacks", e))?;
-    }
     let commit =
         gix::ObjectId::from_hex(at.0.as_bytes()).map_err(|e| failed("read the commit id", e))?;
     repo.find_commit(commit)

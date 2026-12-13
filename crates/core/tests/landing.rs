@@ -1,21 +1,20 @@
-// Work lands by a merge and a lookup, with no line (LAND-6). The agent's
-// folder and the check runner are stand-ins until LAND-2 and LAND-5 land.
+// Work lands by a merge alone, with no line and no check (LAND-6, LAND-49),
+// on the stand-in parts.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use landfall_core::stand_in::{StandInGit, StandIns};
 use landfall_core::{
-    AgentName, Answer, CheckName, Checks, CommitId, Fault, Flow, GitWork, Merge, Move, News, Parts,
-    Request,
+    AgentName, Answer, CommitId, Fault, Flow, GitWork, Merge, Move, News, Parts, Request,
 };
 
 /// What a held landing waits for.
 type Until = Box<dyn Fn() -> bool + Send>;
 
 /// The stand-in git part, except that it notes every merge, and an agent's
-/// landing can be stopped just after its merge, where its checks would be
-/// looked up or run, until something else has happened.
+/// landing can be stopped just after its merge, before it moves the shared
+/// branch, until something else has happened.
 struct HeldGit {
     inner: Arc<StandInGit>,
     holds: Mutex<Vec<(CommitId, Until)>>,
@@ -146,10 +145,6 @@ fn agent(name: &str) -> AgentName {
     AgentName(name.to_string())
 }
 
-fn check(name: &str) -> CheckName {
-    CheckName(name.to_string())
-}
-
 impl Setup {
     fn ask(&self, agent: &AgentName, request: Request) -> Answer {
         self.flow.handle(agent, request).unwrap().answer
@@ -165,17 +160,6 @@ impl Setup {
             .files
             .edit_and_commit(agent, path, content)
             .unwrap()
-    }
-
-    /// Runs every check the way the agent would before it says it is done.
-    fn run_checks(&self, agent: &AgentName, checks: &[&str]) {
-        for name in checks {
-            let answer = self.ask(agent, Request::RunCheck(Checks::One(check(name))));
-            assert!(
-                matches!(&answer, Answer::Checks(ran) if ran.len() == 1 && ran[0].passed),
-                "{answer:?}"
-            );
-        }
     }
 
     fn runs(&self) -> usize {
@@ -213,10 +197,6 @@ fn scenario_1_work_that_meets_nothing_lands_at_once_with_no_check_and_no_wait() 
     let ada_work = s.work(&ada, "a.txt", "a2");
     s.work(&bob, "c.txt", "c2");
     s.work(&cy, "x.txt", "x2");
-    for who in [&ada, &bob, &cy] {
-        s.run_checks(who, &["a", "b", "c", "both"]);
-    }
-    let runs = s.runs();
 
     // Ada's landing stops after her merge until Bob and Cy have landed, so neither waited for her.
     let landings = s.git.landings.clone();
@@ -233,7 +213,11 @@ fn scenario_1_work_that_meets_nothing_lands_at_once_with_no_check_and_no_wait() 
     for answer in answers {
         s.landed(answer);
     }
-    assert_eq!(s.runs(), runs, "no check runs at landing");
+    assert_eq!(
+        s.runs(),
+        0,
+        "no check runs at landing, though none has a kept result"
+    );
     let files = s.stand_ins.git.files(&s.tip()).unwrap();
     assert_eq!(
         (
@@ -244,68 +228,6 @@ fn scenario_1_work_that_meets_nothing_lands_at_once_with_no_check_and_no_wait() 
         ("a2", "c2", "x2")
     );
     assert_eq!(*s.git.landings.lock().unwrap(), 3);
-}
-
-#[test]
-fn scenario_2_work_that_meets_landed_work_runs_only_the_check_both_reach() {
-    let s = setup();
-    let (ada, bob) = (agent("ada"), agent("bob"));
-    s.work(&ada, "a.txt", "a2");
-    s.work(&bob, "b.txt", "b2");
-    s.run_checks(&ada, &["a", "b", "c", "both"]);
-    s.run_checks(&bob, &["a", "b", "c", "both"]);
-    s.landed(s.ask(&ada, done()));
-    let runs = s.runs();
-
-    let landed = s.landed(s.ask(&bob, done()));
-
-    assert_eq!(s.runs(), runs + 1);
-    assert_eq!(s.stand_ins.runner.runs()[runs], (check("both"), landed));
-}
-
-#[test]
-fn scenarios_3_and_7_a_check_that_fails_together_stops_both_and_the_fix_lands() {
-    let s = setup();
-    let (ada, bob) = (agent("ada"), agent("bob"));
-    s.work(&ada, "a.txt", "a2");
-    s.work(&bob, "b.txt", "b2");
-    s.run_checks(&ada, &["a", "b", "c", "both"]);
-    s.run_checks(&bob, &["a", "b", "c", "both"]);
-    let ada_landed = s.landed(s.ask(&ada, done()));
-
-    // Each change passed alone; together they fail.
-    s.stand_ins.runner.fail("both");
-    let answer = s.ask(&bob, done());
-
-    assert_eq!(
-        answer,
-        Answer::CheckFailed {
-            check: check("both"),
-            printed: "both failed".to_string(),
-            with: vec![ada.clone()],
-        }
-    );
-    assert_eq!(s.tip(), ada_landed);
-    assert_eq!(
-        s.news(&ada),
-        vec![News::CheckFailed {
-            check: check("both"),
-            printed: "both failed".to_string(),
-            with: vec![bob.clone()],
-        }]
-    );
-    assert_eq!(s.news(&bob), vec![], "bob was told in his answer");
-
-    // Scenario 7: Bob fixes his file, says done again, and lands by the same rules.
-    s.stand_ins
-        .files
-        .edit_and_commit(&bob, "b.txt", "b3")
-        .unwrap();
-    s.stand_ins.runner.pass("both");
-    let runs = s.runs();
-    let landed = s.landed(s.ask(&bob, done()));
-    assert_eq!(s.runs(), runs + 2, "b and both read the fixed file");
-    assert_eq!(s.tip(), landed);
 }
 
 #[test]
@@ -341,44 +263,12 @@ fn scenarios_4_and_7_a_clash_stops_both_and_the_fix_lands() {
 }
 
 #[test]
-fn scenario_5_a_check_nobody_ran_runs_before_the_work_lands() {
-    let s = setup();
-    let ada = agent("ada");
-    s.work(&ada, "a.txt", "a2");
-    s.run_checks(&ada, &["b", "c", "both"]);
-    let runs = s.runs();
-
-    let landed = s.landed(s.ask(&ada, done()));
-
-    assert_eq!(s.runs(), runs + 1);
-    assert_eq!(s.stand_ins.runner.runs()[runs], (check("a"), landed));
-
-    // And a check that fails when it runs at landing keeps the work off the shared branch.
-    let bob = agent("bob");
-    s.work(&bob, "c.txt", "c2");
-    s.stand_ins.runner.fail("c");
-    let tip = s.tip();
-    assert_eq!(
-        s.ask(&bob, done()),
-        Answer::CheckFailed {
-            check: check("c"),
-            printed: "c failed".to_string(),
-            with: vec![],
-        }
-    );
-    assert_eq!(s.tip(), tip);
-}
-
-#[test]
 fn scenario_6_work_merged_on_a_branch_that_moved_is_merged_again_by_landfall() {
     let s = setup();
     let (ada, bob) = (agent("ada"), agent("bob"));
     let ada_work = s.work(&ada, "a.txt", "a2");
     let bob_work = s.work(&bob, "b.txt", "b2");
-    s.run_checks(&ada, &["a", "b", "c", "both"]);
-    s.run_checks(&bob, &["a", "b", "c", "both"]);
     let start = s.tip();
-    let runs = s.runs();
 
     // Bob waits until Ada has merged, so both merges are made on the same
     // shared commit, and Ada waits until Bob has landed.
@@ -408,73 +298,5 @@ fn scenario_6_work_merged_on_a_branch_that_moved_is_merged_again_by_landfall() {
         vec![bob_landed, ada_work]
     );
     assert_eq!(s.tip(), ada_landed);
-    // Every check was looked up again on the new merge, and only `both`, which
-    // reads both changes, needed a run: the one thing asked of Ada's machine.
-    assert_eq!(s.runs(), runs + 1);
-    assert_eq!(s.stand_ins.runner.runs()[runs], (check("both"), ada_landed));
-}
-
-#[test]
-fn a_failure_names_only_agents_whose_landed_work_was_in_the_merge() {
-    let s = setup();
-    let (bob, cy) = (agent("bob"), agent("cy"));
-    let bob_work = s.work(&bob, "a.txt", "a2");
-    let cy_work = s.work(&cy, "b.txt", "b2");
-    s.run_checks(&cy, &["a", "b", "c", "both"]);
-    s.stand_ins.runner.fail("both");
-
-    // Cy waits until Bob has merged, then lands while Bob's merge, made before
-    // Cy's landing, is being checked.
-    let merges = s.git.merges.clone();
-    let bob_merged = bob_work.clone();
-    s.git.hold(&cy_work, move || {
-        !merged_onto(&merges, &bob_merged).is_empty()
-    });
-    let landings = s.git.landings.clone();
-    s.git
-        .hold(&bob_work, move || *landings.lock().unwrap() == 1);
-    let (bob_answer, cy_answer) = std::thread::scope(|scope| {
-        let bob_says = scope.spawn(|| s.ask(&bob, done()));
-        let cy_says = scope.spawn(|| s.ask(&cy, done()));
-        (bob_says.join().unwrap(), cy_says.join().unwrap())
-    });
-
-    s.landed(cy_answer);
-    assert_eq!(
-        bob_answer,
-        Answer::CheckFailed {
-            check: check("both"),
-            printed: "both failed".to_string(),
-            with: vec![],
-        }
-    );
-    assert_eq!(s.news(&cy), vec![], "cy hears nothing of bob's failure");
-}
-
-#[test]
-fn a_failure_names_only_agents_who_changed_what_the_failing_run_read() {
-    let s = setup();
-    let (bob, cy) = (agent("bob"), agent("cy"));
-    // Check `c` once read `b.txt` too, and no longer does.
-    s.stand_ins.runner.reads("c", &["b.txt", "c.txt"]);
-    s.work(&bob, "c.txt", "c2");
-    s.run_checks(&bob, &["c"]);
-    s.stand_ins.runner.reads("c", &["c.txt"]);
-    s.work(&cy, "b.txt", "b2");
-    s.landed(s.ask(&cy, done()));
-    s.stand_ins.runner.fail("c");
-
-    // Cy changed only a file that the failing run of `c` did not read, whether
-    // the failure is found by a run or, the second time, in the kept results.
-    for _ in 0..2 {
-        assert_eq!(
-            s.ask(&bob, done()),
-            Answer::CheckFailed {
-                check: check("c"),
-                printed: "c failed".to_string(),
-                with: vec![],
-            }
-        );
-    }
-    assert_eq!(s.news(&cy), vec![], "cy hears nothing of bob's failure");
+    assert_eq!(s.runs(), 0, "nothing was asked of Ada's machine");
 }

@@ -240,6 +240,8 @@ fn serve(args: &[String]) -> Result<(), String> {
         results: results.clone(),
         files,
         runner,
+        // No merge agent combines a clash yet (LAND-51), so a clash is answered as one.
+        merger: Arc::new(landfall_core::stand_in::StandInMergeStep),
         news: Arc::new(
             landfall_news::SqliteNews::open(&data.join("news.sqlite")).map_err(|f| f.0)?,
         ),

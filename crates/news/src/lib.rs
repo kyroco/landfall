@@ -89,7 +89,11 @@ impl NewsDesk for SqliteNews {
         tx.execute("DELETE FROM news WHERE agent = ?1", params![agent.0])
             .map_err(|e| fault("take news", e))?;
         tx.commit().map_err(|e| fault("take news", e))?;
-        rows.into_iter().map(from_row).collect()
+        rows.into_iter()
+            // A server before 0.3.0 checked work at landing and kept news of a failed check, which no agent now acts on.
+            .filter(|(kind, ..)| kind != "check_failed")
+            .map(from_row)
+            .collect()
     }
 }
 
@@ -105,18 +109,6 @@ fn to_row(news: News) -> Row {
             join(files),
             join(names(with)),
         ),
-        News::CheckFailed {
-            check,
-            printed,
-            with,
-        } => (
-            "check_failed".into(),
-            none(),
-            check.0,
-            printed,
-            vec![],
-            join(names(with)),
-        ),
         News::Nearby { check, with } => (
             "nearby".into(),
             none(),
@@ -128,17 +120,12 @@ fn to_row(news: News) -> Row {
     }
 }
 
-fn from_row((kind, commit, check, printed, files, with): Row) -> Result<News, Fault> {
+fn from_row((kind, commit, check, _printed, files, with): Row) -> Result<News, Fault> {
     let with = split(&with)?.into_iter().map(AgentName).collect();
     Ok(match kind.as_str() {
         "landed" => News::Landed(CommitId(commit)),
         "clash" => News::Clash {
             files: split(&files)?,
-            with,
-        },
-        "check_failed" => News::CheckFailed {
-            check: CheckName(check),
-            printed,
             with,
         },
         "nearby" => News::Nearby {

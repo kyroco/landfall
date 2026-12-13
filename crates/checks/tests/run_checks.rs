@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use landfall_checks::FolderChecks;
-use landfall_core::stand_in::{StandInNews, StandInResults, StandInWork};
+use landfall_core::stand_in::{StandInMergeStep, StandInNews, StandInResults, StandInWork};
 use landfall_core::{
     AgentName, Answer, CheckAnswer, CheckName, Checks, CommitId, Flow, Folder, GitWork, Parts,
     Request,
@@ -112,6 +112,7 @@ impl Setup {
             results: Arc::new(StandInResults::default()),
             files: files.clone(),
             runner: Arc::new(FolderChecks::new(files)),
+            merger: Arc::new(StandInMergeStep),
             news: Arc::new(StandInNews::default()),
             work: Arc::new(StandInWork::default()),
         };
@@ -186,7 +187,6 @@ fn answer(name: &str, passed: bool, already_known: bool, printed: &str) -> Check
 fn checks_run_in_the_folder_and_are_kept_by_their_inputs_on_sha1_and_sha256() {
     for format in ["sha1", "sha256"] {
         runs_listed_checks_and_answers_from_what_is_kept(&Setup::new(format));
-        lands_with_checks_run_on_the_merged_files(&Setup::new(format));
     }
 }
 
@@ -280,49 +280,6 @@ fn a_check_that_rewrites_what_it_read_runs_again_on_the_rewritten_files() {
     }
 }
 
-fn lands_with_checks_run_on_the_merged_files(setup: &Setup) {
-    let (ada, bob) = (AgentName("ada".into()), AgentName("bob".into()));
-    let (ada_folder, _) = setup.start(&ada);
-    let (bob_folder, _) = setup.start(&bob);
-
-    // Scenario 6: nothing is known for Bob's merge, so the helper runs every check on the files the server sent.
-    fs::write(bob_folder.join("fixed"), "bob\n").unwrap();
-    fs::write(bob_folder.join("tests/three.sh"), "echo three\n").unwrap();
-    assert!(matches!(
-        setup.ask(&bob, Request::Done(hand_in(setup, &bob, &bob_folder))),
-        Answer::Landed { .. }
-    ));
-    assert_eq!(
-        setup.runs(),
-        ["bad", "good", "one.sh", "three.sh", "two.sh"]
-    );
-
-    // Ada's merge holds Bob's files, which her folder lacks, and only the check her change reaches runs on it.
-    fs::write(ada_folder.join("a.txt"), "ada\n").unwrap();
-    assert!(!ada_folder.join("fixed").exists());
-    assert!(matches!(
-        setup.ask(&ada, Request::Done(hand_in(setup, &ada, &ada_folder))),
-        Answer::Landed { .. }
-    ));
-    assert_eq!(setup.runs()[5..], ["good"]);
-    let merged = setup.root.join(".landing/ada");
-    assert_eq!(fs::read_to_string(merged.join("a.txt")).unwrap(), "ada\n");
-    assert!(merged.join("fixed").exists());
-
-    // Good also read Bob's file, which only the merge holds, so this finds it known only if it ran on the merge.
-    let carol = AgentName("carol".into());
-    setup.start(&carol);
-    assert_eq!(
-        setup.ask(&carol, Request::RunCheck(Checks::Every)),
-        Answer::Checks(
-            ["bad", "good", "one.sh", "three.sh", "two.sh"]
-                .map(|name| answer(name, true, true, ""))
-                .to_vec()
-        )
-    );
-    assert_eq!(setup.runs().len(), 6);
-}
-
 /// Commits everything in the agent's folder and makes the git pack it hands in with "I am done".
 fn hand_in(setup: &Setup, agent: &AgentName, folder: &Path) -> Vec<u8> {
     let start = CommitId(git(folder, &["rev-parse", "HEAD"]));
@@ -381,7 +338,7 @@ fn a_rust_project_built_by_one_agent_is_known_to_another_on_sha1_and_sha256() {
         assert!(folder.join("target").is_dir());
         assert_eq!(setup.runs(), ["test", "test", "test"]);
 
-        // Scenarios 1 and 2: the warm result is kept under the sources alone, so the lander on the merged commit finds it.
+        // The work lands with nothing run (LAND-49), and the warm result stays kept under the sources alone.
         assert!(matches!(
             setup.ask(&ada, Request::Done(hand_in(&setup, &ada, &folder))),
             Answer::Landed { .. }

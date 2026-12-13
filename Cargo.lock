@@ -1549,7 +1549,6 @@ version = "0.1.0"
 dependencies = [
  "fuser",
  "gix",
- "gix-pack",
  "landfall-core",
  "libc",
 ]

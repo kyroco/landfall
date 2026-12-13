@@ -46,7 +46,7 @@ fn ask(flow: &Flow, agent: &AgentName, requests: Vec<Request>) -> Vec<Answer> {
 }
 
 #[test]
-fn two_agents_work_is_taken_in_merged_looked_up_and_landed() {
+fn two_agents_work_is_taken_in_merged_and_landed() {
     let stand_ins = StandIns::new(&[("src/lib.rs", "one"), ("README.md", "hello")], &["unit"]);
     let results = Arc::new(CountingResults {
         kept: StandInResults::default(),
@@ -70,7 +70,7 @@ fn two_agents_work_is_taken_in_merged_looked_up_and_landed() {
         Answer::Started { .. }
     ));
 
-    // Ada adds a file, runs the check, and lands: at landing the result is looked up, not run.
+    // Ada adds a file, runs the check, and lands: at landing nothing is looked up or run (LAND-49).
     let ada_work = stand_ins
         .files
         .edit_and_commit(&ada, "src/new.rs", "two")
@@ -96,10 +96,10 @@ fn two_agents_work_is_taken_in_merged_looked_up_and_landed() {
             stand_ins.runner.runs().len(),
             results.lookups.load(Ordering::SeqCst)
         ),
-        (1, 2)
+        (1, 1)
     );
 
-    // Bob's check ran before Ada's new file existed, so his landing must run it again on the merged files.
+    // Bob's check ran before Ada's new file existed, and his work still lands with nothing run on the merged files.
     let bob_work = stand_ins
         .files
         .edit_and_commit(&bob, "README.md", "hi")
@@ -133,8 +133,7 @@ fn two_agents_work_is_taken_in_merged_looked_up_and_landed() {
         stand_ins.git.content(&bob_landed, "src/new.rs").unwrap(),
         Some("file:two".to_string())
     );
-    assert_eq!(stand_ins.runner.runs().len(), 3);
-    assert_eq!(stand_ins.runner.runs()[2], (unit, bob_landed.clone()));
-    assert_eq!(results.lookups.load(Ordering::SeqCst), 4);
+    assert_eq!(stand_ins.runner.runs().len(), 2);
+    assert_eq!(results.lookups.load(Ordering::SeqCst), 2);
     assert_eq!(stand_ins.git.tip().unwrap(), bob_landed);
 }

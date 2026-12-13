@@ -680,6 +680,17 @@ fn open_work_after_a_helper_restart(format: &str) {
         said.text
     );
     assert_eq!(git(&remote.origin, &["show", "main:b.txt"]), "from a");
+    // New commits after a landing are open work started from the landing, which is on the shared branch.
+    commit(&folder, "d.txt", "more from a\n");
+    assert_eq!(a.start(), folder);
+    let said = a.ask("state");
+    assert!(
+        said.text.contains(&format!(
+            "Your work started from commit {merged}, and nothing has landed since."
+        )),
+        "{}",
+        said.text
+    );
 
     // LAND-46 S2: the shared branch moves while the helper is down, and the commits are kept and land on top of it.
     let base = git(&remote.origin, &["rev-parse", "main"]);

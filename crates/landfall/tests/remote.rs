@@ -728,6 +728,12 @@ fn an_old_setup_is_taken_away(format: &str) {
                 && line.ends_with("/landfall-server.server")),
         "{asked}"
     );
+
+    // LAND-45 S1: with no background server, stop ends as a success, so stop && start goes on to start it.
+    owner(&["stop"]);
+    owner(&["start", "--stay-up"]);
+    assert!(plist.exists());
+    owner(&["stop"]);
 }
 
 #[test]

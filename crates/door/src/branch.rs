@@ -19,7 +19,7 @@ use landfall_core::{
 
 use crate::helper::{in_use, lock, read_given, write_given};
 use crate::remote::{ANSWER, ANSWERS, HAND_IN, HandIn, RESULTS, RESULTS_FILE, Reported};
-use crate::wire::{Ask, Back, CheckTold, Heard, Said, Told};
+use crate::wire::{Ask, Back, CheckTold, Heard, Said, Step, Told};
 
 /// How often the remote is asked for an answer or a landing.
 const ASK_EVERY: Duration = Duration::from_secs(1);
@@ -441,6 +441,10 @@ struct Work {
     reads: BTreeMap<String, BTreeSet<String>>,
     /// The last hand-in and the work it carries, so saying done again for the same work sends no second one.
     handed: Option<(CommitId, CommitId)>,
+    /// The round "I am done" is on while it carries a hand-in, so state can say so.
+    round: Option<usize>,
+    /// The landing of the last work handed in, until work starts again, so a wait after it answers at once.
+    landed: Option<CommitId>,
 }
 
 /// The helper for one agent whose work goes through the repository's remote.
@@ -470,7 +474,10 @@ impl OnBranch {
     /// Answers the agent's requests made through `listener`, for good.
     pub fn serve(self, listener: UnixListener) -> Result<(), String> {
         let helper = Arc::new(self);
-        eprintln!("landfall helper: serving {}", helper.remote.branch());
+        eprintln!(
+            "landfall helper: serving {}; checks run with the PATH and locale this helper started with, so start it again after changing them",
+            helper.remote.branch()
+        );
         for stream in listener.incoming().flatten() {
             let helper = helper.clone();
             std::thread::spawn(move || helper.talk(stream));
@@ -483,8 +490,14 @@ impl OnBranch {
         if BufReader::new(&stream).read_line(&mut line).is_err() {
             return;
         }
+        // A command line that hung up gets no more steps, and the work goes on.
+        let mut tell = |step: Step| {
+            let mut out = serde_json::to_vec(&Back::Step(step)).expect("plain values");
+            out.push(b'\n');
+            let _ = (&stream).write_all(&out);
+        };
         let back = match serde_json::from_str::<Ask>(&line) {
-            Ok(ask) => self.carry(ask),
+            Ok(ask) => self.carry(ask, &mut tell),
             Err(_) => Back::Problem(
                 "The helper could not read that request; use a landfall command of the same version as the helper.".to_string(),
             ),
@@ -495,12 +508,16 @@ impl OnBranch {
         let _ = (&stream).write_all(&out);
     }
 
-    fn carry(&self, ask: Ask) -> Back {
+    fn carry(&self, ask: Ask, tell: &mut dyn FnMut(Step)) -> Back {
         let what = ask_name(&ask);
         let answered = match ask {
             Ask::StartWork => self.start(),
             Ask::RunCheck { check } => self.check(check),
-            Ask::Done => self.done(),
+            Ask::Done => {
+                let done = self.done(tell);
+                lock(&self.work).round = None;
+                done
+            }
             Ask::State => self.state(),
             Ask::WaitForNews => self.wait(),
         };
@@ -540,6 +557,7 @@ impl OnBranch {
             work.started = Some(tip.clone());
             work.seen = Some(tip);
             work.reads.clear();
+            work.landed = None;
         }
         let checks = self.local.runner.checks(&self.agent).map_err(|f| {
             format!(
@@ -562,6 +580,7 @@ impl OnBranch {
             let mut work = lock(&self.work);
             work.started = Some(at.clone());
             work.seen.get_or_insert(at);
+            work.landed = None;
         }
         let checks = self.listed()?;
         Ok(Told::Started {
@@ -580,8 +599,12 @@ impl OnBranch {
             Some(name) => vec![CheckName(name)],
             None => self.listed()?,
         };
+        let begun = Instant::now();
         let (told, _) = self.look_up_or_run(names)?;
-        Ok(Told::Checks { checks: told })
+        Ok(Told::Checks {
+            checks: told,
+            seconds: Some(begun.elapsed().as_secs()),
+        })
     }
 
     /// Every check the repository lists in the agent's folder.
@@ -711,7 +734,7 @@ impl OnBranch {
         (self.local.open_results)(at).map_err(|f| f.0)
     }
 
-    fn done(&self) -> Result<Told, String> {
+    fn done(&self, tell: &mut dyn FnMut(Step)) -> Result<Told, String> {
         let _busy = lock(&self.busy);
         if lock(&self.work).started.is_none() {
             return Ok(refused_without_work());
@@ -729,18 +752,32 @@ impl OnBranch {
             return Err("Your folder has no new commits, so there is nothing to hand in; commit your work in the folder, then say done again.".to_string());
         }
         let mut said = None;
-        for _ in 0..ROUNDS {
-            let handed = lock(&self.work).handed.clone();
+        for round in 1..=ROUNDS {
+            let handed = {
+                let mut work = lock(&self.work);
+                work.round = Some(round);
+                work.handed.clone()
+            };
             let hand_in = match handed {
                 // The same work was handed in already, so its answer is read and no second hand-in is sent.
                 Some((work, hand_in)) if work == head => hand_in,
                 _ => {
                     // The server looks up only the checks a hand-in reports, so every listed check is reported.
-                    let (_, results) = self.look_up_or_run(self.listed()?)?;
+                    let begun = Instant::now();
+                    let (told, results) = self.look_up_or_run(self.listed()?)?;
                     let hand_in = self.remote.hand_in(&folder, &head, results)?;
-                    let mut work = lock(&self.work);
-                    work.unsent.clear();
-                    work.handed = Some((head.clone(), hand_in.clone()));
+                    {
+                        let mut work = lock(&self.work);
+                        work.unsent.clear();
+                        work.handed = Some((head.clone(), hand_in.clone()));
+                    }
+                    let kept = told.iter().filter(|check| check.already_known).count();
+                    tell(Step::HandedIn {
+                        round,
+                        kept,
+                        ran: told.len() - kept,
+                        seconds: begun.elapsed().as_secs(),
+                    });
                     hand_in
                 }
             };
@@ -752,13 +789,20 @@ impl OnBranch {
                 ));
             };
             let again = matches!(answered.answer, Told::RunChecks { .. });
-            if let Told::RunChecks { on, .. } = &answered.answer {
+            if let Told::RunChecks { on, checks } = &answered.answer {
                 // The checks run here, on the work merged with the shared commit the server named.
                 if let Some(clash) = self.merge_in(&folder, &CommitId(on.clone()))? {
                     return Ok(clash);
                 }
                 head = read_head()?;
                 lock(&self.work).handed = None;
+                if round < ROUNDS {
+                    tell(Step::Moved {
+                        on: on.clone(),
+                        round: round + 1,
+                        checks: checks.clone(),
+                    });
+                }
             }
             said = Some(answered);
             if !again {
@@ -779,6 +823,7 @@ impl OnBranch {
             let mut work = lock(&self.work);
             work.started = None;
             work.seen = Some(CommitId(commit.clone()));
+            work.landed = Some(CommitId(commit.clone()));
         }
         Ok(said.answer)
     }
@@ -825,7 +870,10 @@ impl OnBranch {
 
     fn state(&self) -> Result<Told, String> {
         let shared = self.remote.fetch_shared()?;
-        let started = lock(&self.work).started.clone();
+        let (started, handing_in) = {
+            let work = lock(&self.work);
+            (work.started.clone(), work.round)
+        };
         let open_work = match started {
             Some(started) => {
                 let landings = self.remote.landings(&started, &shared)?;
@@ -837,6 +885,7 @@ impl OnBranch {
             shared: shared.0,
             open_work,
             others: vec![],
+            handing_in,
         })
     }
 
@@ -845,7 +894,26 @@ impl OnBranch {
     fn wait(&self) -> Result<Told, String> {
         let deadline = Instant::now() + WAIT_LIMIT;
         loop {
-            let seen = lock(&self.work).seen.clone();
+            let (seen, open, landed) = {
+                let work = lock(&self.work);
+                (
+                    work.seen.clone(),
+                    work.started.is_some(),
+                    work.landed.clone(),
+                )
+            };
+            // With no open work no news can come, so the wait answers at once.
+            if !open {
+                return Ok(match landed {
+                    Some(commit) => Told::News {
+                        news: vec![Heard::Landed { commit: commit.0 }],
+                    },
+                    None => Told::Refused {
+                        why: "there is no open work to wait for news on; start work first"
+                            .to_string(),
+                    },
+                });
+            }
             if let Some(tip) = self.remote.shared_tip()?
                 && seen.as_ref() != Some(&tip)
             {
@@ -866,29 +934,39 @@ impl OnBranch {
         }
     }
 
-    /// One piece of news for each check that read a path the landings from `seen` to `tip` changed.
+    /// One piece of news naming every check that read a path the landings from `seen` to `tip` changed, or none.
     fn news_between(&self, seen: &CommitId, tip: &CommitId) -> Result<Vec<Heard>, String> {
         let changed = self.remote.changed(seen, tip)?;
-        let reads = lock(&self.work).reads.clone();
-        Ok(reads
-            .into_iter()
-            .filter_map(|(check, read)| {
-                let files: Vec<String> = changed
-                    .iter()
-                    .filter(|(path, listing)| {
-                        // A name added or removed changes the listing of the folder it is in.
-                        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-                        read.contains(path) || (*listing && read.contains(folder))
-                    })
-                    .map(|(path, _)| path.clone())
-                    .collect();
-                (!files.is_empty()).then(|| Heard::LandedNear {
-                    commit: tip.0.clone(),
-                    check,
-                    files,
+        let (reads, taken_up) = {
+            let work = lock(&self.work);
+            (work.reads.clone(), work.round.is_some())
+        };
+        let (mut checks, mut files) = (vec![], BTreeSet::new());
+        for (check, read) in reads {
+            let hit: Vec<&String> = changed
+                .iter()
+                .filter(|(path, listing)| {
+                    // A name added or removed changes the listing of the folder it is in.
+                    let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+                    read.contains(path) || (*listing && read.contains(folder))
                 })
-            })
-            .collect())
+                .map(|(path, _)| path)
+                .collect();
+            if !hit.is_empty() {
+                checks.push(check);
+                files.extend(hit.into_iter().cloned());
+            }
+        }
+        Ok(if checks.is_empty() {
+            vec![]
+        } else {
+            vec![Heard::LandedNear {
+                commit: tip.0.clone(),
+                checks,
+                files: files.into_iter().collect(),
+                taken_up,
+            }]
+        })
     }
 
     /// The folder the helper last gave and the shared commit it started from,

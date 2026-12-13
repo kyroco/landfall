@@ -242,11 +242,83 @@ fn run(files: &dyn AgentFiles, agent: &AgentName, check: &CheckName) -> Result<C
         });
     }
     let start = printed.len().saturating_sub(PRINTED_LAST);
+    let mut printed_last = String::from_utf8_lossy(&printed[start..]).into_owned();
+    let passed = ran.status.success();
+    let called = programs(&run);
+    // A failure from the wrong version of a tool looks like a real one unless the tool's path is shown.
+    if !passed && !called.is_empty() {
+        printed_last = format!(
+            "This check ran these programs, found on the helper's PATH: {}.\n{printed_last}",
+            called.join(", ")
+        );
+    }
     Ok(CheckRun {
-        passed: ran.status.success(),
+        passed,
         inputs,
-        printed_last: String::from_utf8_lossy(&printed[start..]).into_owned(),
+        printed_last,
     })
+}
+
+/// Words sh acts on itself, so no program on PATH runs for them; those in
+/// the first group are followed by another command.
+const LEADS_TO_A_COMMAND: [&str; 10] = [
+    "if", "then", "else", "elif", "do", "while", "until", "!", "time", "exec",
+];
+const SH_ITSELF: [&str; 28] = [
+    "cd", "echo", "printf", "export", "test", "[", "true", "false", "read", "set", "unset", "exit",
+    "return", "eval", "shift", "trap", "wait", "pwd", "kill", "type", "command", "fi", "done",
+    "for", "case", "esac", "local", ":",
+];
+
+/// The full path of each program `line` runs, as sh finds it on this
+/// process's PATH, which the check inherits.
+fn programs(line: &str) -> Vec<String> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let spaced: String = line
+        .chars()
+        .map(|c| if ";&|(){}`".contains(c) { ';' } else { c })
+        .flat_map(|c| {
+            if c == ';' {
+                vec![' ', ';', ' ']
+            } else {
+                vec![c]
+            }
+        })
+        .collect();
+    let mut found: Vec<String> = vec![];
+    let mut at_command = true;
+    for word in spaced.split_whitespace() {
+        if word == ";" {
+            at_command = true;
+            continue;
+        }
+        if !at_command {
+            continue;
+        }
+        // A setting before a command, a command held in a variable, and a keyword are each followed by the command.
+        if word.contains('=') || word.starts_with('$') || LEADS_TO_A_COMMAND.contains(&word) {
+            continue;
+        }
+        at_command = false;
+        // A path names a file of the repository or one the line chose itself, so there is nothing to look up.
+        if SH_ITSELF.contains(&word) || word.contains('/') || word.starts_with(['"', '\'']) {
+            continue;
+        }
+        let program = std::env::split_paths(&path)
+            .map(|dir| dir.join(word))
+            .find(|at| is_program(at));
+        if let Some(program) = program.map(|at| at.display().to_string())
+            && !found.contains(&program)
+        {
+            found.push(program);
+        }
+    }
+    found
+}
+
+fn is_program(at: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(at).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
 }
 
 /// Runs `line` with `sh` in the folder, `name` as `$1`, and hands back the run

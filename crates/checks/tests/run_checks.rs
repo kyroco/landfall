@@ -157,6 +157,19 @@ fn check(name: &str) -> CheckName {
     CheckName(name.to_string())
 }
 
+/// What the bad check prints, after the line that names where the cat it ran was found.
+fn broken() -> String {
+    let cat = Command::new("sh")
+        .args(["-c", "command -v cat"])
+        .output()
+        .unwrap();
+    let cat = String::from_utf8(cat.stdout).unwrap();
+    format!(
+        "This check ran these programs, found on the helper's PATH: {}.\nbroken\n",
+        cat.trim()
+    )
+}
+
 fn answer(name: &str, passed: bool, already_known: bool, printed: &str) -> CheckAnswer {
     CheckAnswer {
         check: check(name),
@@ -190,14 +203,14 @@ fn runs_listed_checks_and_answers_from_what_is_kept(setup: &Setup) {
     );
     assert_eq!(
         setup.run(&ada, "bad"),
-        answer("bad", false, false, "broken\n")
+        answer("bad", false, false, &broken())
     );
 
     // Scenario 4: a pass is answered from what is kept with nothing run, and a failure runs again.
     assert_eq!(setup.run(&ada, "good"), answer("good", true, true, ""));
     assert_eq!(
         setup.run(&ada, "bad"),
-        answer("bad", false, false, "broken\n")
+        answer("bad", false, false, &broken())
     );
     assert_eq!(setup.runs(), ["two.sh", "good", "bad", "bad"]);
 
@@ -223,7 +236,7 @@ fn runs_listed_checks_and_answers_from_what_is_kept(setup: &Setup) {
     assert_eq!(
         setup.ask(&ada, Request::RunCheck(Checks::Every)),
         Answer::Checks(vec![
-            answer("bad", false, false, "broken\n"),
+            answer("bad", false, false, &broken()),
             answer("good", true, true, ""),
             answer("one.sh", true, false, "one\n"),
             answer("two.sh", true, false, "two\n"),

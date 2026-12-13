@@ -5,18 +5,25 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
-use crate::wire::{Ask, Back, CheckTold, Heard, Said, Told};
+use crate::wire::{Ask, Back, CheckTold, Heard, Said, Step, Told};
 
-/// Hands `ask` to the helper listening at `socket` and gives back its answer.
-pub fn ask(socket: &Path, ask: &Ask) -> Back {
+/// Hands `ask` to the helper listening at `socket` and gives back its answer,
+/// handing each step the helper tells of on the way to `on_step` as a line of text.
+pub fn ask(socket: &Path, ask: &Ask, on_step: &mut dyn FnMut(&str)) -> Back {
     let carried = (|| {
         let mut stream = UnixStream::connect(socket)?;
         let mut line = serde_json::to_vec(ask).expect("plain values");
         line.push(b'\n');
         stream.write_all(&line)?;
-        let mut answer = String::new();
-        BufReader::new(stream).read_line(&mut answer)?;
-        Ok::<_, std::io::Error>(answer)
+        let mut stream = BufReader::new(stream);
+        loop {
+            let mut answer = String::new();
+            stream.read_line(&mut answer)?;
+            match serde_json::from_str(&answer) {
+                Ok(Back::Step(step)) => on_step(&render_step(&step)),
+                _ => return Ok::<_, std::io::Error>(answer),
+            }
+        }
     })();
     match carried {
         Ok(answer) if answer.is_empty() => Back::Problem(
@@ -34,11 +41,30 @@ pub fn ask(socket: &Path, ask: &Ask) -> Back {
     }
 }
 
+/// One step as a line an agent reads.
+pub fn render_step(step: &Step) -> String {
+    match step {
+        Step::HandedIn {
+            round,
+            kept,
+            ran,
+            seconds,
+        } => format!(
+            "Handed in (round {round}): {kept} checks kept, {ran} ran, in {seconds} s; waiting for the server's answer.\n"
+        ),
+        Step::Moved { on, round, checks } => format!(
+            "The shared branch moved to commit {on}; the helper merged it into your work and runs these checks again on top (round {round}): {}.\n",
+            checks.join(", ")
+        ),
+    }
+}
+
 /// How the command ends: 0 when the request did what was asked, 1 when the
 /// answer reports a problem with the work, 2 when the request did not get through.
 pub fn render(back: &Back) -> (String, i32) {
     match back {
         Back::Problem(sentence) => (format!("{sentence}\n"), 2),
+        Back::Step(step) => (render_step(step), 0),
         Back::Reply(said) => render_said(said),
     }
 }
@@ -68,7 +94,7 @@ fn render_said(said: &Said) -> (String, i32) {
                 0,
             )
         }
-        Told::Checks { checks } => render_checks(checks),
+        Told::Checks { checks, seconds } => render_checks(checks, *seconds),
         Told::Landed { commit } => (
             format!(
                 "Landed: your work is on the shared branch as commit {commit}. Start work again for your next change.\n"
@@ -106,7 +132,8 @@ fn render_said(said: &Said) -> (String, i32) {
             shared,
             open_work,
             others,
-        } => (render_state(shared, open_work, others), 0),
+            handing_in,
+        } => (render_state(shared, open_work, others, *handing_in), 0),
         Told::News { news } if news.is_empty() => (
             "No news came before the wait ended; wait again.\n".to_string(),
             0,
@@ -124,7 +151,7 @@ fn render_said(said: &Said) -> (String, i32) {
     (out, code)
 }
 
-fn render_checks(checks: &[CheckTold]) -> (String, i32) {
+fn render_checks(checks: &[CheckTold], seconds: Option<u64>) -> (String, i32) {
     let mut out = String::new();
     let failed = checks.iter().filter(|check| !check.passed).count();
     if failed > 0 {
@@ -135,16 +162,23 @@ fn render_checks(checks: &[CheckTold]) -> (String, i32) {
     }
     for check in checks {
         let line = match (check.passed, check.already_known) {
-            (true, true) => format!("passed {} (already known, nothing ran)\n", check.check),
-            (true, false) => format!("passed {}\n", check.check),
+            (true, true) => format!("passed {} (kept result, nothing ran)\n", check.check),
+            (true, false) => format!("passed {} (ran)\n", check.check),
             (false, _) => format!(
-                "failed {}. It printed:\n{}",
+                "failed {} (ran). It printed:\n{}",
                 check.check,
                 indent(&check.printed)
             ),
         };
         out.push_str(&line);
     }
+    let kept = checks.iter().filter(|check| check.already_known).count();
+    let took = seconds.map_or(String::new(), |seconds| format!(", in {seconds} s"));
+    out.push_str(&format!(
+        "{} checks: {kept} kept, {} ran{took}.\n",
+        checks.len(),
+        checks.len() - kept
+    ));
     (out, if failed > 0 { 1 } else { 0 })
 }
 
@@ -152,8 +186,14 @@ fn render_state(
     shared: &str,
     open_work: &Option<(String, usize)>,
     others: &[(String, Vec<String>)],
+    handing_in: Option<usize>,
 ) -> String {
     let mut out = format!("The shared branch is at commit {shared}.\n");
+    if let Some(round) = handing_in {
+        out.push_str(&format!(
+            "Your hand-in is in flight, on round {round}; landfall done shows each step as it happens.\n"
+        ));
+    }
     out.push_str(&match open_work {
         Some((started, 0)) => {
             format!("Your work started from commit {started}, and nothing has landed since.\n")
@@ -207,11 +247,19 @@ fn render_news(heard: &Heard) -> String {
         ),
         Heard::LandedNear {
             commit,
-            check,
+            checks,
             files,
+            taken_up,
         } => format!(
-            "News: the shared branch moved to commit {commit}, which changed {} that check {check} reads; to work on top of it, run git pull in your folder.\n",
-            files.join(", ")
+            "News: the shared branch moved to commit {commit}, which changed {}, read by {} {}; {}.\n",
+            files.join(", "),
+            if checks.len() == 1 { "check" } else { "checks" },
+            checks.join(", "),
+            if *taken_up {
+                "your hand-in in flight merges it and runs those checks again by itself"
+            } else {
+                "to work on top of it, run git pull in your folder"
+            }
         ),
     }
 }

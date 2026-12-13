@@ -500,14 +500,48 @@ fn commit(folder: &Path, file: &str, text: &str) {
 }
 
 fn hand_in_and_hear_back(format: &str) {
-    let mut remote = Remote::new(format);
+    // Two checks read a.txt, so a landing that changes it concerns both.
+    let mut remote = Remote::with_checks(
+        format,
+        "[checks]\nagain = \"cat a.txt\"\ngood = \"cat a.txt\"\n",
+    );
 
     // LAND-34 S4: with no server running, done says so and the work waits, handed in, on the agent's branch.
     // Only this agent's helper waits just 2 seconds for an answer, since no server will give one.
     let z = remote.agent("claude/agent-z", 2);
     let folder = z.start();
+    // LAND-47 S4: a check whose command fails names the full path of the program that ran it.
+    fs::write(
+        folder.join("landfall.toml"),
+        "[checks]\nbroken = \"cat missing.txt\"\n",
+    )
+    .unwrap();
+    let cat = Command::new("sh")
+        .args(["-c", "command -v cat"])
+        .output()
+        .unwrap();
+    let cat = String::from_utf8(cat.stdout).unwrap();
     let said = z.ask("check");
-    assert!(said.text.contains("passed good\n"), "{}", said.text);
+    assert_eq!(said.code, 1, "{}", said.text);
+    assert!(
+        said.text.contains("failed broken (ran)") && said.text.contains(cat.trim()),
+        "{}",
+        said.text
+    );
+    git(&folder, &["checkout", "landfall.toml"]);
+    // LAND-47 S1: each check says it ran, and the last line gives the totals.
+    let said = z.ask("check");
+    assert!(
+        said.text
+            .contains("passed again (ran)\npassed good (ran)\n"),
+        "{}",
+        said.text
+    );
+    assert!(
+        said.text.ends_with("s.\n") && said.text.contains("\n2 checks: 0 kept, 2 ran, in "),
+        "{}",
+        said.text
+    );
     commit(&folder, "z.txt", "from z\n");
     let said = z.ask("done");
     assert_eq!(said.code, 2, "{}", said.text);
@@ -525,10 +559,10 @@ fn hand_in_and_hear_back(format: &str) {
         .expect("a hand-in on the agent's branch");
     assert_eq!(work, git(&folder, &["rev-parse", "HEAD"]));
     let results = reported["results"].as_array().unwrap();
-    assert_eq!(results.len(), 1, "{reported}");
-    assert_eq!(results[0]["check"], "good");
+    assert_eq!(results.len(), 2, "{reported}");
+    assert_eq!(results[1]["check"], "good");
     assert!(
-        results[0]["inputs"].to_string().contains("a.txt"),
+        results[1]["inputs"].to_string().contains("a.txt"),
         "{reported}"
     );
     // LAND-34 S1: asked to run checks on a newer shared commit, done merges it in, runs them here and hands in again.
@@ -537,10 +571,26 @@ fn hand_in_and_hear_back(format: &str) {
     commit(&folder, "b.txt", "from a\n");
     remote.others_land("a.txt", "second\n");
     let main = git(&remote.origin, &["rev-parse", "main"]);
+    // LAND-47 S2: state, asked in another shell while the hand-in is in flight, says so with its round.
+    let state = |socket: &Path| {
+        let out = Command::new(LANDFALL)
+            .arg("state")
+            .arg("--socket")
+            .arg(socket)
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let (socket, moved_to) = (a.socket.clone(), main.clone());
     let landing = {
         let server = remote.server();
         std::thread::spawn(move || {
             let first = server.next_hand_in("claude/agent-a", None);
+            let in_flight = state(&socket);
+            assert!(
+                in_flight.contains("Your hand-in is in flight, on round 1;"),
+                "{in_flight}"
+            );
             server.answer(
                 "claude/agent-a",
                 &first,
@@ -555,13 +605,36 @@ fn hand_in_and_hear_back(format: &str) {
     let said = a.ask("done");
     let merged = landing.join().unwrap();
     assert_eq!(said.code, 0, "{}", said.text);
+    // LAND-47 S2: done says each step in order: handed in, the move and the rerun, handed in again, landed.
+    let steps = [
+        "Handed in (round 1):".to_string(),
+        format!(
+            "The shared branch moved to commit {moved_to}; the helper merged it into your work and runs these checks again on top (round 2): good."
+        ),
+        "Handed in (round 2):".to_string(),
+        format!("Landed: your work is on the shared branch as commit {merged}."),
+    ];
+    let at: Vec<Option<usize>> = steps
+        .iter()
+        .map(|step| said.text.find(step.as_str()))
+        .collect();
     assert!(
-        said.text.contains(&format!("as commit {merged}")),
+        at.iter().all(Option::is_some) && at.is_sorted(),
         "{}",
         said.text
     );
     assert_eq!(git(&remote.origin, &["show", "main:a.txt"]), "second");
     assert_eq!(git(&remote.origin, &["show", "main:b.txt"]), "from a");
+    // After the landing, a wait answers at once with it.
+    let asked = Instant::now();
+    let said = a.ask("wait");
+    assert!(
+        said.text
+            .contains(&format!("News: your work landed as commit {merged}."))
+            && asked.elapsed() < Duration::from_secs(10),
+        "{}",
+        said.text
+    );
 
     // LAND-34 S2: another agent's check whose exact files already passed is answered from the kept results.
     // This agent asks through `landfall mcp`, which offers the same requests as tools.
@@ -585,7 +658,7 @@ fn hand_in_and_hear_back(format: &str) {
     let said = b.ask("check");
     assert!(
         said.text
-            .contains("passed good (already known, nothing ran)"),
+            .contains("passed again (kept result, nothing ran)\npassed good (kept result, nothing ran)\n2 checks: 2 kept, 0 ran"),
         "{}",
         said.text
     );
@@ -598,8 +671,10 @@ fn hand_in_and_hear_back(format: &str) {
     let out = waiting.wait_with_output().unwrap();
     let heard = landed.elapsed();
     let news = String::from_utf8_lossy(&out.stdout);
+    // LAND-47 S3: one line names the move and both checks that read the changed file.
+    assert_eq!(news.lines().count(), 1, "{news}");
     assert!(
-        news.contains("a.txt") && news.contains("check good"),
+        news.contains("which changed a.txt, read by checks again, good;"),
         "{news}"
     );
     assert!(
@@ -663,7 +738,7 @@ fn open_work_after_a_helper_restart(format: &str) {
         said.text
     );
     let said = a.ask("check");
-    assert!(said.text.contains("passed good\n"), "{}", said.text);
+    assert!(said.text.contains("passed good (ran)\n"), "{}", said.text);
     let landing = {
         let server = remote.server();
         std::thread::spawn(move || {
@@ -778,7 +853,7 @@ fn ten_agents_at_once(format: &str) {
     let log = || fs::read_to_string(remote.place.join("server.log")).unwrap_or_default();
     let mut landed = 0;
     for (said, file) in answers.iter().zip(files) {
-        if said.text.starts_with("Landed:") {
+        if said.text.contains("Landed:") {
             landed += 1;
             assert_eq!(said.code, 0);
         } else {
@@ -789,7 +864,7 @@ fn ten_agents_at_once(format: &str) {
                 log()
             );
             assert!(
-                said.text.starts_with("Not landed") && said.text.contains(file),
+                said.text.contains("Not landed") && said.text.contains(file),
                 "{}",
                 said.text
             );
@@ -846,14 +921,14 @@ fn big_hand_in_and_answer(format: &str) {
 
     // LAND-42 S1: a hand-in whose results are well over 128 KiB reaches the remote and lands.
     let said = a.ask("done");
-    assert!(said.text.starts_with("Landed:"), "{}", said.text);
+    assert!(said.text.contains("Landed:"), "{}", said.text);
     let (_, _, reported) = remote.hand_in("claude/agent-a").expect("a hand-in");
     let size = reported.to_string().len();
     assert!(size > 128 * 1024, "{size}");
 
     // LAND-42 S2: the server's answer naming every one of those files, well over 128 KiB, is read whole.
     let said = b.ask("done");
-    assert!(said.text.starts_with("Not landed"), "{}", said.text);
+    assert!(said.text.contains("Not landed"), "{}", said.text);
     assert!(said.text.len() > 128 * 1024, "{}", said.text.len());
     for name in &names {
         assert!(said.text.contains(name.as_str()), "{name} is missing");

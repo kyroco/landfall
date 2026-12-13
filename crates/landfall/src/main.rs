@@ -186,7 +186,11 @@ fn request(command: &str, args: &[String]) -> ExitCode {
         "state" => Ask::State,
         _ => Ask::WaitForNews,
     };
-    let back = client::ask(&socket(args), &ask);
+    let back = client::ask(&socket(args), &ask, &mut |step| {
+        print!("{step}");
+        // An agent waiting on done sees each step as it happens, not when the answer comes.
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+    });
     let (text, code) = client::render(&back);
     if matches!(back, Back::Problem(_)) {
         eprint!("{text}");

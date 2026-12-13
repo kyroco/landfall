@@ -77,11 +77,18 @@ check results an agent reports are trusted.
   branch. The branch's name is the agent's name. It needs to push that one
   branch, and nothing else.
 - `start` gives a folder under `~/landfall`, holding the newest shared
-  branch. `check` runs every check, or the one named. `done` hands the work
-  in and waits up to 2 minutes for the answer; when none comes, it says so,
-  and the work stays safe on the branch. `state` says where the shared branch
-  is and what landed since the work started. `wait` waits up to 30 seconds
-  for a landing that changed a file one of the agent's checks read.
+  branch. `check` runs every check, or the one named, and says for each
+  whether its result was kept or it ran, then the totals. `done` hands the
+  work in and says each step as it happens: each hand-in, and each time the
+  shared branch moved so the checks run again on top. It waits up to 2
+  minutes for each answer; when none comes, it says so, and the work stays
+  safe on the branch. `state` says where the shared branch is, what landed
+  since the work started, and the round a hand-in in flight is on. `wait`
+  waits up to 30 seconds for a landing that changed a file one of the
+  agent's checks read, and answers at once after the agent's own landing.
+- Checks run with the PATH and locale the helper started with, not those of
+  the shell that typed the command, so start the helper again after changing
+  them. A failed check names the full path of each program it ran.
 - `landfall mcp` offers the same five as MCP tools: `start_work`,
   `run_check`, `done`, `state` and `wait_for_news`.
 - The agent's machine is Linux (x86_64) and needs git and FUSE (`/dev/fuse`),

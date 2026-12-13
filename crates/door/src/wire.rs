@@ -25,6 +25,27 @@ pub enum Ask {
 pub enum Back {
     Reply(Said),
     Problem(String),
+    /// Something that happened while the request is still being carried out; the reply comes after.
+    Step(Step),
+}
+
+/// One thing that happened while "I am done" waits, said as it happens.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "step", rename_all = "snake_case")]
+pub enum Step {
+    /// The work went in on the agent's branch, after its checks were looked up or run here.
+    HandedIn {
+        round: usize,
+        kept: usize,
+        ran: usize,
+        seconds: u64,
+    },
+    /// The shared branch moved to `on`, which the helper merged into the work, and `checks` run again on top.
+    Moved {
+        on: String,
+        round: usize,
+        checks: Vec<String>,
+    },
 }
 
 /// The server's reply to one request: the answer, and the news kept for the agent.
@@ -56,6 +77,9 @@ pub enum Told {
     },
     Checks {
         checks: Vec<CheckTold>,
+        /// How long the checks took, when the helper timed them.
+        #[serde(default)]
+        seconds: Option<u64>,
     },
     Landed {
         commit: String,
@@ -79,6 +103,9 @@ pub enum Told {
         open_work: Option<(String, usize)>,
         /// Every other agent with open work, and the checks the asker shares with it.
         others: Vec<(String, Vec<String>)>,
+        /// The round the asker's hand-in is on, while "I am done" carries it.
+        #[serde(default)]
+        handing_in: Option<usize>,
     },
     News {
         news: Vec<Heard>,
@@ -117,11 +144,14 @@ pub enum Heard {
         check: String,
         with: Vec<String>,
     },
-    /// The shared branch moved to `commit` with a change to `files`, which `check` read.
+    /// The shared branch moved to `commit` with a change to `files`, which `checks` read;
+    /// `taken_up` says a hand-in in flight merges it by itself.
     LandedNear {
         commit: String,
-        check: String,
+        checks: Vec<String>,
         files: Vec<String>,
+        #[serde(default)]
+        taken_up: bool,
     },
 }
 
@@ -147,6 +177,7 @@ impl From<Answer> for Told {
                         printed: answer.printed,
                     })
                     .collect(),
+                seconds: None,
             },
             Answer::Landed { commit } => Told::Landed { commit: commit.0 },
             Answer::Clash { files, with } => Told::Clash {
@@ -192,6 +223,7 @@ impl From<Answer> for Told {
                         },
                     )
                     .collect(),
+                handing_in: None,
             },
             Answer::News(news) => Told::News {
                 news: news.into_iter().map(Heard::from).collect(),

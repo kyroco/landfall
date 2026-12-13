@@ -147,7 +147,11 @@ fn call(socket: &Path, params: &Value) -> Result<Value, (i64, String)> {
             ));
         }
     };
-    let (text, code) = client::render(&client::ask(socket, &ask));
+    // A tool answers once, so the steps said on the way come first in its text.
+    let mut steps = String::new();
+    let back = client::ask(socket, &ask, &mut |step| steps.push_str(step));
+    let (text, code) = client::render(&back);
+    let text = steps + &text;
     Ok(json!({
         "content": [{"type": "text", "text": text}],
         "isError": code != 0,

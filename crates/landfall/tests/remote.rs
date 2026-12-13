@@ -1000,6 +1000,8 @@ fn said_at_start(remote: &mut Remote, releases: &str) -> String {
     remote.stop();
     let log = remote.place.join("server.log");
     let _ = fs::remove_file(&log);
+    // A signed-in claude, so the only thing said at start can be about releases.
+    remote.merge_agent("exit 1");
     remote.start_with(&[("LANDFALL_RELEASES", Path::new(releases))]);
     let serving = "Landfall is taking work in";
     let started = Instant::now();

@@ -146,8 +146,23 @@ impl Remote {
             .filter(|line| naming.is_none_or(|commit| line.contains(commit)))
             .map(str::to_string)
             .collect();
+        // Each line starts with the date and the time of day, as 2026-12-13 4:12:04 PM.
+        let digits = |text: &str, sep: char, parts: usize| {
+            let split: Vec<&str> = text.split(sep).collect();
+            split.len() == parts
+                && split
+                    .iter()
+                    .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+        };
         for line in &lines {
-            assert!(line.starts_with(|c: char| c.is_ascii_digit()), "{log}");
+            let words: Vec<&str> = line.split_whitespace().take(3).collect();
+            assert!(
+                words.len() == 3
+                    && digits(words[0], '-', 3)
+                    && digits(words[1], ':', 3)
+                    && ["AM", "PM"].contains(&words[2]),
+                "{log}"
+            );
         }
         lines
     }
@@ -164,6 +179,13 @@ impl Remote {
                     .is_some_and(|(_, said)| said.starts_with(branch))
             })
             .collect()
+    }
+
+    /// The one log line about the answer to the hand-in `hand_in` on `branch`,
+    /// which must say `which` answer it was.
+    fn told_once(&self, branch: &str, hand_in: &str, which: &str) {
+        let told = self.told(branch, hand_in);
+        assert!(told.len() == 1 && told[0].contains(which), "{told:?}");
     }
 
     /// An agent's clone of the remote, on a branch of its own named `branch`.
@@ -348,7 +370,7 @@ fn lands_and_answers_on_the_remote(format: &str) {
     }
     assert_eq!(remote.at("main"), Some(commit.clone()));
     // LAND-44 S5: a hand-in sent back, or refused, gets one line in the log.
-    assert_eq!(remote.told("claude/bad", &handed).len(), 1);
+    remote.told_once("claude/bad", &handed, "sent back");
     let odd = remote.agent("claude/odd");
     change(&odd, "d.txt", "odd\n");
     let handed = git(
@@ -377,7 +399,7 @@ fn lands_and_answers_on_the_remote(format: &str) {
         remote.answer("claude/odd", &handed),
         Told::Refused { .. }
     ));
-    assert_eq!(remote.told("claude/odd", &handed).len(), 1);
+    remote.told_once("claude/odd", &handed, "refused");
 
     // While the server is stopped, someone moves main ahead with a merge whose first parent is their own line, not Landfall's last landing; it starts again and lands as before.
     remote.stop();
@@ -430,8 +452,16 @@ fn hand_ins_that_clash(format: &str) {
     assert_eq!(landed.len(), 1, "{answers:?}");
     assert_eq!(clashed, vec![&vec!["a.txt".to_string()]], "{answers:?}");
     // LAND-44 S5: the clash gets one line in the log.
-    assert_eq!(remote.told("claude/two", &handed_two).len(), 1);
-    assert_eq!(remote.told("claude/three", &handed_three).len(), 1);
+    for (branch, handed, answer) in [
+        ("claude/two", &handed_two, &answers[0]),
+        ("claude/three", &handed_three, &answers[1]),
+    ] {
+        let which = match answer {
+            Told::Landed { .. } => "landed",
+            _ => "clashed",
+        };
+        remote.told_once(branch, handed, which);
+    }
 }
 
 #[test]
@@ -588,7 +618,7 @@ fn runs_nothing_from_a_hand_in(format: &str) {
     );
     assert_eq!(remote.at("main"), Some(shared));
     // LAND-44 S5: sent back to run its checks, it gets one line in the log.
-    assert_eq!(remote.told("claude/seven", &handed).len(), 1);
+    remote.told_once("claude/seven", &handed, "sent back to run");
 }
 
 #[test]

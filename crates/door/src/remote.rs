@@ -581,6 +581,9 @@ fn told(branch: &str, said: &Said) {
             checks.len(),
             if checks.len() == 1 { "" } else { "s" }
         ),
+        Told::Clash { with, .. } if with.is_empty() => {
+            format!("{branch} clashed with work already on the shared branch.")
+        }
         Told::Clash { with, .. } => format!("{branch} clashed with {}.", with.join(", ")),
         Told::CheckFailed { check, .. } => {
             format!("{branch} was sent back: its check {check} failed.")

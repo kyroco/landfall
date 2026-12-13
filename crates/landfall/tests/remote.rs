@@ -729,11 +729,16 @@ fn an_old_setup_is_taken_away(format: &str) {
         "{asked}"
     );
 
-    // LAND-45 S1: with no background server, stop ends as a success, so stop && start goes on to start it.
+    // LAND-45 S1: with no background server, stop ends as a success, so stop && start goes on to start the server, which serves.
     owner(&["stop"]);
-    owner(&["start", "--stay-up"]);
-    assert!(plist.exists());
-    owner(&["stop"]);
+    remote.stop();
+    remote.start_with(&[("HOME", &home), ("PATH", Path::new(&path))]);
+    let two = remote.agent("claude/after-stop");
+    change(&two, "c.txt", "new\n");
+    landed(remote.answer(
+        "claude/after-stop",
+        &hand_in(&two, "claude/after-stop", vec![]),
+    ));
 }
 
 #[test]

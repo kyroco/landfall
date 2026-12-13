@@ -85,6 +85,10 @@ impl Remote {
         git(&place, &["clone", "-q", "--bare", "source", "github"]);
         // The owner's own clone, with the default branch checked out, as a person has it.
         git(&place, &["clone", "-q", "github", "server"]);
+        // A stand-in claude that is not signed in, so no test reaches the real one on this Mac.
+        let bin = place.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        tool(&bin.join("claude"), "#!/bin/sh\nexit 1\n");
         Remote {
             github: place.join("github"),
             server: place.join("server"),
@@ -98,7 +102,16 @@ impl Remote {
     }
 
     /// Starts the server with `envs` set, as the owner types it: no flags.
+    /// The stand-in claude in place/bin comes first on its PATH, so it never finds the real one.
     fn start_with(&mut self, envs: &[(&str, &Path)]) {
+        let own = envs.iter().find(|(name, _)| *name == "PATH").map_or_else(
+            || std::env::var_os("PATH").unwrap_or_default(),
+            |(_, path)| path.as_os_str().to_os_string(),
+        );
+        let path = std::env::join_paths(
+            std::iter::once(self.place.join("bin")).chain(std::env::split_paths(&own)),
+        )
+        .unwrap();
         let log = fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -108,12 +121,33 @@ impl Remote {
             .arg("start")
             .current_dir(&self.server)
             .envs(envs.iter().copied())
+            .env("PATH", &path)
             .stdin(Stdio::null())
             .stdout(log.try_clone().unwrap())
             .stderr(log)
             .spawn()
             .unwrap();
         self.serving = Some(serving);
+    }
+
+    /// Makes the stand-in claude signed in, so that each `claude -p` notes its start, keeps its prompt, then runs `on_print`.
+    fn merge_agent(&self, on_print: &str) {
+        let starts = self.place.join("agent-starts");
+        let prompt = self.place.join("prompt.txt");
+        tool(
+            &self.place.join("bin/claude"),
+            &format!(
+                "#!/bin/sh\n\
+                 case \"$1\" in\n\
+                 auth) exit 0 ;;\n\
+                 esac\n\
+                 echo started >> '{}'\n\
+                 cat > '{}'\n\
+                 {on_print}\n",
+                starts.display(),
+                prompt.display()
+            ),
+        );
     }
 
     fn stop(&mut self) {
@@ -479,7 +513,7 @@ fn a_hand_in_lands_and_is_answered_on_the_remote_sha256() {
 fn hand_ins_that_clash(format: &str) {
     let mut remote = Remote::new(format);
     remote.start();
-    // LAND-33 S2, LAND-49 S4: two hand-ins change the same line; one lands, the other goes to the merge step, whose stand-in answers with the clash and the file, and a third that clashes with neither lands beside them.
+    // LAND-33 S2, LAND-49 S4, LAND-59 S4: two hand-ins change the same line; one lands, the other goes to the merge step, whose stand-in answers with the clash and the file, and a third that clashes with neither lands beside them.
     let two = remote.agent("claude/two");
     let three = remote.agent("claude/three");
     let nine = remote.agent("claude/nine");
@@ -525,6 +559,15 @@ fn hand_ins_that_clash(format: &str) {
         };
         remote.told_once(branch, handed, which);
     }
+    // LAND-59 S4: with no signed-in claude, the server says once that merge agents cannot start, and the clash is still answered as a clash.
+    let said = fs::read_to_string(remote.place.join("server.log")).unwrap();
+    assert_eq!(
+        said.lines()
+            .filter(|line| line.contains("Merge agents cannot start"))
+            .count(),
+        1,
+        "{said}"
+    );
 }
 
 #[test]
@@ -535,6 +578,109 @@ fn hand_ins_that_clash_sha1() {
 #[test]
 fn hand_ins_that_clash_sha256() {
     hand_ins_that_clash("sha256");
+}
+
+/// Clones claude/two and claude/three from the same shared commit, lands two's
+/// change to a.txt with a message of its own, then hands in three's change to
+/// a.txt, which clashes as text with it. Hands back three's hand-in and its answer.
+fn two_lands_and_three_clashes(remote: &Remote) -> (String, Told) {
+    let two = remote.agent("claude/two");
+    let three = remote.agent("claude/three");
+    fs::write(two.join("a.txt"), "one\nTWO\nthree\n").unwrap();
+    git(&two, &["add", "-A"]);
+    git(
+        &two,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            "Spell two as a word",
+            "-m",
+            "Why: readers asked for words.",
+        ],
+    );
+    let handed_two = hand_in(&two, "claude/two", vec![]);
+    landed(remote.answer("claude/two", &handed_two));
+    change(&three, "a.txt", "one\n2\nthree\n");
+    let handed_three = hand_in(&three, "claude/three", vec![]);
+    let answer = remote.answer("claude/three", &handed_three);
+    (handed_three, answer)
+}
+
+fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
+    let mut remote = Remote::new(format);
+    // The stand-in agent writes the combined text into a.txt in its folder, then answers that its one check passed.
+    remote.merge_agent(
+        r#"printf 'one\nTWO and 2\nthree\n' > a.txt
+echo '{"type":"result","subtype":"success","is_error":false,"result":"done","structured_output":{"tests_run":["good"]},"usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}'"#,
+    );
+    remote.start();
+    // LAND-59 S1, S2: a hand-in that clashes as text with landed work gets one merge agent, which is told the messages of the commits it lacks, and its combined work lands as the answer.
+    let (handed_three, answer) = two_lands_and_three_clashes(&remote);
+    let commit = landed(answer);
+    assert_eq!(
+        git(&remote.github, &["show", &format!("{commit}:a.txt")]),
+        "one\nTWO and 2\nthree"
+    );
+    // One merge agent started for the clash, and it was the only one: the change that landed clean started none.
+    let starts = fs::read_to_string(remote.place.join("agent-starts")).unwrap_or_default();
+    assert_eq!(starts.lines().count(), 1, "{starts}");
+    let prompt = fs::read_to_string(remote.place.join("prompt.txt")).unwrap();
+    assert!(prompt.contains("Spell two as a word"), "{prompt}");
+    assert!(prompt.contains("Why: readers asked for words."), "{prompt}");
+    let told = remote.told("claude/three", &handed_three);
+    assert!(
+        told.iter().any(|line| line.contains("merge agent started")),
+        "{told:?}"
+    );
+    assert!(
+        told.iter()
+            .any(|line| line.contains("ran good") && line.contains("15 tokens")),
+        "{told:?}"
+    );
+    assert!(told.iter().any(|line| line.contains("landed")), "{told:?}");
+}
+
+#[test]
+fn a_text_clash_is_combined_by_one_merge_agent_sha1() {
+    a_text_clash_is_combined_by_one_merge_agent("sha1");
+}
+
+#[test]
+fn a_text_clash_is_combined_by_one_merge_agent_sha256() {
+    a_text_clash_is_combined_by_one_merge_agent("sha256");
+}
+
+fn a_merge_agent_that_fails_twice_needs_a_person(format: &str) {
+    let mut remote = Remote::new(format);
+    // The stand-in agent exits with an error each time it is started, as a failed run does.
+    remote.merge_agent("exit 1");
+    remote.start();
+    // LAND-59 S3: a merge agent that fails twice leaves the hand-in unlanded, and the answer says a person must decide.
+    let (handed_three, answer) = two_lands_and_three_clashes(&remote);
+    let Told::Refused { why } = &answer else {
+        panic!("not refused: {answer:?}");
+    };
+    assert!(why.contains("not landed, needs a person"), "{why}");
+    // The server starts the agent once more after the first failure, so exactly two starts are seen.
+    let starts = fs::read_to_string(remote.place.join("agent-starts")).unwrap_or_default();
+    assert_eq!(starts.lines().count(), 2, "{starts}");
+    let told = remote.told("claude/three", &handed_three);
+    assert!(
+        told.iter()
+            .any(|line| line.contains("not landed, needs a person")),
+        "{told:?}"
+    );
+}
+
+#[test]
+fn a_merge_agent_that_fails_twice_needs_a_person_sha1() {
+    a_merge_agent_that_fails_twice_needs_a_person("sha1");
+}
+
+#[test]
+fn a_merge_agent_that_fails_twice_needs_a_person_sha256() {
+    a_merge_agent_that_fails_twice_needs_a_person("sha256");
 }
 
 fn hand_ins_while_stopped(format: &str) {

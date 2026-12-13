@@ -269,12 +269,16 @@ const SH_ITSELF: [&str; 28] = [
     "return", "eval", "shift", "trap", "wait", "pwd", "kill", "type", "command", "fi", "done",
     "for", "case", "esac", "local", ":",
 ];
+/// Programs that run the command written after their own options.
+const WRAPPERS: [&str; 7] = [
+    "env", "nice", "nohup", "setpriv", "sudo", "stdbuf", "timeout",
+];
 
 /// The full path of each program `line` runs, as sh finds it on this
 /// process's PATH, which the check inherits, from the check's `folder`.
 fn programs(line: &str, folder: &std::path::Path) -> Vec<String> {
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let spaced: String = line
+    let spaced: String = without_heredocs(line)
         .chars()
         .map(|c| if ";&|(){}`\n".contains(c) { ';' } else { c })
         .flat_map(|c| {
@@ -286,10 +290,10 @@ fn programs(line: &str, folder: &std::path::Path) -> Vec<String> {
         })
         .collect();
     let mut found: Vec<String> = vec![];
-    let mut at_command = true;
+    let (mut at_command, mut wrapped) = (true, false);
     for word in spaced.split_whitespace() {
         if word == ";" {
-            at_command = true;
+            (at_command, wrapped) = (true, false);
             continue;
         }
         if !at_command {
@@ -299,7 +303,12 @@ fn programs(line: &str, folder: &std::path::Path) -> Vec<String> {
         if word.contains('=') || word.starts_with('$') || LEADS_TO_A_COMMAND.contains(&word) {
             continue;
         }
-        at_command = false;
+        // A wrapper's options and time limit come before the command it runs.
+        if wrapped && word.starts_with(|c: char| c == '-' || c.is_ascii_digit()) {
+            continue;
+        }
+        at_command = WRAPPERS.contains(&word);
+        wrapped = at_command;
         // A path names a file of the repository or one the line chose itself, so there is nothing to look up.
         if SH_ITSELF.contains(&word) || word.contains('/') || word.starts_with(['"', '\'']) {
             continue;
@@ -315,6 +324,36 @@ fn programs(line: &str, folder: &std::path::Path) -> Vec<String> {
         }
     }
     found
+}
+
+/// `line` without the text of its here-documents, which sh feeds to a command and never runs.
+fn without_heredocs(line: &str) -> String {
+    let mut kept = String::new();
+    let mut ends: Option<String> = None;
+    for text in line.lines() {
+        if let Some(end) = &ends {
+            if text.trim() == end {
+                ends = None;
+            }
+            continue;
+        }
+        kept.push_str(text);
+        kept.push('\n');
+        // A here-string (<<<) feeds one word and has no closing line.
+        ends = text
+            .split_once("<<")
+            .filter(|(_, after)| !after.starts_with('<'))
+            .and_then(|(_, after)| {
+                let word = after.trim_start_matches('-').trim_start();
+                let word: String = word
+                    .chars()
+                    .take_while(|c| !c.is_whitespace() && !";&|)".contains(*c))
+                    .filter(|c| !"'\"\\".contains(*c))
+                    .collect();
+                (!word.is_empty()).then_some(word)
+            });
+    }
+    kept
 }
 
 fn is_program(at: &std::path::Path) -> bool {

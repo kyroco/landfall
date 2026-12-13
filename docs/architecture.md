@@ -81,7 +81,7 @@ core.
 |---|---|---|
 | The repository's files, commits and branches | `GitWork` | Commit ids, content ids, the bytes of a file at a commit, a merge or a clash, a move or "someone moved it", a git pack of commits, a count of landings; it takes an agent's commits in as a git pack |
 | The results of checks | `ResultStore` | Passed or failed with the paths that run read (and for a failure what it printed last), or unknown, for a check and its inputs; every kept result as the bytes of one file (`export`) |
-| The news kept for each agent | `NewsDesk` | The agent's news, oldest first, taken once |
+| The news kept for each agent, and the open reds on the shared branch | `NewsDesk` | The agent's news, oldest first, taken once; a red kept with its number and time, and every open red (ADR-0031) |
 | Each agent's open work | `WorkBook` (`crates/work`) | Every agent's open work as last kept: where it started, the landings since, the checks it shares |
 | An agent's folder and the checkout behind it | `AgentFiles` (`crates/folder`) | The folder's path, the commit handed in, the content id and bytes of a path in it now, and what a run read. The folder is a git repository, so the pack of an agent's new commits comes from the git part (`GitWork`) opened on it, not from here |
 | The door's copy of the remote (`remote.git` and the landing checkouts under `landing/` in the server's data folder) | `crates/door/src/remote.rs` | The work each agent handed in; it fetches hand-ins, writes answers and the results commit, and pushes them with the shared branch (ADR-0024) |
@@ -138,7 +138,9 @@ content of a path in the merged commit.
   with a hand-in commit on top, and the server asks the remote every 2
   seconds, lands each hand-in, and pushes the answer to
   `refs/landfall/answers/<branch>` with the shared branch, and the kept
-  results to `refs/landfall/results`. It signs in as the machine's git does.
+  results to `refs/landfall/results`. A red reported on a branch, or inside
+  the server with `Flow::report_red`, is kept by the news part and every open
+  red is written to `refs/landfall/reds` (ADR-0031). It signs in as the machine's git does.
   On the server, `HandIns` fills `AgentFiles` and `ReportedChecks` fills
   `CheckRunner`, which runs nothing: the server never runs a command or any
   code from the repository. It lands each hand-in git can merge with no check

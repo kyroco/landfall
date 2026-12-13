@@ -49,3 +49,4 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0028](ADR-0028-say-each-step-while-an-agent-waits.md) | The helper says each step while an agent checks and waits | Accepted, revised by ADR-0030 |
 | [ADR-0029](ADR-0029-work-lands-at-once.md) | Work lands the moment git can merge it, with no check at the door, and a text clash goes to the merge step | Accepted, revised by ADR-0030 |
 | [ADR-0030](ADR-0030-the-agent-hands-in-once.md) | The agent hands in once, runs no check to do it, and is told landed or clash | Accepted |
+| [ADR-0031](ADR-0031-a-red-is-announced-through-the-remote.md) | A red reported to the server is announced to every listener through the remote | Accepted |

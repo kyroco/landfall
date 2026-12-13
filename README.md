@@ -84,6 +84,10 @@ Paste this into your agents' instructions:
 > commit your change in that folder, run `landfall check` to run the
 > repository's checks, and run `landfall done` to hand it in.
 > Read what `done` prints: either your work landed, or it says what to fix.
+> When a check fails on the shared branch's own files, not because of your
+> change, run `landfall red <check>` so every agent hears of it, and run
+> `landfall wait` to hear of reds others found; your own rules decide who
+> fixes one.
 
 For Claude Code agents, this gives them the same steps as tools:
 

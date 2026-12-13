@@ -27,6 +27,31 @@ only on the agents' machines, and the shared branch may hold work that fails
 a check for a while; the full checks run before `main` moves, the
 repository's own way (ADR-0029).
 
+## When the shared branch is red
+
+A check that fails on the shared branch is a red. Anyone who finds one
+reports it, and the server announces it to every listener through the
+repository, with no live feed (ADR-0031). Landfall starts no agent to fix it:
+each team's own harness listens and decides who does.
+
+- An agent that ran `landfall check <name>` and saw it fail on the shared
+  branch's files runs `landfall red <name>`. The helper reports what that
+  check printed and the shared commit the folder came from, and gives the
+  red's number. It is refused while the agent's last hand-in has no answer.
+- Anyone who can push a branch can report one with git: a commit on top of
+  any commit, whose subject is `landfall: red` and whose body, after one
+  blank line, is `{"check": name, "printed": text, "landings": [commit ids]}`,
+  pushed to a branch of their own. The answer comes on
+  `refs/landfall/answers/<branch>`.
+- Landfall's own check agent reports inside the server, with `Flow::report_red`.
+- A report of a check that already has an open red gives that red, and
+  announces nothing new.
+- The server writes every open red to `refs/landfall/reds`, one file,
+  `reds.json`, listing each red's number, check, what it printed, its landings
+  and when it was reported. `landfall wait` tells each red the helper has not
+  told yet, even with no open work, and `landfall state` shows every open red
+  with how long it has been open.
+
 ## Listing your checks
 
 Checks live in `landfall.toml` at the top of the repository, on the shared
@@ -59,8 +84,8 @@ that prints the check names and a command that runs one. With no
 - It keeps its own copy of the repository and its data in `.git/landfall`
   inside the clone, so your own branches and files are never moved.
 - It writes only to the shared branch and to `refs/landfall/` on the remote:
-  `refs/landfall/answers/<branch>` for each answer and `refs/landfall/results`
-  for the kept results. A push there starts no GitHub workflow.
+  `refs/landfall/answers/<branch>` for each answer, `refs/landfall/results`
+  for the kept results and `refs/landfall/reds` for the open reds. A push there starts no GitHub workflow.
 - `--stay-up` (Mac only) starts it in the background now and again after each
   restart, and writes what it says to `.git/landfall/server.log`.
   `landfall-server stop`, in the same clone, stops it for good.
@@ -72,7 +97,7 @@ check results an agent reports are trusted.
 ## The agent's side
 
     landfall helper [--remote <name>] [--branch <name>] [--answer-wait <seconds>] [--folders <folder>] [--socket <path>]
-    landfall start | check [<name>] | done | state | wait
+    landfall start | check [<name>] | done | state | wait | red <name>
     landfall mcp
 
 - The helper runs inside a clone of the repository, on the agent's own work
@@ -86,9 +111,11 @@ check results an agent reports are trusted.
   landed, with the landing commit, or a clash, with its files. It waits up to
   2 minutes for that answer; when none comes, it says so, and the work stays
   safe on the branch. `state` says where the shared branch is, what landed
-  since the work started, and whether a hand-in is in flight. `wait`
-  waits up to 30 seconds for a landing that changed a file one of the
-  agent's checks read, and answers at once after the agent's own landing.
+  since the work started, whether a hand-in is in flight, and every open
+  red. `wait` waits up to 30 seconds for a landing that changed a file one
+  of the agent's checks read, or a red not told yet, and answers at once
+  after the agent's own landing. `red` reports a check that failed here as a
+  red on the shared branch.
 - Checks run with the PATH and locale the helper started with, not those of
   the shell that typed the command, so start the helper again after changing
   them. A failed check says the PATH and locale it ran with.

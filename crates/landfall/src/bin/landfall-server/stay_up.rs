@@ -7,6 +7,12 @@ use std::process::{Command, Stdio};
 
 use crate::Place;
 
+/// The flag the launch agent starts the server with, so it names the right way to stop it.
+pub const IN_BACKGROUND: &str = "--in-background";
+
+/// How long start --stay-up waits to see the background server reach the remote.
+const WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 fn home() -> Result<PathBuf, String> {
     std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| {
         "HOME is not set, so Landfall cannot find your launch agents; run it in your own Terminal."
@@ -81,12 +87,22 @@ pub fn start(place: &Place, remote: &str, branch: &str) -> Result<(), String> {
         remote.to_string(),
         "--branch".to_string(),
         branch.to_string(),
+        IN_BACKGROUND.to_string(),
     ]
     .iter()
     .map(|arg| format!("    <string>{}</string>\n", xml(arg)))
     .collect();
-    // The same PATH as this shell, so the server finds the same git and the same sign-in.
-    let path = xml(&std::env::var("PATH").unwrap_or_default());
+    // The same PATH and SSH agent as this shell, so the server finds the same git and signs in as it does.
+    let settings: String = ["PATH", "SSH_AUTH_SOCK"]
+        .iter()
+        .filter_map(|name| Some((name, std::env::var(name).ok()?)))
+        .map(|(name, value)| {
+            format!(
+                "    <key>{name}</key>\n    <string>{}</string>\n",
+                xml(&value)
+            )
+        })
+        .collect();
     let log_at = xml(&log.display().to_string());
     let text = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
@@ -95,7 +111,7 @@ pub fn start(place: &Place, remote: &str, branch: &str) -> Result<(), String> {
          <dict>\n\
          \x20 <key>Label</key>\n  <string>{label}</string>\n\
          \x20 <key>ProgramArguments</key>\n  <array>\n{program}  </array>\n\
-         \x20 <key>EnvironmentVariables</key>\n  <dict>\n    <key>PATH</key>\n    <string>{path}</string>\n  </dict>\n\
+         \x20 <key>EnvironmentVariables</key>\n  <dict>\n{settings}  </dict>\n\
          \x20 <key>RunAtLoad</key>\n  <true/>\n\
          \x20 <key>KeepAlive</key>\n  <true/>\n\
          \x20 <key>StandardOutPath</key>\n  <string>{log_at}</string>\n\
@@ -113,6 +129,7 @@ pub fn start(place: &Place, remote: &str, branch: &str) -> Result<(), String> {
         )
     })?;
     bootout(&label);
+    let before = std::fs::metadata(&log).map(|meta| meta.len()).unwrap_or(0);
     let started = Command::new("launchctl")
         .args(["bootstrap", &format!("gui/{}", uid())])
         .arg(&plist)
@@ -127,8 +144,32 @@ pub fn start(place: &Place, remote: &str, branch: &str) -> Result<(), String> {
                 .to_string(),
         );
     }
+    let stop = "landfall-server stop, in this clone, stops it";
+    let waited = std::time::Instant::now();
+    while waited.elapsed() < WAIT {
+        let said = std::fs::read(&log).unwrap_or_default();
+        let said = String::from_utf8_lossy(said.get(before as usize..).unwrap_or_default());
+        if said.contains(crate::TAKING) {
+            println!(
+                "Landfall reached {remote} and is running in the background, and starts again after each restart; it writes to {}. {stop}.",
+                log.display()
+            );
+            return Ok(());
+        }
+        let unreached = said
+            .lines()
+            .find_map(|line| line.split_once(landfall_door::remote::UNREACHED));
+        if let Some((_, why)) = unreached {
+            return Err(format!(
+                "Landfall started in the background but could not reach {remote}: {}. It tries again every 2 seconds and writes to {}; {stop}.",
+                why.trim_start_matches(':').trim(),
+                log.display()
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
     println!(
-        "Landfall is running in the background and starts again after each restart; it writes to {}. landfall-server stop, in this clone, stops it.",
+        "Landfall started in the background but has not reached {remote} yet; it keeps trying, and writes to {}. {stop}.",
         log.display()
     );
     Ok(())

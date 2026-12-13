@@ -57,6 +57,9 @@ fn agent_command(command: &str) -> Option<String> {
     }
 }
 
+/// How the server's first line starts, once it has reached the remote and takes work in.
+pub(crate) const TAKING: &str = "Landfall is taking work in";
+
 /// What `init` writes into the repository's working folder.
 const CHECKS_TEMPLATE: &str = r#"# Landfall's settings for this repository. Landfall reads this file from the
 # shared branch, so commit it there. Every check is run with sh at the top of
@@ -197,6 +200,18 @@ fn serve(args: &[String]) -> Result<(), String> {
     if args.iter().any(|arg| arg == "--stay-up") {
         return stay_up::start(&place, &name, &branch);
     }
+    // A remote out of reach at start is waited for, so a server started at login comes up once the network does.
+    let mut reach = landfall_door::remote::Reach::default();
+    while let Err(words) = git(place.folder(), &["ls-remote", &url, "HEAD"]) {
+        let words = landfall_door::remote::plain(&words);
+        reach.failed(if words.is_empty() {
+            "git ls-remote failed"
+        } else {
+            &words
+        });
+        std::thread::sleep(landfall_door::remote::EVERY);
+    }
+    reach.reached();
     let data = &place.data;
     std::fs::create_dir_all(data).map_err(|e| {
         format!(
@@ -223,14 +238,15 @@ fn serve(args: &[String]) -> Result<(), String> {
             landfall_work::SqliteWork::open(&data.join("work.sqlite")).map_err(|f| f.0)?,
         ),
     };
-    let said = format!(
-        "Landfall is taking work in through {name} and landing it on {branch}. Agents run `landfall helper` in their own clone, on a branch of their own. Stop with Ctrl-C.\n"
+    let stop = if args.iter().any(|arg| arg == stay_up::IN_BACKGROUND) {
+        "landfall-server stop, in this clone, stops it"
+    } else {
+        "Stop with Ctrl-C"
+    };
+    let opening = format!(
+        "{TAKING} through {name} and landing it on {branch}. Agents run `landfall helper` in their own clone, on a branch of their own. {stop}."
     );
-    // Said in one write, so a reader that stops after the first line never cuts the rest off.
-    let mut out = std::io::stdout().lock();
-    let _ = out.write_all(said.as_bytes()).and_then(|()| out.flush());
-    drop(out);
-    landfall_door::remote::RemoteDoor::new(remote, results)
+    landfall_door::remote::RemoteDoor::new(remote, results, opening)
         .serve(&Flow::new(parts).map_err(|f| f.0)?)
         .map_err(|f| f.0)
 }

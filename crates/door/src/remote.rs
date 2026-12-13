@@ -41,6 +41,54 @@ pub const EVERY: Duration = Duration::from_secs(2);
 /// Where the door keeps the remote's branches in its own folder.
 const IN: &str = "refs/landfall/in/";
 
+/// How the log's line starts when the remote cannot be reached.
+pub const UNREACHED: &str = "Landfall could not reach the remote";
+
+/// Writes `line` to the server's log, standard error, after the local time.
+pub fn say(line: &str) {
+    let now = jiff::ZonedDateTime::now().strftime("%Y-%m-%d %-I:%M:%S %p");
+    eprintln!("{now}  {line}");
+}
+
+/// What git printed when it failed, on one line, with any user name and
+/// password taken out of addresses, since an https address can hold a token.
+pub fn plain(printed: &str) -> String {
+    let mut out = String::new();
+    let mut rest = printed;
+    while let Some(at) = rest.find("://") {
+        out.push_str(&rest[..at + 3]);
+        rest = &rest[at + 3..];
+        let host_end = rest
+            .find(|c: char| c.is_whitespace() || c == '/')
+            .unwrap_or(rest.len());
+        if let Some(sign_in) = rest[..host_end].rfind('@') {
+            rest = &rest[sign_in + 1..];
+        }
+    }
+    out.push_str(rest);
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether the log last said the remote could not be reached, and why, so the
+/// same reason is written once and not every round.
+#[derive(Default)]
+pub struct Reach(Option<String>);
+
+impl Reach {
+    pub fn failed(&mut self, why: &str) {
+        if self.0.as_deref() != Some(why) {
+            say(&format!("{UNREACHED}: {why}"));
+            self.0 = Some(why.to_string());
+        }
+    }
+
+    pub fn reached(&mut self) {
+        if self.0.take().is_some() {
+            say("Landfall reached the remote again.");
+        }
+    }
+}
+
 /// The body of a hand-in commit: the results of the checks the agent ran.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct HandIn {
@@ -155,6 +203,29 @@ impl Remote {
         Ok(String::from_utf8_lossy(&self.run(args, None)?)
             .trim()
             .to_string())
+    }
+
+    /// Runs git in the door's folder to reach the remote, and on failure
+    /// hands back git's own words, for the server's log only.
+    fn reach(&self, args: &[&str]) -> Result<String, Fault> {
+        let out = Command::new("git")
+            .arg("--git-dir")
+            .arg(&self.folder)
+            .args(args)
+            // A sign-in git cannot make on its own must fail, not wait for a person.
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| Fault(format!("could not run git {}: {e}", args[0])))?;
+        if !out.status.success() {
+            let words = plain(&String::from_utf8_lossy(&out.stderr));
+            return Err(Fault(if words.is_empty() {
+                format!("git {} failed ({})", args[0], out.status)
+            } else {
+                words
+            }));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
 
     /// Each ref under `prefix` in the door's folder, by its name after the prefix, with `field`.
@@ -289,15 +360,18 @@ pub struct RemoteDoor {
     remote: Arc<Remote>,
     results: Arc<dyn ResultStore>,
     every: Duration,
+    opening: String,
 }
 
 impl RemoteDoor {
-    /// The door over `remote`, keeping the results agents report in `results`.
-    pub fn new(remote: Arc<Remote>, results: Arc<dyn ResultStore>) -> Self {
+    /// The door over `remote`, keeping the results agents report in `results`,
+    /// which says `opening` once it has first reached the remote.
+    pub fn new(remote: Arc<Remote>, results: Arc<dyn ResultStore>, opening: String) -> Self {
         RemoteDoor {
             remote,
             results,
             every: EVERY,
+            opening,
         }
     }
 }
@@ -306,10 +380,19 @@ impl FrontDoor for RemoteDoor {
     fn serve(&self, flow: &Flow) -> Result<(), Fault> {
         let landing: Mutex<HashSet<String>> = Mutex::default();
         let mut seen = String::new();
+        let mut reach = Reach::default();
+        let mut opened = false;
         std::thread::scope(|threads| {
             loop {
                 match self.round(flow, &mut seen, &landing) {
                     Ok(handed_in) => {
+                        if opened {
+                            reach.reached();
+                        } else {
+                            reach = Reach::default();
+                            say(&self.opening);
+                            opened = true;
+                        }
                         for (branch, hand_in) in handed_in {
                             let landing = &landing;
                             threads.spawn(move || {
@@ -319,7 +402,7 @@ impl FrontDoor for RemoteDoor {
                         }
                     }
                     // The remote may be out of reach for a while; the next round tries again.
-                    Err(fault) => eprintln!("Landfall could not reach the remote: {fault}"),
+                    Err(fault) => reach.failed(&fault.0),
                 }
                 std::thread::sleep(self.every);
             }
@@ -338,7 +421,8 @@ impl RemoteDoor {
         landing: &Mutex<HashSet<String>>,
     ) -> Result<Vec<(String, String)>, Fault> {
         let remote = &self.remote;
-        let listed = remote.text(&["ls-remote", &remote.url, "refs/heads/*", "refs/landfall/*"])?;
+        let listed =
+            remote.reach(&["ls-remote", &remote.url, "refs/heads/*", "refs/landfall/*"])?;
         let theirs: BTreeMap<&str, &str> = listed
             .lines()
             .filter_map(|line| line.split_once('\t'))
@@ -350,16 +434,13 @@ impl RemoteDoor {
             .collect::<Vec<_>>()
             .join("\n");
         if heads != *seen {
-            remote.run(
-                &[
-                    "fetch",
-                    "-q",
-                    "--prune",
-                    &remote.url,
-                    &format!("+refs/heads/*:{IN}*"),
-                ],
-                None,
-            )?;
+            remote.reach(&[
+                "fetch",
+                "-q",
+                "--prune",
+                &remote.url,
+                &format!("+refs/heads/*:{IN}*"),
+            ])?;
             *seen = heads;
         }
         let answers = remote.refs(ANSWERS, "objectname")?;
@@ -389,6 +470,7 @@ impl RemoteDoor {
             {
                 continue;
             }
+            say(&format!("A hand-in arrived from {branch} ({tip})."));
             new.push((branch, tip.to_string()));
         }
         // Every new hand-in is opened before any lands, so two that arrive together each know of the other.
@@ -409,6 +491,7 @@ impl RemoteDoor {
             match answered {
                 None => to_land.push((branch, hand_in)),
                 Some(said) => {
+                    told(&branch, &said);
                     let _ = remote.answer(&branch, &hand_in, &said);
                     let _ = remote.publish();
                     lock(landing).remove(&branch);
@@ -462,6 +545,7 @@ impl RemoteDoor {
             Ok(said) => said,
             Err(fault) => refused(&fault),
         };
+        told(branch, &said);
         if remote.answer(branch, hand_in, &said).is_ok() {
             // A push that fails now is tried again next round.
             let _ = remote.publish();
@@ -486,6 +570,25 @@ impl RemoteDoor {
         }
         Ok(reply.into())
     }
+}
+
+/// Writes to the log what a hand-in on `branch` was answered, by branch names and commit ids only.
+fn told(branch: &str, said: &Said) {
+    let line = match &said.answer {
+        Told::Landed { commit } => format!("{branch} landed as {commit}."),
+        Told::RunChecks { checks, .. } => format!(
+            "{branch} was sent back to run {} check{}.",
+            checks.len(),
+            if checks.len() == 1 { "" } else { "s" }
+        ),
+        Told::Clash { with, .. } => format!("{branch} clashed with {}.", with.join(", ")),
+        Told::CheckFailed { check, .. } => {
+            format!("{branch} was sent back: its check {check} failed.")
+        }
+        Told::Refused { why } => format!("{branch} was refused: {why}."),
+        _ => return,
+    };
+    say(&line);
 }
 
 fn refused(fault: &Fault) -> Said {

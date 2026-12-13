@@ -124,7 +124,7 @@ impl Remote {
 
     /// Starts a helper for `agent` in its clone.
     fn helper(&self, agent: &Agent) -> Child {
-        // A relative folder comes first on PATH, as a helper may be started with; sh looks it up from the check's folder.
+        // The helper gets a PATH of its own, so a failed check is seen to give the helper's PATH and not the asker's.
         let path = format!("bin:{}", std::env::var("PATH").unwrap());
         let mut helper = Command::new(LANDFALL)
             .current_dir(&agent.clone)
@@ -513,32 +513,27 @@ fn hand_in_and_hear_back(format: &str) {
     // Only this agent's helper waits just 2 seconds for an answer, since no server will give one.
     let z = remote.agent("claude/agent-z", 2);
     let folder = z.start();
-    // LAND-47 S4: a check whose command fails on a later line names the full path of each program that ran, the one after env too, and no word of the text it feeds cat.
-    // The helper's clone holds a bin/cat, which the relative PATH folder does not reach from the check's folder.
-    fs::create_dir_all(z.clone.join("bin")).unwrap();
-    fs::write(z.clone.join("bin/cat"), "#!/bin/sh\n").unwrap();
-    fs::set_permissions(z.clone.join("bin/cat"), fs::Permissions::from_mode(0o755)).unwrap();
+    // LAND-47 S4: a check whose command fails gives the PATH and locale the helper ran it with.
     fs::write(
         folder.join("landfall.toml"),
-        "[checks]\nbroken = \"\"\"\nenv LC_ALL=C ls >/dev/null\ncat <<EOF\nuname is only text\nEOF\ncat missing.txt\"\"\"\n",
+        "[checks]\nbroken = \"cat missing.txt\"\n",
     )
     .unwrap();
-    let found = |program: &str| {
-        let at = Command::new("sh")
-            .args(["-c", &format!("command -v {program}")])
-            .output()
-            .unwrap();
-        String::from_utf8(at.stdout).unwrap().trim().to_string()
+    let named = |name: &str| {
+        std::env::var(name).map_or_else(
+            |_| format!("{name} is not set"),
+            |value| format!("{name}={value}"),
+        )
     };
     let said = z.ask("check");
     assert_eq!(said.code, 1, "{}", said.text);
     assert!(
         said.text.contains("failed broken (ran)")
             && said.text.contains(&format!(
-                "found on the helper's PATH: {}, {}, {}.\n",
-                found("env"),
-                found("ls"),
-                found("cat")
+                "This check ran with the helper's PATH=bin:{}, {}, {}.\n",
+                std::env::var("PATH").unwrap(),
+                named("LANG"),
+                named("LC_ALL")
             )),
         "{}",
         said.text

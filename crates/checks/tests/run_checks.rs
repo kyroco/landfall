@@ -157,16 +157,19 @@ fn check(name: &str) -> CheckName {
     CheckName(name.to_string())
 }
 
-/// What the bad check prints, after the line that names where the cat it ran was found.
+/// What the bad check prints, after the line that names the PATH and locale it ran with.
 fn broken() -> String {
-    let cat = Command::new("sh")
-        .args(["-c", "command -v cat"])
-        .output()
-        .unwrap();
-    let cat = String::from_utf8(cat.stdout).unwrap();
+    let named = |name: &str| {
+        std::env::var(name).map_or_else(
+            |_| format!("{name} is not set"),
+            |value| format!("{name}={value}"),
+        )
+    };
     format!(
-        "This check ran these programs, found on the helper's PATH: {}.\nbroken\n",
-        cat.trim()
+        "This check ran with the helper's {}, {}, {}.\nbroken\n",
+        named("PATH"),
+        named("LANG"),
+        named("LC_ALL")
     )
 }
 

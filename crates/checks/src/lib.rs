@@ -201,7 +201,7 @@ fn names(files: &dyn AgentFiles, agent: &AgentName) -> Result<Vec<CheckName>, Fa
         .map(|name| CheckName(name.clone()))
         .collect();
     if let Some((list, _)) = &settings.from {
-        let (ran, printed, _) = command(files, agent, list, None, false)?;
+        let (ran, printed) = command(files, agent, list, None, false)?;
         if !ran.status.success() {
             return Err(Fault(format!(
                 "the list command in {SETTINGS} failed ({}), so the checks are not known",
@@ -231,7 +231,7 @@ fn run(files: &dyn AgentFiles, agent: &AgentName, check: &CheckName) -> Result<C
             )));
         }
     };
-    let (ran, printed, folder) = command(files, agent, &run, Some(&check.0), true)?;
+    let (ran, printed) = command(files, agent, &run, Some(&check.0), true)?;
     let mut inputs = ran.inputs;
     // The settings file names the command, so a change to it must run the check again.
     if !inputs.iter().any(|input| input.path == SETTINGS) {
@@ -244,13 +244,9 @@ fn run(files: &dyn AgentFiles, agent: &AgentName, check: &CheckName) -> Result<C
     let start = printed.len().saturating_sub(PRINTED_LAST);
     let mut printed_last = String::from_utf8_lossy(&printed[start..]).into_owned();
     let passed = ran.status.success();
-    let called = programs(&run, &folder);
-    // A failure from the wrong version of a tool looks like a real one unless the tool's path is shown.
-    if !passed && !called.is_empty() {
-        printed_last = format!(
-            "This check ran these programs, found on the helper's PATH: {}.\n{printed_last}",
-            called.join(", ")
-        );
+    // A failure from the wrong version of a tool looks like a real one unless the PATH and locale it ran with are shown.
+    if !passed {
+        printed_last = format!("{}\n{printed_last}", ran_with());
     }
     Ok(CheckRun {
         passed,
@@ -259,106 +255,20 @@ fn run(files: &dyn AgentFiles, agent: &AgentName, check: &CheckName) -> Result<C
     })
 }
 
-/// Words sh acts on itself, so no program on PATH runs for them; those in
-/// the first group are followed by another command.
-const LEADS_TO_A_COMMAND: [&str; 10] = [
-    "if", "then", "else", "elif", "do", "while", "until", "!", "time", "exec",
-];
-const SH_ITSELF: [&str; 28] = [
-    "cd", "echo", "printf", "export", "test", "[", "true", "false", "read", "set", "unset", "exit",
-    "return", "eval", "shift", "trap", "wait", "pwd", "kill", "type", "command", "fi", "done",
-    "for", "case", "esac", "local", ":",
-];
-/// Programs that run the command written after their own options.
-const WRAPPERS: [&str; 7] = [
-    "env", "nice", "nohup", "setpriv", "sudo", "stdbuf", "timeout",
-];
-
-/// The full path of each program `line` runs, as sh finds it on this
-/// process's PATH, which the check inherits, from the check's `folder`.
-fn programs(line: &str, folder: &std::path::Path) -> Vec<String> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let spaced: String = without_heredocs(line)
-        .chars()
-        .map(|c| if ";&|(){}`\n".contains(c) { ';' } else { c })
-        .flat_map(|c| {
-            if c == ';' {
-                vec![' ', ';', ' ']
-            } else {
-                vec![c]
-            }
-        })
-        .collect();
-    let mut found: Vec<String> = vec![];
-    let (mut at_command, mut wrapped) = (true, false);
-    for word in spaced.split_whitespace() {
-        if word == ";" {
-            (at_command, wrapped) = (true, false);
-            continue;
-        }
-        if !at_command {
-            continue;
-        }
-        // A setting before a command, a command held in a variable, and a keyword are each followed by the command.
-        if word.contains('=') || word.starts_with('$') || LEADS_TO_A_COMMAND.contains(&word) {
-            continue;
-        }
-        // A wrapper's options and time limit come before the command it runs.
-        if wrapped && word.starts_with(|c: char| c == '-' || c.is_ascii_digit()) {
-            continue;
-        }
-        at_command = WRAPPERS.contains(&word);
-        wrapped = at_command;
-        // A path names a file of the repository or one the line chose itself, so there is nothing to look up.
-        if SH_ITSELF.contains(&word) || word.contains('/') || word.starts_with(['"', '\'']) {
-            continue;
-        }
-        // sh looks a relative PATH folder up from the folder the check runs in.
-        let program = std::env::split_paths(&path)
-            .map(|dir| folder.join(dir).join(word))
-            .find(|at| is_program(at));
-        if let Some(program) = program.map(|at| at.display().to_string())
-            && !found.contains(&program)
-        {
-            found.push(program);
-        }
-    }
-    found
-}
-
-/// `line` without the text of its here-documents, which sh feeds to a command and never runs.
-fn without_heredocs(line: &str) -> String {
-    let mut kept = String::new();
-    let mut ends: Option<String> = None;
-    for text in line.lines() {
-        if let Some(end) = &ends {
-            if text.trim() == end {
-                ends = None;
-            }
-            continue;
-        }
-        kept.push_str(text);
-        kept.push('\n');
-        // A here-string (<<<) feeds one word and has no closing line.
-        ends = text
-            .split_once("<<")
-            .filter(|(_, after)| !after.starts_with('<'))
-            .and_then(|(_, after)| {
-                let word = after.trim_start_matches('-').trim_start();
-                let word: String = word
-                    .chars()
-                    .take_while(|c| !c.is_whitespace() && !";&|)".contains(*c))
-                    .filter(|c| !"'\"\\".contains(*c))
-                    .collect();
-                (!word.is_empty()).then_some(word)
-            });
-    }
-    kept
-}
-
-fn is_program(at: &std::path::Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(at).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+/// The PATH and locale a check runs with, which it takes from this process.
+fn ran_with() -> String {
+    let named = |name: &str| {
+        std::env::var(name).map_or_else(
+            |_| format!("{name} is not set"),
+            |value| format!("{name}={value}"),
+        )
+    };
+    format!(
+        "This check ran with the helper's {}, {}, {}.",
+        named("PATH"),
+        named("LANG"),
+        named("LC_ALL")
+    )
 }
 
 /// Runs `line` with `sh` in the folder, `name` as `$1`, and hands back the run
@@ -370,7 +280,7 @@ fn command(
     line: &str,
     name: Option<&str>,
     errors_too: bool,
-) -> Result<(landfall_core::FolderRun, Vec<u8>, std::path::PathBuf), Fault> {
+) -> Result<(landfall_core::FolderRun, Vec<u8>), Fault> {
     let piped = |e: std::io::Error| Fault(format!("could not catch what the command printed: {e}"));
     let (mut reader, writer) = std::io::pipe().map_err(piped)?;
     let mut sh = Command::new("sh");
@@ -398,14 +308,10 @@ fn command(
         printed
     });
     let ran = files.run(agent, &mut sh);
-    let folder = sh
-        .get_current_dir()
-        .map(|dir| dir.to_path_buf())
-        .unwrap_or_default();
     // The command keeps its end of the pipe open until it is dropped, and the reader waits for that end.
     drop(sh);
     let printed = printed
         .join()
         .map_err(|_| Fault("could not catch what the command printed".into()))?;
-    Ok((ran?, printed, folder))
+    Ok((ran?, printed))
 }

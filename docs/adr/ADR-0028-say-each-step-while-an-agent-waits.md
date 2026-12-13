@@ -8,7 +8,7 @@ Accepted, December 13, 2026 (LAND-47).
 
 - **R1 (the core names no part)**: conforms. The core is not touched.
 - **R2 (every job is a declared point with a stand-in)**: conforms. No point is added; the steps are said by the helper and the command line only.
-- **R3 (one way in and out of each body of data)**: conforms. The helper reads only what it already holds; the check runner looks up program paths on its own PATH.
+- **R3 (one way in and out of each body of data)**: conforms. The helper reads only what it already holds; the check runner reads only its own environment.
 - **R4 (the simplest thing that meets the results)**: conforms. One more kind of line on the socket the command line already reads, and a few fields with defaults.
 
 ## Context
@@ -27,6 +27,13 @@ version gave no hint of which tool ran.
 - **Send each step as its own line on the socket before the answer.** The
   command line prints each as it comes; MCP, which answers a tool call once,
   puts them before the answer's text. Chosen.
+- **Name each program a failed check ran, by reading its command text.**
+  Built first; after two review rounds it still misread some shell forms
+  (a wrapper option with its own value, a `<<` that is not a here-document),
+  so it could name the wrong program. Not chosen (foreman's ruling, December
+  13, 2026, 1:51 AM Eastern).
+- **Give the PATH and locale the check ran with.** Never wrong, and a wrong
+  tool version shows in which folder comes first. Chosen.
 
 ## Decision
 
@@ -39,9 +46,9 @@ version gave no hint of which tool ran.
    file, and says the hand-in in flight takes it up when one is. With no open
    work it answers at once: the agent's landing, or that there is no work.
 4. Each `check` line says kept or ran, and the last line gives the totals.
-5. A failed check's output starts with the full path of each program its
-   command runs, as found on the helper's PATH. The helper's first line says
-   checks run with the PATH and locale it started with.
+5. A failed check's output starts with one line giving the PATH, LANG and
+   LC_ALL the helper ran it with. The helper's first line says checks run
+   with the PATH and locale it started with.
 
 ## Rationale
 
@@ -59,7 +66,7 @@ Builds: Linux x86_64 and Mac arm64.
 ## Acceptance Criteria
 
 - AC-1: `landfall check` says kept or ran for each check and ends with the
-  totals; a failed check names the full path of the program it ran.
+  totals; a failed check gives the PATH and locale it ran with.
 - AC-2: `landfall done` prints the hand-in, each move and rerun, and the
   landing in order, and `landfall state` in another shell gives the round of
   the hand-in in flight.

@@ -88,7 +88,7 @@ check results an agent reports are trusted.
   agent's checks read, and answers at once after the agent's own landing.
 - Checks run with the PATH and locale the helper started with, not those of
   the shell that typed the command, so start the helper again after changing
-  them. A failed check names the full path of each program it ran.
+  them. A failed check says the PATH and locale it ran with.
 - `landfall mcp` offers the same five as MCP tools: `start_work`,
   `run_check`, `done`, `state` and `wait_for_news`.
 - The agent's machine is Linux (x86_64) and needs git and FUSE (`/dev/fuse`),

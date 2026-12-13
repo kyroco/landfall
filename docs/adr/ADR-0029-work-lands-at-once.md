@@ -6,6 +6,8 @@ Accepted, December 13, 2026 (LAND-49).
 
 Revised December 13, 2026 by ADR-0030 (LAND-50): decision 6 is done; the wire no longer carries `run_checks` or `check_failed`.
 
+Revised December 13, 2026 by ADR-0032 (LAND-59): `MergeStep` is filled by `crates/merge`, which starts one merge agent for a text clash when `claude` is signed in, so decision 5's "still runs no command and no code from the repository" ends for that agent.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core gains one point, `MergeStep`, and loses the lookup at landing; it names no part.

@@ -8,7 +8,8 @@ on one machine you pick, merges that work onto the shared branch and pushes
 it back at once, in seconds. Each agent runs the checks you list, such as
 your tests, on its own machine before it hands in, and a check that already
 passed on exactly the same files is not run again. Landfall checks nothing at
-the door: work that git can merge lands, and work that clashes is handed back.
+the door: work that git can merge lands, and when two pieces of work clash,
+one merge agent on your machine combines them and Landfall lands the result.
 
 ```mermaid
 flowchart LR
@@ -68,8 +69,11 @@ own.
   message lists the subjects of the agent's own commits.
   Work lands on the branch `landing` if your repository has one, or else on
   its default branch, such as `main`.
-- The agent hears back in seconds: landed, or a clash with another agent's
-  work, with the files. It fixes that and hands in again.
+- The agent hears back in seconds that its work landed.
+- When two agents' work clashes, Landfall starts one merge agent, `claude`
+  on Haiku, on your machine. It combines the two and runs the tests around
+  the clash, and Landfall lands the result. This needs `claude` installed and
+  signed in there; without it, the agent hears of the clash and fixes it.
 
 You approve nothing along the way. You see the landed work on the shared
 branch, as you see any commit.

@@ -19,11 +19,18 @@ The README gets you from nothing to a first landing. This page has the rest.
    work. When several hand-ins arrive together, each lands on top of the
    others. The landing's message lists the subjects of the agent's own
    commits.
-5. The helper reads the answer and tells the agent: landed, with the commit,
-   or a clash, with the files, when git cannot merge the work as text.
+5. When git cannot merge the work as text, the server starts one merge
+   agent, `claude` on Haiku at high effort, in a folder of its own on your
+   Mac. It combines the two sides, runs only the tests around the clash, and
+   the server lands the result. If the agent fails twice, the answer is "not
+   landed, needs a person", with the reason.
+6. The helper reads the answer and tells the agent: landed, with the commit,
+   or a clash, with the files, when no merge agent can start.
 
-The server never runs a command or any code from the repository. Checks run
-only on the agents' machines, and the shared branch may hold work that fails
+The merge agent needs `claude` installed and signed in on the Mac that runs
+the server. If it is not, `landfall-server start` says so in one sentence, and
+a clash goes back to its agent. The merge agent is the only code from the
+repository the server runs. Checks run only on the agents' machines, and the shared branch may hold work that fails
 a check for a while; the full checks run before `main` moves, the
 repository's own way (ADR-0029).
 

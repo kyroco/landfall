@@ -10,6 +10,8 @@ Revised December 12, 2026 by ADR-0026 (LAND-35): plain `serve` in a clone uses t
 
 Revised December 13, 2026 by ADR-0029 (LAND-49): the server looks up no check at landing and never answers `run_checks`, so AC-3 and AC-6's answer end. The reported results are still kept on `refs/landfall/results`, and the server still runs no command and no code from the repository.
 
+Revised December 13, 2026 by ADR-0032 (LAND-59): for a text clash the server starts one merge agent on the Mac, which runs the repository's tests around the clash, so "the server never runs a command or any code from the repository" no longer holds for that agent. Robert, December 13, 2026, about 6:20 PM Eastern: "Yes of course".
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core gains one answer (run these checks first) and two calls on points; it names no part.

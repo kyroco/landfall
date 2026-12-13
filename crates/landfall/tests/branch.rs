@@ -110,18 +110,31 @@ impl Remote {
         git(&self.place, &["clone", "-q", "origin", &name]);
         let clone = self.place.join(&name);
         git(&clone, &["switch", "-q", "-c", branch]);
-        let socket = self.place.join(format!("{name}.sock"));
+        let agent = Agent {
+            socket: self.place.join(format!("{name}.sock")),
+            mcp: false,
+            clone,
+            answer_wait,
+            helper: self.helpers.len(),
+        };
+        let helper = self.helper(&agent);
+        self.helpers.push(helper);
+        agent
+    }
+
+    /// Starts a helper for `agent` in its clone.
+    fn helper(&self, agent: &Agent) -> Child {
         let mut helper = Command::new(LANDFALL)
-            .current_dir(&clone)
+            .current_dir(&agent.clone)
             .args([
                 "helper",
                 "--answer-wait",
-                &answer_wait.to_string(),
+                &agent.answer_wait.to_string(),
                 "--folders",
             ])
             .arg(self.place.join("folders"))
             .arg("--socket")
-            .arg(&socket)
+            .arg(&agent.socket)
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
@@ -132,8 +145,19 @@ impl Remote {
         assert!(line.contains("serving"), "the helper did not start: {line}");
         // The helper keeps writing, so its output is read to the end on a thread of its own.
         std::thread::spawn(move || std::io::copy(&mut stderr, &mut std::io::sink()));
-        self.helpers.push(helper);
-        Agent { socket, mcp: false }
+        helper
+    }
+
+    /// Stops the agent's helper the way a restart of its machine does, with no word to it.
+    fn stop_helper(&mut self, agent: &Agent) {
+        let helper = &mut self.helpers[agent.helper];
+        helper.kill().unwrap();
+        helper.wait().unwrap();
+    }
+
+    /// Starts a new helper for the agent, in the same clone, after `stop_helper`.
+    fn start_helper(&mut self, agent: &Agent) {
+        self.helpers[agent.helper] = self.helper(agent);
     }
 
     /// Starts the real server, in a clone of its own, taking work in through the remote.
@@ -365,6 +389,10 @@ impl Drop for Remote {
 struct Agent {
     socket: PathBuf,
     mcp: bool,
+    clone: PathBuf,
+    answer_wait: u64,
+    /// Where its helper is in the remote's list of programs to stop.
+    helper: usize,
 }
 
 /// What a command printed, on either stream, and how it ended.
@@ -610,6 +638,99 @@ fn an_agent_hands_in_and_hears_back_through_its_branch_sha1() {
 #[test]
 fn an_agent_hands_in_and_hears_back_through_its_branch_sha256() {
     hand_in_and_hear_back("sha256");
+}
+
+fn open_work_after_a_helper_restart(format: &str) {
+    let mut remote = Remote::new(format);
+    let base = git(&remote.origin, &["rev-parse", "main"]);
+
+    // LAND-46 S1: the helper stops with commits not handed in, and a new helper takes them up as the open work.
+    let a = remote.agent("claude/agent-a", 120);
+    let folder = a.start();
+    commit(&folder, "b.txt", "from a\n");
+    let work = git(&folder, &["rev-parse", "HEAD"]);
+    remote.stop_helper(&a);
+    remote.start_helper(&a);
+    assert_eq!(a.start(), folder);
+    assert_eq!(git(&folder, &["rev-parse", "HEAD"]), work);
+    let said = a.ask("state");
+    assert_eq!(said.code, 0, "{}", said.text);
+    assert!(
+        said.text.contains(&format!(
+            "Your work started from commit {base}, and nothing has landed since."
+        )),
+        "{}",
+        said.text
+    );
+    let said = a.ask("check");
+    assert!(said.text.contains("passed good\n"), "{}", said.text);
+    let landing = {
+        let server = remote.server();
+        std::thread::spawn(move || {
+            server.next_hand_in("claude/agent-a", None);
+            server.land("claude/agent-a")
+        })
+    };
+    let said = a.ask("done");
+    let merged = landing.join().unwrap();
+    assert_eq!(said.code, 0, "{}", said.text);
+    assert!(
+        said.text.contains(&format!("as commit {merged}")),
+        "{}",
+        said.text
+    );
+    assert_eq!(git(&remote.origin, &["show", "main:b.txt"]), "from a");
+
+    // LAND-46 S2: the shared branch moves while the helper is down, and the commits are kept and land on top of it.
+    let base = git(&remote.origin, &["rev-parse", "main"]);
+    let b = remote.agent("claude/agent-b", 120);
+    let folder = b.start();
+    commit(&folder, "c.txt", "from b\n");
+    let work = git(&folder, &["rev-parse", "HEAD"]);
+    remote.stop_helper(&b);
+    remote.others_land("a.txt", "second\n");
+    let main = git(&remote.origin, &["rev-parse", "main"]);
+    remote.start_helper(&b);
+    assert_eq!(b.start(), folder);
+    assert_eq!(git(&folder, &["rev-parse", "HEAD"]), work);
+    let said = b.ask("state");
+    assert!(
+        said.text.contains(&format!(
+            "Your work started from commit {base}, and 1 landing came since."
+        )),
+        "{}",
+        said.text
+    );
+    let landing = {
+        let server = remote.server();
+        std::thread::spawn(move || {
+            let first = server.next_hand_in("claude/agent-b", None);
+            server.answer(
+                "claude/agent-b",
+                &first,
+                &format!(
+                    r#"{{"answer":{{"answer":"run_checks","on":"{main}","checks":["good"]}},"news":[]}}"#
+                ),
+            );
+            server.next_hand_in("claude/agent-b", Some(&first));
+            server.land("claude/agent-b")
+        })
+    };
+    let said = b.ask("done");
+    landing.join().unwrap();
+    assert_eq!(said.code, 0, "{}", said.text);
+    assert_eq!(git(&remote.origin, &["show", "main:a.txt"]), "second");
+    assert_eq!(git(&remote.origin, &["show", "main:c.txt"]), "from b");
+}
+
+#[test]
+fn open_work_is_kept_after_a_helper_restart_sha1() {
+    open_work_after_a_helper_restart("sha1");
+}
+
+#[test]
+fn open_work_is_kept_after_a_helper_restart_sha256() {
+    open_work_after_a_helper_restart("sha256");
 }
 
 fn ten_agents_at_once(format: &str) {

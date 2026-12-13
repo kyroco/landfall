@@ -513,14 +513,14 @@ fn hand_in_and_hear_back(format: &str) {
     // Only this agent's helper waits just 2 seconds for an answer, since no server will give one.
     let z = remote.agent("claude/agent-z", 2);
     let folder = z.start();
-    // LAND-47 S4: a check whose command fails on its second line names the full path of each program that ran.
+    // LAND-47 S4: a check whose command fails on a later line names the full path of each program that ran, the one after env too, and no word of the text it feeds cat.
     // The helper's clone holds a bin/cat, which the relative PATH folder does not reach from the check's folder.
     fs::create_dir_all(z.clone.join("bin")).unwrap();
     fs::write(z.clone.join("bin/cat"), "#!/bin/sh\n").unwrap();
     fs::set_permissions(z.clone.join("bin/cat"), fs::Permissions::from_mode(0o755)).unwrap();
     fs::write(
         folder.join("landfall.toml"),
-        "[checks]\nbroken = \"\"\"\nls >/dev/null\ncat missing.txt\"\"\"\n",
+        "[checks]\nbroken = \"\"\"\nenv LC_ALL=C ls >/dev/null\ncat <<EOF\nuname is only text\nEOF\ncat missing.txt\"\"\"\n",
     )
     .unwrap();
     let found = |program: &str| {
@@ -535,7 +535,8 @@ fn hand_in_and_hear_back(format: &str) {
     assert!(
         said.text.contains("failed broken (ran)")
             && said.text.contains(&format!(
-                "found on the helper's PATH: {}, {}.\n",
+                "found on the helper's PATH: {}, {}, {}.\n",
+                found("env"),
                 found("ls"),
                 found("cat")
             )),

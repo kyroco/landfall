@@ -1,9 +1,11 @@
 //! The remote door: the server takes work in through the remote the repository
 //! already has, and writes each answer back there (ADR-0024). Every 2 seconds
 //! it asks the remote for its refs with git, fetches the branches when one
-//! changed, and lands each branch whose newest commit is a hand-in. It keeps a
-//! bare git folder of its own and is the only thing that touches it; the
-//! server's repository is reached only through `GitWork`, by git packs.
+//! changed, and lands each branch whose newest commit is a hand-in. It also
+//! takes each red report on a branch and writes every open red to
+//! `refs/landfall/reds` (ADR-0031). It keeps a bare git folder of its own and
+//! is the only thing that touches it; the server's repository is reached only
+//! through `GitWork`, by git packs.
 //!
 //! On the server, `HandIns` fills `AgentFiles` with the work each agent handed
 //! in, and `ReportedChecks` fills `CheckRunner` with the checks it reported. The
@@ -20,11 +22,11 @@ use std::time::Duration;
 
 use landfall_core::{
     AgentFiles, AgentName, Answer, CheckName, CheckRun, CheckRunner, CommitId, Fault, Flow, Folder,
-    FrontDoor, GitWork, Request, ResultStore,
+    FrontDoor, GitWork, Red, Request, ResultStore,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::wire::{Ran, Said, Told};
+use crate::wire::{Ran, RedTold, Said, Told};
 
 /// The subject of the commit on top of an agent's work that hands it in.
 pub const HAND_IN: &str = "landfall: hand in";
@@ -312,6 +314,9 @@ impl Remote {
         if !self.refs(RESULTS, "objectname")?.is_empty() {
             args.push("+refs/landfall/results:refs/landfall/results");
         }
+        if !self.refs(REDS, "objectname")?.is_empty() {
+            args.push("+refs/landfall/reds:refs/landfall/reds");
+        }
         // The remote may move its branch on its own, and the answers still go out beside it.
         let pushed = self.reach(&args);
         match &pushed {
@@ -325,24 +330,19 @@ impl Remote {
         pushed.map(|_| ())
     }
 
-    /// Writes `bytes`, the kept results, as the one file of the results commit.
-    fn keep_results(&self, bytes: &[u8]) -> Result<(), Fault> {
+    /// Writes `bytes` as the file `name` in a commit with no parent, under the
+    /// subject `message`, and points `at` to that commit.
+    fn keep_file(&self, at: &str, name: &str, message: &str, bytes: &[u8]) -> Result<(), Fault> {
         let blob =
             String::from_utf8_lossy(&self.run(&["hash-object", "-w", "--stdin"], Some(bytes))?)
                 .trim()
                 .to_string();
-        let listing = format!("100644 blob {blob}\t{RESULTS_FILE}\n");
+        let listing = format!("100644 blob {blob}\t{name}\n");
         let tree = String::from_utf8_lossy(&self.run(&["mktree"], Some(listing.as_bytes()))?)
             .trim()
             .to_string();
-        let commit = self.text(&[
-            "commit-tree",
-            "--no-gpg-sign",
-            &tree,
-            "-m",
-            "landfall: results",
-        ])?;
-        self.run(&["update-ref", RESULTS, &commit], None)?;
+        let commit = self.text(&["commit-tree", "--no-gpg-sign", &tree, "-m", message])?;
+        self.run(&["update-ref", at, &commit], None)?;
         Ok(())
     }
 
@@ -463,6 +463,8 @@ impl RemoteDoor {
         landing: &Mutex<HashSet<String>>,
     ) -> Result<Vec<(String, String)>, Fault> {
         let remote = &self.remote;
+        // A reds file that fails to write is tried again next round, since the ref still differs.
+        let _ = self.announce(flow);
         let listed =
             remote.reach(&["ls-remote", &remote.url, "refs/heads/*", "refs/landfall/*"])?;
         let theirs: BTreeMap<&str, &str> = listed
@@ -487,6 +489,7 @@ impl RemoteDoor {
         }
         let answers = remote.refs(ANSWERS, "objectname")?;
         let results = remote.refs(RESULTS, "objectname")?;
+        let reds = remote.refs(REDS, "objectname")?;
         let shared = theirs.get(format!("refs/heads/{}", remote.shared).as_str());
         let behind = shared != Some(&remote.git.tip()?.0.as_str())
             || answers.iter().any(|(branch, id)| {
@@ -494,26 +497,40 @@ impl RemoteDoor {
             })
             || results
                 .values()
-                .any(|id| theirs.get(RESULTS) != Some(&id.as_str()));
+                .any(|id| theirs.get(RESULTS) != Some(&id.as_str()))
+            || reds
+                .values()
+                .any(|id| theirs.get(REDS) != Some(&id.as_str()));
         if behind {
             // A push that fails is tried again next round, since the remote still differs.
             let _ = remote.publish();
         }
         let answered = remote.refs(ANSWERS, "parent")?;
         let mut new = vec![];
+        let mut reported = false;
         for (branch, line) in remote.refs(IN, "objectname)%00%(subject")? {
             let Some((tip, subject)) = line.split_once('\0') else {
                 continue;
             };
-            if branch == remote.shared
-                || subject != HAND_IN
-                || answered.get(&branch).map(String::as_str) == Some(tip)
-                || !lock(landing).insert(branch.clone())
-            {
+            if branch == remote.shared || answered.get(&branch).map(String::as_str) == Some(tip) {
+                continue;
+            }
+            // A red report is answered here in the round, since it needs no thread to land.
+            if subject == RED {
+                self.take_red(flow, &branch, tip);
+                reported = true;
+                continue;
+            }
+            if subject != HAND_IN || !lock(landing).insert(branch.clone()) {
                 continue;
             }
             say(&format!("A hand-in arrived from {branch} ({tip})."));
             new.push((branch, tip.to_string()));
+        }
+        if reported {
+            // The answers and the reds file go out in one push.
+            let _ = self.announce(flow);
+            let _ = remote.publish();
         }
         // Every new hand-in is opened before any lands, so two that arrive together each know of the other.
         let mut to_land = vec![];
@@ -564,7 +581,7 @@ impl RemoteDoor {
         if !reported.results.is_empty() {
             // A store that cannot hand its results out still lands work; agents then run their checks.
             if let Ok(bytes) = self.results.export() {
-                remote.keep_results(&bytes)?;
+                remote.keep_file(RESULTS, RESULTS_FILE, "landfall: results", &bytes)?;
             }
         }
         let work = CommitId(remote.text(&["rev-parse", "--verify", &format!("{hand_in}^1")])?);
@@ -577,6 +594,63 @@ impl RemoteDoor {
         remote.handed().insert(agent.clone(), (work, checks));
         flow.handle(&agent, Request::StartWork)?;
         Ok(())
+    }
+
+    /// Writes every open red as the reds file when it differs from the one the
+    /// door's reds ref holds, so a listener sees each new red once.
+    fn announce(&self, flow: &Flow) -> Result<(), Fault> {
+        let remote = &self.remote;
+        let reds: Vec<RedTold> = flow.reds()?.into_iter().map(RedTold::from).collect();
+        let held = remote
+            .run(&["cat-file", "blob", &format!("{REDS}:{REDS_FILE}")], None)
+            .ok();
+        let bytes = serde_json::to_vec(&reds)
+            .map_err(|e| Fault(format!("could not write the reds: {e}")))?;
+        // With no reds and no reds ref yet, there is nothing to announce.
+        let same = match &held {
+            Some(held) => *held == bytes,
+            None => reds.is_empty(),
+        };
+        if !same {
+            remote.keep_file(REDS, REDS_FILE, "landfall: reds", &bytes)?;
+        }
+        Ok(())
+    }
+
+    /// Takes the red report commit `report` on `branch` into the flow, and answers it on that branch.
+    fn take_red(&self, flow: &Flow, branch: &str, report: &str) {
+        let said = match self.red_said(flow, branch, report) {
+            Ok(said) => said,
+            Err(fault) => refused(&fault),
+        };
+        told(branch, &said);
+        let _ = self.remote.answer(branch, report, &said);
+    }
+
+    /// Reads the red report in the commit `report`, keeps it through the flow,
+    /// and says which red it became.
+    fn red_said(&self, flow: &Flow, branch: &str, report: &str) -> Result<Said, Fault> {
+        let remote = &self.remote;
+        let body = remote.text(&["log", "-1", "--format=%b", report])?;
+        let red: RedReport = serde_json::from_str(&body)
+            .map_err(|_| Fault("the red report is not written as ADR-0031 says".to_string()))?;
+        let check = red.check.clone();
+        let kept = flow.report_red(Red {
+            check: CheckName(red.check),
+            printed: red.printed,
+            landings: red.landings.into_iter().map(CommitId).collect(),
+        })?;
+        say(&format!(
+            "{branch} reported check {check} red on the shared branch, as red {}.",
+            kept.number
+        ));
+        Ok(Said {
+            answer: Told::Reported {
+                red: kept.number,
+                check,
+            },
+            news: vec![],
+        })
     }
 
     /// Hands the work in, writes the answer and pushes it with the shared branch.

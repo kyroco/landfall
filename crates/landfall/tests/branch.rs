@@ -982,3 +982,190 @@ fn a_big_hand_in_and_its_answer_go_through_sha1() {
 fn a_big_hand_in_and_its_answer_go_through_sha256() {
     big_hand_in_and_answer("sha256");
 }
+
+// LAND-62 S1: a red an agent reports is heard once by every listening helper, and the remote keeps it.
+fn land62_s1_a_reported_red_is_announced_to_every_listener(format: &str) {
+    let mut remote = Remote::with_checks(
+        format,
+        "[checks]\ngood = \"cat a.txt\"\nbroken = \"cat a.txt; echo the shared branch is broken; exit 1\"\n",
+    );
+    let shared = git(&remote.origin, &["rev-parse", "main"]);
+    remote.serve();
+    let ada = remote.agent("claude/ada", 60);
+    let bo = remote.agent("claude/bo", 60);
+    ada.start();
+    bo.start();
+    // A check or a red takes its name first, as the command line reads it.
+    let named = |agent: &Agent, request: &str, name: &str| {
+        let out = Command::new(LANDFALL)
+            .args([request, name, "--socket"])
+            .arg(&agent.socket)
+            .output()
+            .unwrap();
+        Said {
+            text: format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+            code: out.status.code().unwrap(),
+        }
+    };
+    let heard = std::thread::scope(|threads| {
+        let listening = threads.spawn(|| bo.ask("wait"));
+        let broken = named(&ada, "check", "broken");
+        assert_eq!(broken.code, 1, "{}", broken.text);
+        let reported = named(&ada, "red", "broken");
+        assert_eq!(reported.code, 0, "{}", reported.text);
+        assert!(reported.text.contains("red 1"), "{}", reported.text);
+        listening.join().unwrap()
+    });
+    assert_eq!(heard.code, 0, "{}", heard.text);
+    assert_eq!(
+        heard.text.matches("News: red ").count(),
+        1,
+        "{}",
+        heard.text
+    );
+    assert!(
+        heard.text.contains(&format!(
+            "News: red 1 on the shared branch: check broken fails there, found on {shared}."
+        )),
+        "{}",
+        heard.text
+    );
+    assert!(
+        heard.text.contains("    the shared branch is broken\n"),
+        "{}",
+        heard.text
+    );
+    assert_eq!(heard.text.matches(&shared).count(), 1, "{}", heard.text);
+
+    // The reporting agent hears its own red too, since it has not been told it yet.
+    let said = ada.ask("wait");
+    assert_eq!(said.code, 0, "{}", said.text);
+    assert!(
+        said.text
+            .contains("News: red 1 on the shared branch: check broken fails there"),
+        "{}",
+        said.text
+    );
+
+    // The remote keeps the open reds as one list, with the shared commit each was found on.
+    let kept: serde_json::Value = serde_json::from_str(&git(
+        &remote.origin,
+        &["cat-file", "blob", "refs/landfall/reds:reds.json"],
+    ))
+    .unwrap();
+    let reds = kept.as_array().unwrap();
+    assert_eq!(reds.len(), 1, "{kept}");
+    assert_eq!(reds[0]["red"], 1, "{kept}");
+    assert_eq!(reds[0]["check"], "broken", "{kept}");
+    assert_eq!(reds[0]["landings"], serde_json::json!([shared]), "{kept}");
+}
+
+#[test]
+fn land62_s1_a_reported_red_is_announced_to_every_listener_sha1() {
+    land62_s1_a_reported_red_is_announced_to_every_listener("sha1");
+}
+
+#[test]
+fn land62_s1_a_reported_red_is_announced_to_every_listener_sha256() {
+    land62_s1_a_reported_red_is_announced_to_every_listener("sha256");
+}
+
+// LAND-62 S2: a red the owner reports with plain git shows open and unclaimed, with how long, in an agent's state.
+fn land62_s2_an_unclaimed_red_shows_open_with_how_long(format: &str) {
+    let mut remote = Remote::with_checks(
+        format,
+        "[checks]\ngood = \"cat a.txt\"\nbroken = \"cat a.txt; echo the shared branch is broken; exit 1\"\n",
+    );
+    let main = git(&remote.origin, &["rev-parse", "main"]);
+    remote.serve();
+
+    // The owner reports the red after the full tests, with plain git and no helper.
+    git(&remote.place, &["clone", "-q", "origin", "owner"]);
+    let owner = remote.place.join("owner");
+    let body = format!(
+        r#"{{"check":"broken","printed":"the shared branch is broken","landings":["{main}"]}}"#
+    );
+    let report = git(
+        &owner,
+        &[
+            "commit-tree",
+            &format!("{main}^{{tree}}"),
+            "-p",
+            &main,
+            "-m",
+            "landfall: red",
+            "-m",
+            &body,
+        ],
+    );
+    git(
+        &owner,
+        &[
+            "push",
+            "-q",
+            "origin",
+            &format!("{report}:refs/heads/owner/report"),
+        ],
+    );
+    let started = Instant::now();
+    loop {
+        let answered = Command::new("git")
+            .arg("-C")
+            .arg(&remote.origin)
+            .args([
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                "refs/landfall/answers/owner/report",
+            ])
+            .output()
+            .unwrap();
+        if answered.status.success() {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "no answer came to the owner's report"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    let bo = remote.agent("claude/bo", 20);
+    bo.start();
+    let said = bo.ask("state");
+    assert_eq!(said.code, 0, "{}", said.text);
+    let line = said
+        .text
+        .lines()
+        .find(|line| line.starts_with("Red 1: check broken"))
+        .unwrap_or_else(|| panic!("no line for red 1: {}", said.text));
+    assert!(
+        line.contains("fails on the shared branch; open and unclaimed for "),
+        "{line}"
+    );
+    let how_long = line
+        .split("open and unclaimed for ")
+        .nth(1)
+        .unwrap_or_default();
+    assert!(
+        how_long
+            .split(' ')
+            .next()
+            .is_some_and(|number| number.parse::<u64>().is_ok()),
+        "{line}"
+    );
+}
+
+#[test]
+fn land62_s2_an_unclaimed_red_shows_open_with_how_long_sha1() {
+    land62_s2_an_unclaimed_red_shows_open_with_how_long("sha1");
+}
+
+#[test]
+fn land62_s2_an_unclaimed_red_shows_open_with_how_long_sha256() {
+    land62_s2_an_unclaimed_red_shows_open_with_how_long("sha256");
+}

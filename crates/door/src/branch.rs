@@ -18,8 +18,11 @@ use landfall_core::{
 };
 
 use crate::helper::{in_use, lock, read_given, write_given};
-use crate::remote::{ANSWER, ANSWERS, HAND_IN, HandIn, RESULTS, RESULTS_FILE, Reported};
-use crate::wire::{Ask, Back, CheckTold, Heard, Said, Step, Told};
+use crate::remote::{
+    ANSWER, ANSWERS, HAND_IN, HandIn, RED, REDS, REDS_FILE, RESULTS, RESULTS_FILE, RedReport,
+    Reported,
+};
+use crate::wire::{Ask, Back, CheckTold, Heard, RedTold, Said, Step, Told};
 
 /// How often the remote is asked for an answer or a landing.
 const ASK_EVERY: Duration = Duration::from_secs(1);
@@ -162,37 +165,59 @@ impl Remote {
         self.held(&self.shared_ref())
     }
 
-    /// The shared branch's newest commit on the remote, without fetching it.
-    pub fn shared_tip(&self) -> Result<Option<CommitId>, String> {
-        let name = self.shared_ref();
-        Ok(self.ids(&[name.clone()])?.remove(&name).map(CommitId))
-    }
-
     fn held(&self, name: &str) -> Result<CommitId, String> {
         text(git(&self.mirror, &["rev-parse", name]))
             .map(CommitId)
             .map_err(|e| format!("The helper could not read {name} in its git folder ({e}); start the helper again."))
     }
 
+    /// Copies `name` into the mirror when the remote's id for it, `listed`, is not `known`, and gives that id.
+    fn fetched(
+        &self,
+        name: &str,
+        listed: Option<&str>,
+        known: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        let Some(listed) = listed else {
+            return Ok(None);
+        };
+        if Some(listed) == known {
+            return Ok(None);
+        }
+        self.fetch(name)?;
+        // The server may have kept newer data since the remote was asked, so the id read is the one fetched.
+        let id = self.held(name)?.0;
+        if Some(id.as_str()) == known {
+            return Ok(None);
+        }
+        Ok(Some(id))
+    }
+
     /// The kept results file, when its id on the remote is not `known`: its id
     /// and its bytes. `None` when nothing changed or the remote keeps none.
     pub fn results(&self, known: Option<&str>) -> Result<Option<(String, Vec<u8>)>, String> {
-        let name = RESULTS.to_string();
-        let Some(id) = self.ids(&[name.clone()])?.remove(&name) else {
+        let listed = self.ids(&[RESULTS.to_string()])?.remove(RESULTS);
+        let Some(id) = self.fetched(RESULTS, listed.as_deref(), known)? else {
             return Ok(None);
         };
-        if Some(id.as_str()) == known {
-            return Ok(None);
-        }
-        self.fetch(&name)?;
-        // The server may have kept newer results since the remote was asked, so read what was fetched.
-        let id = self.held(&name)?.0;
-        if Some(id.as_str()) == known {
-            return Ok(None);
-        }
         let bytes = git(&self.mirror, &["cat-file", "blob", &format!("{id}:{RESULTS_FILE}")])
             .map_err(|e| format!("The kept results on the remote could not be read ({e}); tell the person who runs Landfall."))?;
         Ok(Some((id, bytes)))
+    }
+
+    /// The open reds the remote lists at `listed`, when that id is not `known`: its id and the reds.
+    pub fn reds(
+        &self,
+        listed: Option<&str>,
+        known: Option<&str>,
+    ) -> Result<Option<(String, Vec<RedTold>)>, String> {
+        let Some(id) = self.fetched(REDS, listed, known)? else {
+            return Ok(None);
+        };
+        let bytes = git(&self.mirror, &["cat-file", "blob", &format!("{id}:{REDS_FILE}")])
+            .map_err(|e| format!("The open reds on the remote could not be read ({e}); tell the person who runs Landfall."))?;
+        let reds: Vec<RedTold> = serde_json::from_slice(&bytes).map_err(|_| "The open reds on the remote came in a form this helper cannot read; check that the helper and the server are the same version of Landfall.".to_string())?;
+        Ok(Some((id, reds)))
     }
 
     /// Hands in `work`, the commit the agent's folder at `folder` holds, with
@@ -224,14 +249,42 @@ impl Remote {
             return Err("Your folder changed while it was handed in; say done again.".to_string());
         }
         let body = serde_json::to_string(&HandIn { results }).expect("plain values");
+        let hand_in = self
+            .commit_on(work, &format!("{HAND_IN}\n\n{body}\n"))
+            .map_err(|e| could_not("make the hand-in commit", e))?;
+        self.push_own(&hand_in).map_err(|e| {
+            format!(
+                "The helper could not push your work to branch {} of the remote ({e}); check that this machine may push that branch, then say done again.",
+                self.branch
+            )
+        })?;
+        Ok(hand_in)
+    }
+
+    /// Reports `red` on the shared commit `on` as a commit on the agent's branch, which the server answers as it answers a hand-in.
+    pub fn report(&self, on: &CommitId, red: &RedReport) -> Result<CommitId, String> {
+        let body = serde_json::to_string(red).expect("plain values");
+        let report = self
+            .commit_on(on, &format!("{RED}\n\n{body}\n"))
+            .map_err(|e| format!("The helper could not make the red report ({e}); check that your folder is a git repository, then report the red again."))?;
+        self.push_own(&report).map_err(|e| {
+            format!(
+                "The helper could not push the red report to branch {} of the remote ({e}); check that this machine may push that branch, then report the red again.",
+                self.branch
+            )
+        })?;
+        Ok(report)
+    }
+
+    /// Makes a commit with the tree `on` has, `on` as its one parent and `message`, which goes on standard input since Linux refuses one argument over 128 KiB.
+    fn commit_on(&self, on: &CommitId, message: &str) -> Result<CommitId, String> {
         let made = Command::new("git")
             .arg("-C")
             .arg(&self.mirror)
             .args(["commit-tree", "--no-gpg-sign"])
-            .arg(format!("{}^{{tree}}", work.0))
-            // The message goes on standard input, since Linux refuses one argument over 128 KiB.
-            .args(["-p", &work.0, "-F", "-"])
-            // The hand-in commit is never landed, so whose name it carries does not matter.
+            .arg(format!("{}^{{tree}}", on.0))
+            .args(["-p", &on.0, "-F", "-"])
+            // The commit is never landed, so whose name it carries does not matter.
             .env("GIT_AUTHOR_NAME", "Landfall")
             .env("GIT_AUTHOR_EMAIL", "landfall@localhost")
             .env("GIT_COMMITTER_NAME", "Landfall")
@@ -241,7 +294,6 @@ impl Remote {
             .stderr(Stdio::piped())
             .spawn()
             .and_then(|mut git| {
-                let message = format!("{HAND_IN}\n\n{body}\n");
                 let written = git
                     .stdin
                     .take()
@@ -250,24 +302,21 @@ impl Remote {
                 let output = git.wait_with_output()?;
                 written.map(|()| output)
             });
-        let hand_in = text(ran(made)).map_err(|e| could_not("make the hand-in commit", e))?;
-        // The branch is the agent's own drop box, so the hand-in replaces whatever it held.
+        text(ran(made)).map(CommitId)
+    }
+
+    /// Pushes `commit` to the agent's own branch on the remote, which replaces whatever the branch held.
+    fn push_own(&self, commit: &CommitId) -> Result<(), String> {
         git(
             &self.mirror,
             &[
                 "push",
                 "--quiet",
                 &self.url,
-                &format!("+{hand_in}:refs/heads/{}", self.branch),
+                &format!("+{}:refs/heads/{}", commit.0, self.branch),
             ],
         )
-        .map_err(|e| {
-            format!(
-                "The helper could not push your work to branch {} of the remote ({e}); check that this machine may push that branch, then say done again.",
-                self.branch
-            )
-        })?;
-        Ok(CommitId(hand_in))
+        .map(drop)
     }
 
     /// The server's answer to `hand_in`, asked for until `wait` runs out, or
@@ -442,6 +491,14 @@ struct Work {
     handing_in: bool,
     /// The landing of the last work handed in, until work starts again, so a wait after it answers at once.
     landed: Option<CommitId>,
+    /// The printed output of each check's last failing run here, by check name.
+    failed: BTreeMap<String, String>,
+    /// The numbers of the reds this helper has already told.
+    told_reds: BTreeSet<u64>,
+    /// The open reds as last read, with the id of the reds ref on the remote they were read at.
+    reds: Option<(String, Vec<RedTold>)>,
+    /// Whether the last hand-in was pushed and its answer is not read yet.
+    awaiting: bool,
 }
 
 /// The helper for one agent whose work goes through the repository's remote.
@@ -517,7 +574,7 @@ impl OnBranch {
             }
             Ask::State => self.state(),
             Ask::WaitForNews => self.wait(),
-            Ask::Red { .. } => Err("This helper cannot report a red yet.".to_string()),
+            Ask::Red { check } => self.red(check),
         };
         let back = match answered {
             Ok(answer) => Back::Reply(Said {
@@ -555,6 +612,7 @@ impl OnBranch {
             work.started = Some(tip.clone());
             work.seen = Some(tip);
             work.reads.clear();
+            work.failed.clear();
             work.landed = None;
         }
         let checks = self.local.runner.checks(&self.agent).map_err(|f| {
@@ -656,10 +714,18 @@ impl OnBranch {
                     (run, false)
                 }
             };
-            lock(&self.work).reads.insert(
-                name.0.clone(),
-                run.inputs.iter().map(|input| input.path.clone()).collect(),
-            );
+            {
+                let mut work = lock(&self.work);
+                work.reads.insert(
+                    name.0.clone(),
+                    run.inputs.iter().map(|input| input.path.clone()).collect(),
+                );
+                if run.passed {
+                    work.failed.remove(&name.0);
+                } else {
+                    work.failed.insert(name.0.clone(), run.printed_last.clone());
+                }
+            }
             told.push(CheckTold {
                 check: name.0,
                 passed: run.passed,
@@ -754,6 +820,7 @@ impl OnBranch {
                     let mut work = lock(&self.work);
                     work.unsent.clear();
                     work.handed = Some((head.clone(), hand_in.clone()));
+                    work.awaiting = true;
                 }
                 tell(Step::HandedIn);
                 hand_in
@@ -766,6 +833,7 @@ impl OnBranch {
                 self.remote.branch()
             ));
         };
+        lock(&self.work).awaiting = false;
         if let Told::Landed { commit } = &said.answer {
             // The landing is on the shared branch and holds the folder's commits, so later work starts from it; without it in the mirror, the folder's own commit stands in.
             let noted = match self.remote.fetch_shared() {
@@ -784,8 +852,73 @@ impl OnBranch {
         Ok(said.answer)
     }
 
+    /// Reports `check` as red on the shared commit the agent's folder came from, and gives the server's answer.
+    fn red(&self, check: String) -> Result<Told, String> {
+        let _busy = lock(&self.busy);
+        if lock(&self.work).started.is_none() {
+            return Ok(refused_without_work());
+        }
+        let Some((_, at)) = lock(&self.given).clone() else {
+            return Ok(refused_without_work());
+        };
+        if lock(&self.work).awaiting {
+            return Err("Your last hand-in has no answer yet, and a report takes its place on your branch; say done to read the answer, then report the red again.".to_string());
+        }
+        let failed = lock(&self.work).failed.get(&check).cloned();
+        let Some(printed) = failed else {
+            return Err(format!(
+                "Check {check} has not failed in your folder; run landfall check {check}, and report it only when it fails on the shared branch."
+            ));
+        };
+        let report = RedReport {
+            check,
+            printed,
+            landings: vec![at.0.clone()],
+        };
+        let reported = self.remote.report(&at, &report)?;
+        // The branch holds the report now, not the hand-in, so a later done hands in again.
+        lock(&self.work).handed = None;
+        let Some(said) = self.remote.answer_to(&reported, self.local.answer_wait)? else {
+            return Err(format!(
+                "No Landfall server answered within {} seconds. Your report is on branch {} of the remote, and a server announces it when it runs; report the red again to read its answer.",
+                self.local.answer_wait.as_secs(),
+                self.remote.branch()
+            ));
+        };
+        Ok(said.answer)
+    }
+
+    /// The open reds as the helper holds them, read again only when the reds ref's id on the remote is new.
+    fn open_reds(&self, listed: Option<&str>) -> Result<Vec<RedTold>, String> {
+        let known = lock(&self.work).reds.as_ref().map(|(id, _)| id.clone());
+        if let Some(read) = self.remote.reds(listed, known.as_deref())? {
+            lock(&self.work).reds = Some(read);
+        }
+        let reds = lock(&self.work)
+            .reds
+            .as_ref()
+            .map(|(_, reds)| reds.clone())
+            .unwrap_or_default();
+        Ok(reds)
+    }
+
+    /// The open reds this helper has not told yet, each as news, and marks each as told.
+    fn untold_reds(&self, listed: Option<&str>) -> Result<Vec<Heard>, String> {
+        let open = self.open_reds(listed)?;
+        let mut work = lock(&self.work);
+        let mut news = vec![];
+        for red in open {
+            if work.told_reds.insert(red.red) {
+                news.push(Heard::Red(red));
+            }
+        }
+        Ok(news)
+    }
+
     fn state(&self) -> Result<Told, String> {
         let shared = self.remote.fetch_shared()?;
+        let listed = self.remote.ids(&[REDS.to_string()])?;
+        let reds = self.open_reds(listed.get(REDS).map(String::as_str))?;
         let (started, handing_in) = {
             let work = lock(&self.work);
             (work.started.clone(), work.handing_in)
@@ -802,14 +935,16 @@ impl OnBranch {
             open_work,
             others: vec![],
             handing_in,
-            reds: vec![],
+            reds,
         })
     }
 
     /// Asks the remote until the shared branch moves with a change to a path
-    /// one of this agent's checks read, or the wait reaches its limit.
+    /// one of this agent's checks read, or a red is open that this helper has
+    /// not told yet, or the wait reaches its limit.
     fn wait(&self) -> Result<Told, String> {
         let deadline = Instant::now() + WAIT_LIMIT;
+        let shared_ref = self.remote.shared_ref();
         loop {
             let (seen, open, landed) = {
                 let work = lock(&self.work);
@@ -819,33 +954,26 @@ impl OnBranch {
                     work.landed.clone(),
                 )
             };
-            // With no open work no news can come, so the wait answers at once.
+            // One ask of the remote covers both the shared branch and the reds ref.
+            let listed = self.remote.ids(&[shared_ref.clone(), REDS.to_string()])?;
+            let mut news = vec![];
             if !open {
-                return Ok(match landed {
-                    Some(commit) => Told::News {
-                        news: vec![Heard::Landed { commit: commit.0 }],
-                    },
-                    None => Told::Refused {
-                        why: "there is no open work to wait for news on; start work first"
-                            .to_string(),
-                    },
-                });
-            }
-            if let Some(tip) = self.remote.shared_tip()?
+                // The landing of the last work is news at once, since no check of it is left to wait on.
+                if let Some(commit) = landed {
+                    news.push(Heard::Landed { commit: commit.0 });
+                }
+            } else if let Some(tip) = listed.get(&shared_ref).map(|id| CommitId(id.clone()))
                 && seen.as_ref() != Some(&tip)
             {
                 self.remote.fetch_shared()?;
-                let news = match &seen {
-                    Some(seen) => self.news_between(seen, &tip)?,
-                    None => vec![],
-                };
-                lock(&self.work).seen = Some(tip);
-                if !news.is_empty() {
-                    return Ok(Told::News { news });
+                if let Some(seen) = &seen {
+                    news = self.news_between(seen, &tip)?;
                 }
+                lock(&self.work).seen = Some(tip);
             }
-            if Instant::now() >= deadline {
-                return Ok(Told::News { news: vec![] });
+            news.extend(self.untold_reds(listed.get(REDS).map(String::as_str))?);
+            if !news.is_empty() || Instant::now() >= deadline {
+                return Ok(Told::News { news });
             }
             std::thread::sleep(ASK_EVERY);
         }

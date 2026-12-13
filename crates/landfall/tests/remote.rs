@@ -136,6 +136,36 @@ impl Remote {
             .then(|| String::from_utf8(out.stdout).unwrap().trim().to_string())
     }
 
+    /// The log's lines naming `branch` and, when given, the commit `naming`;
+    /// each must start with the time the server wrote it.
+    fn logged(&self, branch: &str, naming: Option<&str>) -> Vec<String> {
+        let log = fs::read_to_string(self.place.join("server.log")).unwrap_or_default();
+        let lines: Vec<String> = log
+            .lines()
+            .filter(|line| line.contains(branch))
+            .filter(|line| naming.is_none_or(|commit| line.contains(commit)))
+            .map(str::to_string)
+            .collect();
+        for line in &lines {
+            assert!(line.starts_with(|c: char| c.is_ascii_digit()), "{log}");
+        }
+        lines
+    }
+
+    /// The log's lines about the answer to the hand-in `hand_in` on `branch`:
+    /// after the one saying it arrived, each line about that branch, which
+    /// starts with its name after the time.
+    fn told(&self, branch: &str, hand_in: &str) -> Vec<String> {
+        assert_eq!(self.logged(branch, Some(hand_in)).len(), 1);
+        self.logged(branch, None)
+            .into_iter()
+            .filter(|line| {
+                line.split_once("  ")
+                    .is_some_and(|(_, said)| said.starts_with(branch))
+            })
+            .collect()
+    }
+
     /// An agent's clone of the remote, on a branch of its own named `branch`.
     fn agent(&self, branch: &str) -> PathBuf {
         let folder = self.place.join(branch.replace('/', "-"));
@@ -257,6 +287,9 @@ fn lands_and_answers_on_the_remote(format: &str) {
         "took {:?}",
         pushed.elapsed()
     );
+    // LAND-44 S4: the log says, each with the time, that the hand-in arrived and that it landed as that commit.
+    let told = remote.told("claude/landing", &handed);
+    assert!(told.len() == 1 && told[0].contains(&commit), "{told:?}");
     let started = Instant::now();
     while remote.at("main").as_deref() != Some(commit.as_str()) {
         assert!(
@@ -314,6 +347,37 @@ fn lands_and_answers_on_the_remote(format: &str) {
         other => panic!("not a failed check: {other:?}"),
     }
     assert_eq!(remote.at("main"), Some(commit.clone()));
+    // LAND-44 S5: a hand-in sent back, or refused, gets one line in the log.
+    assert_eq!(remote.told("claude/bad", &handed).len(), 1);
+    let odd = remote.agent("claude/odd");
+    change(&odd, "d.txt", "odd\n");
+    let handed = git(
+        &odd,
+        &[
+            "commit-tree",
+            "HEAD^{tree}",
+            "-p",
+            "HEAD",
+            "-m",
+            HAND_IN,
+            "-m",
+            "not results",
+        ],
+    );
+    git(
+        &odd,
+        &[
+            "push",
+            "-q",
+            "origin",
+            &format!("{handed}:refs/heads/claude/odd"),
+        ],
+    );
+    assert!(matches!(
+        remote.answer("claude/odd", &handed),
+        Told::Refused { .. }
+    ));
+    assert_eq!(remote.told("claude/odd", &handed).len(), 1);
 
     // While the server is stopped, someone moves main ahead with a merge whose first parent is their own line, not Landfall's last landing; it starts again and lands as before.
     remote.stop();
@@ -365,6 +429,9 @@ fn hand_ins_that_clash(format: &str) {
         .collect();
     assert_eq!(landed.len(), 1, "{answers:?}");
     assert_eq!(clashed, vec![&vec!["a.txt".to_string()]], "{answers:?}");
+    // LAND-44 S5: the clash gets one line in the log.
+    assert_eq!(remote.told("claude/two", &handed_two).len(), 1);
+    assert_eq!(remote.told("claude/three", &handed_three).len(), 1);
 }
 
 #[test]
@@ -520,6 +587,8 @@ fn runs_nothing_from_a_hand_in(format: &str) {
         "{answer}"
     );
     assert_eq!(remote.at("main"), Some(shared));
+    // LAND-44 S5: sent back to run its checks, it gets one line in the log.
+    assert_eq!(remote.told("claude/seven", &handed).len(), 1);
 }
 
 #[test]
@@ -718,4 +787,198 @@ fn says_when_a_newer_landfall_is_out_sha1() {
 #[test]
 fn says_when_a_newer_landfall_is_out_sha256() {
     says_when_a_newer_landfall_is_out("sha256");
+}
+
+/// The SSH agent socket the stand-in ssh wants, as a shell that signs in through an agent has it set.
+const SSH_AGENT: &str = "/tmp/landfall-test-agent.sock";
+
+/// The words the stand-in ssh says when it refuses, as GitHub's ssh does.
+const REFUSED: &str = "Permission denied (publickey).";
+
+impl Remote {
+    /// Points the owner's clone at the remote over ssh, through a stand-in ssh
+    /// that lets git in only while SSH_AUTH_SOCK is `SSH_AGENT` and no file
+    /// `down` sits beside the remote, and notes each refusal in `refused`.
+    /// Hands back the folder of stand-in tools, first on the PATH it also gives.
+    fn over_ssh(&self) -> (PathBuf, std::ffi::OsString) {
+        let tools = self.place.join("tools");
+        fs::create_dir_all(&tools).unwrap();
+        let down = self.place.join("down");
+        let refused = self.place.join("refused");
+        tool(
+            &tools.join("ssh"),
+            &format!(
+                "#!/bin/sh\n\
+                 for last; do :; done\n\
+                 if [ \"$SSH_AUTH_SOCK\" != '{SSH_AGENT}' ] || [ -e '{}' ]; then\n\
+                 \x20 echo refused >> '{}'\n\
+                 \x20 echo 'git@landfall-test: {REFUSED}' >&2\n\
+                 \x20 exit 255\n\
+                 fi\n\
+                 exec sh -c \"git ${{last#git-}}\"\n",
+                down.display(),
+                refused.display()
+            ),
+        );
+        let url = format!("ssh://landfall-test{}", self.github.display());
+        git(&self.server, &["remote", "set-url", "origin", &url]);
+        let path = std::env::join_paths(std::iter::once(tools.clone()).chain(
+            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+        ))
+        .unwrap();
+        (tools, path)
+    }
+
+    /// How many times the stand-in ssh has refused.
+    fn refusals(&self) -> usize {
+        fs::read_to_string(self.place.join("refused"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    }
+}
+
+/// Writes the shell script `text` at `at`, ready to run.
+fn tool(at: &Path, text: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::write(at, text).unwrap();
+    fs::set_permissions(at, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Waits until the file at `log` says `what`, and hands back all it says.
+fn waited_for(log: &Path, what: &str) -> String {
+    let started = Instant::now();
+    loop {
+        let said = fs::read_to_string(log).unwrap_or_default();
+        if said.contains(what) {
+            return said;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "never said {what:?}: {said}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn says_once_why_the_remote_cannot_be_reached(format: &str) {
+    let mut remote = Remote::new(format);
+    let (_, path) = remote.over_ssh();
+    remote.start_with(&[
+        ("PATH", Path::new(&path)),
+        ("SSH_AUTH_SOCK", Path::new(SSH_AGENT)),
+    ]);
+    let log = remote.place.join("server.log");
+    waited_for(&log, "Landfall is taking work in");
+
+    // LAND-44 S1: the remote stops letting the server in, and the log holds git's own words once, however many times it asks.
+    fs::write(remote.place.join("down"), "").unwrap();
+    let started = Instant::now();
+    while remote.refusals() < 3 {
+        assert!(started.elapsed() < Duration::from_secs(30), "never refused");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let said = fs::read_to_string(&log).unwrap();
+    assert_eq!(
+        said.lines().filter(|line| line.contains(REFUSED)).count(),
+        1,
+        "{said}"
+    );
+}
+
+#[test]
+fn says_once_why_the_remote_cannot_be_reached_sha1() {
+    says_once_why_the_remote_cannot_be_reached("sha1");
+}
+
+#[test]
+fn says_once_why_the_remote_cannot_be_reached_sha256() {
+    says_once_why_the_remote_cannot_be_reached("sha256");
+}
+
+/// Stops the background server the stand-in launchctl started, even when the test fails.
+struct Background(PathBuf);
+
+impl Drop for Background {
+    fn drop(&mut self) {
+        if let Ok(pid) = fs::read_to_string(&self.0) {
+            let _ = Command::new("kill").arg(pid.trim()).status();
+        }
+    }
+}
+
+fn the_background_server_signs_in_as_the_terminal_does(format: &str) {
+    let remote = Remote::new(format);
+    let (tools, path) = remote.over_ssh();
+    // A stand-in for the Mac's launchctl, which starts the launch agent as launchd does: with only the settings its file names.
+    let pid = remote.place.join("background.pid");
+    let _background = Background(pid.clone());
+    tool(
+        &tools.join("launchctl"),
+        &format!(
+            "#!/bin/sh\n\
+             pid='{pid}'\n\
+             case \"$1\" in\n\
+             bootout) [ -f \"$pid\" ] && kill \"$(cat \"$pid\")\" && rm -f \"$pid\"; exit 0 ;;\n\
+             bootstrap) plist=\"$3\" ;;\n\
+             *) exit 0 ;;\n\
+             esac\n\
+             log=$(awk '/<key>StandardOutPath<\\/key>/{{getline; gsub(/.*<string>|<\\/string>.*/, \"\"); print}}' \"$plist\")\n\
+             awk '/<key>EnvironmentVariables<\\/key>/{{e=1; next}} e && /<\\/dict>/{{e=0}} e && /<key>/{{gsub(/.*<key>|<\\/key>.*/, \"\"); k=$0}} e && /<string>/{{gsub(/.*<string>|<\\/string>.*/, \"\"); print k \"=\" $0}}' \"$plist\" > \"$plist.vars\"\n\
+             awk '/<array>/{{a=1; next}} /<\\/array>/{{a=0}} a{{gsub(/.*<string>|<\\/string>.*/, \"\"); print}}' \"$plist\" > \"$plist.args\"\n\
+             set --\n\
+             while IFS= read -r line; do set -- \"$@\" \"$line\"; done < \"$plist.vars\"\n\
+             while IFS= read -r line; do set -- \"$@\" \"$line\"; done < \"$plist.args\"\n\
+             env -i HOME=\"$HOME\" \"$@\" < /dev/null >> \"$log\" 2>&1 &\n\
+             echo $! > \"$pid\"\n",
+            pid = pid.display()
+        ),
+    );
+    let home = remote.place.join("home");
+    fs::create_dir_all(&home).unwrap();
+    let stay_up = |agent: Option<&str>, more: &[&str]| {
+        let mut command = Command::new(SERVER);
+        command
+            .args(["start", "--stay-up"])
+            .args(more)
+            .current_dir(&remote.server)
+            .env("HOME", &home)
+            .env("PATH", &path)
+            .env_remove("SSH_AUTH_SOCK");
+        if let Some(agent) = agent {
+            command.env("SSH_AUTH_SOCK", agent);
+        }
+        command.output().unwrap()
+    };
+
+    // LAND-44 S3: the terminal that starts it has no SSH agent, so the background server cannot reach the remote, and the terminal says so with git's own words.
+    // The branch is named, so the terminal itself asks the remote nothing.
+    let out = stay_up(None, &["--branch", "main"]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{said}");
+    assert!(said.contains(REFUSED), "{said}");
+
+    // LAND-44 S2: the terminal signs in through an SSH agent, and the background server does too: work lands.
+    let out = stay_up(Some(SSH_AGENT), &[]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let one = remote.agent("claude/background");
+    change(&one, "b.txt", "new\n");
+    landed(remote.answer(
+        "claude/background",
+        &hand_in(&one, "claude/background", vec![]),
+    ));
+}
+
+#[test]
+fn the_background_server_signs_in_as_the_terminal_does_sha1() {
+    the_background_server_signs_in_as_the_terminal_does("sha1");
+}
+
+#[test]
+fn the_background_server_signs_in_as_the_terminal_does_sha256() {
+    the_background_server_signs_in_as_the_terminal_does("sha256");
 }

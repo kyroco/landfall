@@ -12,8 +12,8 @@ use landfall_core::stand_in::{
     StandInMergeStep, StandInNews, StandInResults, StandInRunner, StandInWork,
 };
 use landfall_core::{
-    AgentFiles, AgentName, Answer, CommitId, Fault, Flow, Folder, GitWork, Merge, Move, Parts,
-    Request,
+    AgentFiles, AgentName, Answer, CommitId, Fault, Flow, Folder, GitWork, Merge, MergeStep, Move,
+    Parts, Request,
 };
 use landfall_git::Git;
 
@@ -288,13 +288,84 @@ impl AgentFiles for AgentRepos {
     }
 }
 
-/// LAND-6: work handed in as a pack is taken in, merged and landed with no
-/// check run, and a clash with it names the files and the agent who landed first.
+/// The git part, except that someone else moves the shared branch to `ahead`
+/// just before the first landing moves it, as another hand-in landing at the same time does.
+struct Raced {
+    inner: Git,
+    ahead: Mutex<Option<CommitId>>,
+}
+
+impl GitWork for Raced {
+    fn tip(&self) -> Result<CommitId, Fault> {
+        self.inner.tip()
+    }
+
+    fn merge(&self, onto: &CommitId, work: &CommitId) -> Result<Merge, Fault> {
+        self.inner.merge(onto, work)
+    }
+
+    fn content(&self, at: &CommitId, path: &str) -> Result<Option<String>, Fault> {
+        self.inner.content(at, path)
+    }
+
+    fn read(&self, at: &CommitId, path: &str) -> Result<Option<Vec<u8>>, Fault> {
+        self.inner.read(at, path)
+    }
+
+    fn move_shared(&self, from: &CommitId, to: &CommitId) -> Result<Move, Fault> {
+        if let Some(ahead) = self.ahead.lock().unwrap().take() {
+            assert_eq!(self.inner.move_shared(from, &ahead)?, Move::Moved);
+        }
+        self.inner.move_shared(from, to)
+    }
+
+    fn take_in(&self, pack: &[u8]) -> Result<(), Fault> {
+        self.inner.take_in(pack)
+    }
+
+    fn pack(&self, work: &CommitId, since: Option<&CommitId>) -> Result<Vec<u8>, Fault> {
+        self.inner.pack(work, since)
+    }
+}
+
+/// A merge step that notes the files of each clash it is given, and hands back
+/// `combined` once the test sets it, as LAND-51's merge agent will.
+#[derive(Default)]
+struct NotedMergeStep {
+    clashes: Mutex<Vec<Vec<String>>>,
+    combined: Mutex<Option<CommitId>>,
+}
+
+impl MergeStep for NotedMergeStep {
+    fn combine(
+        &self,
+        agent: &AgentName,
+        onto: &CommitId,
+        work: &CommitId,
+        files: &[String],
+    ) -> Result<Merge, Fault> {
+        self.clashes.lock().unwrap().push(files.to_vec());
+        match self.combined.lock().unwrap().take() {
+            Some(combined) => Ok(Merge::Merged(combined)),
+            None => StandInMergeStep.combine(agent, onto, work, files),
+        }
+    }
+}
+
+/// LAND-6, LAND-49 S3 and S4: work handed in as a pack is taken in, merged and
+/// landed with no check run, merged again when someone lands first, and a clash
+/// with it goes to the merge step, which names the files and the agent who
+/// landed first, or lands what it combined.
 fn lands_work_handed_in_as_a_pack(folder: &Path, kind: Kind) {
     let (server, server_git) = repository(&folder.join("server"), kind);
     let start = commit(&server, None, &[("a.txt", LINES), ("b.txt", "b\n")]);
     set_main(&server, &start);
-    let git: Arc<dyn GitWork> = Arc::new(server_git);
+    let someone = commit(&server, Some(&start), &[("b.txt", "someone\n")]);
+    let git: Arc<dyn GitWork> = Arc::new(Raced {
+        inner: server_git,
+        ahead: Mutex::new(Some(someone.clone())),
+    });
+    let merger = Arc::new(NotedMergeStep::default());
     let files = Arc::new(AgentRepos::default());
     let runner = Arc::new(StandInRunner::new(
         git.clone(),
@@ -307,7 +378,7 @@ fn lands_work_handed_in_as_a_pack(folder: &Path, kind: Kind) {
         results: Arc::new(StandInResults::default()),
         files: files.clone(),
         runner: runner.clone(),
-        merger: Arc::new(StandInMergeStep),
+        merger: merger.clone(),
         news: Arc::new(StandInNews::default()),
         work: Arc::new(StandInWork::default()),
     })
@@ -341,16 +412,42 @@ fn lands_work_handed_in_as_a_pack(folder: &Path, kind: Kind) {
         panic!("ada's work did not land");
     };
     assert_eq!(git.tip().unwrap(), landed);
-    assert_eq!(parents(&server, &landed), vec![start.0.clone(), ada_work.0]);
+    // Someone moved the branch between Ada's merge and her move, so she was merged again onto their work, not sent back.
+    assert_eq!(
+        parents(&server, &landed),
+        vec![someone.0.clone(), ada_work.0]
+    );
     assert_eq!(runner.runs().len(), 0);
+    assert!(merger.clashes.lock().unwrap().is_empty());
 
     let (_, pack) = hand_in(&bob, "1\nbob\n3\n4\n5\n6\n7\n8\n9\n");
     assert_eq!(
-        flow.handle(&bob, Request::Done(pack)).unwrap().answer,
+        flow.handle(&bob, Request::Done(pack.clone()))
+            .unwrap()
+            .answer,
         Answer::Clash {
             files: vec!["a.txt".to_string()],
             with: vec![ada],
         }
     );
     assert_eq!(git.tip().unwrap(), landed);
+    assert_eq!(
+        *merger.clashes.lock().unwrap(),
+        vec![vec!["a.txt".to_string()]]
+    );
+
+    // Once the merge step can combine the two, what it combined lands.
+    let combined = commit(
+        &server,
+        Some(&landed),
+        &[("a.txt", "1\nada bob\n3\n4\n5\n6\n7\n8\n9\n")],
+    );
+    *merger.combined.lock().unwrap() = Some(combined.clone());
+    assert_eq!(
+        flow.handle(&bob, Request::Done(pack)).unwrap().answer,
+        Answer::Landed {
+            commit: combined.clone()
+        }
+    );
+    assert_eq!(git.tip().unwrap(), combined);
 }

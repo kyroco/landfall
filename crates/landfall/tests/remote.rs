@@ -288,8 +288,17 @@ fn lands_and_answers_on_the_remote(format: &str) {
     let before = remote.at("main").unwrap();
     remote.start();
 
-    // LAND-35 S1, LAND-33 S1 and S4, LAND-49 S1: a hand-in on the newest shared commit lands within 10 seconds, on any branch name, and its reported results are kept on the remote.
+    // LAND-35 S1, LAND-33 S1 and S4, LAND-49 S1: a hand-in on the newest shared commit lands within one look, on any branch name, and its reported results are kept on the remote; it lists a check it reports no result for, which is neither asked for nor run.
     let one = remote.agent("claude/landing");
+    let ran = remote.place.join("ran-on-the-server");
+    change(
+        &one,
+        "landfall.toml",
+        &format!(
+            "[checks]\ngood = \"cat a.txt; ! grep -q bad a.txt\"\nunreported = \"touch {}\"\n",
+            ran.display()
+        ),
+    );
     change(&one, "b.txt", "new\n");
     let work = git(&one, &["rev-parse", "HEAD"]);
     let a_txt = format!("file:{}", git(&one, &["rev-parse", "HEAD:a.txt"]));
@@ -304,11 +313,13 @@ fn lands_and_answers_on_the_remote(format: &str) {
     let pushed = Instant::now();
     let handed = hand_in(&one, "claude/landing", vec![reported]);
     let commit = landed(remote.answer("claude/landing", &handed));
+    // The server looks every 2 seconds, so 4 seconds is the next look and its landing, with no room for a third look.
     assert!(
-        pushed.elapsed() < Duration::from_secs(10),
+        pushed.elapsed() < Duration::from_secs(4),
         "took {:?}",
         pushed.elapsed()
     );
+    assert!(!ran.exists(), "the server ran a check");
     // LAND-44 S4: the log says, each with the time, that the hand-in arrived and that it landed as that commit.
     let told = remote.told("claude/landing", &handed);
     assert!(told.len() == 1 && told[0].contains(&commit), "{told:?}");
@@ -328,10 +339,15 @@ fn lands_and_answers_on_the_remote(format: &str) {
         git(&remote.github, &["show", &format!("{commit}:b.txt")]),
         "new"
     );
-    // LAND-49 S6: the landing's message carries the subject of the agent's own commit.
+    // LAND-49 S6: the landing's message carries the subjects of the agent's own commits, oldest first.
     let message = git(&remote.github, &["log", "-1", "--format=%B", &commit]);
-    assert!(
-        message.lines().any(|line| line == "change b.txt"),
+    let subjects: Vec<&str> = message
+        .lines()
+        .filter(|line| line.starts_with("change "))
+        .collect();
+    assert_eq!(
+        subjects,
+        ["change landfall.toml", "change b.txt"],
         "{message}"
     );
     let kept = remote.place.join("kept.sqlite");
@@ -438,6 +454,11 @@ fn hand_ins_that_clash(format: &str) {
     change(&nine, "nine.txt", "nine\n");
     let handed_two = hand_in(&two, "claude/two", vec![]);
     let handed_three = hand_in(&three, "claude/three", vec![]);
+    let answers = [
+        remote.answer("claude/two", &handed_two),
+        remote.answer("claude/three", &handed_three),
+    ];
+    // Nine is handed in only once the clash is answered, so it shows landing goes on after one.
     let nine_landed = landed(remote.answer("claude/nine", &hand_in(&nine, "claude/nine", vec![])));
     assert_eq!(
         git(
@@ -446,10 +467,6 @@ fn hand_ins_that_clash(format: &str) {
         ),
         "nine"
     );
-    let answers = [
-        remote.answer("claude/two", &handed_two),
-        remote.answer("claude/three", &handed_three),
-    ];
     let landed: Vec<&Told> = answers
         .iter()
         .filter(|told| matches!(told, Told::Landed { .. }))
@@ -608,6 +625,7 @@ fn lands_a_clean_merge_and_runs_nothing(format: &str) {
     remote.start();
     // LAND-49 S2 and S5, LAND-33 S6: other work landed in a file this hand-in also changed and its check read; git merges the two as text, so it lands as merged, the server runs nothing, and the answer is never to run checks.
     let seven = remote.agent("claude/seven");
+    let ten = remote.agent("claude/ten");
     let ran = remote.place.join("ran-on-the-server");
     fs::write(
         seven.join("check.sh"),
@@ -653,6 +671,18 @@ fn lands_a_clean_merge_and_runs_nothing(format: &str) {
         "ONE\ntwo\nthree\nfour"
     );
     remote.told_once("claude/seven", &handed, "landed");
+
+    // LAND-49 S2: work from the same old base that changed only a file nobody else did lands as merged too.
+    change(&ten, "ten.txt", "ten\n");
+    let ten_landed = landed(remote.answer("claude/ten", &hand_in(&ten, "claude/ten", vec![])));
+    assert_eq!(
+        git(&remote.github, &["log", "-1", "--format=%P", &ten_landed]),
+        format!("{commit} {}", git(&ten, &["rev-parse", "HEAD"]))
+    );
+    assert_eq!(
+        git(&remote.github, &["show", &format!("{ten_landed}:a.txt")]),
+        "ONE\ntwo\nthree\nfour"
+    );
 }
 
 #[test]

@@ -81,7 +81,8 @@ Paste this into your agents' instructions:
 > To land your work, use Landfall. Once, in this clone and on a branch of
 > your own, start `landfall helper` and leave it running. Then run
 > `landfall start` to get a folder with the newest shared branch, make and
-> commit your change in that folder, and run `landfall done` to hand it in.
+> commit your change in that folder, run `landfall check` to run the
+> repository's checks, and run `landfall done` to hand it in.
 > Read what `done` prints: either your work landed, or it says what to fix.
 
 For Claude Code agents, this gives them the same steps as tools:

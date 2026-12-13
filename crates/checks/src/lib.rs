@@ -201,7 +201,7 @@ fn names(files: &dyn AgentFiles, agent: &AgentName) -> Result<Vec<CheckName>, Fa
         .map(|name| CheckName(name.clone()))
         .collect();
     if let Some((list, _)) = &settings.from {
-        let (ran, printed) = command(files, agent, list, None, false)?;
+        let (ran, printed, _) = command(files, agent, list, None, false)?;
         if !ran.status.success() {
             return Err(Fault(format!(
                 "the list command in {SETTINGS} failed ({}), so the checks are not known",
@@ -231,7 +231,7 @@ fn run(files: &dyn AgentFiles, agent: &AgentName, check: &CheckName) -> Result<C
             )));
         }
     };
-    let (ran, printed) = command(files, agent, &run, Some(&check.0), true)?;
+    let (ran, printed, folder) = command(files, agent, &run, Some(&check.0), true)?;
     let mut inputs = ran.inputs;
     // The settings file names the command, so a change to it must run the check again.
     if !inputs.iter().any(|input| input.path == SETTINGS) {
@@ -244,7 +244,7 @@ fn run(files: &dyn AgentFiles, agent: &AgentName, check: &CheckName) -> Result<C
     let start = printed.len().saturating_sub(PRINTED_LAST);
     let mut printed_last = String::from_utf8_lossy(&printed[start..]).into_owned();
     let passed = ran.status.success();
-    let called = programs(&run);
+    let called = programs(&run, &folder);
     // A failure from the wrong version of a tool looks like a real one unless the tool's path is shown.
     if !passed && !called.is_empty() {
         printed_last = format!(
@@ -271,12 +271,12 @@ const SH_ITSELF: [&str; 28] = [
 ];
 
 /// The full path of each program `line` runs, as sh finds it on this
-/// process's PATH, which the check inherits.
-fn programs(line: &str) -> Vec<String> {
+/// process's PATH, which the check inherits, from the check's `folder`.
+fn programs(line: &str, folder: &std::path::Path) -> Vec<String> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let spaced: String = line
         .chars()
-        .map(|c| if ";&|(){}`".contains(c) { ';' } else { c })
+        .map(|c| if ";&|(){}`\n".contains(c) { ';' } else { c })
         .flat_map(|c| {
             if c == ';' {
                 vec![' ', ';', ' ']
@@ -304,8 +304,9 @@ fn programs(line: &str) -> Vec<String> {
         if SH_ITSELF.contains(&word) || word.contains('/') || word.starts_with(['"', '\'']) {
             continue;
         }
+        // sh looks a relative PATH folder up from the folder the check runs in.
         let program = std::env::split_paths(&path)
-            .map(|dir| dir.join(word))
+            .map(|dir| folder.join(dir).join(word))
             .find(|at| is_program(at));
         if let Some(program) = program.map(|at| at.display().to_string())
             && !found.contains(&program)
@@ -330,7 +331,7 @@ fn command(
     line: &str,
     name: Option<&str>,
     errors_too: bool,
-) -> Result<(landfall_core::FolderRun, Vec<u8>), Fault> {
+) -> Result<(landfall_core::FolderRun, Vec<u8>, std::path::PathBuf), Fault> {
     let piped = |e: std::io::Error| Fault(format!("could not catch what the command printed: {e}"));
     let (mut reader, writer) = std::io::pipe().map_err(piped)?;
     let mut sh = Command::new("sh");
@@ -358,10 +359,14 @@ fn command(
         printed
     });
     let ran = files.run(agent, &mut sh);
+    let folder = sh
+        .get_current_dir()
+        .map(|dir| dir.to_path_buf())
+        .unwrap_or_default();
     // The command keeps its end of the pipe open until it is dropped, and the reader waits for that end.
     drop(sh);
     let printed = printed
         .join()
         .map_err(|_| Fault("could not catch what the command printed".into()))?;
-    Ok((ran?, printed))
+    Ok((ran?, printed, folder))
 }

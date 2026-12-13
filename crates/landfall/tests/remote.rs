@@ -721,7 +721,9 @@ fn said_at_start(remote: &mut Remote, releases: &str) -> String {
     loop {
         let said = fs::read_to_string(&log).unwrap_or_default();
         if let Some(at) = said.find(serving) {
-            return said[..at].to_string();
+            // The opening line starts with the time, so what was said before it ends at that line's start.
+            let line = said[..at].rfind('\n').map_or(0, |end| end + 1);
+            return said[..line].to_string();
         }
         assert!(
             started.elapsed() < Duration::from_secs(30),

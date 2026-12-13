@@ -315,9 +315,17 @@ fn lands_and_answers_on_the_remote(format: &str) {
     let trace = remote.place.join("trace.json");
     remote.start_with(&[("GIT_TRACE2_EVENT", &trace)]);
 
-    // LAND-35 S1, LAND-33 S1 and S4, LAND-49 S1: a hand-in on the newest shared commit lands within 10 seconds and within one look, on any branch name, and its reported results are kept on the remote.
+    // LAND-35 S1, LAND-33 S1 and S4, LAND-49 S1: a hand-in on the newest shared commit lands within 10 seconds and within one look, on any branch name, and its reported results are kept on the remote; it lists a check it reports no result for, which is neither asked for nor run.
     let one = remote.agent("claude/landing");
-    change(&one, "note.txt", "note\n");
+    let ran = remote.place.join("ran-on-the-server");
+    change(
+        &one,
+        "landfall.toml",
+        &format!(
+            "[checks]\ngood = \"cat a.txt; ! grep -q bad a.txt\"\nunreported = \"touch {}\"\n",
+            ran.display()
+        ),
+    );
     change(&one, "b.txt", "new\n");
     let work = git(&one, &["rev-parse", "HEAD"]);
     let a_txt = format!("file:{}", git(&one, &["rev-parse", "HEAD:a.txt"]));
@@ -345,6 +353,7 @@ fn lands_and_answers_on_the_remote(format: &str) {
         pushed.elapsed()
     );
     assert_eq!(looks(&trace, traced), (1, true));
+    assert!(!ran.exists(), "the server ran a check");
     // LAND-44 S4: the log says, each with the time, that the hand-in arrived and that it landed as that commit.
     let told = remote.told("claude/landing", &handed);
     assert!(told.len() == 1 && told[0].contains(&commit), "{told:?}");
@@ -370,7 +379,11 @@ fn lands_and_answers_on_the_remote(format: &str) {
         .lines()
         .filter(|line| line.starts_with("change "))
         .collect();
-    assert_eq!(subjects, ["change note.txt", "change b.txt"], "{message}");
+    assert_eq!(
+        subjects,
+        ["change landfall.toml", "change b.txt"],
+        "{message}"
+    );
     let kept = remote.place.join("kept.sqlite");
     let bytes = Command::new("git")
         .arg("--git-dir")

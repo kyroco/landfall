@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
-use crate::wire::{Ask, Back, CheckTold, Heard, Said, Step, Told};
+use crate::wire::{Ask, Back, CheckTold, Heard, RedTold, Said, Step, Told};
 
 /// Hands `ask` to the helper listening at `socket` and gives back its answer,
 /// handing each step the helper tells of on the way to `on_step` as a line of text.
@@ -61,6 +61,10 @@ pub fn render(back: &Back) -> (String, i32) {
 }
 
 fn render_said(said: &Said) -> (String, i32) {
+    // The time is read here, so render_state is a plain function of what it is given.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
     let (mut out, code) = match &said.answer {
         Told::Started {
             folder,
@@ -105,12 +109,22 @@ fn render_said(said: &Said) -> (String, i32) {
             open_work,
             others,
             handing_in,
-        } => (render_state(shared, open_work, others, *handing_in), 0),
+            reds,
+        } => (
+            render_state(shared, open_work, others, *handing_in, reds, now),
+            0,
+        ),
         Told::News { news } if news.is_empty() => (
             "No news came before the wait ended; wait again.\n".to_string(),
             0,
         ),
         Told::News { .. } => (String::new(), 0),
+        Told::Reported { red, check } => (
+            format!(
+                "Reported: check {check} is red {red} on the shared branch, and every listener is told.\n"
+            ),
+            0,
+        ),
         Told::Refused { why } => (format!("Refused: {why}.\n"), 1),
     };
     let news = match &said.answer {
@@ -159,8 +173,11 @@ fn render_state(
     open_work: &Option<(String, usize)>,
     others: &[(String, Vec<String>)],
     handing_in: bool,
+    reds: &[RedTold],
+    now: u64,
 ) -> String {
     let mut out = format!("The shared branch is at commit {shared}.\n");
+    out.push_str(&render_reds(reds, now));
     if handing_in {
         out.push_str(
             "Your hand-in is in flight; landfall done gives the server's answer when it comes.\n",
@@ -194,9 +211,44 @@ fn render_state(
     out
 }
 
+/// One line for each open red, or one line saying the shared branch has none.
+fn render_reds(reds: &[RedTold], now: u64) -> String {
+    if reds.is_empty() {
+        return "The shared branch has no open red.\n".to_string();
+    }
+    reds.iter()
+        .map(|red| {
+            format!(
+                "Red {}: check {} fails on the shared branch; open and unclaimed for {}.\n",
+                red.red,
+                red.check,
+                open_for(now.saturating_sub(red.since))
+            )
+        })
+        .collect()
+}
+
+/// How long a red has been open: whole seconds under two minutes, else whole minutes.
+fn open_for(seconds: u64) -> String {
+    if seconds < 120 {
+        let word = if seconds == 1 { "second" } else { "seconds" };
+        return format!("{seconds} {word}");
+    }
+    let minutes = seconds / 60;
+    let word = if minutes == 1 { "minute" } else { "minutes" };
+    format!("{minutes} {word}")
+}
+
 fn render_news(heard: &Heard) -> String {
     match heard {
         Heard::Landed { commit } => format!("News: your work landed as commit {commit}.\n"),
+        Heard::Red(red) => format!(
+            "News: red {} on the shared branch: check {} fails there, found on {}. It printed:\n{}Landfall starts no agent to fix it; your own harness decides who does.\n",
+            red.red,
+            red.check,
+            red.landings.join(", "),
+            indent(&red.printed)
+        ),
         Heard::Clash { files, with } => format!(
             "News: your work and {} changed the same lines in {}, {}.\n",
             met(with),

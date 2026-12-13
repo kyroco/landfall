@@ -36,6 +36,12 @@ pub const ANSWERS: &str = "refs/landfall/answers/";
 pub const RESULTS: &str = "refs/landfall/results";
 /// The name of that file.
 pub const RESULTS_FILE: &str = "results.sqlite";
+/// The subject of the commit on top of a branch that reports a red on the shared branch.
+pub const RED: &str = "landfall: red";
+/// Where every open red is, as one file in one commit.
+pub const REDS: &str = "refs/landfall/reds";
+/// The name of that file.
+pub const REDS_FILE: &str = "reds.json";
 /// How often the remote is asked for its refs.
 pub const EVERY: Duration = Duration::from_secs(2);
 
@@ -124,6 +130,16 @@ pub struct Reported {
     pub check: String,
     #[serde(flatten)]
     pub ran: Ran,
+}
+
+/// The body of a red report commit: the failing check, what it printed, and
+/// the shared commits it was found on.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RedReport {
+    pub check: String,
+    pub printed: String,
+    #[serde(default)]
+    pub landings: Vec<String>,
 }
 
 /// The door's own git folder and what it knows of the remote.

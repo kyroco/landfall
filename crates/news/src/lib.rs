@@ -1,12 +1,12 @@
-//! The news part: keeps each agent's news in one SQLite file, so news waiting
-//! for an agent outlives a restart of the server. It fills the core's
+//! The news part: keeps each agent's news and the open reds in one SQLite file, so
+//! news waiting for an agent outlives a restart of the server. It fills the core's
 //! `NewsDesk` point and is the only part that opens that file (docs/adr/ADR-0009).
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-use landfall_core::{AgentName, CheckName, CommitId, Fault, News, NewsDesk};
-use rusqlite::{Connection, params};
+use landfall_core::{AgentName, CheckName, CommitId, Fault, KeptRed, News, NewsDesk, Red};
+use rusqlite::{Connection, OptionalExtension, params};
 
 /// Each agent's news, kept in one SQLite file.
 pub struct SqliteNews {
@@ -27,6 +27,13 @@ const SCHEMA: &str = "
         with_agents BLOB NOT NULL
     );
     CREATE INDEX IF NOT EXISTS news_by_agent ON news (agent, id);
+    CREATE TABLE IF NOT EXISTS reds (
+        number INTEGER PRIMARY KEY,
+        check_name TEXT NOT NULL,
+        printed TEXT NOT NULL,
+        landings BLOB NOT NULL,
+        since INTEGER NOT NULL
+    );
 ";
 
 impl SqliteNews {
@@ -48,6 +55,9 @@ impl SqliteNews {
 
 /// One row of the news table: kind, commit, check, printed, files, agents.
 type Row = (String, String, String, String, Vec<u8>, Vec<u8>);
+
+/// One row of the reds table: number, check, printed, landings, since.
+type RedRow = (i64, String, String, Vec<u8>, i64);
 
 impl NewsDesk for SqliteNews {
     fn keep(&self, agent: &AgentName, news: News) -> Result<(), Fault> {
@@ -95,6 +105,81 @@ impl NewsDesk for SqliteNews {
             .map(from_row)
             .collect()
     }
+
+    fn keep_red(&self, red: Red, since: u64) -> Result<KeptRed, Fault> {
+        // One transaction, so two reports of the same check cannot both open a red.
+        let mut db = self.db();
+        let tx = db.transaction().map_err(|e| fault("keep a red", e))?;
+        let open: Option<RedRow> = tx
+            .query_row(
+                "SELECT number, check_name, printed, landings, since
+                 FROM reds WHERE check_name = ?1",
+                params![red.check.0],
+                red_row,
+            )
+            .optional()
+            .map_err(|e| fault("keep a red", e))?;
+        let row = match open {
+            Some(row) => row,
+            None => {
+                let landings = join(red.landings.iter().map(|commit| commit.0.clone()).collect());
+                tx.execute(
+                    "INSERT INTO reds (check_name, printed, landings, since)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![red.check.0, red.printed, landings, since as i64],
+                )
+                .map_err(|e| fault("keep a red", e))?;
+                (
+                    tx.last_insert_rowid(),
+                    red.check.0,
+                    red.printed,
+                    landings,
+                    since as i64,
+                )
+            }
+        };
+        tx.commit().map_err(|e| fault("keep a red", e))?;
+        red_from_row(row)
+    }
+
+    fn reds(&self) -> Result<Vec<KeptRed>, Fault> {
+        let db = self.db();
+        let rows: Vec<RedRow> = {
+            let mut query = db
+                .prepare(
+                    "SELECT number, check_name, printed, landings, since
+                     FROM reds ORDER BY number",
+                )
+                .map_err(|e| fault("read the reds", e))?;
+            query
+                .query_map([], red_row)
+                .and_then(|rows| rows.collect())
+                .map_err(|e| fault("read the reds", e))?
+        };
+        rows.into_iter().map(red_from_row).collect()
+    }
+}
+
+fn red_row(row: &rusqlite::Row) -> rusqlite::Result<RedRow> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        row.get(3)?,
+        row.get(4)?,
+    ))
+}
+
+fn red_from_row((number, check, printed, landings, since): RedRow) -> Result<KeptRed, Fault> {
+    Ok(KeptRed {
+        number: number as u64,
+        since: since as u64,
+        red: Red {
+            check: CheckName(check),
+            printed,
+            landings: split(&landings)?.into_iter().map(CommitId).collect(),
+        },
+    })
 }
 
 fn to_row(news: News) -> Row {

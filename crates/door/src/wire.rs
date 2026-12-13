@@ -1,7 +1,7 @@
 //! The shapes requests and answers take as JSON between the command line,
 //! the helper and the remote, and how each turns into the core's values.
 
-use landfall_core::{AgentName, Answer, CheckRun, Input, News, OtherWork, OwnWork, Reply};
+use landfall_core::{AgentName, Answer, CheckRun, Input, KeptRed, News, OtherWork, OwnWork, Reply};
 use serde::{Deserialize, Serialize};
 
 /// One of the five requests, as the command line hands it to the helper.
@@ -16,6 +16,10 @@ pub enum Ask {
     Done,
     State,
     WaitForNews,
+    /// A report of a red by the agent, `landfall red <check>`.
+    Red {
+        check: String,
+    },
 }
 
 /// What the helper hands back to the command line: the server's reply, or one
@@ -86,9 +90,17 @@ pub enum Told {
         /// Whether "I am done" is carrying the asker's hand-in.
         #[serde(default)]
         handing_in: bool,
+        /// Every open red on the shared branch.
+        #[serde(default)]
+        reds: Vec<RedTold>,
     },
     News {
         news: Vec<Heard>,
+    },
+    /// The server took a red report and announced it as red `red`.
+    Reported {
+        red: u64,
+        check: String,
     },
     Refused {
         why: String,
@@ -102,6 +114,35 @@ pub struct CheckTold {
     pub passed: bool,
     pub already_known: bool,
     pub printed: String,
+}
+
+/// One open red on the shared branch, as the remote and the helper say it.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RedTold {
+    /// Its number on the server.
+    pub red: u64,
+    pub check: String,
+    pub printed: String,
+    pub landings: Vec<String>,
+    /// When it was reported, in seconds since 1970.
+    pub since: u64,
+}
+
+impl From<KeptRed> for RedTold {
+    fn from(kept: KeptRed) -> Self {
+        RedTold {
+            red: kept.number,
+            check: kept.red.check.0,
+            printed: kept.red.printed,
+            landings: kept
+                .red
+                .landings
+                .into_iter()
+                .map(|commit| commit.0)
+                .collect(),
+            since: kept.since,
+        }
+    }
 }
 
 /// One piece of news.
@@ -125,6 +166,8 @@ pub enum Heard {
         checks: Vec<String>,
         files: Vec<String>,
     },
+    /// A red on the shared branch, announced to every listener.
+    Red(RedTold),
 }
 
 fn names(agents: Vec<AgentName>) -> Vec<String> {
@@ -183,6 +226,7 @@ impl From<Answer> for Told {
                     )
                     .collect(),
                 handing_in: false,
+                reds: vec![],
             },
             Answer::News(news) => Told::News {
                 news: news.into_iter().map(Heard::from).collect(),

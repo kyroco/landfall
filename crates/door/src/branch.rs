@@ -517,6 +517,7 @@ impl OnBranch {
             }
             Ask::State => self.state(),
             Ask::WaitForNews => self.wait(),
+            Ask::Red { .. } => Err("This helper cannot report a red yet.".to_string()),
         };
         let back = match answered {
             Ok(answer) => Back::Reply(Said {
@@ -801,6 +802,7 @@ impl OnBranch {
             open_work,
             others: vec![],
             handing_in,
+            reds: vec![],
         })
     }
 
@@ -897,6 +899,7 @@ fn ask_name(ask: &Ask) -> &'static str {
         Ask::Done => "hand in its work",
         Ask::State => "see the state",
         Ask::WaitForNews => "wait for news",
+        Ask::Red { .. } => "report a red",
     }
 }
 

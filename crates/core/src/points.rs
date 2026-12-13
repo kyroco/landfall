@@ -120,6 +120,24 @@ pub enum News {
     },
 }
 
+/// A red on the shared branch: a check that fails there, the end of what it
+/// printed, and the shared commits it was found on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Red {
+    pub check: CheckName,
+    pub printed: String,
+    pub landings: Vec<CommitId>,
+}
+
+/// A red as the server keeps it: its number, when it was reported in seconds
+/// since 1970, and the red.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptRed {
+    pub number: u64,
+    pub since: u64,
+    pub red: Red,
+}
+
 /// A part could not do its job. The words say why, and never hold a token or
 /// the content of a file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -241,6 +259,16 @@ pub trait NewsDesk: Send + Sync {
     fn keep(&self, agent: &AgentName, news: News) -> Result<(), Fault>;
     /// Hands back the news kept for `agent`, oldest first, and keeps it no longer.
     fn take(&self, agent: &AgentName) -> Result<Vec<News>, Fault>;
+    /// Keeps `red`, reported at `since`, and hands it back with its number;
+    /// when a red of the same check is already open, hands that one back and keeps nothing.
+    fn keep_red(&self, _red: Red, _since: u64) -> Result<KeptRed, Fault> {
+        // Only a news desk that keeps reds can take one.
+        Err(Fault("this news desk keeps no reds".to_string()))
+    }
+    /// Every open red, oldest first.
+    fn reds(&self) -> Result<Vec<KeptRed>, Fault> {
+        Ok(vec![])
+    }
 }
 
 /// One landing: who landed, and the shared branch's commit before and after it.

@@ -7,8 +7,8 @@ use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use crate::points::{
-    AgentName, CheckName, CommitId, Fault, Folder, Input, Known, Landing, Merge, Move, News,
-    OpenWork, Parts, counted,
+    AgentName, CheckName, CommitId, Fault, Folder, Input, KeptRed, Known, Landing, Merge, Move,
+    News, OpenWork, Parts, Red, counted,
 };
 
 /// The five things an agent can ask for.
@@ -148,6 +148,21 @@ impl Flow {
         // The news is taken after the answer is made, so news this request made comes with it.
         let news = self.parts.news.take(agent)?;
         Ok(Reply { answer, news })
+    }
+
+    /// Keeps a red reported on the shared branch, by Landfall's own check agent
+    /// inside the server or through the remote, and hands it back with its number.
+    pub fn report_red(&self, red: Red) -> Result<KeptRed, Fault> {
+        // A clock set before 1970 counts as 0, so the red is still kept.
+        let since = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        self.parts.news.keep_red(red, since)
+    }
+
+    /// Every open red, oldest first.
+    pub fn reds(&self) -> Result<Vec<KeptRed>, Fault> {
+        self.parts.news.reds()
     }
 
     /// Hands back the agent's news as soon as there is any, or nothing once the wait reaches its limit.

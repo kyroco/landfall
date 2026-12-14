@@ -305,7 +305,7 @@ impl Flow {
             return Ok(refused_without_work());
         }
         self.parts.git.take_in(pack)?;
-        let work = self.parts.files.handed_in(agent)?;
+        let mut work = self.parts.files.handed_in(agent)?;
         let landed = loop {
             let tip = self.parts.git.tip()?;
             let merged = match self.parts.git.merge(&tip, &work)? {
@@ -313,7 +313,11 @@ impl Flow {
                 // Only work git cannot merge as text goes to the merge step, so clean work never waits on it.
                 Merge::Clash(files) => {
                     match self.parts.merger.combine(agent, &tip, &work, &files)? {
-                        Merge::Merged(combined) => combined,
+                        Merge::Merged(combined) => {
+                            // A retry must merge the combined commit, or a landing made meanwhile sends the same clash to another merge agent.
+                            work = combined.clone();
+                            combined
+                        }
                         Merge::Clash(files) => return self.tell_clash(agent, &tip, files),
                     }
                 }

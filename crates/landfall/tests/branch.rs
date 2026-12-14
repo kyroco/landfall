@@ -383,7 +383,7 @@ impl Remote {
         );
     }
 
-    /// Makes the stand-in claude signed in, so a merge agent runs `on_print` after it reads its prompt.
+    /// Makes the stand-in claude signed in, so a merge agent runs `on_print` on its first message and then reads until the server closes its input, as the server keeps it open for later clashes.
     fn merge_agent(&self, on_print: &str) {
         tool(
             &self.place.join("bin/claude"),
@@ -392,8 +392,9 @@ impl Remote {
                  case \"$1\" in\n\
                  auth) exit 0 ;;\n\
                  esac\n\
-                 cat > /dev/null\n\
-                 {on_print}\n"
+                 read -r first\n\
+                 {on_print}\n\
+                 cat > /dev/null\n"
             ),
         );
     }

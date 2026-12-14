@@ -48,6 +48,8 @@ pub const REDS: &str = "refs/landfall/reds";
 pub const REDS_FILE: &str = "reds.json";
 /// The subject of the commit on top of a branch that claims a red on the shared branch.
 pub const CLAIM: &str = "landfall: claim";
+/// Where the notes are: one record per landing commit, written only by the server, so the door may force-push it.
+pub const NOTES: &str = "refs/notes/landfall";
 /// How often the remote is asked for its refs.
 pub const EVERY: Duration = Duration::from_secs(2);
 /// How long a hand-in's work may run before the agent is told it is taken: a clean landing takes about a second, so only a merge agent's work outlasts this.
@@ -312,7 +314,22 @@ impl Remote {
         Ok(())
     }
 
-    /// Pushes the server's shared branch, every answer and the kept results to the remote.
+    /// Brings in only the notes the door's folder lacks, so each push sends new notes and not the whole history.
+    fn bring_notes(&self, notes: &CommitId) -> Result<(), Fault> {
+        let wanted = format!("{}^{{commit}}", notes.0);
+        if self.run(&["cat-file", "-e", &wanted], None).is_ok() {
+            return Ok(());
+        }
+        let held = self
+            .text(&["rev-parse", "--verify", "-q", NOTES])
+            .ok()
+            .map(CommitId);
+        let pack = self.git.pack(notes, held.as_ref())?;
+        self.run(&["index-pack", "--stdin", "--fix-thin"], Some(&pack))?;
+        Ok(())
+    }
+
+    /// Pushes the server's shared branch, every answer, the kept results and the notes to the remote.
     fn publish(&self) -> Result<(), Fault> {
         let mut pushing = lock(&self.pushing);
         let tip = self.git.tip()?;
@@ -328,6 +345,14 @@ impl Remote {
         if !self.refs(REDS, "objectname")?.is_empty() {
             args.push("+refs/landfall/reds:refs/landfall/reds");
         }
+        let notes = self.git.notes()?;
+        if let Some(notes) = &notes {
+            self.bring_notes(notes)?;
+        }
+        let notes_push = notes.as_ref().map(|notes| format!("+{}:{NOTES}", notes.0));
+        if let Some(notes_push) = &notes_push {
+            args.push(notes_push.as_str());
+        }
         // The remote may move its branch on its own, and the answers still go out beside it.
         let pushed = self.reach(&args);
         match &pushed {
@@ -338,6 +363,10 @@ impl Remote {
             &["update-ref", &format!("{IN}{}", self.shared), &tip.0],
             None,
         );
+        if let (Ok(_), Some(notes)) = (&pushed, &notes) {
+            // The door's own notes ref moves only once the remote has them, so the next pack holds only new notes.
+            let _ = self.run(&["update-ref", NOTES, &notes.0], None);
+        }
         pushed.map(|_| ())
     }
 
@@ -485,8 +514,13 @@ impl RemoteDoor {
         let remote = &self.remote;
         // A reds file that fails to write is tried again next round, since the ref still differs.
         let _ = self.announce(flow);
-        let listed =
-            remote.reach(&["ls-remote", &remote.url, "refs/heads/*", "refs/landfall/*"])?;
+        let listed = remote.reach(&[
+            "ls-remote",
+            &remote.url,
+            "refs/heads/*",
+            "refs/landfall/*",
+            NOTES,
+        ])?;
         let theirs: BTreeMap<&str, &str> = listed
             .lines()
             .filter_map(|line| line.split_once('\t'))
@@ -520,7 +554,11 @@ impl RemoteDoor {
                 .any(|id| theirs.get(RESULTS) != Some(&id.as_str()))
             || reds
                 .values()
-                .any(|id| theirs.get(REDS) != Some(&id.as_str()));
+                .any(|id| theirs.get(REDS) != Some(&id.as_str()))
+            || remote
+                .git
+                .notes()?
+                .is_some_and(|notes| theirs.get(NOTES) != Some(&notes.0.as_str()));
         if behind {
             // A push that fails is tried again next round, since the remote still differs.
             let _ = remote.publish();

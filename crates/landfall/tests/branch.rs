@@ -374,9 +374,9 @@ impl Drop for Remote {
         }
         // A helper stopped this way leaves its folders mounted, so they are let go here.
         let mounts = fs::read_to_string("/proc/mounts").unwrap_or_default();
-        let place = self.place.to_string_lossy().into_owned();
         for point in mounts.lines().filter_map(|line| line.split(' ').nth(1)) {
-            if point.starts_with(&place) {
+            // Whole path parts are compared, so test 1's folder never takes test 10's mounts down with it.
+            if Path::new(point).starts_with(&self.place) {
                 let _ = Command::new("umount").args(["-l", point]).status();
                 let _ = Command::new("fusermount3")
                     .args(["-u", "-z", point])

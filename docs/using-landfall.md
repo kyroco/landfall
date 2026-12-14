@@ -25,7 +25,8 @@ The README gets you from nothing to a first landing. This page has the rest.
    the server lands the result. If the agent fails twice, the answer is "not
    landed, needs a person", with the reason.
 6. The helper reads the answer and tells the agent: landed, with the commit,
-   or a clash, with the files, when no merge agent can start.
+   or a clash, with the files, when no merge agent can start. While a merge
+   agent works, the helper says so and keeps waiting.
 
 The merge agent needs `claude` installed and signed in on the Mac that runs
 the server. If it is not, `landfall-server start` says so in one sentence, and

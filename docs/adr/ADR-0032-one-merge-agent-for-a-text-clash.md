@@ -6,7 +6,7 @@ Accepted, December 13, 2026 (LAND-59, split from LAND-51).
 
 ## Principle Alignment
 
-- **R1 (the core names no part)**: conforms. The core is not changed. The merge part fills the `MergeStep` point that ADR-0029 declared.
+- **R1 (the core names no part)**: conforms. The merge part fills the `MergeStep` point that ADR-0029 declared. The core's flow changes in one place, Decision 9, and still names no part.
 - **R2 (every job is a declared point with a stand-in)**: conforms. `AgentMerge` in `crates/merge` fills `MergeStep`. When `claude` is missing or not signed in, the server uses `StandInMergeStep`, which hands the clash back as before.
 - **R3 (one way in and out of each body of data)**: conforms. The merge part keeps a bare copy of its own (`merge.git` in the server's data folder) and gets commits into it only as git packs from the git part (`GitWork::pack`). It hands the combined commit back the same way (`GitWork::take_in`). It never reads the server's repository.
 - **R4 (the simplest thing that meets the results)**: conforms. One agent program, already signed in on the Mac, started once per clash and once more if it fails. No pool of built copies (LAND-56) and no line of clashes (LAND-60).
@@ -66,14 +66,23 @@ folder, and the server's data folder is inside the clone's `.git`.
    input, gives the files that clash and the full message of every commit the
    work lacks and of every commit the work brings, so the agent knows what
    each landing did and why and does not undo it.
-4. The agent's limits: it works only in that folder, its tools are the file
-   tools and the shell, and `git push` is refused it. Its folder's copy has no
-   remote, so it has nowhere to push. It does not commit: the server checks no
-   conflict marker is left, commits the folder as a merge of the shared
+4. The agent's limits. It starts in that folder, its tools are the file
+   tools and the shell, and a command that starts with `git push` is refused
+   it. Its folder's copy has no remote. These keep a well-behaved agent from
+   pushing by mistake; they are not a wall. Its shell runs as the owner, as
+   the repository's tests do, so a command written another way, or a test,
+   can reach the owner's files outside the folder and push with the owner's
+   git sign-in, and so can instructions planted in a commit message, which
+   the prompt carries. That is the reach Decision 1 accepts. What Landfall
+   itself does stays fixed: the agent does not commit, and the server checks
+   no conflict marker is left, commits the folder as a merge of the shared
    commit and the work, takes it back as a pack and lands it as any other
    merge. The folder is taken away after each try.
-5. The agent runs only the tests around the clash, and reports which, through
-   a JSON schema on its answer.
+5. The prompt asks the agent to run only the tests around the clash, and a
+   JSON schema on its answer makes it report each test it ran as the command
+   and whether it passed. The server cannot hold it to "only": it logs what
+   the agent reports. A combined change whose test failed still lands, as any
+   hand-in does (ADR-0029), and the log says it failed.
 6. A try fails when the program cannot start, runs past 10 minutes, ends
    with an error, answers with no JSON, or leaves a conflict marker. A failed
    try is replaced once. After the second failure the hand-in is answered
@@ -82,17 +91,37 @@ folder, and the server's data folder is inside the clone's `.git`.
    plan's limit (LAND-54, Assumptions, item 6), kept until the trial says
    otherwise.
 7. The log gets a line when an agent starts, one with how long it took, the
-   tests it ran and the tokens it used, and the landing's own line. No line
-   holds the agent's output, git's own words or a file's content.
+   tests it ran and the tokens it used, and the landing's own line. Each test
+   is its command, cut to one line of at most 80 characters, and "passed" or
+   "failed". No line holds the agent's other words, git's own words or a
+   file's content. A real run showed why: given free text, the agent wrote a
+   paragraph and a line of a test file into its report.
 8. The combined landing's message is `Land <work>`, a blank line,
    `Combined by Landfall's merge agent.`, then the subject of each of the
    work's own commits, as in ADR-0029 Decision 4.
+9. Other hand-ins keep landing while a merge agent works. When one moves the
+   shared branch first, the flow merges the combined commit onto the new
+   tip, not the work as it was handed in, so the combination is kept and a
+   second agent starts only if the new landing clashes with it too.
+10. The server writes the answer only once the merge agent is done, which can
+    take two tries of 10 minutes, while the agent's side waits 2 minutes. So
+    when a hand-in is still being landed after 5 seconds, the server writes a
+    commit with the subject `landfall: taken` on the agent's answer ref, and
+    the final answer replaces it. The agent's side, on reading it, says the
+    server has the work and a merge agent is combining it, and waits up to
+    21 minutes for the answer. A server that is down writes nothing, so that
+    case still ends after 2 minutes. A helper older than this reads only
+    `landfall: answer` and passes the taken commit over. A server restarted
+    while a merge ran counts only a `landfall: answer` commit as answered, so
+    it takes the hand-in up again. This brings in part of LAND-61's "taken"
+    answer, by the foreman's ruling of December 13, 2026, on LAND-59.
 
 ## Rationale
 
 The flow already sent a text clash to `MergeStep` and landed whatever commit
-came back, so filling the point lands the combined work with no change to the
-core or the wire. Packs are how commits already pass between the door and the
+came back, so filling the point lands the combined work with one change to
+the core (Decision 9) and none to the answers on the wire: the taken commit is
+a commit of its own, beside the answer. Packs are how commits already pass between the door and the
 git part, so the merge part needs no new call on the git part.
 
 ## Architecture Alignment
@@ -112,8 +141,11 @@ and signed in.
 
 ## Acceptance Criteria
 
-- AC-1: A text clash is combined by one merge agent and lands, and both
-  agents are answered landed (LAND-59 S1).
+- AC-1: A text clash is combined by one merge agent on Haiku at high effort
+  and lands, even when other work lands while it runs; the clashing hand-in is
+  told it is taken while the agent works, and both agents are answered
+  landed (LAND-59 S1). The agent's side keeps waiting once it reads that it
+  is taken (`crates/landfall/tests/branch.rs`).
 - AC-2: The merge agent's prompt holds the subject and body of the landed
   work it combines with (S2).
 - AC-3: An agent program that fails twice leaves the hand-in answered "not

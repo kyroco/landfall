@@ -28,7 +28,9 @@ Decisions are in `docs/adr`. Written December 7, 2026 for LAND-1.
    (ADR-0032); when `claude` cannot start there, the shared branch does not
    move and the agent is told of the clash.
 5. The server pushes the shared branch and its answer back to the
-   repository's remote, where the agent reads it.
+   repository's remote, where the agent reads it. A hand-in still being
+   landed after 5 seconds, as a merge agent's work is, first gets a
+   `landfall: taken` commit there, so the agent keeps waiting (ADR-0032).
 
 The agent can also ask **what is the state** and **wait for news**. The five
 requests are `Request` in `crates/core/src/flow.rs`, and `Flow::handle`

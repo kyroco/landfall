@@ -31,7 +31,8 @@ Decisions are in `docs/adr`. Written December 7, 2026 for LAND-1.
 5. The server pushes the shared branch and its answer back to the
    repository's remote, where the agent reads it. A hand-in still being
    landed after 5 seconds, as a merge agent's work is, first gets a
-   `landfall: taken` commit there, so the agent keeps waiting (ADR-0032).
+   `landfall: taken` commit there, so the agent's `done` ends at once and its
+   `state` gives the final answer (ADR-0032, ADR-0037).
 6. After a clean merge, on a thread of its own so nothing waits, the flow
    hands the landing to the landing check (`LandingCheck`). When work landed
    since the hand-in's base, it starts one check agent, which runs only the

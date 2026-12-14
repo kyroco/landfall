@@ -4,6 +4,8 @@
 
 Accepted, December 13, 2026 (LAND-59, split from LAND-51).
 
+Revised December 13, 2026 by ADR-0037 (LAND-61): the agent's side no longer waits up to 21 minutes once it reads the taken commit; done ends there as a success, and state gives the final answer.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The merge part fills the `MergeStep` point that ADR-0029 declared. The core's flow changes in one place, Decision 9, and still names no part.
@@ -108,8 +110,8 @@ folder, and the server's data folder is inside the clone's `.git`.
     when a hand-in is still being landed after 5 seconds, the server writes a
     commit with the subject `landfall: taken` on the agent's answer ref, and
     the final answer replaces it. The agent's side, on reading it, says the
-    server has the work and a merge agent is combining it, and waits up to
-    21 minutes for the answer. A server that is down writes nothing, so that
+    server has the work and a merge agent is combining it, and done ends
+    there as a success (ADR-0037). A server that is down writes nothing, so that
     case still ends after 2 minutes. A helper older than this reads only
     `landfall: answer` and passes the taken commit over. A server restarted
     while a merge ran counts only a `landfall: answer` commit as answered, so
@@ -144,8 +146,7 @@ and signed in.
 - AC-1: A text clash is combined by one merge agent on Haiku at high effort
   and lands, even when other work lands while it runs; the clashing hand-in is
   told it is taken while the agent works, and both agents are answered
-  landed (LAND-59 S1). The agent's side keeps waiting once it reads that it
-  is taken (`crates/landfall/tests/branch.rs`).
+  landed (LAND-59 S1).
 - AC-2: The merge agent's prompt holds the subject and body of the landed
   work it combines with (S2).
 - AC-3: An agent program that fails twice leaves the hand-in answered "not

@@ -152,10 +152,13 @@ check results an agent reports are trusted.
   whether its result was kept or it ran, then the totals. `done` hands the
   work in once, with the results of the checks you ran, and runs none
   itself. It says when the work is handed in, then gives the one answer:
-  landed, with the landing commit, or a clash, with its files. It waits up to
-  2 minutes for that answer; when none comes, it says so, and the work stays
-  safe on the branch. `state` says where the shared branch is, what landed
-  since the work started, whether a hand-in is in flight, and every red.
+  landed, with the landing commit, or a clash, with its files. When the
+  work clashes as text and a merge agent takes it, `done` says it is taken
+  and ends as a success, with nothing more to do. It waits up to 2 minutes
+  for an answer; when none comes, it says so, and the work stays safe on the
+  branch. `state` says where the shared branch is, what landed since the
+  work started, whether a hand-in is in flight, what became of work a merge
+  agent took, and every red.
   `wait` waits up to 30 seconds for a landing that changed a file one of the
   agent's checks read, or a red, a claim or a fix not told yet, and answers
   at once after the agent's own landing. `red` reports a check that failed here as a

@@ -55,11 +55,21 @@ each team's own harness listens and decides who does.
 - Landfall's own check agent reports inside the server, with `Flow::report_red`.
 - A report of a check that already has an open red gives that red, and
   announces nothing new.
-- The server writes every open red to `refs/landfall/reds`, one file,
-  `reds.json`, listing each red's number, check, what it printed, its landings
-  and when it was reported. `landfall wait` tells each red the helper has not
-  told yet, even with no open work, and `landfall state` shows every open red
-  with how long it has been open.
+- The server writes every red to `refs/landfall/reds`, one file,
+  `reds.json`, listing each red's number, check, what it printed, its landings,
+  when it was reported, who holds it and the landing that fixed it.
+  `landfall wait` tells each red the helper has not told yet, with who holds
+  it, even with no open work, and tells it again when someone claims it and
+  when it is fixed. `landfall state` shows every red: open ones as unclaimed
+  or held, with how long they have been open, and fixed ones with their
+  landing commit.
+- A listener that will fix a red claims it first with `landfall claim <red>`.
+  The first claim to reach the server wins; a later one is told who holds it,
+  or, when the red is already fixed, the landing that fixed it (ADR-0033).
+  The holder hands its fix in with `landfall done`, and when that lands the
+  red is fixed. Anyone can claim with git too: a commit whose subject is
+  `landfall: claim` and whose body is `{"red": number}`, pushed to a branch
+  of their own. A report of a check whose red is fixed opens a new red.
 
 ## Listing your checks
 
@@ -94,7 +104,7 @@ that prints the check names and a command that runs one. With no
   inside the clone, so your own branches and files are never moved.
 - It writes only to the shared branch and to `refs/landfall/` on the remote:
   `refs/landfall/answers/<branch>` for each answer, `refs/landfall/results`
-  for the kept results and `refs/landfall/reds` for the open reds. A push there starts no GitHub workflow.
+  for the kept results and `refs/landfall/reds` for the reds. A push there starts no GitHub workflow.
 - `--stay-up` (Mac only) starts it in the background now and again after each
   restart, and writes what it says to `.git/landfall/server.log`.
   `landfall-server stop`, in the same clone, stops it for good.
@@ -106,7 +116,7 @@ check results an agent reports are trusted.
 ## The agent's side
 
     landfall helper [--remote <name>] [--branch <name>] [--answer-wait <seconds>] [--folders <folder>] [--socket <path>]
-    landfall start | check [<name>] | done | state | wait | red <name>
+    landfall start | check [<name>] | done | state | wait | red <name> | claim <red>
     landfall mcp
 
 - The helper runs inside a clone of the repository, on the agent's own work
@@ -120,11 +130,12 @@ check results an agent reports are trusted.
   landed, with the landing commit, or a clash, with its files. It waits up to
   2 minutes for that answer; when none comes, it says so, and the work stays
   safe on the branch. `state` says where the shared branch is, what landed
-  since the work started, whether a hand-in is in flight, and every open
-  red. `wait` waits up to 30 seconds for a landing that changed a file one
-  of the agent's checks read, or a red not told yet, and answers at once
-  after the agent's own landing. `red` reports a check that failed here as a
-  red on the shared branch.
+  since the work started, whether a hand-in is in flight, and every red.
+  `wait` waits up to 30 seconds for a landing that changed a file one of the
+  agent's checks read, or a red, a claim or a fix not told yet, and answers
+  at once after the agent's own landing. `red` reports a check that failed here as a
+  red on the shared branch. `claim` claims a red by its number, so the agent
+  is the one to fix it.
 - Checks run with the PATH and locale the helper started with, not those of
   the shell that typed the command, so start the helper again after changing
   them. A failed check says the PATH and locale it ran with.

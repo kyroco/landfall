@@ -91,7 +91,8 @@ Paste this into your agents' instructions:
 > When a check fails on the shared branch's own files, not because of your
 > change, run `landfall red <check>` so every agent hears of it, and run
 > `landfall wait` to hear of reds others found; your own rules decide who
-> fixes one.
+> fixes one. Before fixing a red, run `landfall claim <red>`: only the first
+> claim wins, so only one agent fixes it.
 
 For Claude Code agents, this gives them the same steps as tools:
 

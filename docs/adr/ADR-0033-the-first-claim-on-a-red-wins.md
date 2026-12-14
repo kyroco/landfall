@@ -1,0 +1,112 @@
+# ADR-0033: The first claim on a red wins, and the fix that lands marks it fixed
+
+## Status
+
+Accepted, December 13, 2026 (LAND-63). Builds on ADR-0031.
+
+## Principle Alignment
+
+- **R1 (the core names no part)**: conforms. The core gains `Flow::claim_red`, and `KeptRed` gains who holds it and the landing that fixed it; it names no part and uses Rust's standard library alone.
+- **R2 (every job is a declared point with a stand-in)**: conforms. Claiming a red and marking it fixed are jobs of `NewsDesk`, which gains `claim_red` and `fix_reds`; its stand-in keeps them in memory and the news part keeps them in its SQLite file.
+- **R3 (one way in and out of each body of data)**: conforms. Claims are kept with the reds, reached only through `NewsDesk`. The remote door reads a claim from an agent's branch and writes the reds file from its own folder; the helper reads that file into its mirror.
+- **R4 (the simplest thing that meets the results)**: conforms. Two columns on the reds table, one commit subject on the agent's branch, and two more fields in the reds file. Landfall starts no agent, picks no fixer and judges no fix.
+
+## Context
+
+Once a red is announced (ADR-0031), more than one listener may try to fix
+it. In the Kyroco Haiku replay of December 13, 2026, two agents fixed the
+same test and the shared branch was broken for 129 seconds: the first claim
+was let go when its fix landed, and an agent on an older copy claimed the
+same red again.
+
+Robert, December 13, 2026: "it needs to be able to advertise something like
+"hey I got this" so you don't end up with more than one agent picking it
+up", and "the agent swarm will know or should know". Landfall starts no
+agent to fix a red; the listener's own harness fixes it (Korium 13be9fc8).
+It travels through GitHub only, with no live feed (ADR-0031).
+
+## Options Considered
+
+- **Each listener says "I have it" on its own branch, and listeners settle
+  it among themselves.** Two listeners can each read the other's claim late
+  and both go ahead, which is the replay's fault. Not chosen.
+- **A claim is let go when its fix lands, so the red can be claimed again
+  if it is still red.** That is what let the second fix in the replay.
+  Not chosen.
+- **Only the server keeps who holds each red, takes the first claim, and
+  keeps a fixed red listed as fixed.** Every claim goes through one place,
+  so two can never both win, and a late claim is told the red is fixed.
+  Chosen.
+
+## Decision
+
+1. **The claim.** A listener claims a red by its number with a commit on
+   top of the shared branch, on its own branch, whose subject is exactly
+   `landfall: claim` and whose body, after one blank line, is JSON:
+   `{"red": number}`. The server takes it in the same round it takes red
+   reports, calls `Flow::claim_red`, and answers on
+   `refs/landfall/answers/<branch>` with one of:
+   - `{"answer": "claimed", "red": n, "check": name}`: the claim won;
+   - `{"answer": "taken", "red": n, "check": name, "by": branch}`: someone
+     else holds it;
+   - `{"answer": "already_fixed", "red": n, "check": name, "commit": id}`:
+     a landing fixed it, so no claim is taken.
+   A claim of a number the server never gave is refused. `NewsDesk::claim_red`
+   takes the claim in one transaction, so the first claim to reach it wins.
+2. **The fix.** When work handed in by the agent that holds a red lands, the
+   flow marks every red that agent holds as fixed by that landing commit
+   (`NewsDesk::fix_reds`). The fix is handed in through the same door as any
+   work, with `landfall done`. A fixed red is never claimed again.
+3. **The reds file.** `refs/landfall/reds` lists every red, open and fixed,
+   each with `"claimed_by"` (the holder's branch, or null) and `"fixed"`
+   (the landing commit, or null). The server writes it in the round a claim
+   is answered and right after a landing, with the answers.
+4. **The listener.** `landfall claim <red>` claims a red and gives the
+   server's answer; it needs no open work, and is refused while the agent's
+   last hand-in has no answer, as `landfall red` is. `landfall wait` tells a
+   red the helper has not told yet with who holds it, and tells a red it told
+   before once more when someone claims it and once more when it is fixed.
+   A red already fixed when a helper first sees it is not told.
+5. **The state.** `landfall state` shows each open red as unclaimed or
+   held by a branch, with how long it has been open, and each fixed red
+   with its landing commit.
+6. **A new report.** A report of a check whose red is fixed opens a new red.
+
+## Rationale
+
+The server is the one place every claim passes through, so "first" means the
+first to reach it, with no clock compared between machines. Keeping a fixed
+red listed, with its landing commit, answers both the replay's late claim
+and a listener that wants to see the fix.
+
+## Architecture Alignment
+
+- **The core and its points**: conforms. `NewsDesk` changes its calls; the news part fills it.
+- **One way in and out of each body of data**: conforms. The news kept for agents, with `NewsDesk` as its door, holds who claimed each red and its fix.
+- **The rules the architecture review holds**: conforms. Tests go through the five requests and the command line, on real repositories in SHA-1 and SHA-256.
+
+Builds: Linux x86_64 and Mac arm64.
+
+## Acceptance Criteria
+
+- AC-1 (LAND-63 S1): Two listeners claim an announced red; the first wins,
+  the second is told it is taken and by whom, and every listener hears it
+  is taken.
+- AC-2 (LAND-63 S2): The holder's fix lands; the red shows fixed with the
+  landing commit, and every listener hears it.
+- AC-3 (LAND-63 S3): A listener that starts late is told every open red and
+  who holds each.
+- AC-4 (LAND-63 S4): A claim on a fixed red is told it is fixed, with the
+  landing commit, and no second claim is taken.
+- AC-5: All of them in SHA-1 and SHA-256 repositories.
+
+## You Are Done When
+
+- AC-1 to AC-5: `crates/landfall/tests/branch.rs` passes in
+  `cargo test --workspace --locked` on Linux, through the real server.
+
+## Falsifiability
+
+If two listeners both hold one red, or a fixed red is claimed again, this
+record is revisited. If the reds file grows past what a fetch carries in a
+second, fixed reds leave it after a while.

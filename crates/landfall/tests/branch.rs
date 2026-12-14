@@ -343,6 +343,29 @@ impl Remote {
         );
     }
 
+    /// Plays the server: says `hand_in` on `branch` is taken, a merge agent being its landing.
+    fn taken(&self, branch: &str, hand_in: &str) {
+        let taken = git(
+            &self.origin,
+            &[
+                "commit-tree",
+                &format!("{hand_in}^{{tree}}"),
+                "-p",
+                hand_in,
+                "-m",
+                "landfall: taken",
+            ],
+        );
+        git(
+            &self.origin,
+            &[
+                "update-ref",
+                &format!("refs/landfall/answers/{branch}"),
+                &taken,
+            ],
+        );
+    }
+
     /// Plays another agent's landing: main moves with `file` holding `text`.
     fn others_land(&self, file: &str, text: &str) {
         self.others_land_many(&[file.to_string()], text);
@@ -646,7 +669,7 @@ fn hand_in_and_hear_back(format: &str) {
 
     // LAND-34 S2: another agent's check whose exact files already passed is answered from the kept results.
     // This agent asks through `landfall mcp`, which offers the same requests as tools.
-    let b = remote.agent("claude/agent-b", 20).by_mcp();
+    let b = remote.agent("claude/agent-b", 2).by_mcp();
     let listed = b.mcp("tools/list", serde_json::json!({}));
     let names: Vec<&str> = listed["tools"]
         .as_array()
@@ -691,11 +714,14 @@ fn hand_in_and_hear_back(format: &str) {
     );
 
     // LAND-34 S1: an answer that comes while done waits is given, here a clash with its files.
+    // LAND-59 S1: the server first says the work is taken, so the clash comes after b's 2-second wait and is still read.
     commit(&folder, "c.txt", "from b\n");
     let answering = {
         let server = remote.server();
         std::thread::spawn(move || {
             let hand_in = server.next_hand_in("claude/agent-b", None);
+            server.taken("claude/agent-b", &hand_in);
+            std::thread::sleep(Duration::from_secs(3));
             server.answer(
                 "claude/agent-b",
                 &hand_in,
@@ -708,6 +734,11 @@ fn hand_in_and_hear_back(format: &str) {
     assert_eq!(said.code, 1, "{}", said.text);
     assert!(
         said.text.contains("Not landed") && said.text.contains("c.txt"),
+        "{}",
+        said.text
+    );
+    assert!(
+        said.text.contains("merge agent is combining it"),
         "{}",
         said.text
     );

@@ -255,14 +255,35 @@ impl Remote {
                 );
                 let mut lines = shown.splitn(3, '\n');
                 let parent = lines.next().unwrap();
-                if parent == hand_in {
-                    assert_eq!(lines.next(), Some("landfall: answer"));
+                let subject = lines.next().unwrap();
+                // A taken commit names the hand-in too, but it is not the answer, so the wait goes on.
+                if parent == hand_in && subject == "landfall: answer" {
                     return serde_json::from_str(lines.next().unwrap()).unwrap();
                 }
             }
             assert!(
                 started.elapsed() < Duration::from_secs(60),
                 "no answer to {branch}: {}",
+                fs::read_to_string(self.place.join("server.log")).unwrap_or_default()
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// Waits until the server has written on the remote that it has the hand-in `hand_in` of `branch` and is still landing it.
+    fn taken(&self, branch: &str, hand_in: &str) {
+        let answers = format!("refs/landfall/answers/{branch}");
+        let started = Instant::now();
+        loop {
+            if self.at(&answers).is_some() {
+                let shown = git(&self.github, &["log", "-1", "--format=%P%n%s", &answers]);
+                if shown == format!("{hand_in}\nlandfall: taken") {
+                    return;
+                }
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "no taken commit for {branch}: {}",
                 fs::read_to_string(self.place.join("server.log")).unwrap_or_default()
             );
             std::thread::sleep(Duration::from_millis(100));
@@ -646,6 +667,8 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
     // Four lands while the merge agent waits, so three's combined work is not on the shared branch when it tries to move.
     change(&four, "nine.txt", "nine\n");
     landed(remote.answer("claude/four", &hand_in(&four, "claude/four", vec![])));
+    // The server says three's work is taken while the merge agent still waits, so three is not left to wait in silence.
+    remote.taken("claude/three", &handed_three);
     fs::write(&go, "").unwrap();
     let commit = landed(remote.answer("claude/three", &handed_three));
     assert_eq!(

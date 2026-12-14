@@ -25,7 +25,8 @@ Decisions are in `docs/adr`. Written December 7, 2026 for LAND-1.
    is a merge commit, so the agent's own commits keep their ids, and its
    message lists their subjects. Work that git cannot merge as text goes to
    the merge step (`MergeStep`), which starts one merge agent to combine it
-   (ADR-0032); when `claude` cannot start there, the shared branch does not
+   (ADR-0032), and a clash on the same files while that agent works is given
+   to the same agent (ADR-0036); when `claude` cannot start there, the shared branch does not
    move and the agent is told of the clash.
 5. The server pushes the shared branch and its answer back to the
    repository's remote, where the agent reads it. A hand-in still being
@@ -76,7 +77,7 @@ the program chooses each part, and the core never does.
 | Keeping the results of checks | `ResultStore` | One SQLite file on the server | LAND-4 |
 | Giving an agent its files | `AgentFiles` | A folder on Linux that the helper serves file by file: `crates/folder` (ADR-0004) | LAND-2 |
 | Running a check | `CheckRunner` | On the agent's own machine, through the helper: `crates/checks` (ADR-0007) | LAND-5 |
-| Combining work that clashes as text | `MergeStep` | One merge agent, the `claude` program on Haiku at high effort, in a folder of its own: `crates/merge` (ADR-0032) | LAND-59 |
+| Combining work that clashes as text | `MergeStep` | One merge agent, the `claude` program on Haiku at high effort, in a folder of its own, for every clash on the same files: `crates/merge` (ADR-0032, ADR-0036) | LAND-59, LAND-60 |
 | Checking what a clean landing does with work landed since its base | `LandingCheck` | One check agent, the same program on Haiku at high effort, in a folder of its own: `crates/merge` (ADR-0034) | LAND-57 |
 | Keeping an agent's news | `NewsDesk` | One SQLite file on the server; the core answers open waits | LAND-8 |
 | Keeping each agent's open work | `WorkBook` | One SQLite file on the server: `crates/work` (ADR-0015) | LAND-20 |

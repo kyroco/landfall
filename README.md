@@ -72,7 +72,8 @@ own.
 - The agent hears back in seconds that its work landed.
 - When two agents' work clashes, Landfall starts one merge agent, `claude`
   on Haiku, on your machine. It combines the two and runs the tests around
-  the clash, and Landfall lands the result. This needs `claude` installed and
+  the clash, and Landfall lands the result. Other work that clashes in the
+  same files while it works goes to the same agent. This needs `claude` installed and
   signed in there; without it, the agent hears of the clash and fixes it.
 - When work lands on top of other work that landed since it started, one
   check agent on your machine runs only the tests the two could break

@@ -22,7 +22,9 @@ The README gets you from nothing to a first landing. This page has the rest.
 5. When git cannot merge the work as text, the server starts one merge
    agent, `claude` on Haiku at high effort, in a folder of its own on your
    Mac. It combines the two sides, runs only the tests around the clash, and
-   the server lands the result. If the agent fails twice, the answer is "not
+   the server lands the result. Work that clashes in the same files while
+   that agent works is given to the same agent, so one agent combines it all
+   and each piece of work lands. If the agent fails twice, the answer is "not
    landed, needs a person", with the reason.
 6. The helper reads the answer and tells the agent: landed, with the commit,
    or a clash, with the files, when no merge agent can start. While a merge

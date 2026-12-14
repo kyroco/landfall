@@ -988,7 +988,10 @@ impl OnBranch {
         let claimed = self.remote.claim(&on, red)?;
         // The branch holds the claim now, not the hand-in, so a later done hands in again.
         lock(&self.work).handed = None;
-        let Some(said) = self.remote.answer_to(&claimed, self.local.answer_wait)? else {
+        let Some(said) = self
+            .remote
+            .answer_to(&claimed, self.local.answer_wait, &mut || {})?
+        else {
             return Err(format!(
                 "No Landfall server answered within {} seconds. Your claim is on branch {} of the remote, and a server answers it when it runs; claim the red again to read its answer.",
                 self.local.answer_wait.as_secs(),

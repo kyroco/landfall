@@ -876,12 +876,13 @@ fn a_clean_merge_on_new_work_gets_one_check_agent(format: &str) {
     let go = remote.place.join("go");
     remote.merge_agent(&format!(
         "while [ ! -e '{}' ]; do sleep 0.1; done\n\
-         echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"tests_run\":[{{\"command\":\"good\",\"passed\":true}}],\"tests_in_repository\":3}},\"usage\":{{\"input_tokens\":10,\"output_tokens\":5,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}}}'",
+         echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"tests_run\":[{{\"command\":\"good\",\"passed\":true}},{{\"command\":\"sh count.sh\",\"passed\":false,\"printed\":\"expected 2 tools, found 3\"}},{{\"command\":\"sh old.sh\",\"passed\":false,\"printed\":\"old.sh was red before both\"}}],\"tests_in_repository\":3}},\"usage\":{{\"input_tokens\":10,\"output_tokens\":5,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}}}'",
         go.display()
     ));
     remote.start();
     // LAND-49 S2 and S5, LAND-33 S6: other work landed in a file this hand-in also changed and its check read; git merges the two as text, so it lands as merged, nothing runs before the landing, and the answer is never to run checks.
     // LAND-57 S1, S2, S3: a clean merge on new work starts one check agent that notes its record on the landing, a hand-in on the newest shared commit starts none, and the log says which tests the agent ran out of how many it counted.
+    // LAND-58 S1 and S2, the check agent's failing tests, one the two changes broke together (count.sh) and one red before them (old.sh), are each reported to the server as a red with what it printed and the two landings, announced on refs/landfall/reds, and the agent was given no tool that edits a file.
     let seven = remote.agent("claude/seven");
     let ten = remote.agent("claude/ten");
     let ran = remote.place.join("ran-on-the-server");
@@ -941,9 +942,49 @@ fn a_clean_merge_on_new_work_gets_one_check_agent(format: &str) {
         note_on(&remote.github, &commit)
     });
     assert!(note.contains("good (passed)"), "{note}");
+    assert!(note.contains("sh count.sh (failed)"), "{note}");
+    assert!(note.contains("sh old.sh (failed)"), "{note}");
     assert!(
-        note.contains("Ran 1 of the 3 tests the agent counted in the repository"),
+        note.contains("Ran 3 of the 3 tests the agent counted in the repository"),
         "{note}"
+    );
+    // The server writes every open red to refs/landfall/reds, so the test waits until that ref holds both reds.
+    let reds = polled(&server_log, "the reds were announced", || {
+        remote.at("refs/landfall/reds")?;
+        let said = git(
+            &remote.github,
+            &["cat-file", "blob", "refs/landfall/reds:reds.json"],
+        );
+        let list: serde_json::Value = serde_json::from_str(&said).unwrap();
+        (list.as_array()?.len() == 2).then_some(list)
+    });
+    let red_for = |check: &str| {
+        reds.as_array()
+            .unwrap()
+            .iter()
+            .find(|red| red["check"] == check)
+            .cloned()
+            .unwrap_or_else(|| panic!("no red for {check}: {reds}"))
+    };
+    let count_red = red_for("sh count.sh");
+    assert_eq!(count_red["printed"], "expected 2 tools, found 3", "{reds}");
+    assert_eq!(
+        count_red["landings"],
+        serde_json::json!([shared, commit]),
+        "{reds}"
+    );
+    let old_red = red_for("sh old.sh");
+    assert_eq!(old_red["printed"], "old.sh was red before both", "{reds}");
+    assert_eq!(
+        old_red["landings"],
+        serde_json::json!([shared, commit]),
+        "{reds}"
+    );
+    // The check agent only reports, so the shared branch still ends at the landing it was handed.
+    assert_eq!(
+        remote.at("refs/heads/main").as_deref(),
+        Some(commit.as_str()),
+        "the check agent landed something of its own"
     );
     // Eight landed on the newest shared commit when it was handed in, so no check agent starts for it and nothing is noted on it.
     assert!(note_on(&remote.github, &shared).is_none());
@@ -959,6 +1000,14 @@ fn a_clean_merge_on_new_work_gets_one_check_agent(format: &str) {
         args.windows(2).any(|pair| pair == ["--effort", "high"]),
         "{args:?}"
     );
+    let allowed = args
+        .windows(2)
+        .find(|pair| pair[0] == "--allowedTools")
+        .map(|pair| pair[1]);
+    assert!(
+        allowed.is_some_and(|tools| !tools.contains("Edit") && !tools.contains("Write")),
+        "{args:?}"
+    );
     let prompt = fs::read_to_string(remote.place.join("prompt.txt")).unwrap();
     assert!(prompt.contains("change a.txt"), "{prompt}");
     assert!(prompt.contains("change landfall.toml"), "{prompt}");
@@ -972,8 +1021,8 @@ fn a_clean_merge_on_new_work_gets_one_check_agent(format: &str) {
     assert_eq!(saying(&["a check agent started"]), 1, "{told:?}");
     assert_eq!(
         saying(&[
-            "ran good (passed)",
-            "1 of the 3 tests it counted in the repository",
+            "ran good (passed), sh count.sh (failed), sh old.sh (failed)",
+            "3 of the 3 tests it counted in the repository",
         ]),
         1,
         "{told:?}"

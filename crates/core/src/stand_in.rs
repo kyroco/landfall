@@ -518,6 +518,7 @@ impl LandingCheck for StandInLandingCheck {
         _onto: &CommitId,
         _work: &CommitId,
         _landed: &CommitId,
+        _report: &dyn Fn(Red) -> Result<KeptRed, Fault>,
     ) -> Result<(), Fault> {
         Ok(())
     }

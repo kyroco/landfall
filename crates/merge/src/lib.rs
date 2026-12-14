@@ -3,8 +3,9 @@
 //! and the commit it makes goes back to the server to land. After a clean
 //! landing on top of work that landed since its base, one check agent runs the
 //! tests the two changes could break together, and its record becomes a git
-//! note on the landing. The part keeps a bare git folder of its own, and brings
-//! commits into it only through the git part.
+//! note on the landing. Each failed test is reported to the server as a red.
+//! The part keeps a bare git folder of its own, and brings commits into it only
+//! through the git part.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -14,7 +15,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use landfall_core::{AgentName, CommitId, Fault, GitWork, LandingCheck, Merge, MergeStep};
+use landfall_core::{
+    AgentName, CheckName, CommitId, Fault, GitWork, KeptRed, LandingCheck, Merge, MergeStep, Red,
+};
 use serde_json::Value;
 
 /// How long one merge agent may run before it is stopped.
@@ -69,7 +72,7 @@ const CHECK_ARGS: &[&str] = &[
     "--disallowedTools",
     "Bash(git push:*)",
     "--json-schema",
-    r#"{"type":"object","properties":{"tests_run":{"type":"array","items":{"type":"object","properties":{"command":{"type":"string"},"passed":{"type":"boolean"}},"required":["command","passed"]}},"tests_in_repository":{"type":"integer"}},"required":["tests_run","tests_in_repository"]}"#,
+    r#"{"type":"object","properties":{"tests_run":{"type":"array","items":{"type":"object","properties":{"command":{"type":"string"},"passed":{"type":"boolean"},"printed":{"type":"string"}},"required":["command","passed"]}},"tests_in_repository":{"type":"integer"}},"required":["tests_run","tests_in_repository"]}"#,
 ];
 
 /// Whether `program` can start a merge agent: Ok, or one sentence saying why not and what to do.
@@ -347,7 +350,7 @@ impl AgentMerge {
         work: &CommitId,
         landed: &CommitId,
         base: &CommitId,
-    ) -> Result<Option<String>, Attempt> {
+    ) -> Result<Option<(String, Vec<Red>)>, Attempt> {
         let number = FOLDERS.fetch_add(1, Ordering::Relaxed);
         let folder =
             std::env::temp_dir().join(format!("landfall-check-{}-{number}", std::process::id()));
@@ -372,7 +375,7 @@ impl AgentMerge {
         work: &CommitId,
         landed: &CommitId,
         base: &CommitId,
-    ) -> Result<Option<String>, Attempt> {
+    ) -> Result<Option<(String, Vec<Red>)>, Attempt> {
         let path = folder.to_string_lossy().into_owned();
         git_run(
             store_git(&self.store),
@@ -385,7 +388,7 @@ impl AgentMerge {
         let prompt = format!(
             "You are Landfall's check agent. The work of agent {agent} has just landed on the shared branch by a clean merge, on top of work that landed after that work's base, and nobody has run the two together yet.\n\n\
              This folder holds the shared branch as it landed, commit {landed}. The work's own change is `git diff {base} {work}`, and what landed since its base is `git diff {base} {onto}`.\n\n\
-             Read both changes, then run only the tests that the two changes could break together: not the whole suite, and not a test that only one of the changes touches. Change, commit and push nothing, since Landfall writes your report as a note on the landing. Report each test you ran as the command it ran and whether it passed, and how many tests the repository holds in all, as you counted them.\n\n\
+             Read both changes, then run only the tests that the two changes could break together: not the whole suite, and not a test that only one of the changes touches. Change, commit and push nothing, since Landfall writes your report as a note on the landing. Report each test you ran as the command it ran and whether it passed, and how many tests the repository holds in all, as you counted them. For each test that failed, whether the two changes broke it together or it was red already, give the end of what it printed as `printed`. Landfall reports every failed test to the server as a red on the shared branch, and you fix nothing.\n\n\
              What the work that landed since its base says it did and why:\n{landed_history}\n\n\
              What the work just landed says it did and why:\n{handed_history}\n",
             agent = agent.0,
@@ -400,6 +403,7 @@ impl AgentMerge {
         ));
         let (answer, secs) = run_agent(&self.program, CHECK_ARGS, folder, prompt)?;
         let tests = tests_of(&answer);
+        let reds = reds_of(&answer, onto, landed);
         let total = answer
             .get("structured_output")
             .and_then(|out| out.get("tests_in_repository"))
@@ -428,7 +432,7 @@ impl AgentMerge {
             record.push_str(test);
             record.push('\n');
         }
-        Ok(Some(record))
+        Ok(Some((record, reds)))
     }
 
     /// Runs the check at the landing and hands back its record, or the reason it did not finish.
@@ -438,7 +442,7 @@ impl AgentMerge {
         onto: &CommitId,
         work: &CommitId,
         landed: &CommitId,
-    ) -> Result<Option<String>, Attempt> {
+    ) -> Result<Option<(String, Vec<Red>)>, Attempt> {
         let filled = |_: Fault| Attempt::Failed("its copy could not be filled".to_string());
         self.ensure_store(onto).map_err(filled)?;
         self.bring(onto, work).map_err(filled)?;
@@ -467,15 +471,29 @@ impl LandingCheck for AgentMerge {
         onto: &CommitId,
         work: &CommitId,
         landed: &CommitId,
+        report: &dyn Fn(Red) -> Result<KeptRed, Fault>,
     ) -> Result<(), Fault> {
         match self.checked(agent, onto, work, landed) {
             Ok(None) => Ok(()),
-            Ok(Some(record)) => {
+            Ok(Some((record, reds))) => {
                 if self.git.note(landed, &record).is_err() {
                     (self.say)(&format!(
                         "{}: the check agent's note could not be written on {}.",
                         agent.0, landed.0
                     ));
+                }
+                for red in reds {
+                    let cut: String = red.check.0.chars().take(80).collect();
+                    match report(red) {
+                        Ok(kept) => (self.say)(&format!(
+                            "{}: the check agent's failed test {cut} was reported as red {} on {}.",
+                            agent.0, kept.number, landed.0
+                        )),
+                        Err(_) => (self.say)(&format!(
+                            "{}: the check agent's failed test {cut} could not be reported as a red on {}.",
+                            agent.0, landed.0
+                        )),
+                    }
                 }
                 Ok(())
             }
@@ -583,6 +601,45 @@ fn tests_of(answer: &Value) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The failed tests the agent reported, each as a red on the shared branch with the end of what it printed.
+fn reds_of(answer: &Value, onto: &CommitId, landed: &CommitId) -> Vec<Red> {
+    answer
+        .get("structured_output")
+        .and_then(|out| out.get("tests_run"))
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|test| {
+                    if test.get("passed").and_then(Value::as_bool) != Some(false) {
+                        return None;
+                    }
+                    let command = test.get("command").and_then(Value::as_str)?;
+                    let first = command.split(['\r', '\n']).next().unwrap_or("").trim();
+                    if first.is_empty() {
+                        return None;
+                    }
+                    let printed = test.get("printed").and_then(Value::as_str).unwrap_or("");
+                    Some(Red {
+                        check: CheckName(first.to_string()),
+                        printed: last_bytes(printed).to_string(),
+                        landings: vec![onto.clone(), landed.clone()],
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The server keeps only the end of what a failed test printed, so only the last 16 KiB is sent.
+fn last_bytes(text: &str) -> &str {
+    const KEPT: usize = 16 * 1024;
+    let mut start = text.len().saturating_sub(KEPT);
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    &text[start..]
 }
 
 /// The tokens the agent used, counting input, output and both kinds of cache, with a missing count as none.

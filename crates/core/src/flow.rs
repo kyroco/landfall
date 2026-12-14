@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use crate::points::{
     AgentName, CheckName, CommitId, Fault, Folder, Input, KeptRed, Known, Landing, Merge, Move,
-    News, OpenWork, Parts, Red, counted,
+    News, NewsDesk, OpenWork, Parts, Red, counted,
 };
 
 /// The five things an agent can ask for.
@@ -153,11 +153,7 @@ impl Flow {
     /// Keeps a red reported on the shared branch, by Landfall's own check agent
     /// inside the server or through the remote, and hands it back with its number.
     pub fn report_red(&self, red: Red) -> Result<KeptRed, Fault> {
-        // A clock set before 1970 counts as 0, so the red is still kept.
-        let since = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs());
-        self.parts.news.keep_red(red, since)
+        keep_red(&*self.parts.news, red)
     }
 
     /// Gives red `number` to `agent` when nobody holds it and it is not fixed, and hands the red back as it is after, so the asker sees whether it won.
@@ -341,11 +337,13 @@ impl Flow {
         let _ = self.parts.news.fix_reds(agent, &landed);
         if !by_agent {
             let checker = self.parts.checker.clone();
+            let news = self.parts.news.clone();
             let (agent, onto, work, landed) = (agent.clone(), tip, work.clone(), landed.clone());
             // The check runs on a thread of its own, so no landing waits for it.
             std::thread::spawn(move || {
+                let report = |red: Red| keep_red(&*news, red);
                 // The check part logs its own failures, since the core keeps no log.
-                let _ = checker.check(&agent, &onto, &work, &landed);
+                let _ = checker.check(&agent, &onto, &work, &landed, &report);
             });
         }
         self.tell_if_waiting(agent, News::Landed(landed.clone()));
@@ -654,4 +652,13 @@ fn forget_near(open: &mut BTreeMap<AgentName, OpenWork>, agent: &AgentName) {
 
 fn refused_without_work() -> Answer {
     Answer::Refused("there is no open work to check or hand in; start work first".to_string())
+}
+
+/// This is the one way a red is kept, whether it came through the remote or from the check agent.
+fn keep_red(news: &dyn NewsDesk, red: Red) -> Result<KeptRed, Fault> {
+    // A clock set before 1970 counts as 0, so the red is still kept.
+    let since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    news.keep_red(red, since)
 }

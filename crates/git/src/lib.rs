@@ -14,6 +14,9 @@ use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit};
 use gix_pack::data::output;
 use landfall_core::{CommitId, Fault, GitWork, Merge, Move};
 
+/// Git notes Landfall writes live on their own ref, so they never mix with notes other tools keep.
+const NOTES: &str = "refs/notes/landfall";
+
 /// A git repository and the name of its shared branch.
 pub struct Git {
     repo: gix::ThreadSafeRepository,
@@ -335,6 +338,83 @@ impl GitWork for Git {
             written.map_err(fault("write the pack"))?;
         }
         Ok(writer.into_write())
+    }
+
+    fn note(&self, at: &CommitId, text: &str) -> Result<(), Fault> {
+        // Reading and moving the notes ref under one hold keeps two notes from overwriting each other.
+        let repo = self.repo();
+        let at = id(&repo, at)?;
+        let previous = notes_tip(&repo)?;
+        let blob = repo
+            .write_blob(text)
+            .map_err(fault("write the note"))?
+            .detach();
+        let mut editor = match previous {
+            Some(previous) => repo
+                .find_commit(previous)
+                .map_err(fault("write the note"))?
+                .tree()
+                .map_err(fault("write the note"))?
+                .edit()
+                .map_err(fault("write the note"))?,
+            // The first note starts from an empty tree, since the notes ref does not exist yet.
+            None => repo.empty_tree().edit().map_err(fault("write the note"))?,
+        };
+        editor
+            .upsert(at.to_string(), gix::object::tree::EntryKind::Blob, blob)
+            .map_err(fault("write the note"))?;
+        let tree = editor.write().map_err(fault("write the note"))?.detach();
+        let mut time = gix::date::parse::TimeBuf::default();
+        let landfall = landfall();
+        let landfall = landfall.to_ref(&mut time);
+        let parents: Vec<ObjectId> = previous.into_iter().collect();
+        let commit = repo
+            .new_commit_as(
+                landfall,
+                landfall,
+                "Notes added by Landfall\n",
+                tree,
+                parents,
+            )
+            .map_err(fault("write the note"))?;
+        let expected = match previous {
+            Some(previous) => PreviousValue::MustExistAndMatch(Target::Object(previous)),
+            None => PreviousValue::MustNotExist,
+        };
+        let name: gix::refs::FullName = NOTES.try_into().map_err(fault("read the notes name"))?;
+        let edit = RefEdit {
+            change: Change::Update {
+                log: LogChange::default(),
+                expected,
+                new: Target::Object(commit.id),
+            },
+            name,
+            deref: false,
+        };
+        let edited = repo.edit_references_as([edit], Some(landfall));
+        edited.map_err(fault("write the note"))?;
+        Ok(())
+    }
+
+    fn notes(&self) -> Result<Option<CommitId>, Fault> {
+        let repo = self.repo();
+        Ok(notes_tip(&repo)?.map(|tip| CommitId(tip.to_string())))
+    }
+}
+
+/// The commit Landfall's notes ref points to, read by one name so every call finds the same newest notes.
+fn notes_tip(repo: &gix::Repository) -> Result<Option<ObjectId>, Fault> {
+    match repo
+        .try_find_reference(NOTES)
+        .map_err(fault("find the notes"))?
+    {
+        Some(reference) => {
+            let tip = reference
+                .into_fully_peeled_id()
+                .map_err(fault("read the notes"))?;
+            Ok(Some(tip.detach()))
+        }
+        None => Ok(None),
     }
 }
 

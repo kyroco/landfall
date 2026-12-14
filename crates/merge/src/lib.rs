@@ -1,17 +1,20 @@
-//! Landfall's merge part. When a hand-in clashes as text with work already on
-//! the shared branch, one merge agent combines the two in a folder of its own,
-//! and the commit it makes goes back to the server to land. After a clean
+//! Landfall's merge part. When hand-ins clash as text with work already on
+//! the shared branch, one merge agent combines them all in a folder of its own,
+//! taking in each clash that arrives while it runs, and the commit it makes goes
+//! back to the server to land. After a clean
 //! landing on top of work that landed since its base, one check agent runs the
 //! tests the two changes could break together, and its record becomes a git
 //! note on the landing. Each failed test is reported to the server as a red.
 //! The part keeps a bare git folder of its own, and brings commits into it only
 //! through the git part.
 
-use std::io::{Read, Write};
+use std::collections::{BTreeSet, VecDeque};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -99,6 +102,8 @@ pub struct AgentMerge {
     say: fn(&str),
     /// Held while commits are brought into the store, so two merges never bring at once.
     bringing: Mutex<()>,
+    /// The merges being combined now, so a clash on their files joins the one already running.
+    open: Mutex<Vec<Open>>,
 }
 
 /// One try at a merge agent: a reason to try again, or a fault that stops at once.
@@ -113,6 +118,45 @@ impl From<Fault> for Attempt {
     }
 }
 
+/// One hand-in that clashes with a merge: its agent, its commit, and the files it changes.
+struct Work {
+    agent: AgentName,
+    work: CommitId,
+    files: Vec<String>,
+}
+
+/// What reaches a leading merge: a clash to fold in, a line the agent printed, or the agent's end.
+enum Event {
+    Fold(Work),
+    Line(String),
+    Ended,
+}
+
+/// Where a merge's result waits, so each hand-in that joined the merge gets the same outcome.
+#[derive(Default)]
+struct Outcome {
+    slot: Mutex<Option<Result<CommitId, String>>>,
+    ready: Condvar,
+}
+
+/// A merge that is combining now: the files it covers, the way a clash joins it, and where its result waits.
+struct Open {
+    files: BTreeSet<String>,
+    events: Sender<Event>,
+    outcome: Arc<Outcome>,
+}
+
+/// What the leading hand-in keeps while its merge runs: the works so far, and the inbox its clashes and agent lines arrive in.
+struct Lead {
+    onto: CommitId,
+    works: Vec<Work>,
+    inbox: Receiver<Event>,
+    events: Sender<Event>,
+    outcome: Arc<Outcome>,
+    /// Agent lines read out of the inbox during a drain, kept in order for the next read.
+    parked: VecDeque<Event>,
+}
+
 impl AgentMerge {
     /// The merge part that runs `program`, keeps its git folder at `store`, and says each step with `say`.
     pub fn new(program: String, store: PathBuf, git: Arc<dyn GitWork>, say: fn(&str)) -> Self {
@@ -122,6 +166,7 @@ impl AgentMerge {
             git,
             say,
             bringing: Mutex::default(),
+            open: Mutex::default(),
         }
     }
 
@@ -168,18 +213,33 @@ impl AgentMerge {
         Ok(())
     }
 
+    /// Runs the merge agent at most twice, and hands back the combined commit, or the fault that says why it did not land.
+    fn run_merge(&self, lead: &mut Lead) -> Result<CommitId, Fault> {
+        match self.attempt(lead) {
+            Ok(combined) => Ok(combined),
+            Err(Attempt::Stop(fault)) => Err(fault),
+            Err(Attempt::Failed(reason)) => {
+                (self.say)(&format!(
+                    "{}: the merge agent failed ({reason}); starting another.",
+                    lead.works[0].agent.0
+                ));
+                match self.attempt(lead) {
+                    Ok(combined) => Ok(combined),
+                    Err(Attempt::Stop(fault)) => Err(fault),
+                    Err(Attempt::Failed(reason)) => Err(Fault(format!(
+                        "not landed, needs a person: the merge agent failed twice ({reason})"
+                    ))),
+                }
+            }
+        }
+    }
+
     /// Makes a folder of its own, runs the merge in it, and takes the folder away again whatever happened.
-    fn attempt(
-        &self,
-        agent: &AgentName,
-        onto: &CommitId,
-        work: &CommitId,
-        files: &[String],
-    ) -> Result<CommitId, Attempt> {
+    fn attempt(&self, lead: &mut Lead) -> Result<CommitId, Attempt> {
         let number = FOLDERS.fetch_add(1, Ordering::Relaxed);
         let folder =
             std::env::temp_dir().join(format!("landfall-merge-{}-{number}", std::process::id()));
-        let tried = self.merge_in(&folder, agent, onto, work, files);
+        let tried = self.merge_in(&folder, lead);
         let path = folder.to_string_lossy().into_owned();
         // The folder is taken away even when the try failed, so the next try starts clean.
         let _ = git_raw(
@@ -191,45 +251,44 @@ impl AgentMerge {
         tried
     }
 
-    /// Sets up the folder with both sides, runs the agent in it, and commits what it made.
-    fn merge_in(
-        &self,
-        folder: &Path,
-        agent: &AgentName,
-        onto: &CommitId,
-        work: &CommitId,
-        files: &[String],
-    ) -> Result<CommitId, Attempt> {
+    /// Sets up the folder with every side of the merge, runs the agent in it, and commits what it made.
+    fn merge_in(&self, folder: &Path, lead: &mut Lead) -> Result<CommitId, Attempt> {
         let path = folder.to_string_lossy().into_owned();
         git_run(
             store_git(&self.store),
-            &["worktree", "add", "-q", "--detach", &path, &onto.0],
+            &["worktree", "add", "-q", "--detach", &path, &lead.onto.0],
             None,
         )
         .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))?;
         // Git exits non-zero when the merge leaves conflict markers, which the agent is there to fix, so its status is not read.
         git_raw(
             folder_git(folder),
-            &["merge", "-q", "--no-ff", "--no-commit", &work.0],
+            &["merge", "-q", "--no-ff", "--no-commit", &lead.works[0].work.0],
             None,
         )
         .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))?;
-        let landed = history(folder, &format!("{}..{}", work.0, onto.0))?;
-        let handed = history(folder, &format!("{}..{}", onto.0, work.0))?;
-        let listed = files.join(", ");
-        let prompt = format!(
-            "You are Landfall's merge agent. The work of agent {} clashes as text with work already landed on the shared branch, in these files: {listed}.\n\n\
+        let first = &lead.works[0];
+        let agent = first.agent.0.clone();
+        let landed = history(folder, &format!("{}..{}", first.work.0, lead.onto.0))?;
+        let handed = history(folder, &format!("{}..{}", lead.onto.0, first.work.0))?;
+        let listed = first.files.join(", ");
+        let mut prompt = format!(
+            "You are Landfall's merge agent. The work of agent {agent} clashes as text with work already landed on the shared branch, in these files: {listed}.\n\n\
              This folder holds the shared branch with that work merged in, and git's conflict markers are in those files. Combine both sides so each keeps what it did, and never undo a landed change.\n\n\
              Then run only the tests that cover the clashed files, the few that show the combination works, not the whole suite. Do not commit and do not push, since Landfall commits and lands the result. Report each test you ran as the command it ran and whether it passed.\n\n\
              What each landing you combine with says it did and why:\n{landed}\n\n\
              What the work being handed in says it did and why:\n{handed}\n",
-            agent.0
         );
+        for other in &lead.works[1..] {
+            let paragraph = self.paragraph(folder, &lead.onto, other)?;
+            prompt.push('\n');
+            prompt.push_str(&paragraph);
+            prompt.push('\n');
+        }
         (self.say)(&format!(
-            "{} clashed with the shared branch in {listed}; a merge agent started on it.",
-            agent.0
+            "{agent} clashed with the shared branch in {listed}; a merge agent started on it."
         ));
-        let (answer, secs) = run_agent(&self.program, AGENT_ARGS, folder, prompt)?;
+        let (tests, tokens, secs) = self.run_stream(folder, lead, prompt)?;
         // Git's list of clashed files is read before the add, since the add clears it.
         let unmerged = git_text(
             folder_git(folder),
@@ -241,7 +300,7 @@ impl AgentMerge {
         let mut checked: Vec<String> = unmerged
             .lines()
             .map(str::to_string)
-            .chain(files.iter().cloned())
+            .chain(lead.works.iter().flat_map(|work| work.files.iter().cloned()))
             .collect();
         checked.sort();
         checked.dedup();
@@ -259,56 +318,216 @@ impl AgentMerge {
                 )));
             }
         }
-        // Hooks are switched off for this one commit, so only Landfall's own commit is made.
-        let mut commit = folder_git(folder);
-        commit.args(["-c", "core.hooksPath=/dev/null"]);
-        let subjects = git_text(
-            folder_git(folder),
-            &[
-                "log",
-                "--reverse",
-                "--format=%s",
-                &format!("{}..{}", onto.0, work.0),
-            ],
-        )?;
-        let mut message = format!("Land {}\n\nCombined by Landfall's merge agent.\n", work.0);
-        if !subjects.is_empty() {
-            message.push('\n');
-            for subject in subjects.lines() {
-                message.push_str(subject);
-                message.push('\n');
+        // Commit-tree runs no hooks, so the commit is Landfall's own and nothing else runs on it.
+        let tree = git_text(folder_git(folder), &["write-tree"])?;
+        let mut args: Vec<&str> = vec!["commit-tree", tree.as_str(), "-p", lead.onto.0.as_str()];
+        for work in &lead.works {
+            args.push("-p");
+            args.push(work.work.0.as_str());
+        }
+        let names: Vec<&str> = lead.works.iter().map(|work| work.work.0.as_str()).collect();
+        let mut message = format!(
+            "Land {}\n\nCombined by Landfall's merge agent.\n",
+            names.join(", ")
+        );
+        let mut subjects = String::new();
+        for work in &lead.works {
+            let range = format!("{}..{}", lead.onto.0, work.work.0);
+            let text = git_text(
+                folder_git(folder),
+                &["log", "--reverse", "--format=%s", &range],
+            )?;
+            for subject in text.lines() {
+                subjects.push_str(subject);
+                subjects.push('\n');
             }
         }
-        git_run(
-            commit,
-            &["commit", "-q", "--no-verify", "-m", &message],
-            None,
-        )?;
-        let combined = CommitId(git_text(folder_git(folder), &["rev-parse", "HEAD"])?);
-        let wanted = format!("{}\n^{}\n^{}\n", combined.0, onto.0, work.0);
+        if !subjects.is_empty() {
+            message.push('\n');
+            message.push_str(&subjects);
+        }
+        let output = git_run(folder_git(folder), &args, Some(message.as_bytes()))?;
+        let combined = CommitId(String::from_utf8_lossy(&output).trim().to_string());
+        let mut wanted = format!("{}\n^{}\n", combined.0, lead.onto.0);
+        for work in &lead.works {
+            wanted.push_str(&format!("^{}\n", work.work.0));
+        }
         let pack = git_run(
             store_git(&self.store),
             &["pack-objects", "--revs", "--stdout", "-q"],
             Some(wanted.as_bytes()),
         )?;
         self.git.take_in(&pack)?;
-        let tests = tests_of(&answer);
         let ran = if tests.is_empty() {
             "no tests".to_string()
         } else {
             tests.join(", ")
         };
         (self.say)(&format!(
-            "{}: the merge agent combined the work in {secs} seconds, ran {ran}, and used {} tokens.",
-            agent.0,
-            tokens_of(&answer)
+            "{agent}: the merge agent combined the work in {secs} seconds, ran {ran}, and used {tokens} tokens."
         ));
         Ok(combined)
+    }
+
+    /// Words that tell the agent about one more work that clashes in the same files, with its commits and the diff to fold it in from.
+    fn paragraph(&self, folder: &Path, onto: &CommitId, work: &Work) -> Result<String, Attempt> {
+        let agent = &work.agent.0;
+        let commit = &work.work.0;
+        let base = git_text(store_git(&self.store), &["merge-base", &onto.0, commit])?;
+        let handed = history(folder, &format!("{}..{}", onto.0, commit))?;
+        let listed = work.files.join(", ");
+        Ok(format!(
+            "The work of agent {agent} also changes {listed}, and it is commit {commit}. `git diff {base} {commit}` shows what it changed. Fold its changes in too, so every side keeps what it did, and never undo a landed change. What it says it did and why:\n{handed}"
+        ))
+    }
+
+    /// The message that hands a clash joined after the agent started to it, so the agent folds it in and tests again.
+    fn fold_message(&self, folder: &Path, onto: &CommitId, work: &Work) -> Result<String, Attempt> {
+        let paragraph = self.paragraph(folder, onto, work)?;
+        Ok(format!(
+            "Another hand-in clashes in the same files.\n\n{paragraph}\n\nRun the tests around it again and report each test you ran."
+        ))
+    }
+
+    /// Starts the merge agent that reads messages on its input, sends the first one, and hands back its tests, tokens and seconds.
+    fn run_stream(
+        &self,
+        folder: &Path,
+        lead: &mut Lead,
+        first: String,
+    ) -> Result<(Vec<String>, u64, u64), Attempt> {
+        let started = Instant::now();
+        let mut child = Command::new(&self.program)
+            .args(stream_args())
+            .current_dir(folder)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| Attempt::Failed("it could not start".to_string()))?;
+        let mut stdin = child.stdin.take();
+        // The agent's lines go into the same inbox as the folds, so one loop hears both in order.
+        let reader: Option<JoinHandle<()>> = child.stdout.take().map(|out| {
+            let events = lead.events.clone();
+            std::thread::spawn(move || {
+                for line in BufReader::new(out).split(b'\n').map_while(Result::ok) {
+                    let _ = events.send(Event::Line(String::from_utf8_lossy(&line).into_owned()));
+                }
+                let _ = events.send(Event::Ended);
+            })
+        });
+        let result = self.converse(folder, &mut child, &mut stdin, lead, first, started);
+        if result.is_err() {
+            stop(&mut child);
+        }
+        drop(stdin);
+        if let Some(reader) = reader {
+            let _ = reader.join();
+        }
+        keep_folds(lead);
+        let (tests, tokens) = result?;
+        Ok((tests, tokens, started.elapsed().as_secs()))
+    }
+
+    /// Answers each result the agent prints, folds in each clash that arrives, and lets the agent go once every message is answered.
+    fn converse(
+        &self,
+        folder: &Path,
+        child: &mut Child,
+        stdin: &mut Option<ChildStdin>,
+        lead: &mut Lead,
+        first: String,
+        started: Instant,
+    ) -> Result<(Vec<String>, u64), Attempt> {
+        if !send_message(stdin, &first) {
+            return Err(Attempt::Failed("it could not be sent a message".to_string()));
+        }
+        let mut sent = 1;
+        let mut answered = 0;
+        let mut tests = Vec::new();
+        let mut tokens = 0;
+        loop {
+            let left = LIMIT
+                .checked_sub(started.elapsed())
+                .ok_or_else(|| Attempt::Failed("it ran past 10 minutes".to_string()))?;
+            let event = match lead.parked.pop_front() {
+                Some(event) => event,
+                None => lead.inbox.recv_timeout(left).map_err(|error| match error {
+                    RecvTimeoutError::Timeout => {
+                        Attempt::Failed("it ran past 10 minutes".to_string())
+                    }
+                    RecvTimeoutError::Disconnected => {
+                        Attempt::Failed("it could not be watched".to_string())
+                    }
+                })?,
+            };
+            match event {
+                Event::Ended => {
+                    return Err(Attempt::Failed("it ended before it answered".to_string()));
+                }
+                Event::Fold(work) => {
+                    let text = self.fold_message(folder, &lead.onto, &work)?;
+                    lead.works.push(work);
+                    if !send_message(stdin, &text) {
+                        return Err(Attempt::Failed("it could not be sent a message".to_string()));
+                    }
+                    sent += 1;
+                }
+                Event::Line(text) => {
+                    let Ok(answer) = serde_json::from_str::<Value>(&text) else {
+                        continue;
+                    };
+                    if answer.get("type").and_then(Value::as_str) != Some("result") {
+                        continue;
+                    }
+                    let errored = answer
+                        .get("is_error")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                        || answer.get("subtype").and_then(Value::as_str) != Some("success");
+                    if errored {
+                        return Err(Attempt::Failed("it reported an error".to_string()));
+                    }
+                    answered += 1;
+                    tests.extend(tests_of(&answer));
+                    tokens += tokens_of(&answer);
+                    if answered >= sent {
+                        // The list is locked while the inbox is read, so no clash can join between the last look and the close.
+                        let mut open = lock(&self.open);
+                        let mut folded = false;
+                        while let Ok(next) = lead.inbox.try_recv() {
+                            match next {
+                                Event::Fold(work) => {
+                                    let text = self.fold_message(folder, &lead.onto, &work)?;
+                                    lead.works.push(work);
+                                    if !send_message(stdin, &text) {
+                                        return Err(Attempt::Failed(
+                                            "it could not be sent a message".to_string(),
+                                        ));
+                                    }
+                                    sent += 1;
+                                    folded = true;
+                                }
+                                other => lead.parked.push_back(other),
+                            }
+                        }
+                        if !folded {
+                            open.retain(|merge| !Arc::ptr_eq(&merge.outcome, &lead.outcome));
+                            drop(open);
+                            // Closing the agent's input tells it that no more messages will come.
+                            *stdin = None;
+                            wait_end(child, started)?;
+                            return Ok((tests, tokens));
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
 impl MergeStep for AgentMerge {
-    /// Combines `work` onto `onto` with a merge agent, and hands back the combined commit, or a fault that says why it did not land.
+    /// Combines `work` onto `onto` with a merge agent, or joins the agent already combining a clash on the same files, and hands back the combined commit or a fault that says why it did not land.
     fn combine(
         &self,
         agent: &AgentName,
@@ -318,26 +537,50 @@ impl MergeStep for AgentMerge {
     ) -> Result<Merge, Fault> {
         self.ensure_store(onto)?;
         self.bring(onto, work)?;
-        let combined = match self.attempt(agent, onto, work, files) {
-            Ok(combined) => combined,
-            Err(Attempt::Stop(fault)) => return Err(fault),
-            Err(Attempt::Failed(reason)) => {
-                (self.say)(&format!(
-                    "{}: the merge agent failed ({reason}); starting another.",
-                    agent.0
-                ));
-                match self.attempt(agent, onto, work, files) {
-                    Ok(combined) => combined,
-                    Err(Attempt::Stop(fault)) => return Err(fault),
-                    Err(Attempt::Failed(reason)) => {
-                        return Err(Fault(format!(
-                            "not landed, needs a person: the merge agent failed twice ({reason})"
-                        )));
-                    }
-                }
-            }
+        let own = Work {
+            agent: agent.clone(),
+            work: work.clone(),
+            files: files.to_vec(),
         };
-        Ok(Merge::Merged(combined))
+        let mut open = lock(&self.open);
+        if let Some(merge) = open
+            .iter_mut()
+            .find(|merge| files.iter().any(|file| merge.files.contains(file)))
+        {
+            merge.files.extend(files.iter().cloned());
+            let waiting = Arc::clone(&merge.outcome);
+            // A merge leaves the list before its inbox is dropped, and the list is locked here, so this send always reaches a leader.
+            let _ = merge.events.send(Event::Fold(own));
+            drop(open);
+            (self.say)(&format!(
+                "{} clashed in {}, where a merge agent is already combining; that agent takes this work in too.",
+                agent.0,
+                files.join(", ")
+            ));
+            return wait_for(&waiting).map(Merge::Merged);
+        }
+        let (events, inbox) = mpsc::channel();
+        let outcome = Arc::new(Outcome::default());
+        open.push(Open {
+            files: files.iter().cloned().collect::<BTreeSet<String>>(),
+            events: events.clone(),
+            outcome: Arc::clone(&outcome),
+        });
+        drop(open);
+        let mut lead = Lead {
+            onto: onto.clone(),
+            works: vec![own],
+            inbox,
+            events,
+            outcome: Arc::clone(&outcome),
+            parked: VecDeque::new(),
+        };
+        let result = self.run_merge(&mut lead);
+        lock(&self.open).retain(|merge| !Arc::ptr_eq(&merge.outcome, &outcome));
+        let stored = result.clone().map_err(|fault| fault.0);
+        *lock(&outcome.slot) = Some(stored);
+        outcome.ready.notify_all();
+        result.map(Merge::Merged)
     }
 }
 
@@ -580,6 +823,68 @@ fn run_agent(
         return Err(Attempt::Failed("it reported an error".to_string()));
     }
     Ok((answer, secs))
+}
+
+/// The merge agent's arguments with its answer and its input as JSON lines, so it answers each message in turn.
+fn stream_args() -> Vec<&'static str> {
+    let mut args = AGENT_ARGS.to_vec();
+    if let Some(at) = args.iter().position(|arg| *arg == "--output-format") {
+        args[at + 1] = "stream-json";
+    }
+    args.extend(["--input-format", "stream-json", "--verbose"]);
+    args
+}
+
+/// Sends one user message to the agent as a JSON line, and says whether it went in.
+fn send_message(stdin: &mut Option<ChildStdin>, text: &str) -> bool {
+    let line = serde_json::json!({"type": "user", "message": {"role": "user", "content": text}});
+    match stdin.as_mut() {
+        Some(pipe) => pipe.write_all(format!("{line}\n").as_bytes()).is_ok(),
+        None => false,
+    }
+}
+
+/// Takes in each fold still waiting in the inbox, and drops the agent's own lines, since the try that read them has ended.
+fn keep_folds(lead: &mut Lead) {
+    lead.parked.clear();
+    while let Ok(event) = lead.inbox.try_recv() {
+        if let Event::Fold(work) = event {
+            lead.works.push(work);
+        }
+    }
+}
+
+/// Waits for the merge agent to end once its input is closed, and fails when it ended with a non-zero status.
+fn wait_end(child: &mut Child, started: Instant) -> Result<(), Attempt> {
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() < LIMIT => std::thread::sleep(POLL),
+            Ok(None) => return Err(Attempt::Failed("it ran past 10 minutes".to_string())),
+            Err(_) => return Err(Attempt::Failed("it could not be watched".to_string())),
+        }
+    };
+    if status.success() {
+        return Ok(());
+    }
+    Err(Attempt::Failed(match status.code() {
+        Some(code) => format!("it ended with exit status {code}"),
+        None => "it was stopped by a signal".to_string(),
+    }))
+}
+
+/// Waits until the leading hand-in ends its merge, then hands back the commit it made or the fault it hit.
+fn wait_for(outcome: &Outcome) -> Result<CommitId, Fault> {
+    let mut slot = lock(&outcome.slot);
+    loop {
+        if let Some(done) = slot.as_ref() {
+            return done.clone().map_err(Fault);
+        }
+        slot = outcome
+            .ready
+            .wait(slot)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+    }
 }
 
 /// The tests the agent said it ran, each as its command cut at the first line break and at 80 characters, with whether it passed, so the agent's own words stay out of the log.

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, December 13, 2026 (LAND-63). Builds on ADR-0031. Decision 7, the release, added the same evening on Robert's answer.
+Accepted, December 13, 2026 (LAND-63). Builds on ADR-0031. Decision 7, the release, added the same evening on Robert's answer, and decision 8, the claim travels with the fix, on his answer about 9:00 PM Eastern.
 
 ## Principle Alignment
 
@@ -49,6 +49,12 @@ much of a fan of timers if you didn't notice".
 - **Whatever started a worker releases its claims when the worker ends.**
   It already knows when that happens; Landfall only takes the request.
   Chosen.
+- **A release is refused while the holder's fix has no answer, and sent
+  again later.** The sender must come back, and Robert turned that down:
+  "not yet, ask again is a no". Not chosen.
+- **The claim stays with the handed-in fix, and its landing settles the
+  red.** Nothing is sent twice and no one else can take the red meanwhile.
+  Chosen.
 
 ## Decision
 
@@ -89,10 +95,20 @@ much of a fan of timers if you didn't notice".
    exactly `landfall: release` and whose body is `{"holder": branch}`,
    pushed to its own branch. The server calls `Flow::release_reds`
    (`NewsDesk::release_reds`), answers `{"answer": "released", "holder":
-   branch, "reds": [numbers]}`, and writes the reds file. A release of a holder whose hand-in has no answer yet is refused, since that landing may be the fix; it is sent again once the work is answered. Each released red
-   is open and unclaimed again, `landfall wait` tells it so to every listener
-   that was told it was claimed, and the next claim wins. No timer releases a
-   claim.
+   branch, "reds": [numbers], "with_fix": [numbers]}`, and writes the reds
+   file. Each released red is open and unclaimed again, `landfall wait` tells
+   it so to every listener that was told it was claimed, and the next claim
+   wins. No timer releases a claim.
+8. **The claim travels with the fix.** A release is never refused. When the
+   holder has a hand-in with no answer yet, or one being landed, that
+   hand-in may be the fix, so every red the holder holds stays held with it:
+   the release lets none of them go and names them in `with_fix`. When the
+   fix lands, it marks those reds fixed, as decision 2 says. When it does not
+   land (a clash or a refusal), the reds stay held by that branch, and a
+   later release, sent when no fix of the holder is waiting, lets them go.
+   Robert, December 13, 2026, about 9:00 PM Eastern: "not yet, ask again is
+   a no" and "yes claim stays with the fix, the agent should hand the claim
+   in with the fix so no one grabs it".
 
 ## Rationale
 

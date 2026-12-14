@@ -88,7 +88,11 @@ each team's own harness listens and decides who does.
 - A claim has no timer. When a worker ends without fixing the red it holds,
   whatever started it runs `landfall release <branch>` with the worker's
   branch. Every red that branch holds and that is not fixed is open and
-  unclaimed again, every listener is told, and the next claim wins. A release is refused while the worker's last hand-in has no answer yet, since that landing may be the fix; send it again once the work is answered. With git:
+  unclaimed again, every listener is told, and the next claim wins. When the
+  worker handed in a fix that has no answer yet, its claims stay with that
+  fix: the release lets none of them go, says which reds stay with the fix,
+  and no one else can claim them. When the fix lands, those reds are fixed;
+  if it does not land, they stay held until a later release. With git:
   a commit whose subject is `landfall: release` and whose body is
   `{"holder": branch}`.
 

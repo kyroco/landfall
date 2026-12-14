@@ -129,10 +129,13 @@ pub enum Told {
         check: String,
         commit: String,
     },
-    /// The reds `holder` held are open and unclaimed again.
+    /// The reds `holder` held are open and unclaimed again in `reds`, and `with_fix` lists the reds kept with the fix `holder` handed in.
     Released {
         holder: String,
         reds: Vec<u64>,
+        /// The reds that stay with the holder's handed-in fix, which has no answer yet.
+        #[serde(default)]
+        with_fix: Vec<u64>,
     },
     Refused {
         why: String,

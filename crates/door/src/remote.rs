@@ -447,6 +447,18 @@ impl Remote {
     }
 }
 
+/// Lists red numbers for a log line, as "1, 2", or "none" when there are none.
+fn red_numbers(numbers: &[u64]) -> String {
+    if numbers.is_empty() {
+        return "none".to_string();
+    }
+    numbers
+        .iter()
+        .map(u64::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // A panic while the lock was held leaves the value whole, so keep using it.
     mutex
@@ -580,7 +592,7 @@ impl RemoteDoor {
                 (subject == ANSWER).then(|| (branch, parent.to_string()))
             })
             .collect();
-        // A hand-in with no answer yet may be the fix for a red, so its holder's release waits, and so does work already being landed.
+        // A hand-in with no answer yet, or one being landed, may be the fix for a red, so its holder's claims stay with it.
         let listed_in = remote.refs(IN, "objectname)%00%(subject")?;
         let mut waiting: HashSet<String> = lock(landing).iter().cloned().collect();
         waiting.extend(listed_in.iter().filter_map(|(branch, line)| {
@@ -773,7 +785,7 @@ impl RemoteDoor {
     }
 
     /// Reads the release in the commit `release`, lets go of the reds its holder holds
-    /// through the flow, and says which reds were released.
+    /// through the flow, and says which reds were released, or which stay with the fix its holder handed in.
     fn release_said(
         &self,
         flow: &Flow,
@@ -786,31 +798,31 @@ impl RemoteDoor {
         let asked: ReleaseReport = serde_json::from_str(&body)
             .map_err(|_| Fault("the release is not written as ADR-0033 says".to_string()))?;
         let holder = &asked.holder;
-        // The holder's hand-in may be the fix for a red, so its claims are kept until that hand-in is answered.
+        // A hand-in with no answer yet may be the fix, so its holder's claims stay with that fix.
         if waiting.contains(holder) {
+            let holder_name = AgentName(holder.clone());
+            let with_fix: Vec<u64> = flow
+                .reds()?
+                .into_iter()
+                .filter(|red| red.claimed.as_ref() == Some(&holder_name) && red.fixed.is_none())
+                .map(|red| red.number)
+                .collect();
             say(&format!(
-                "{branch} asked to release the claims of {holder}, whose hand-in has no answer yet."
+                "{branch} asked to release the claims of {holder}: reds {} stay with the fix {holder} handed in, which has no answer yet.",
+                red_numbers(&with_fix)
             ));
             return Ok(Said {
-                answer: Told::Refused {
-                    why: format!(
-                        "{holder} has work handed in with no answer yet, and its landing may fix the red; release the claims again once that work is answered."
-                    ),
+                answer: Told::Released {
+                    holder: holder.clone(),
+                    reds: vec![],
+                    with_fix,
                 },
                 news: vec![],
             });
         }
         let reds = flow.release_reds(&AgentName(asked.holder.clone()))?;
         let numbers: Vec<u64> = reds.iter().map(|red| red.number).collect();
-        let listed = if numbers.is_empty() {
-            "none".to_string()
-        } else {
-            numbers
-                .iter()
-                .map(u64::to_string)
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
+        let listed = red_numbers(&numbers);
         say(&format!(
             "{branch} released the claims of {}: reds {listed}.",
             asked.holder
@@ -819,6 +831,7 @@ impl RemoteDoor {
             answer: Told::Released {
                 holder: asked.holder,
                 reds: numbers,
+                with_fix: vec![],
             },
             news: vec![],
         })

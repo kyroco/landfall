@@ -147,7 +147,11 @@ fn render_said(said: &Said) -> (String, i32) {
             ),
             1,
         ),
-        Told::Released { holder, reds } => (release_told(holder, reds), 0),
+        Told::Released {
+            holder,
+            reds,
+            with_fix,
+        } => (release_told(holder, reds, with_fix), 0),
         Told::Refused { why } => (format!("Refused: {why}.\n"), 1),
     };
     let news = match &said.answer {
@@ -275,20 +279,37 @@ fn open_for(seconds: u64) -> String {
     format!("{minutes} {word}")
 }
 
-/// The words for a release: the reds the holder held, each open and unclaimed again.
-fn release_told(holder: &str, reds: &[u64]) -> String {
-    if reds.is_empty() {
-        return format!("{holder} holds no open red, so nothing was released.\n");
+/// The words for a release: the reds the holder held, each open and unclaimed again, and the reds kept with its handed-in fix.
+fn release_told(holder: &str, reds: &[u64], with_fix: &[u64]) -> String {
+    let mut out = if reds.is_empty() {
+        format!("{holder} holds no open red, so nothing was released.\n")
+    } else {
+        let list = red_words(reds);
+        let verb = if reds.len() == 1 { "is" } else { "are" };
+        format!(
+            "Released: {list} held by {holder} {verb} open and unclaimed again, and every listener is told.\n"
+        )
+    };
+    if !with_fix.is_empty() {
+        let list = red_words(with_fix);
+        let (verb, it, when) = if with_fix.len() == 1 {
+            ("is", "it", "it is")
+        } else {
+            ("are", "them", "they are")
+        };
+        out.push_str(&format!(
+            "{list} held by {holder} {verb} kept with the fix {holder} handed in, which has no answer yet, so no one else can claim {it}; when that fix lands, {when} fixed.\n"
+        ));
     }
-    let list = reds
-        .iter()
+    out
+}
+
+/// Names reds as "red 1, red 2" for a line of words.
+fn red_words(reds: &[u64]) -> String {
+    reds.iter()
         .map(|red| format!("red {red}"))
         .collect::<Vec<_>>()
-        .join(", ");
-    let verb = if reds.len() == 1 { "is" } else { "are" };
-    format!(
-        "Released: {list} held by {holder} {verb} open and unclaimed again, and every listener is told.\n"
-    )
+        .join(", ")
 }
 
 fn render_news(heard: &Heard) -> String {

@@ -98,7 +98,8 @@ Paste this into your agents' instructions:
 > change, run `landfall red <check>` so every agent hears of it, and run
 > `landfall wait` to hear of reds others found; your own rules decide who
 > fixes one. Before fixing a red, run `landfall claim <red>`: only the first
-> claim wins, so only one agent fixes it.
+> claim wins, so only one agent fixes it. Whatever starts your agents runs
+> `landfall release <branch>` when one ends without fixing the red it holds.
 
 For Claude Code agents, this gives them the same steps as tools:
 

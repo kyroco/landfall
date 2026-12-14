@@ -2,14 +2,14 @@
 
 ## Status
 
-Accepted, December 13, 2026 (LAND-63). Builds on ADR-0031.
+Accepted, December 13, 2026 (LAND-63). Builds on ADR-0031. Decision 7, the release, added the same evening on Robert's answer.
 
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core gains `Flow::claim_red`, and `KeptRed` gains who holds it and the landing that fixed it; it names no part and uses Rust's standard library alone.
-- **R2 (every job is a declared point with a stand-in)**: conforms. Claiming a red and marking it fixed are jobs of `NewsDesk`, which gains `claim_red` and `fix_reds`; its stand-in keeps them in memory and the news part keeps them in its SQLite file.
+- **R2 (every job is a declared point with a stand-in)**: conforms. Claiming a red and marking it fixed are jobs of `NewsDesk`, which gains `claim_red`, `fix_reds` and `release_reds`; its stand-in keeps them in memory and the news part keeps them in its SQLite file.
 - **R3 (one way in and out of each body of data)**: conforms. Claims are kept with the reds, reached only through `NewsDesk`. The remote door reads a claim from an agent's branch and writes the reds file from its own folder; the helper reads that file into its mirror.
-- **R4 (the simplest thing that meets the results)**: conforms. Two columns on the reds table, one commit subject on the agent's branch, and two more fields in the reds file. Landfall starts no agent, picks no fixer and judges no fix.
+- **R4 (the simplest thing that meets the results)**: conforms. Two columns on the reds table, one commit subject on the agent's branch, and two more fields in the reds file. Landfall starts no agent, picks no fixer, judges no fix and keeps no timer.
 
 ## Context
 
@@ -25,6 +25,13 @@ up", and "the agent swarm will know or should know". Landfall starts no
 agent to fix a red; the listener's own harness fixes it (Korium 13be9fc8).
 It travels through GitHub only, with no live feed (ADR-0031).
 
+A worker that holds a claim can end without fixing the red. Robert,
+December 13, 2026, about 8:35 PM Eastern, asked about letting a claim lapse
+after 30 minutes: "I don't like that either, something spins up workers
+right?", and asked "Should Landfall add a release request that whatever
+started the worker uses when it ends, instead of a timer?": "yes, I am not
+much of a fan of timers if you didn't notice".
+
 ## Options Considered
 
 - **Each listener says "I have it" on its own branch, and listeners settle
@@ -36,6 +43,11 @@ It travels through GitHub only, with no live feed (ADR-0031).
 - **Only the server keeps who holds each red, takes the first claim, and
   keeps a fixed red listed as fixed.** Every claim goes through one place,
   so two can never both win, and a late claim is told the red is fixed.
+  Chosen.
+- **A claim lapses after a set time with no fix landed.** A slow holder
+  then races a second fixer, and Robert turned timers down. Not chosen.
+- **Whatever started a worker releases its claims when the worker ends.**
+  It already knows when that happens; Landfall only takes the request.
   Chosen.
 
 ## Decision
@@ -71,6 +83,16 @@ It travels through GitHub only, with no live feed (ADR-0031).
    held by a branch, with how long it has been open, and each fixed red
    with its landing commit.
 6. **A new report.** A report of a check whose red is fixed opens a new red.
+7. **The release.** Whatever started a worker, once that worker ends,
+   releases every red the worker's branch holds and that is not fixed:
+   `landfall release <branch>`, or with git a commit whose subject is
+   exactly `landfall: release` and whose body is `{"holder": branch}`,
+   pushed to its own branch. The server calls `Flow::release_reds`
+   (`NewsDesk::release_reds`), answers `{"answer": "released", "holder":
+   branch, "reds": [numbers]}`, and writes the reds file. Each released red
+   is open and unclaimed again, `landfall wait` tells it so to every listener
+   that was told it was claimed, and the next claim wins. No timer releases a
+   claim.
 
 ## Rationale
 
@@ -98,15 +120,19 @@ Builds: Linux x86_64 and Mac arm64.
   who holds each.
 - AC-4 (LAND-63 S4): A claim on a fixed red is told it is fixed, with the
   landing commit, and no second claim is taken.
-- AC-5: All of them in SHA-1 and SHA-256 repositories.
+- AC-5 (LAND-63 S5): A red held by a worker that ended is released by
+  whatever started it; every listener hears it is open and unclaimed again,
+  and the next claim wins.
+- AC-6: All of them in SHA-1 and SHA-256 repositories.
 
 ## You Are Done When
 
-- AC-1 to AC-5: `crates/landfall/tests/branch.rs` passes in
+- AC-1 to AC-6: `crates/landfall/tests/branch.rs` passes in
   `cargo test --workspace --locked` on Linux, through the real server.
 
 ## Falsifiability
 
-If two listeners both hold one red, or a fixed red is claimed again, this
-record is revisited. If the reds file grows past what a fetch carries in a
+If two listeners both hold one red, a fixed red is claimed again, or reds
+stay held by workers that ended because nothing releases them, this record
+is revisited. If the reds file grows past what a fetch carries in a
 second, fixed reds leave it after a while.

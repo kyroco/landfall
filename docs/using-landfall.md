@@ -83,6 +83,12 @@ each team's own harness listens and decides who does.
   red is fixed. Anyone can claim with git too: a commit whose subject is
   `landfall: claim` and whose body is `{"red": number}`, pushed to a branch
   of their own. A report of a check whose red is fixed opens a new red.
+- A claim has no timer. When a worker ends without fixing the red it holds,
+  whatever started it runs `landfall release <branch>` with the worker's
+  branch. Every red that branch holds and that is not fixed is open and
+  unclaimed again, every listener is told, and the next claim wins. With git:
+  a commit whose subject is `landfall: release` and whose body is
+  `{"holder": branch}`.
 
 ## Listing your checks
 
@@ -129,7 +135,7 @@ check results an agent reports are trusted.
 ## The agent's side
 
     landfall helper [--remote <name>] [--branch <name>] [--answer-wait <seconds>] [--folders <folder>] [--socket <path>]
-    landfall start | check [<name>] | done | state | wait | red <name> | claim <red>
+    landfall start | check [<name>] | done | state | wait | red <name> | claim <red> | release <branch>
     landfall mcp
 
 - The helper runs inside a clone of the repository, on the agent's own work
@@ -148,7 +154,8 @@ check results an agent reports are trusted.
   agent's checks read, or a red, a claim or a fix not told yet, and answers
   at once after the agent's own landing. `red` reports a check that failed here as a
   red on the shared branch. `claim` claims a red by its number, so the agent
-  is the one to fix it.
+  is the one to fix it. `release` lets go of every red a branch holds, for
+  whatever started that branch's worker once it ends.
 - Checks run with the PATH and locale the helper started with, not those of
   the shell that typed the command, so start the helper again after changing
   them. A failed check says the PATH and locale it ran with.

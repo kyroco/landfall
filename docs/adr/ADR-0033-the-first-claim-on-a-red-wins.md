@@ -9,7 +9,7 @@ Accepted, December 13, 2026 (LAND-63). Builds on ADR-0031. Decision 7, the relea
 - **R1 (the core names no part)**: conforms. The core gains `Flow::claim_red`, and `KeptRed` gains who holds it and the landing that fixed it; it names no part and uses Rust's standard library alone.
 - **R2 (every job is a declared point with a stand-in)**: conforms. Claiming a red and marking it fixed are jobs of `NewsDesk`, which gains `claim_red`, `fix_reds` and `release_reds`; its stand-in keeps them in memory and the news part keeps them in its SQLite file.
 - **R3 (one way in and out of each body of data)**: conforms. Claims are kept with the reds, reached only through `NewsDesk`. The remote door reads a claim from an agent's branch and writes the reds file from its own folder; the helper reads that file into its mirror.
-- **R4 (the simplest thing that meets the results)**: conforms. Two columns on the reds table, one commit subject on the agent's branch, and two more fields in the reds file. Landfall starts no agent, picks no fixer, judges no fix and keeps no timer.
+- **R4 (the simplest thing that meets the results)**: conforms. Two columns on the reds table, two commit subjects on the agent's branch (claim and release), and two more fields in the reds file. Landfall starts no agent, picks no fixer, judges no fix and keeps no timer.
 
 ## Context
 

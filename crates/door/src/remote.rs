@@ -472,6 +472,8 @@ pub struct RemoteDoor {
     results: Arc<dyn ResultStore>,
     every: Duration,
     opening: String,
+    /// The red report and claim commits already answered, by branch, so a later answer on the same ref, such as a merge agent's, does not make one look unanswered; two agents' claims can be the same commit.
+    told: Mutex<HashSet<(String, String)>>,
 }
 
 impl RemoteDoor {
@@ -483,6 +485,7 @@ impl RemoteDoor {
             results,
             every: EVERY,
             opening,
+            told: Mutex::default(),
         }
     }
 }
@@ -611,13 +614,23 @@ impl RemoteDoor {
             }
             // A red report is answered here in the round, since it needs no thread to land.
             if subject == RED {
+                let answered = (branch.clone(), tip.to_string());
+                if lock(&self.told).contains(&answered) {
+                    continue;
+                }
                 self.take_red(flow, &branch, tip);
+                lock(&self.told).insert(answered);
                 reported = true;
                 continue;
             }
             // A claim is answered here too, in the same round as a red report.
             if subject == CLAIM {
+                let answered = (branch.clone(), tip.to_string());
+                if lock(&self.told).contains(&answered) {
+                    continue;
+                }
                 self.take_claim(flow, &branch, tip);
+                lock(&self.told).insert(answered);
                 reported = true;
                 continue;
             }

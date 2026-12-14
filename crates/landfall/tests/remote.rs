@@ -130,9 +130,10 @@ impl Remote {
         self.serving = Some(serving);
     }
 
-    /// Makes the stand-in claude signed in, so that each `claude -p` notes its start, keeps its prompt, then runs `on_print`.
+    /// Makes the stand-in claude signed in, so that each `claude -p` notes its start, keeps its arguments and prompt, then runs `on_print`.
     fn merge_agent(&self, on_print: &str) {
         let starts = self.place.join("agent-starts");
+        let args = self.place.join("args.txt");
         let prompt = self.place.join("prompt.txt");
         tool(
             &self.place.join("bin/claude"),
@@ -142,9 +143,11 @@ impl Remote {
                  auth) exit 0 ;;\n\
                  esac\n\
                  echo started >> '{}'\n\
+                 printf '%s\\n' \"$@\" > '{}'\n\
                  cat > '{}'\n\
                  {on_print}\n",
                 starts.display(),
+                args.display(),
                 prompt.display()
             ),
         );
@@ -609,22 +612,64 @@ fn two_lands_and_three_clashes(remote: &Remote) -> (String, Told) {
 
 fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
     let mut remote = Remote::new(format);
-    // The stand-in agent writes the combined text into a.txt in its folder, then answers that its one check passed.
-    remote.merge_agent(
-        r#"printf 'one\nTWO and 2\nthree\n' > a.txt
-echo '{"type":"result","subtype":"success","is_error":false,"result":"done","structured_output":{"tests_run":["good"]},"usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}'"#,
-    );
+    // The stand-in agent waits for the go file, then writes the combined text into a.txt in its folder and answers that its one check passed.
+    let go = remote.place.join("go");
+    remote.merge_agent(&format!(
+        "while [ ! -e '{}' ]; do sleep 0.1; done\n\
+         printf 'one\\nTWO and 2\\nthree\\n' > a.txt\n\
+         echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"tests_run\":[{{\"command\":\"good\",\"passed\":true}}]}},\"usage\":{{\"input_tokens\":10,\"output_tokens\":5,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}}}'",
+        go.display()
+    ));
     remote.start();
-    // LAND-59 S1, S2: a hand-in that clashes as text with landed work gets one merge agent, which is told the messages of the commits it lacks, and its combined work lands as the answer.
-    let (handed_three, answer) = two_lands_and_three_clashes(&remote);
-    let commit = landed(answer);
+    // LAND-59 S1, S2: a hand-in that clashes as text with landed work gets one merge agent, which is told the messages of the commits it lacks, and its combined work lands as the answer, even when another landing comes while that agent works.
+    let two = remote.agent("claude/two");
+    let three = remote.agent("claude/three");
+    let four = remote.agent("claude/four");
+    fs::write(two.join("a.txt"), "one\nTWO\nthree\n").unwrap();
+    git(&two, &["add", "-A"]);
+    git(
+        &two,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            "Spell two as a word",
+            "-m",
+            "Why: readers asked for words.",
+        ],
+    );
+    let handed_two = hand_in(&two, "claude/two", vec![]);
+    landed(remote.answer("claude/two", &handed_two));
+    change(&three, "a.txt", "one\n2\nthree\n");
+    let handed_three = hand_in(&three, "claude/three", vec![]);
+    waited_for(&remote.place.join("agent-starts"), "started");
+    // Four lands while the merge agent waits, so three's combined work is not on the shared branch when it tries to move.
+    change(&four, "nine.txt", "nine\n");
+    landed(remote.answer("claude/four", &hand_in(&four, "claude/four", vec![])));
+    fs::write(&go, "").unwrap();
+    let commit = landed(remote.answer("claude/three", &handed_three));
     assert_eq!(
         git(&remote.github, &["show", &format!("{commit}:a.txt")]),
         "one\nTWO and 2\nthree"
     );
-    // One merge agent started for the clash, and it was the only one: the change that landed clean started none.
+    assert_eq!(
+        git(&remote.github, &["show", &format!("{commit}:nine.txt")]),
+        "nine"
+    );
+    // One merge agent started for the clash, and it was the only one: the landing that came while it worked did not start another.
     let starts = fs::read_to_string(remote.place.join("agent-starts")).unwrap_or_default();
     assert_eq!(starts.lines().count(), 1, "{starts}");
+    // The stand-in claude gets the model and effort the merge agent is meant to run with.
+    let text = fs::read_to_string(remote.place.join("args.txt")).unwrap();
+    let args: Vec<&str> = text.lines().collect();
+    assert!(
+        args.windows(2).any(|pair| pair == ["--model", "haiku"]),
+        "{args:?}"
+    );
+    assert!(
+        args.windows(2).any(|pair| pair == ["--effort", "high"]),
+        "{args:?}"
+    );
     let prompt = fs::read_to_string(remote.place.join("prompt.txt")).unwrap();
     assert!(prompt.contains("Spell two as a word"), "{prompt}");
     assert!(prompt.contains("Why: readers asked for words."), "{prompt}");
@@ -635,7 +680,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"done","str
     );
     assert!(
         told.iter()
-            .any(|line| line.contains("ran good") && line.contains("15 tokens")),
+            .any(|line| line.contains("ran good (passed)") && line.contains("15 tokens")),
         "{told:?}"
     );
     assert!(told.iter().any(|line| line.contains("landed")), "{told:?}");

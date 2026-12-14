@@ -1062,6 +1062,15 @@ fn land62_s1_a_reported_red_is_announced_to_every_listener(format: &str) {
     assert_eq!(reds[0]["red"], 1, "{kept}");
     assert_eq!(reds[0]["check"], "broken", "{kept}");
     assert_eq!(reds[0]["landings"], serde_json::json!([shared]), "{kept}");
+
+    // A report that names no landing is refused, and no listener is told of it.
+    let answer = owner_reports(
+        &remote,
+        "owner/report",
+        r#"{"check":"good","printed":"it failed"}"#,
+    );
+    assert_eq!(answer["answer"]["answer"], "refused", "{answer}");
+    assert_eq!(kept_reds(&remote), kept);
 }
 
 #[test]
@@ -1074,21 +1083,15 @@ fn land62_s1_a_reported_red_is_announced_to_every_listener_sha256() {
     land62_s1_a_reported_red_is_announced_to_every_listener("sha256");
 }
 
-// LAND-62 S2: a red the owner reports with plain git shows open and unclaimed, with how long, in an agent's state.
-fn land62_s2_an_unclaimed_red_shows_open_with_how_long(format: &str) {
-    let mut remote = Remote::with_checks(
-        format,
-        "[checks]\ngood = \"cat a.txt\"\nbroken = \"cat a.txt; echo the shared branch is broken; exit 1\"\n",
-    );
-    let main = git(&remote.origin, &["rev-parse", "main"]);
-    remote.serve();
-
-    // The owner reports the red after the full tests, with plain git and no helper.
-    git(&remote.place, &["clone", "-q", "origin", "owner"]);
+/// Plays the owner, who reports a red after the full tests with plain git and
+/// no helper: pushes a `landfall: red` commit with `body` to `branch` on top of
+/// main, waits for the server's answer to it, and hands back that answer's JSON.
+fn owner_reports(remote: &Remote, branch: &str, body: &str) -> serde_json::Value {
     let owner = remote.place.join("owner");
-    let body = format!(
-        r#"{{"check":"broken","printed":"the shared branch is broken","landings":["{main}"]}}"#
-    );
+    if !owner.exists() {
+        git(&remote.place, &["clone", "-q", "origin", "owner"]);
+    }
+    let main = git(&remote.origin, &["rev-parse", "main"]);
     let report = git(
         &owner,
         &[
@@ -1099,7 +1102,7 @@ fn land62_s2_an_unclaimed_red_shows_open_with_how_long(format: &str) {
             "-m",
             "landfall: red",
             "-m",
-            &body,
+            body,
         ],
     );
     git(
@@ -1107,25 +1110,29 @@ fn land62_s2_an_unclaimed_red_shows_open_with_how_long(format: &str) {
         &[
             "push",
             "-q",
+            "-f",
             "origin",
-            &format!("{report}:refs/heads/owner/report"),
+            &format!("{report}:refs/heads/{branch}"),
         ],
     );
     let started = Instant::now();
     loop {
-        let answered = Command::new("git")
+        let shown = Command::new("git")
             .arg("-C")
             .arg(&remote.origin)
             .args([
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                "refs/landfall/answers/owner/report",
+                "show",
+                "-s",
+                "--format=%P%x00%b",
+                &format!("refs/landfall/answers/{branch}"),
             ])
             .output()
             .unwrap();
-        if answered.status.success() {
-            break;
+        let shown = String::from_utf8_lossy(&shown.stdout).into_owned();
+        if let Some((parent, said)) = shown.split_once('\0')
+            && parent == report
+        {
+            return serde_json::from_str(said.trim()).unwrap();
         }
         assert!(
             started.elapsed() < Duration::from_secs(20),
@@ -1133,10 +1140,56 @@ fn land62_s2_an_unclaimed_red_shows_open_with_how_long(format: &str) {
         );
         std::thread::sleep(Duration::from_millis(100));
     }
+}
 
+/// The open reds the remote keeps, as the list in refs/landfall/reds.
+fn kept_reds(remote: &Remote) -> serde_json::Value {
+    serde_json::from_str(&git(
+        &remote.origin,
+        &["cat-file", "blob", "refs/landfall/reds:reds.json"],
+    ))
+    .unwrap()
+}
+
+fn seconds_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+// LAND-62 S2: a red the owner reports with plain git shows open and unclaimed, with how long, in an agent's state.
+fn land62_s2_an_unclaimed_red_shows_open_with_how_long(format: &str) {
+    let mut remote = Remote::with_checks(
+        format,
+        "[checks]\ngood = \"cat a.txt\"\nbroken = \"cat a.txt; echo the shared branch is broken; exit 1\"\n",
+    );
+    let main = git(&remote.origin, &["rev-parse", "main"]);
+    remote.serve();
+    let answer = owner_reports(
+        &remote,
+        "owner/report",
+        &format!(
+            r#"{{"check":"broken","printed":"the shared branch is broken","landings":["{main}"]}}"#
+        ),
+    );
+    assert_eq!(answer["answer"]["answer"], "reported", "{answer}");
+    let since = kept_reds(&remote)[0]["since"].as_u64().unwrap();
+
+    // The red has been open two seconds before the state is asked, so an age that never grows cannot pass.
+    let started = Instant::now();
+    while seconds_now() < since + 2 {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the clock stood still"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
     let bo = remote.agent("claude/bo", 20);
     bo.start();
+    let before = seconds_now();
     let said = bo.ask("state");
+    let after = seconds_now();
     assert_eq!(said.code, 0, "{}", said.text);
     let line = said
         .text
@@ -1147,16 +1200,19 @@ fn land62_s2_an_unclaimed_red_shows_open_with_how_long(format: &str) {
         line.contains("fails on the shared branch; open and unclaimed for "),
         "{line}"
     );
-    let how_long = line
+    let how_long: Vec<&str> = line
         .split("open and unclaimed for ")
         .nth(1)
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .split(' ')
+        .collect();
+    let shown: u64 = how_long[0]
+        .parse()
+        .unwrap_or_else(|_| panic!("no age: {line}"));
+    assert!(how_long[1].starts_with("second"), "{line}");
     assert!(
-        how_long
-            .split(' ')
-            .next()
-            .is_some_and(|number| number.parse::<u64>().is_ok()),
-        "{line}"
+        before - since <= shown && shown <= after - since,
+        "{line}: the red was reported at {since}, and the state was asked between {before} and {after}"
     );
 }
 

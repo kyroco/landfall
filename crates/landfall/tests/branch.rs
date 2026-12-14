@@ -471,6 +471,23 @@ impl Agent {
         }
     }
 
+    /// Asks on the command line with one word after the request, as `landfall claim 1` takes its red number.
+    fn ask_with(&self, request: &str, arg: &str) -> Said {
+        let out = Command::new(LANDFALL)
+            .args([request, arg, "--socket"])
+            .arg(&self.socket)
+            .output()
+            .unwrap();
+        Said {
+            text: format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+            code: out.status.code().unwrap(),
+        }
+    }
+
     /// Starts `landfall mcp`, opens an MCP session as a client does, sends one
     /// request, and hands back its result.
     fn mcp(&self, method: &str, params: serde_json::Value) -> serde_json::Value {
@@ -1027,26 +1044,11 @@ fn land62_s1_a_reported_red_is_announced_to_every_listener(format: &str) {
     ada.start();
     bo.start();
     // A check or a red takes its name first, as the command line reads it.
-    let named = |agent: &Agent, request: &str, name: &str| {
-        let out = Command::new(LANDFALL)
-            .args([request, name, "--socket"])
-            .arg(&agent.socket)
-            .output()
-            .unwrap();
-        Said {
-            text: format!(
-                "{}{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            ),
-            code: out.status.code().unwrap(),
-        }
-    };
     let heard = std::thread::scope(|threads| {
         let listening = threads.spawn(|| bo.ask("wait"));
-        let broken = named(&ada, "check", "broken");
+        let broken = ada.ask_with("check", "broken");
         assert_eq!(broken.code, 1, "{}", broken.text);
-        let reported = named(&ada, "red", "broken");
+        let reported = ada.ask_with("red", "broken");
         assert_eq!(reported.code, 0, "{}", reported.text);
         assert!(reported.text.contains("red 1"), "{}", reported.text);
         listening.join().unwrap()
@@ -1255,4 +1257,290 @@ fn land62_s2_an_unclaimed_red_shows_open_with_how_long_sha1() {
 #[test]
 fn land62_s2_an_unclaimed_red_shows_open_with_how_long_sha256() {
     land62_s2_an_unclaimed_red_shows_open_with_how_long("sha256");
+}
+
+/// The checks the LAND-63 tests use: one that passes, and one that always fails on the shared branch.
+const LAND63_CHECKS: &str = "[checks]\ngood = \"cat a.txt\"\nbroken = \"cat a.txt; echo the shared branch is broken; exit 1\"\n";
+
+/// Plays the owner, who reports check `check` failing on the shared branch, and hands back the server's answer.
+fn land63_report(remote: &Remote, check: &str) -> serde_json::Value {
+    let main = git(&remote.origin, &["rev-parse", "main"]);
+    owner_reports(
+        remote,
+        "owner/report",
+        &format!(
+            r#"{{"check":"{check}","printed":"the shared branch is broken","landings":["{main}"]}}"#
+        ),
+    )
+}
+
+/// The lines of a wait's answer about red `n`: its News line, and the lines under it up to the next News line.
+fn news_of_red(text: &str, n: u32) -> String {
+    let start = format!("News: red {n} ");
+    let mut block = String::new();
+    let mut inside = false;
+    for line in text.lines() {
+        if line.starts_with("News:") {
+            inside = line.starts_with(&start);
+        }
+        if inside {
+            block.push_str(line);
+            block.push('\n');
+        }
+    }
+    block
+}
+
+/// Whether some line of `text` starts with `start`.
+fn has_line(text: &str, start: &str) -> bool {
+    text.lines().any(|line| line.starts_with(start))
+}
+
+/// The first line of `text` that starts with `start`.
+fn line_starting<'a>(text: &'a str, start: &str) -> &'a str {
+    text.lines()
+        .find(|line| line.starts_with(start))
+        .unwrap_or_else(|| panic!("no line starts with {start}: {text}"))
+}
+
+// LAND-63 S1: when two agents claim one announced red at once, the first claim wins and every listener hears who holds it.
+fn land63_s1_the_first_claim_on_a_red_wins(format: &str) {
+    let mut remote = Remote::with_checks(format, LAND63_CHECKS);
+    remote.serve();
+    let answer = land63_report(&remote, "broken");
+    assert_eq!(answer["answer"]["answer"], "reported", "{answer}");
+    let ada = remote.agent("claude/ada", 60);
+    let bo = remote.agent("claude/bo", 60);
+    let cy = remote.agent("claude/cy", 60);
+    cy.start();
+
+    // Cy listens first, so it has been told about red 1 before anyone claims it.
+    let told = cy.ask("wait");
+    assert_eq!(told.code, 0, "{}", told.text);
+    assert!(
+        has_line(
+            &told.text,
+            "News: red 1 on the shared branch: check broken fails there"
+        ),
+        "{}",
+        told.text
+    );
+
+    // Ada and Bo claim red 1 at the same moment, each on a thread of its own.
+    let (first, second) = std::thread::scope(|threads| {
+        let claiming = threads.spawn(|| ada.ask_with("claim", "1"));
+        let other = threads.spawn(|| bo.ask_with("claim", "1"));
+        (claiming.join().unwrap(), other.join().unwrap())
+    });
+    // Exactly one claim wins, and the other is told who holds the red.
+    let (winner, won, loser_agent, lost) = if first.code == 0 {
+        ("claude/ada", first, &bo, second)
+    } else {
+        ("claude/bo", second, &ada, first)
+    };
+    assert_eq!(won.code, 0, "{}", won.text);
+    assert!(
+        won.text.contains("red 1") && won.text.contains("Claimed"),
+        "{}",
+        won.text
+    );
+    assert_eq!(lost.code, 1, "{}", lost.text);
+    assert!(lost.text.contains(winner), "{}", lost.text);
+
+    // The remote keeps one open red, and the winner holds it.
+    let kept = kept_reds(&remote);
+    let reds = kept.as_array().unwrap();
+    assert_eq!(reds.len(), 1, "{kept}");
+    assert_eq!(reds[0]["red"], 1, "{kept}");
+    assert_eq!(reds[0]["claimed_by"], winner, "{kept}");
+
+    // Cy hears that red 1 is now claimed by the winner.
+    let heard = cy.ask("wait");
+    assert_eq!(heard.code, 0, "{}", heard.text);
+    assert!(
+        has_line(
+            &heard.text,
+            &format!("News: red 1 (check broken) is claimed by {winner}.")
+        ),
+        "{}",
+        heard.text
+    );
+
+    // The loser has not waited before, so its first wait tells it who holds red 1.
+    let loser_heard = loser_agent.ask("wait");
+    assert_eq!(loser_heard.code, 0, "{}", loser_heard.text);
+    assert!(loser_heard.text.contains(winner), "{}", loser_heard.text);
+}
+
+#[test]
+fn land63_s1_the_first_claim_on_a_red_wins_sha1() {
+    land63_s1_the_first_claim_on_a_red_wins("sha1");
+}
+
+#[test]
+fn land63_s1_the_first_claim_on_a_red_wins_sha256() {
+    land63_s1_the_first_claim_on_a_red_wins("sha256");
+}
+
+// LAND-63 S2: a red whose claimed fix lands shows as fixed with the fix's landing commit, to every listener.
+fn land63_s2_a_landed_fix_shows_the_red_fixed(format: &str) {
+    let mut remote = Remote::with_checks(format, LAND63_CHECKS);
+    remote.serve();
+    let answer = land63_report(&remote, "broken");
+    assert_eq!(answer["answer"]["answer"], "reported", "{answer}");
+    let ada = remote.agent("claude/ada", 60);
+    let bo = remote.agent("claude/bo", 60);
+    bo.start();
+
+    let told = bo.ask("wait");
+    assert_eq!(told.code, 0, "{}", told.text);
+    assert!(
+        has_line(
+            &told.text,
+            "News: red 1 on the shared branch: check broken fails there"
+        ),
+        "{}",
+        told.text
+    );
+
+    // Ada claims red 1, then does the fix and hands it in, which lands it on main.
+    let claimed = ada.ask_with("claim", "1");
+    assert_eq!(claimed.code, 0, "{}", claimed.text);
+    let folder = ada.start();
+    commit(&folder, "a.txt", "fixed\n");
+    let done = ada.ask("done");
+    assert_eq!(done.code, 0, "{}", done.text);
+    let landing = git(&remote.origin, &["rev-parse", "main"]);
+    assert!(done.text.contains(&landing), "{}", done.text);
+
+    // Bo hears that red 1 is fixed by the landing commit.
+    let heard = bo.ask("wait");
+    assert_eq!(heard.code, 0, "{}", heard.text);
+    assert!(
+        has_line(
+            &heard.text,
+            &format!("News: red 1 (check broken) is fixed by landing {landing}.")
+        ),
+        "{}",
+        heard.text
+    );
+
+    // Bo's state shows the red as fixed by the same landing commit.
+    let state = bo.ask("state");
+    assert_eq!(state.code, 0, "{}", state.text);
+    assert!(
+        line_starting(&state.text, "Red 1: check broken").contains(&landing),
+        "{}",
+        state.text
+    );
+
+    let kept = kept_reds(&remote);
+    let reds = kept.as_array().unwrap();
+    assert_eq!(reds.len(), 1, "{kept}");
+    assert_eq!(reds[0]["fixed"], landing, "{kept}");
+    assert_eq!(reds[0]["claimed_by"], "claude/ada", "{kept}");
+}
+
+#[test]
+fn land63_s2_a_landed_fix_shows_the_red_fixed_sha1() {
+    land63_s2_a_landed_fix_shows_the_red_fixed("sha1");
+}
+
+#[test]
+fn land63_s2_a_landed_fix_shows_the_red_fixed_sha256() {
+    land63_s2_a_landed_fix_shows_the_red_fixed("sha256");
+}
+
+// LAND-63 S3: an agent that starts listening late is told every open red, and who holds each.
+fn land63_s3_a_late_listener_is_told_every_open_red_and_who_has_it(format: &str) {
+    let mut remote = Remote::with_checks(format, LAND63_CHECKS);
+    remote.serve();
+    let answer = land63_report(&remote, "broken");
+    assert_eq!(answer["answer"]["answer"], "reported", "{answer}");
+    let answer = land63_report(&remote, "other");
+    assert_eq!(answer["answer"]["answer"], "reported", "{answer}");
+    let ada = remote.agent("claude/ada", 60);
+    let claimed = ada.ask_with("claim", "1");
+    assert_eq!(claimed.code, 0, "{}", claimed.text);
+
+    // Cy starts listening only now, after red 1 is claimed and red 2 is still open.
+    let cy = remote.agent("claude/cy", 60);
+    cy.start();
+    let told = cy.ask("wait");
+    assert_eq!(told.code, 0, "{}", told.text);
+    // Each red's lines are checked on their own, so the holder named must belong to red 1.
+    let first = news_of_red(&told.text, 1);
+    let second = news_of_red(&told.text, 2);
+    assert!(
+        has_line(
+            &first,
+            "News: red 1 on the shared branch: check broken fails there"
+        ),
+        "{}",
+        told.text
+    );
+    assert!(first.contains("claude/ada"), "{}", told.text);
+    assert!(
+        has_line(
+            &second,
+            "News: red 2 on the shared branch: check other fails there"
+        ),
+        "{}",
+        told.text
+    );
+    assert!(!second.contains("claude/ada"), "{}", told.text);
+}
+
+#[test]
+fn land63_s3_a_late_listener_is_told_every_open_red_and_who_has_it_sha1() {
+    land63_s3_a_late_listener_is_told_every_open_red_and_who_has_it("sha1");
+}
+
+#[test]
+fn land63_s3_a_late_listener_is_told_every_open_red_and_who_has_it_sha256() {
+    land63_s3_a_late_listener_is_told_every_open_red_and_who_has_it("sha256");
+}
+
+// LAND-63 S4: a claim from an agent with an older copy is told the red is already fixed, and no second fix is taken.
+fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed(format: &str) {
+    let mut remote = Remote::with_checks(format, LAND63_CHECKS);
+    remote.serve();
+    let answer = land63_report(&remote, "broken");
+    assert_eq!(answer["answer"]["answer"], "reported", "{answer}");
+    let ada = remote.agent("claude/ada", 60);
+    let bo = remote.agent("claude/bo", 60);
+    // Bo starts work before the fix lands, so its copy is the older one.
+    bo.start();
+
+    let claimed = ada.ask_with("claim", "1");
+    assert_eq!(claimed.code, 0, "{}", claimed.text);
+    let folder = ada.start();
+    commit(&folder, "a.txt", "fixed\n");
+    let done = ada.ask("done");
+    assert_eq!(done.code, 0, "{}", done.text);
+    let landing = git(&remote.origin, &["rev-parse", "main"]);
+    assert!(done.text.contains(&landing), "{}", done.text);
+
+    // Bo claims red 1 from its older copy, after the fix has landed.
+    let late = bo.ask_with("claim", "1");
+    assert_eq!(late.code, 1, "{}", late.text);
+    assert!(late.text.contains(&landing), "{}", late.text);
+
+    // No second fix is taken: the red keeps Ada's claim and her fix, and main has not moved.
+    let kept = kept_reds(&remote);
+    let reds = kept.as_array().unwrap();
+    assert_eq!(reds.len(), 1, "{kept}");
+    assert_eq!(reds[0]["claimed_by"], "claude/ada", "{kept}");
+    assert_eq!(reds[0]["fixed"], landing, "{kept}");
+    assert_eq!(git(&remote.origin, &["rev-parse", "main"]), landing);
+}
+
+#[test]
+fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed_sha1() {
+    land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed("sha1");
+}
+
+#[test]
+fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed_sha256() {
+    land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed("sha256");
 }

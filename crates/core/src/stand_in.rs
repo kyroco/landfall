@@ -508,7 +508,7 @@ impl MergeStep for StandInMergeStep {
     }
 }
 
-/// A landing check that checks nothing, so no note is written.
+/// A landing check that checks and notes nothing.
 pub struct StandInLandingCheck;
 
 impl LandingCheck for StandInLandingCheck {
@@ -518,8 +518,8 @@ impl LandingCheck for StandInLandingCheck {
         _onto: &CommitId,
         _work: &CommitId,
         _landed: &CommitId,
-    ) -> Result<Option<String>, Fault> {
-        Ok(None)
+    ) -> Result<(), Fault> {
+        Ok(())
     }
 }
 

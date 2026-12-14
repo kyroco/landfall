@@ -270,15 +270,15 @@ pub trait MergeStep: Send + Sync {
 /// landed on the shared branch since its base.
 pub trait LandingCheck: Send + Sync {
     /// Checks `agent`'s `work`, landed as `landed` by a clean merge onto the
-    /// shared commit `onto`, and hands back the record to note on `landed`, or
-    /// `None` when nothing landed since the work's base and nothing was checked.
+    /// shared commit `onto`, and notes its record on `landed`, doing nothing when
+    /// nothing landed since the work's base.
     fn check(
         &self,
         agent: &AgentName,
         onto: &CommitId,
         work: &CommitId,
         landed: &CommitId,
-    ) -> Result<Option<String>, Fault>;
+    ) -> Result<(), Fault>;
 }
 
 /// Keeping each agent's news until the agent next asks for anything.

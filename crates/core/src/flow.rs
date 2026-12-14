@@ -340,13 +340,12 @@ impl Flow {
         // The landing stands even when the news desk cannot mark the red it fixed.
         let _ = self.parts.news.fix_reds(agent, &landed);
         if !by_agent {
-            let (checker, git) = (self.parts.checker.clone(), self.parts.git.clone());
+            let checker = self.parts.checker.clone();
             let (agent, onto, work, landed) = (agent.clone(), tip, work.clone(), landed.clone());
             // The check runs on a thread of its own, so no landing waits for it.
             std::thread::spawn(move || {
-                if let Ok(Some(record)) = checker.check(&agent, &onto, &work, &landed) {
-                    let _ = git.note(&landed, &record);
-                }
+                // The check part logs its own failures, since the core keeps no log.
+                let _ = checker.check(&agent, &onto, &work, &landed);
             });
         }
         self.tell_if_waiting(agent, News::Landed(landed.clone()));

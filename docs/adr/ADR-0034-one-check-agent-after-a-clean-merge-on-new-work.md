@@ -74,9 +74,12 @@ would hide a run of the whole suite.
    tests the repository holds as it counted them.
 4. **One try.** An agent that cannot start, runs past 10 minutes, ends with
    an error or answers with no JSON is not replaced; the log says it failed
-   and why, and nothing is noted. The landing stands either way.
-5. **The note.** Its record is written by the git part as a note on the
-   landing commit, on `refs/notes/landfall`, which the remote door pushes with
+   and why, and nothing is noted. So does a check whose copy or folder could
+   not be made, and a note that could not be written is logged too. The core
+   keeps no log, so the check part says each failure itself and hands the
+   flow nothing to drop. The landing stands either way.
+5. **The note.** The check part writes its record through the git part
+   (`GitWork::note`) as a note on the landing commit, on `refs/notes/landfall`, which the remote door pushes with
    the shared branch, so `git fetch origin refs/notes/landfall:refs/notes/landfall`
    then `git log --notes=landfall` shows it to any agent. The note says whose
    work was checked, the commits compared, and each test as its command and

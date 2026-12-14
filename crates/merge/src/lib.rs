@@ -378,7 +378,8 @@ impl AgentMerge {
             store_git(&self.store),
             &["worktree", "add", "-q", "--detach", &path, &landed.0],
             None,
-        )?;
+        )
+        .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))?;
         let landed_history = history(folder, &format!("{}..{}", work.0, onto.0))?;
         let handed_history = history(folder, &format!("{}..{}", onto.0, work.0))?;
         let prompt = format!(
@@ -429,42 +430,68 @@ impl AgentMerge {
         }
         Ok(Some(record))
     }
+
+    /// Runs the check at the landing and hands back its record, or the reason it did not finish.
+    fn checked(
+        &self,
+        agent: &AgentName,
+        onto: &CommitId,
+        work: &CommitId,
+        landed: &CommitId,
+    ) -> Result<Option<String>, Attempt> {
+        let filled = |_: Fault| Attempt::Failed("its copy could not be filled".to_string());
+        self.ensure_store(onto).map_err(filled)?;
+        self.bring(onto, work).map_err(filled)?;
+        {
+            let _bringing = lock(&self.bringing);
+            if !holds(&self.store, landed).map_err(filled)? {
+                let pack = self.git.pack(landed, Some(onto)).map_err(filled)?;
+                index_pack(&self.store, &pack).map_err(filled)?;
+            }
+        }
+        let text = git_text(store_git(&self.store), &["merge-base", &onto.0, &work.0]);
+        let base = CommitId(text.map_err(filled)?);
+        // The work already holds the shared commit, so nothing landed after its base and nothing needs checking.
+        if base.0 == onto.0 {
+            return Ok(None);
+        }
+        self.check_attempt(agent, onto, work, landed, &base)
+    }
 }
 
 impl LandingCheck for AgentMerge {
-    /// Checks `work` against the work that landed since its base, and hands back the record to note on `landed`, or nothing when no work landed since the base or the check did not finish.
+    /// Checks `work` against the work that landed since its base, and logs every failure itself, since the core keeps no log.
     fn check(
         &self,
         agent: &AgentName,
         onto: &CommitId,
         work: &CommitId,
         landed: &CommitId,
-    ) -> Result<Option<String>, Fault> {
-        self.ensure_store(onto)?;
-        self.bring(onto, work)?;
-        {
-            let _bringing = lock(&self.bringing);
-            if !holds(&self.store, landed)? {
-                index_pack(&self.store, &self.git.pack(landed, Some(onto))?)?;
+    ) -> Result<(), Fault> {
+        match self.checked(agent, onto, work, landed) {
+            Ok(None) => Ok(()),
+            Ok(Some(record)) => {
+                if self.git.note(landed, &record).is_err() {
+                    (self.say)(&format!(
+                        "{}: the check agent's note could not be written on {}.",
+                        agent.0, landed.0
+                    ));
+                }
+                Ok(())
             }
-        }
-        let base = CommitId(git_text(
-            store_git(&self.store),
-            &["merge-base", &onto.0, &work.0],
-        )?);
-        // The work already holds the shared commit, so nothing landed after its base and nothing needs checking.
-        if base.0 == onto.0 {
-            return Ok(None);
-        }
-        match self.check_attempt(agent, onto, work, landed, &base) {
-            Ok(record) => Ok(record),
-            Err(Attempt::Stop(fault)) => Err(fault),
             Err(Attempt::Failed(reason)) => {
                 (self.say)(&format!(
                     "{}: the check agent failed ({reason}), so nothing was noted on {}.",
                     agent.0, landed.0
                 ));
-                Ok(None)
+                Ok(())
+            }
+            Err(Attempt::Stop(_)) => {
+                (self.say)(&format!(
+                    "{}: the check agent failed (its folder could not be read), so nothing was noted on {}.",
+                    agent.0, landed.0
+                ));
+                Ok(())
             }
         }
     }

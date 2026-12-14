@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
-use crate::wire::{Ask, Back, CheckTold, Heard, RedTold, Said, Step, Told};
+use crate::wire::{Ask, Back, CheckTold, Heard, Merge, RedTold, Said, Step, Told};
 
 /// Hands `ask` to the helper listening at `socket` and gives back its answer,
 /// handing each step the helper tells of on the way to `on_step` as a line of text.
@@ -46,10 +46,6 @@ pub fn render_step(step: &Step) -> String {
     match step {
         Step::HandedIn => {
             "Handed in on your branch; waiting for the server's answer.\n".to_string()
-        }
-        Step::Taken => {
-            "The server has your work and a merge agent is combining it; waiting for its answer.\n"
-                .to_string()
         }
     }
 }
@@ -114,8 +110,13 @@ fn render_said(said: &Said) -> (String, i32) {
             others,
             handing_in,
             reds,
+            merge,
         } => (
-            render_state(shared, open_work, others, *handing_in, reds, now),
+            render_state(shared, open_work, others, *handing_in, reds, merge, now),
+            0,
+        ),
+        Told::Combining => (
+            "Taken: the server has your work, and a merge agent is combining it with the work it clashed with, then lands it. There is nothing more for you to do; landfall state says landed once it has.\n".to_string(),
             0,
         ),
         Told::News { news } if news.is_empty() => (
@@ -201,6 +202,7 @@ fn render_state(
     others: &[(String, Vec<String>)],
     handing_in: bool,
     reds: &[RedTold],
+    merge: &Option<Merge>,
     now: u64,
 ) -> String {
     let mut out = format!("The shared branch is at commit {shared}.\n");
@@ -209,6 +211,18 @@ fn render_state(
         out.push_str(
             "Your hand-in is in flight; landfall done gives the server's answer when it comes.\n",
         );
+    }
+    match merge {
+        Some(Merge::Combining) => out.push_str(
+            "Your last hand-in is with a merge agent, which is combining it; there is nothing more for you to do.\n",
+        ),
+        Some(Merge::Landed { commit }) => out.push_str(&format!(
+            "Your last hand-in landed: a merge agent combined it, and it is on the shared branch as commit {commit}.\n"
+        )),
+        Some(Merge::NotLanded { why }) => {
+            out.push_str(&format!("Your last hand-in was not landed: {why}.\n"))
+        }
+        None => {}
     }
     out.push_str(&match open_work {
         Some((started, 0)) => {

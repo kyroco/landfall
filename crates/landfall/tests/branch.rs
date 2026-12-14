@@ -92,6 +92,10 @@ impl Remote {
         git(&source, &["commit", "-q", "-m", "first"]);
         git(&place, &["clone", "-q", "--bare", "source", "origin"]);
         let origin = place.join("origin");
+        // A stand-in claude that is not signed in, so no test reaches a real claude.
+        let bin = place.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        tool(&bin.join("claude"), "#!/bin/sh\nexit 1\n");
         let hook = origin.join("hooks").join("pre-receive");
         fs::write(
             &hook,
@@ -172,10 +176,17 @@ impl Remote {
         fs::remove_file(self.origin.join("hooks").join("pre-receive")).unwrap();
         git(&self.place, &["clone", "-q", "--bare", "origin", "server"]);
         let log = fs::File::create(self.place.join("server.log")).unwrap();
+        // The stand-in claude comes first on the server's PATH, so a merge agent finds only the stand-in.
+        let own = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::env::join_paths(
+            std::iter::once(self.place.join("bin")).chain(std::env::split_paths(&own)),
+        )
+        .unwrap();
         // LAND-43 S5: started by its old name, serve, as a launch agent written by 0.2.2 starts it after a restart.
         let serving = Command::new(SERVER)
             .args(["serve", "--remote", "origin"])
             .current_dir(self.place.join("server"))
+            .env("PATH", &path)
             .stdin(Stdio::null())
             .stdout(log.try_clone().unwrap())
             .stderr(log)
@@ -372,26 +383,18 @@ impl Remote {
         );
     }
 
-    /// Plays the server: says `hand_in` on `branch` is taken, a merge agent being its landing.
-    fn taken(&self, branch: &str, hand_in: &str) {
-        let taken = git(
-            &self.origin,
-            &[
-                "commit-tree",
-                &format!("{hand_in}^{{tree}}"),
-                "-p",
-                hand_in,
-                "-m",
-                "landfall: taken",
-            ],
-        );
-        git(
-            &self.origin,
-            &[
-                "update-ref",
-                &format!("refs/landfall/answers/{branch}"),
-                &taken,
-            ],
+    /// Makes the stand-in claude signed in, so a merge agent runs `on_print` after it reads its prompt.
+    fn merge_agent(&self, on_print: &str) {
+        tool(
+            &self.place.join("bin/claude"),
+            &format!(
+                "#!/bin/sh\n\
+                 case \"$1\" in\n\
+                 auth) exit 0 ;;\n\
+                 esac\n\
+                 cat > /dev/null\n\
+                 {on_print}\n"
+            ),
         );
     }
 
@@ -565,6 +568,12 @@ impl Agent {
     }
 }
 
+/// Writes the shell script `text` at `at`, ready to run.
+fn tool(at: &Path, text: &str) {
+    fs::write(at, text).unwrap();
+    fs::set_permissions(at, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 fn commit(folder: &Path, file: &str, text: &str) {
     fs::write(folder.join(file), text).unwrap();
     git(folder, &["add", "-A"]);
@@ -715,7 +724,7 @@ fn hand_in_and_hear_back(format: &str) {
 
     // LAND-34 S2: another agent's check whose exact files already passed is answered from the kept results.
     // This agent asks through `landfall mcp`, which offers the same requests as tools.
-    let b = remote.agent("claude/agent-b", 2).by_mcp();
+    let b = remote.agent("claude/agent-b", 20).by_mcp();
     let listed = b.mcp("tools/list", serde_json::json!({}));
     let names: Vec<&str> = listed["tools"]
         .as_array()
@@ -760,14 +769,11 @@ fn hand_in_and_hear_back(format: &str) {
     );
 
     // LAND-34 S1: an answer that comes while done waits is given, here a clash with its files.
-    // LAND-59 S1: the server first says the work is taken, so the clash comes after b's 2-second wait and is still read.
     commit(&folder, "c.txt", "from b\n");
     let answering = {
         let server = remote.server();
         std::thread::spawn(move || {
             let hand_in = server.next_hand_in("claude/agent-b", None);
-            server.taken("claude/agent-b", &hand_in);
-            std::thread::sleep(Duration::from_secs(3));
             server.answer(
                 "claude/agent-b",
                 &hand_in,
@@ -780,11 +786,6 @@ fn hand_in_and_hear_back(format: &str) {
     assert_eq!(said.code, 1, "{}", said.text);
     assert!(
         said.text.contains("Not landed") && said.text.contains("c.txt"),
-        "{}",
-        said.text
-    );
-    assert!(
-        said.text.contains("merge agent is combining it"),
         "{}",
         said.text
     );
@@ -1699,4 +1700,73 @@ fn land63_s6_a_release_leaves_the_claim_with_the_handed_in_fix_sha1() {
 #[test]
 fn land63_s6_a_release_leaves_the_claim_with_the_handed_in_fix_sha256() {
     land63_s6_a_release_leaves_the_claim_with_the_handed_in_fix("sha256");
+}
+
+// LAND-61 S1: a hand-in that clashes as text with landed work is told it is taken, and state says it landed once the merge agent lands it.
+fn land61_s1_a_clashing_agent_is_told_taken_and_state_says_landed(format: &str) {
+    let mut remote = Remote::new(format);
+    // The merge agent waits for the go file, so its landing is still in progress when two hands in.
+    let go = remote.place.join("go");
+    remote.merge_agent(&format!(
+        "while [ ! -e '{}' ]; do sleep 0.1; done\n\
+         printf 'from one and two\\n' > a.txt\n\
+         echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"tests_run\":[{{\"command\":\"good\",\"passed\":true}}]}},\"usage\":{{\"input_tokens\":10,\"output_tokens\":5,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}}}'",
+        go.display()
+    ));
+    remote.serve();
+    let one = remote.agent("claude/one", 60);
+    let two = remote.agent("claude/two", 60);
+    // Both start before either hands in, so both work from the same base.
+    let folder_one = one.start();
+    let folder_two = two.start();
+
+    commit(&folder_one, "a.txt", "from one\n");
+    let said = one.ask("done");
+    assert_eq!(said.code, 0, "{}", said.text);
+
+    commit(&folder_two, "a.txt", "from two\n");
+    let asked = Instant::now();
+    let said = two.ask("done");
+    let took = asked.elapsed();
+    assert_eq!(said.code, 0, "{}", said.text);
+    assert!(took < Duration::from_secs(60), "{took:?}: {}", said.text);
+    assert!(has_line(&said.text, "Taken:"), "{}", said.text);
+    // The shared branch keeps one's landing, since the combined work has not landed yet.
+    assert_eq!(git(&remote.origin, &["show", "main:a.txt"]), "from one");
+
+    fs::write(&go, "").unwrap();
+    let started = Instant::now();
+    let state = loop {
+        let said = two.ask("state");
+        assert_eq!(said.code, 0, "{}", said.text);
+        if has_line(&said.text, "Your last hand-in landed:") {
+            break said;
+        }
+        assert!(started.elapsed() < Duration::from_secs(60), "{}", said.text);
+        std::thread::sleep(Duration::from_millis(500));
+    };
+    let landed = line_starting(&state.text, "Your last hand-in landed:");
+    let commit_id = landed
+        .split("as commit ")
+        .nth(1)
+        .and_then(|rest| rest.strip_suffix('.'))
+        .unwrap_or_else(|| panic!("no commit named in: {landed}"));
+    assert_eq!(
+        git(&remote.origin, &["show", &format!("{commit_id}:a.txt")]),
+        "from one and two"
+    );
+    git(
+        &remote.origin,
+        &["merge-base", "--is-ancestor", commit_id, "main"],
+    );
+}
+
+#[test]
+fn land61_s1_a_clashing_agent_is_told_taken_and_state_says_landed_sha1() {
+    land61_s1_a_clashing_agent_is_told_taken_and_state_says_landed("sha1");
+}
+
+#[test]
+fn land61_s1_a_clashing_agent_is_told_taken_and_state_says_landed_sha256() {
+    land61_s1_a_clashing_agent_is_told_taken_and_state_says_landed("sha256");
 }

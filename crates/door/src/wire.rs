@@ -47,8 +47,6 @@ pub enum Back {
 pub enum Step {
     /// The work went in on the agent's branch, once, and the server's answer is awaited.
     HandedIn,
-    /// The server has the work and a merge agent is combining it, so the answer comes later than usual.
-    Taken,
 }
 
 /// The server's reply to one request: the answer, and the news kept for the agent.
@@ -103,6 +101,9 @@ pub enum Told {
         /// Every open red on the shared branch.
         #[serde(default)]
         reds: Vec<RedTold>,
+        /// What became of the last hand-in a merge agent took, as the helper last read it.
+        #[serde(default)]
+        merge: Option<Merge>,
     },
     News {
         news: Vec<Heard>,
@@ -140,6 +141,17 @@ pub enum Told {
     Refused {
         why: String,
     },
+    /// The server has the hand-in and a merge agent is combining it, so the agent has nothing more to do.
+    Combining,
+}
+
+/// What became of a hand-in that was taken for a merge agent, as the helper last read it.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "merge", rename_all = "snake_case")]
+pub enum Merge {
+    Combining,
+    Landed { commit: String },
+    NotLanded { why: String },
 }
 
 /// How one check went.
@@ -309,6 +321,7 @@ impl From<Answer> for Told {
                     .collect(),
                 handing_in: false,
                 reds: vec![],
+                merge: None,
             },
             Answer::News(news) => Told::News {
                 news: news.into_iter().map(Heard::from).collect(),

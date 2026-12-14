@@ -22,7 +22,7 @@ use crate::remote::{
     ANSWER, ANSWERS, CLAIM, ClaimReport, HAND_IN, HandIn, RED, REDS, REDS_FILE, RELEASE, RESULTS,
     RESULTS_FILE, RedReport, ReleaseReport, Reported, TAKEN,
 };
-use crate::wire::{Ask, Back, CheckTold, Heard, RedTold, Said, Step, Told};
+use crate::wire::{Ask, Back, CheckTold, Heard, Merge, RedTold, Said, Step, Told};
 
 /// How often the remote is asked for an answer or a landing.
 const ASK_EVERY: Duration = Duration::from_secs(1);
@@ -32,9 +32,6 @@ const WAIT_LIMIT: Duration = Duration::from_secs(30);
 
 /// How long "I am done" waits for a server's answer, unless the helper is told otherwise.
 pub const ANSWER_WAIT: Duration = Duration::from_secs(120);
-
-/// How long "I am done" waits once the server says the work is taken, since two 10-minute merge tries and a minute to spare can run that long.
-pub const TAKEN_WAIT: Duration = Duration::from_secs(1260);
 
 /// The repository's remote, as this agent reaches it with plain git and the
 /// sign-in git already has.
@@ -356,18 +353,12 @@ impl Remote {
     }
 
     /// The server's answer to `hand_in`, asked for until `wait` runs out, or
-    /// `None` when none came. The first taken commit for `hand_in` calls
-    /// `on_taken` once and pushes the wait out to `TAKEN_WAIT`.
-    pub fn answer_to(
-        &self,
-        hand_in: &CommitId,
-        wait: Duration,
-        on_taken: &mut dyn FnMut(),
-    ) -> Result<Option<Said>, String> {
+    /// `None` when none came. A taken commit for `hand_in` is answered at once
+    /// as `Told::Combining`, since the server has the work and a merge agent is combining it.
+    pub fn answer_to(&self, hand_in: &CommitId, wait: Duration) -> Result<Option<Said>, String> {
         let name = self.answer_ref();
-        let mut deadline = Instant::now() + wait;
+        let deadline = Instant::now() + wait;
         let mut read = None;
-        let mut taken = false;
         loop {
             if let Some(id) = self.ids(&[name.clone()])?.remove(&name)
                 && read.as_ref() != Some(&id)
@@ -392,11 +383,12 @@ impl Remote {
                         "The server's answer came in a form this helper cannot read; check that the helper and the server are the same version of Landfall.".to_string()
                     });
                 }
-                // The server has the work and is still landing it, so the wait starts again, once.
-                if parents == hand_in.0 && subject == TAKEN && !taken {
-                    taken = true;
-                    deadline = Instant::now() + TAKEN_WAIT;
-                    on_taken();
+                // The server has the work and a merge agent is combining it, so nothing more is awaited.
+                if parents == hand_in.0 && subject == TAKEN {
+                    return Ok(Some(Said {
+                        answer: Told::Combining,
+                        news: vec![],
+                    }));
                 }
                 read = Some(id);
             }
@@ -548,6 +540,8 @@ struct Work {
     reds: Option<(String, Vec<RedTold>)>,
     /// Whether the last hand-in was pushed and its answer is not read yet.
     awaiting: bool,
+    /// What became of the last hand-in a merge agent took, as done or state last read it, until work starts again.
+    merge: Option<Merge>,
 }
 
 /// The helper for one agent whose work goes through the repository's remote.
@@ -665,6 +659,7 @@ impl OnBranch {
             work.reads.clear();
             work.failed.clear();
             work.landed = None;
+            work.merge = None;
         }
         let checks = self.local.runner.checks(&self.agent).map_err(|f| {
             format!(
@@ -688,6 +683,7 @@ impl OnBranch {
             work.started = Some(at.clone());
             work.seen.get_or_insert(at);
             work.landed = None;
+            work.merge = None;
         }
         let checks = self.listed()?;
         Ok(Told::Started {
@@ -877,34 +873,45 @@ impl OnBranch {
                 hand_in
             }
         };
-        let mut taken = || tell(Step::Taken);
-        let Some(said) = self
-            .remote
-            .answer_to(&hand_in, self.local.answer_wait, &mut taken)?
-        else {
+        let Some(said) = self.remote.answer_to(&hand_in, self.local.answer_wait)? else {
             return Err(format!(
                 "No Landfall server answered within {} seconds. Your work is safe on branch {} of the remote, handed in, and a server lands it and answers there when it runs; say done again to read its answer.",
                 self.local.answer_wait.as_secs(),
                 self.remote.branch()
             ));
         };
-        lock(&self.work).awaiting = false;
-        if let Told::Landed { commit } = &said.answer {
-            // The landing is on the shared branch and holds the folder's commits, so later work starts from it; without it in the mirror, the folder's own commit stands in.
-            let noted = match self.remote.fetch_shared() {
-                Ok(_) => CommitId(commit.clone()),
-                Err(_) => head,
-            };
-            write_given(&self.local.given_at, &folder, &noted);
-            if let Some((_, at)) = lock(&self.given).as_mut() {
-                *at = noted;
-            }
+        // A taken hand-in stays awaited, since the landing is not known yet.
+        if matches!(said.answer, Told::Combining) {
+            lock(&self.work).merge = Some(Merge::Combining);
+            return Ok(Told::Combining);
+        }
+        {
             let mut work = lock(&self.work);
-            work.started = None;
-            work.seen = Some(CommitId(commit.clone()));
-            work.landed = Some(CommitId(commit.clone()));
+            work.awaiting = false;
+            work.merge = None;
+        }
+        if let Told::Landed { commit } = &said.answer {
+            self.take_landing(&folder, head, commit);
         }
         Ok(said.answer)
+    }
+
+    /// Done and state both record a landing here, so the folder and the open work agree whichever is asked first.
+    fn take_landing(&self, folder: &Path, head: CommitId, commit: &str) {
+        let landed = CommitId(commit.to_string());
+        // The landing is on the shared branch and holds the folder's commits, so later work starts from it; without it in the mirror, the folder's own commit stands in.
+        let noted = match self.remote.fetch_shared() {
+            Ok(_) => landed.clone(),
+            Err(_) => head,
+        };
+        write_given(&self.local.given_at, folder, &noted);
+        if let Some((_, at)) = lock(&self.given).as_mut() {
+            *at = noted;
+        }
+        let mut work = lock(&self.work);
+        work.started = None;
+        work.seen = Some(landed.clone());
+        work.landed = Some(landed);
     }
 
     /// Reports `check` as red on the shared commit the agent's folder came from, and gives the server's answer.
@@ -933,11 +940,7 @@ impl OnBranch {
         let reported = self.remote.report(&at, &report)?;
         // The branch holds the report now, not the hand-in, so a later done hands in again.
         lock(&self.work).handed = None;
-        // The server answers a red report at once and never marks it taken.
-        let Some(said) = self
-            .remote
-            .answer_to(&reported, self.local.answer_wait, &mut || {})?
-        else {
+        let Some(said) = self.remote.answer_to(&reported, self.local.answer_wait)? else {
             return Err(format!(
                 "No Landfall server answered within {} seconds. Your report is on branch {} of the remote, and a server announces it when it runs; report the red again to read its answer.",
                 self.local.answer_wait.as_secs(),
@@ -1012,10 +1015,7 @@ impl OnBranch {
         let claimed = self.remote.claim(&on, red)?;
         // The branch holds the claim now, not the hand-in, so a later done hands in again.
         lock(&self.work).handed = None;
-        let Some(said) = self
-            .remote
-            .answer_to(&claimed, self.local.answer_wait, &mut || {})?
-        else {
+        let Some(said) = self.remote.answer_to(&claimed, self.local.answer_wait)? else {
             return Err(format!(
                 "No Landfall server answered within {} seconds. Your claim is on branch {} of the remote, and a server answers it when it runs; claim the red again to read its answer.",
                 self.local.answer_wait.as_secs(),
@@ -1052,9 +1052,54 @@ impl OnBranch {
         let shared = self.remote.fetch_shared()?;
         let listed = self.remote.ids(&[REDS.to_string()])?;
         let reds = self.open_reds(listed.get(REDS).map(String::as_str))?;
-        let (started, handing_in) = {
+        // A hand-in a merge agent is combining is read once more, without waiting, so state tells how it ended.
+        let combining = {
             let work = lock(&self.work);
-            (work.started.clone(), work.handing_in)
+            match (&work.merge, &work.handed) {
+                (Some(Merge::Combining), Some((head, hand_in))) => {
+                    Some((head.clone(), hand_in.clone()))
+                }
+                _ => None,
+            }
+        };
+        if let Some((head, hand_in)) = combining {
+            match self.remote.answer_to(&hand_in, Duration::ZERO)? {
+                Some(Said {
+                    answer: Told::Landed { commit },
+                    ..
+                }) => {
+                    let given = lock(&self.given).clone();
+                    if let Some((folder, _)) = given {
+                        self.take_landing(&folder, head, &commit);
+                    }
+                    let mut work = lock(&self.work);
+                    work.awaiting = false;
+                    work.merge = Some(Merge::Landed { commit });
+                }
+                Some(Said {
+                    answer: Told::Refused { why },
+                    ..
+                }) => {
+                    let mut work = lock(&self.work);
+                    work.awaiting = false;
+                    work.merge = Some(Merge::NotLanded { why });
+                }
+                Some(Said {
+                    answer: Told::Clash { files, .. },
+                    ..
+                }) => {
+                    let mut work = lock(&self.work);
+                    work.awaiting = false;
+                    work.merge = Some(Merge::NotLanded {
+                        why: format!("it clashed in {}", files.join(", ")),
+                    });
+                }
+                _ => {}
+            }
+        }
+        let (started, handing_in, merge) = {
+            let work = lock(&self.work);
+            (work.started.clone(), work.handing_in, work.merge.clone())
         };
         let open_work = match started {
             Some(started) => {
@@ -1069,6 +1114,7 @@ impl OnBranch {
             others: vec![],
             handing_in,
             reds,
+            merge,
         })
     }
 

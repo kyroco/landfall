@@ -9,15 +9,15 @@
 //!
 //! On the server, `HandIns` fills `AgentFiles` with the work each agent handed
 //! in, and `ReportedChecks` fills `CheckRunner` with the checks it reported. The
-//! server runs no command and no code of the repository, and looks up no check
-//! to land work: the results an agent reports are kept for other agents' own
-//! checks (ADR-0029).
+//! door runs no command and no code of the repository (only the merge part's
+//! agent does, ADR-0032), and looks up no check to land work: the results an
+//! agent reports are kept for other agents' own checks (ADR-0029).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::Duration;
 
 use landfall_core::{
@@ -32,6 +32,8 @@ use crate::wire::{Ran, RedTold, Said, Told};
 pub const HAND_IN: &str = "landfall: hand in";
 /// The subject of an answer commit.
 pub const ANSWER: &str = "landfall: answer";
+/// The subject of the commit that tells an agent the server has its hand-in and is still landing it, which the final answer replaces on the same ref.
+pub const TAKEN: &str = "landfall: taken";
 /// Where the answer to the hand-in on branch `<branch>` is: `ANSWERS` then the branch.
 pub const ANSWERS: &str = "refs/landfall/answers/";
 /// Where the kept results are, as one file in one commit.
@@ -46,6 +48,8 @@ pub const REDS: &str = "refs/landfall/reds";
 pub const REDS_FILE: &str = "reds.json";
 /// How often the remote is asked for its refs.
 pub const EVERY: Duration = Duration::from_secs(2);
+/// How long a hand-in's work may run before the agent is told it is taken: a clean landing takes about a second, so only a merge agent's work outlasts this.
+const TAKEN_AFTER: Duration = Duration::from_secs(5);
 
 /// Where the door keeps the remote's branches in its own folder.
 const IN: &str = "refs/landfall/in/";
@@ -349,7 +353,16 @@ impl Remote {
     fn answer(&self, branch: &str, hand_in: &str, said: &Said) -> Result<(), Fault> {
         let json = serde_json::to_string(said)
             .map_err(|e| Fault(format!("could not write the answer: {e}")))?;
-        let message = format!("{ANSWER}\n\n{json}\n");
+        self.write_answer(branch, hand_in, &format!("{ANSWER}\n\n{json}\n"))
+    }
+
+    /// Writes the taken commit for the hand-in commit `hand_in` on `branch`, which says the work is being landed.
+    fn taken(&self, branch: &str, hand_in: &str) -> Result<(), Fault> {
+        self.write_answer(branch, hand_in, &format!("{TAKEN}\n\n"))
+    }
+
+    /// Writes a commit with `hand_in`'s tree and `message` on top of it as the answer on `branch`.
+    fn write_answer(&self, branch: &str, hand_in: &str, message: &str) -> Result<(), Fault> {
         let tree = format!("{hand_in}^{{tree}}");
         let commit = String::from_utf8_lossy(&self.run(
             &[
@@ -504,7 +517,15 @@ impl RemoteDoor {
             // A push that fails is tried again next round, since the remote still differs.
             let _ = remote.publish();
         }
-        let answered = remote.refs(ANSWERS, "parent")?;
+        // A taken commit does not answer its hand-in, so a server restarted during a merge takes the hand-in up again.
+        let answered: BTreeMap<String, String> = remote
+            .refs(ANSWERS, "parent)%00%(subject")?
+            .into_iter()
+            .filter_map(|(branch, line)| {
+                let (parent, subject) = line.split_once('\0')?;
+                (subject == ANSWER).then(|| (branch, parent.to_string()))
+            })
+            .collect();
         let mut new = vec![];
         let mut reported = false;
         for (branch, line) in remote.refs(IN, "objectname)%00%(subject")? {
@@ -659,14 +680,32 @@ impl RemoteDoor {
         })
     }
 
-    /// Hands the work in, writes the answer and pushes it with the shared branch.
+    /// Hands the work in, writes the answer and pushes it with the shared branch. Work still running after `TAKEN_AFTER` is first told as taken.
     fn land(&self, flow: &Flow, branch: &str, hand_in: &str) {
         let remote = &self.remote;
         let agent = AgentName(branch.to_string());
-        let said = match self.hand_in(flow, &agent) {
-            Ok(said) => said,
-            Err(fault) => refused(&fault),
-        };
+        let (sent, heard) = mpsc::channel();
+        let said = std::thread::scope(|threads| {
+            threads.spawn(move || {
+                let said = self
+                    .hand_in(flow, &agent)
+                    .unwrap_or_else(|fault| refused(&fault));
+                let _ = sent.send(said);
+            });
+            match heard.recv_timeout(TAKEN_AFTER) {
+                Ok(said) => said,
+                Err(_) => {
+                    // The final answer replaces this taken commit on the same ref.
+                    let _ = remote.taken(branch, hand_in);
+                    let _ = remote.publish();
+                    heard.recv().unwrap_or_else(|_| {
+                        refused(&Fault(
+                            "the hand-in stopped before it was answered".to_string(),
+                        ))
+                    })
+                }
+            }
+        });
         told(branch, &said);
         if remote.answer(branch, hand_in, &said).is_ok() {
             // A push that fails now is tried again next round.

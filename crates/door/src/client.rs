@@ -47,6 +47,10 @@ pub fn render_step(step: &Step) -> String {
         Step::HandedIn => {
             "Handed in on your branch; waiting for the server's answer.\n".to_string()
         }
+        Step::Taken => {
+            "The server has your work and a merge agent is combining it; waiting for its answer.\n"
+                .to_string()
+        }
     }
 }
 

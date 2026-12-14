@@ -39,6 +39,8 @@ pub enum Back {
 pub enum Step {
     /// The work went in on the agent's branch, once, and the server's answer is awaited.
     HandedIn,
+    /// The server has the work and a merge agent is combining it, so the answer comes later than usual.
+    Taken,
 }
 
 /// The server's reply to one request: the answer, and the news kept for the agent.

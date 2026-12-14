@@ -20,7 +20,7 @@ use landfall_core::{
 use crate::helper::{in_use, lock, read_given, write_given};
 use crate::remote::{
     ANSWER, ANSWERS, HAND_IN, HandIn, RED, REDS, REDS_FILE, RESULTS, RESULTS_FILE, RedReport,
-    Reported,
+    Reported, TAKEN,
 };
 use crate::wire::{Ask, Back, CheckTold, Heard, RedTold, Said, Step, Told};
 
@@ -32,6 +32,9 @@ const WAIT_LIMIT: Duration = Duration::from_secs(30);
 
 /// How long "I am done" waits for a server's answer, unless the helper is told otherwise.
 pub const ANSWER_WAIT: Duration = Duration::from_secs(120);
+
+/// How long "I am done" waits once the server says the work is taken, since two 10-minute merge tries and a minute to spare can run that long.
+pub const TAKEN_WAIT: Duration = Duration::from_secs(1260);
 
 /// The repository's remote, as this agent reaches it with plain git and the
 /// sign-in git already has.
@@ -320,11 +323,18 @@ impl Remote {
     }
 
     /// The server's answer to `hand_in`, asked for until `wait` runs out, or
-    /// `None` when none came.
-    pub fn answer_to(&self, hand_in: &CommitId, wait: Duration) -> Result<Option<Said>, String> {
+    /// `None` when none came. The first taken commit for `hand_in` calls
+    /// `on_taken` once and pushes the wait out to `TAKEN_WAIT`.
+    pub fn answer_to(
+        &self,
+        hand_in: &CommitId,
+        wait: Duration,
+        on_taken: &mut dyn FnMut(),
+    ) -> Result<Option<Said>, String> {
         let name = self.answer_ref();
-        let deadline = Instant::now() + wait;
+        let mut deadline = Instant::now() + wait;
         let mut read = None;
+        let mut taken = false;
         loop {
             if let Some(id) = self.ids(&[name.clone()])?.remove(&name)
                 && read.as_ref() != Some(&id)
@@ -348,6 +358,12 @@ impl Remote {
                     return serde_json::from_str(body).map(Some).map_err(|_| {
                         "The server's answer came in a form this helper cannot read; check that the helper and the server are the same version of Landfall.".to_string()
                     });
+                }
+                // The server has the work and is still landing it, so the wait starts again, once.
+                if parents == hand_in.0 && subject == TAKEN && !taken {
+                    taken = true;
+                    deadline = Instant::now() + TAKEN_WAIT;
+                    on_taken();
                 }
                 read = Some(id);
             }
@@ -826,7 +842,11 @@ impl OnBranch {
                 hand_in
             }
         };
-        let Some(said) = self.remote.answer_to(&hand_in, self.local.answer_wait)? else {
+        let mut taken = || tell(Step::Taken);
+        let Some(said) = self
+            .remote
+            .answer_to(&hand_in, self.local.answer_wait, &mut taken)?
+        else {
             return Err(format!(
                 "No Landfall server answered within {} seconds. Your work is safe on branch {} of the remote, handed in, and a server lands it and answers there when it runs; say done again to read its answer.",
                 self.local.answer_wait.as_secs(),
@@ -878,7 +898,11 @@ impl OnBranch {
         let reported = self.remote.report(&at, &report)?;
         // The branch holds the report now, not the hand-in, so a later done hands in again.
         lock(&self.work).handed = None;
-        let Some(said) = self.remote.answer_to(&reported, self.local.answer_wait)? else {
+        // The server answers a red report at once and never marks it taken.
+        let Some(said) = self
+            .remote
+            .answer_to(&reported, self.local.answer_wait, &mut || {})?
+        else {
             return Err(format!(
                 "No Landfall server answered within {} seconds. Your report is on branch {} of the remote, and a server announces it when it runs; report the red again to read its answer.",
                 self.local.answer_wait.as_secs(),

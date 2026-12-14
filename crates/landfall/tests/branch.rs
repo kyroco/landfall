@@ -1638,8 +1638,8 @@ fn land63_s5_a_released_claim_is_open_again_and_the_next_claim_wins_sha256() {
     land63_s5_a_released_claim_is_open_again_and_the_next_claim_wins("sha256");
 }
 
-// LAND-63 S5, fix: a release while the holder's fix has no answer yet keeps the claim, so the fix that lands still marks the red fixed.
-fn land63_a_release_waits_for_the_holders_fix_to_land(format: &str) {
+// LAND-63 S6: a release while the holder's fix has no answer yet is answered at once, the claim stays with the fix, and the fix that lands marks the red fixed.
+fn land63_s6_a_release_leaves_the_claim_with_the_handed_in_fix(format: &str) {
     let mut remote = Remote::with_checks(format, LAND63_CHECKS);
     remote.serve();
     let answer = land63_report(&remote, "broken");
@@ -1657,7 +1657,7 @@ fn land63_a_release_waits_for_the_holders_fix_to_land(format: &str) {
     let lost = ada.ask("done");
     assert_ne!(lost.code, 0, "{}", lost.text);
 
-    // Cy releases Ada's claim while her fix has no answer yet, and the release gets none either.
+    // The server is down, so Cy's release gets no answer and waits on Cy's branch.
     let released = cy.ask_with("release", "claude/ada");
     assert_ne!(released.code, 0, "{}", released.text);
 
@@ -1668,6 +1668,21 @@ fn land63_a_release_waits_for_the_holders_fix_to_land(format: &str) {
     let landing = git(&remote.origin, &["rev-parse", "main"]);
     assert!(done.text.contains(&landing), "{}", done.text);
 
+    // The release was answered and not refused, and it kept red 1 with ada's handed-in fix.
+    let said: serde_json::Value = serde_json::from_str(&git(
+        &remote.origin,
+        &[
+            "log",
+            "-1",
+            "--format=%b",
+            "refs/landfall/answers/claude/cy",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(said["answer"]["answer"], "released", "{said}");
+    assert_eq!(said["answer"]["reds"], serde_json::json!([]), "{said}");
+    assert_eq!(said["answer"]["with_fix"], serde_json::json!([1]), "{said}");
+
     // The landed fix marks red 1 fixed, so the claim was kept until the landing.
     let kept = kept_reds(&remote);
     let reds = kept.as_array().unwrap();
@@ -1677,11 +1692,11 @@ fn land63_a_release_waits_for_the_holders_fix_to_land(format: &str) {
 }
 
 #[test]
-fn land63_a_release_waits_for_the_holders_fix_to_land_sha1() {
-    land63_a_release_waits_for_the_holders_fix_to_land("sha1");
+fn land63_s6_a_release_leaves_the_claim_with_the_handed_in_fix_sha1() {
+    land63_s6_a_release_leaves_the_claim_with_the_handed_in_fix("sha1");
 }
 
 #[test]
-fn land63_a_release_waits_for_the_holders_fix_to_land_sha256() {
-    land63_a_release_waits_for_the_holders_fix_to_land("sha256");
+fn land63_s6_a_release_leaves_the_claim_with_the_handed_in_fix_sha256() {
+    land63_s6_a_release_leaves_the_claim_with_the_handed_in_fix("sha256");
 }

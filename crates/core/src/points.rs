@@ -174,6 +174,15 @@ pub trait GitWork: Send + Sync {
     /// A git pack of every commit of `work` that `since` lacks, with the files
     /// and folders they add, or of all of `work`'s history when there is no `since`.
     fn pack(&self, work: &CommitId, since: Option<&CommitId>) -> Result<Vec<u8>, Fault>;
+    /// Writes `text` as Landfall's note on the commit `at`, in place of any note it had there.
+    fn note(&self, at: &CommitId, _text: &str) -> Result<(), Fault> {
+        // Only a repository kept on disk keeps notes.
+        Err(Fault(format!("no note can be kept on {}", at.0)))
+    }
+    /// The newest commit of Landfall's notes, or `None` when no note was written yet.
+    fn notes(&self) -> Result<Option<CommitId>, Fault> {
+        Ok(None)
+    }
 }
 
 /// Keeping the results of checks. The only part that touches where results are kept.
@@ -257,6 +266,21 @@ pub trait MergeStep: Send + Sync {
     ) -> Result<Merge, Fault>;
 }
 
+/// Checking, after a landing, what the work does together with the work that
+/// landed on the shared branch since its base.
+pub trait LandingCheck: Send + Sync {
+    /// Checks `agent`'s `work`, landed as `landed` by a clean merge onto the
+    /// shared commit `onto`, and hands back the record to note on `landed`, or
+    /// `None` when nothing landed since the work's base and nothing was checked.
+    fn check(
+        &self,
+        agent: &AgentName,
+        onto: &CommitId,
+        work: &CommitId,
+        landed: &CommitId,
+    ) -> Result<Option<String>, Fault>;
+}
+
 /// Keeping each agent's news until the agent next asks for anything.
 pub trait NewsDesk: Send + Sync {
     /// Keeps `news` for `agent`, after the news already kept for it.
@@ -325,6 +349,7 @@ pub struct Parts {
     pub files: Arc<dyn AgentFiles>,
     pub runner: Arc<dyn CheckRunner>,
     pub merger: Arc<dyn MergeStep>,
+    pub checker: Arc<dyn LandingCheck>,
     pub news: Arc<dyn NewsDesk>,
     pub work: Arc<dyn WorkBook>,
 }

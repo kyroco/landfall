@@ -9,7 +9,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use landfall_checks::FolderChecks;
-use landfall_core::stand_in::{StandInMergeStep, StandInNews, StandInResults, StandInWork};
+use landfall_core::stand_in::{
+    StandInLandingCheck, StandInMergeStep, StandInNews, StandInResults, StandInWork,
+};
 use landfall_core::{
     AgentName, Answer, CheckAnswer, CheckName, Checks, CommitId, Flow, Folder, GitWork, Parts,
     Request,
@@ -113,6 +115,7 @@ impl Setup {
             files: files.clone(),
             runner: Arc::new(FolderChecks::new(files)),
             merger: Arc::new(StandInMergeStep),
+            checker: Arc::new(StandInLandingCheck),
             news: Arc::new(StandInNews::default()),
             work: Arc::new(StandInWork::default()),
         };

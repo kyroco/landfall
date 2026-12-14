@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use crate::flow::{Flow, Reply, Request};
 use crate::points::{
     AgentFiles, AgentName, CheckName, CheckRun, CheckRunner, CommitId, Fault, Folder, FrontDoor,
-    GitWork, Input, KeptRed, Known, Merge, MergeStep, Move, News, NewsDesk, OpenWork, Parts, Red,
-    ResultStore, WorkBook, counted,
+    GitWork, Input, KeptRed, Known, LandingCheck, Merge, MergeStep, Move, News, NewsDesk, OpenWork,
+    Parts, Red, ResultStore, WorkBook, counted,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -48,6 +48,7 @@ impl StandIns {
             files: agent_files.clone(),
             runner: runner.clone(),
             merger: Arc::new(StandInMergeStep),
+            checker: Arc::new(StandInLandingCheck),
             news: news.clone(),
             work: Arc::new(StandInWork::default()),
         };
@@ -504,6 +505,21 @@ impl MergeStep for StandInMergeStep {
         files: &[String],
     ) -> Result<Merge, Fault> {
         Ok(Merge::Clash(files.to_vec()))
+    }
+}
+
+/// A landing check that checks nothing, so no note is written.
+pub struct StandInLandingCheck;
+
+impl LandingCheck for StandInLandingCheck {
+    fn check(
+        &self,
+        _agent: &AgentName,
+        _onto: &CommitId,
+        _work: &CommitId,
+        _landed: &CommitId,
+    ) -> Result<Option<String>, Fault> {
+        Ok(None)
     }
 }
 

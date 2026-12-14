@@ -314,7 +314,8 @@ impl Flow {
         }
         self.parts.git.take_in(pack)?;
         let mut work = self.parts.files.handed_in(agent)?;
-        let landed = loop {
+        let mut by_agent = false;
+        let (landed, tip) = loop {
             let tip = self.parts.git.tip()?;
             let merged = match self.parts.git.merge(&tip, &work)? {
                 Merge::Merged(merged) => merged,
@@ -324,6 +325,7 @@ impl Flow {
                         Merge::Merged(combined) => {
                             // A retry must merge the combined commit, or a landing made meanwhile sends the same clash to another merge agent.
                             work = combined.clone();
+                            by_agent = true;
                             combined
                         }
                         Merge::Clash(files) => return self.tell_clash(agent, &tip, files),
@@ -331,12 +333,22 @@ impl Flow {
                 }
             };
             if self.land(agent, &tip, &merged)? == Move::Moved {
-                break merged;
+                break (merged, tip);
             }
             // Someone landed between our merge and our move, so merge onto their work and land again.
         };
         // The landing stands even when the news desk cannot mark the red it fixed.
         let _ = self.parts.news.fix_reds(agent, &landed);
+        if !by_agent {
+            let (checker, git) = (self.parts.checker.clone(), self.parts.git.clone());
+            let (agent, onto, work, landed) = (agent.clone(), tip, work.clone(), landed.clone());
+            // The check runs on a thread of its own, so no landing waits for it.
+            std::thread::spawn(move || {
+                if let Ok(Some(record)) = checker.check(&agent, &onto, &work, &landed) {
+                    let _ = git.note(&landed, &record);
+                }
+            });
+        }
         self.tell_if_waiting(agent, News::Landed(landed.clone()));
         Ok(Answer::Landed { commit: landed })
     }

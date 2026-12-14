@@ -47,8 +47,9 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0026](ADR-0026-one-command-in-a-clone.md) | One command in a clone starts the server, and the web door and the Cloudflare setup are gone | Accepted, revised by LAND-43 |
 | [ADR-0027](ADR-0027-say-when-landfall-is-out-of-date.md) | Landfall says at start when a newer one is out or another copy hides it, and the install leaves one copy on PATH | Accepted |
 | [ADR-0028](ADR-0028-say-each-step-while-an-agent-waits.md) | The helper says each step while an agent checks and waits | Accepted, revised by ADR-0030 |
-| [ADR-0029](ADR-0029-work-lands-at-once.md) | Work lands the moment git can merge it, with no check at the door, and a text clash goes to the merge step | Accepted, revised by ADR-0030 and ADR-0032 |
+| [ADR-0029](ADR-0029-work-lands-at-once.md) | Work lands the moment git can merge it, with no check at the door, and a text clash goes to the merge step | Accepted, revised by ADR-0030, ADR-0032 and ADR-0034 |
 | [ADR-0030](ADR-0030-the-agent-hands-in-once.md) | The agent hands in once, runs no check to do it, and is told landed or clash | Accepted |
 | [ADR-0031](ADR-0031-a-red-is-announced-through-the-remote.md) | A red reported to the server is announced to every listener through the remote | Accepted, built on by ADR-0033 |
 | [ADR-0032](ADR-0032-one-merge-agent-for-a-text-clash.md) | A text clash starts one merge agent on the Mac, which combines the work, and the server lands it | Accepted |
 | [ADR-0033](ADR-0033-the-first-claim-on-a-red-wins.md) | The first claim on a red wins, and the fix that lands marks it fixed | Accepted |
+| [ADR-0034](ADR-0034-one-check-agent-after-a-clean-merge-on-new-work.md) | After a clean merge on top of new work, one check agent runs the tests the two changes share, and notes what it found on the landing | Accepted |

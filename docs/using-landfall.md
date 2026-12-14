@@ -27,11 +27,20 @@ The README gets you from nothing to a first landing. This page has the rest.
 6. The helper reads the answer and tells the agent: landed, with the commit,
    or a clash, with the files, when no merge agent can start. While a merge
    agent works, the helper says so and keeps waiting.
+7. When the work landed by a clean merge on top of work that landed since its
+   base, the server then starts one check agent, `claude` on Haiku at high
+   effort, in a folder of its own. Nobody waits for it. It runs only the tests
+   the two changes could break together, and its record (each test it ran,
+   passed or failed, out of the tests it counted in the repository) becomes a
+   note on the landing commit, on `refs/notes/landfall`. Read it with
+   `git fetch origin refs/notes/landfall:refs/notes/landfall` and
+   `git log --notes=landfall`. The server's log says the same, and that the
+   total is the agent's own count (ADR-0034).
 
 The merge agent needs `claude` installed and signed in on the Mac that runs
 the server. If it is not, `landfall-server start` says so in one sentence, and
-a clash goes back to its agent. The merge agent is the only code from the
-repository the server runs. Checks run only on the agents' machines, and the shared branch may hold work that fails
+a clash goes back to its agent, and no check agent starts. The merge and
+check agents are the only code from the repository the server runs. Checks run only on the agents' machines, and the shared branch may hold work that fails
 a check for a while; the full checks run before `main` moves, the
 repository's own way (ADR-0029).
 

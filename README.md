@@ -74,6 +74,10 @@ own.
   on Haiku, on your machine. It combines the two and runs the tests around
   the clash, and Landfall lands the result. This needs `claude` installed and
   signed in there; without it, the agent hears of the clash and fixes it.
+- When work lands on top of other work that landed since it started, one
+  check agent on your machine runs only the tests the two could break
+  together, after the landing, and writes what it found as a git note on the
+  landing (`git log --notes=landfall` once you fetch `refs/notes/landfall`).
 
 You approve nothing along the way. You see the landed work on the shared
 branch, as you see any commit.

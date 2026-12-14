@@ -8,6 +8,8 @@ Revised December 13, 2026 by ADR-0030 (LAND-50): decision 6 is done; the wire no
 
 Revised December 13, 2026 by ADR-0032 (LAND-59): `MergeStep` is filled by `crates/merge`, which starts one merge agent for a text clash when `claude` is signed in, so decision 5's "still runs no command and no code from the repository" ends for that agent.
 
+Revised December 13, 2026 by ADR-0034 (LAND-57): after a clean merge on top of work landed since the hand-in's base, one check agent runs the tests the two changes share, after the landing, so AC-2's "nothing runs" holds only before the landing.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core gains one point, `MergeStep`, and loses the lookup at landing; it names no part.

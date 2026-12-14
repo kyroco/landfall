@@ -8,7 +8,7 @@ Accepted, December 13, 2026 (LAND-61, split from LAND-51).
 
 - **R1 (the core names no part)**: conforms. The core is not touched.
 - **R2 (every job is a declared point with a stand-in)**: conforms. No point is added or changed.
-- **R3 (one way in and out of each body of data)**: conforms. The helper still reads the answer ref only through `crates/door/src/branch.rs`, and the server's side is not changed.
+- **R3 (one way in and out of each body of data)**: conforms. The helper still reads the answer ref only through `crates/door/src/branch.rs`, and the server still writes it only through `crates/door/src/remote.rs`.
 - **R4 (the simplest thing that meets the results)**: conforms. A 21-minute wait and the step that announced it leave; one answer and one line of state come in.
 
 ## Context
@@ -30,7 +30,8 @@ for it to do, it exits as success, and a later `landfall state` says
 - **Keep waiting up to 21 minutes.** The agent is blocked for the whole
   merge, which is the waiting Landfall exists to take away. Not chosen.
 - **End done on the taken commit, and let state read the final answer.**
-  The server already writes both commits, so only the agent's side changes.
+  The server already writes both commits, so the agent's side changes,
+  with one guard on the server (Decision 5).
   Chosen.
 
 ## Decision
@@ -54,7 +55,11 @@ for it to do, it exits as success, and a later `landfall state` says
    it there. State says what became of the taken work until the next
    hand-in, even after new work starts.
 4. A server that is down still writes nothing, so done still ends after 2
-   minutes in that case, as before. The server's side is unchanged.
+   minutes in that case, as before.
+5. The server answers each claim and red report once, by branch and commit.
+   A merge agent's final answer names the hand-in, not a claim the agent
+   made since, so without this the server took the claim as unanswered and
+   answered it again over the landing, and state never said landed.
 
 This revises ADR-0032 Decision 10.
 

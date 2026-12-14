@@ -146,10 +146,12 @@ struct Open {
     outcome: Arc<Outcome>,
 }
 
-/// What the leading hand-in keeps while its merge runs: the works so far, and the inbox its clashes and agent lines arrive in.
+/// What the leading hand-in keeps while its merge runs: the works so far, the clashes waiting for a turn to end, and the inbox its clashes and agent lines arrive in.
 struct Lead {
     onto: CommitId,
     works: Vec<Work>,
+    /// Clashes that arrived during a turn, kept here so a failed try still combines them.
+    waiting: Vec<Work>,
     inbox: Receiver<Event>,
     events: Sender<Event>,
     outcome: Arc<Outcome>,
@@ -223,6 +225,24 @@ impl AgentMerge {
                     "{}: the merge agent failed ({reason}); starting another.",
                     lead.works[0].agent.0
                 ));
+                // A merge that left the list when its last message was answered goes back on it, so a clash on its files during the second try joins it.
+                {
+                    let mut open = lock(&self.open);
+                    if !open
+                        .iter()
+                        .any(|merge| Arc::ptr_eq(&merge.outcome, &lead.outcome))
+                    {
+                        open.push(Open {
+                            files: lead
+                                .works
+                                .iter()
+                                .flat_map(|work| work.files.iter().cloned())
+                                .collect(),
+                            events: lead.events.clone(),
+                            outcome: Arc::clone(&lead.outcome),
+                        });
+                    }
+                }
                 match self.attempt(lead) {
                     Ok(combined) => Ok(combined),
                     Err(Attempt::Stop(fault)) => Err(fault),
@@ -263,7 +283,13 @@ impl AgentMerge {
         // Git exits non-zero when the merge leaves conflict markers, which the agent is there to fix, so its status is not read.
         git_raw(
             folder_git(folder),
-            &["merge", "-q", "--no-ff", "--no-commit", &lead.works[0].work.0],
+            &[
+                "merge",
+                "-q",
+                "--no-ff",
+                "--no-commit",
+                &lead.works[0].work.0,
+            ],
             None,
         )
         .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))?;
@@ -300,7 +326,11 @@ impl AgentMerge {
         let mut checked: Vec<String> = unmerged
             .lines()
             .map(str::to_string)
-            .chain(lead.works.iter().flat_map(|work| work.files.iter().cloned()))
+            .chain(
+                lead.works
+                    .iter()
+                    .flat_map(|work| work.files.iter().cloned()),
+            )
             .collect();
         checked.sort();
         checked.dedup();
@@ -381,11 +411,25 @@ impl AgentMerge {
         ))
     }
 
-    /// The message that hands a clash joined after the agent started to it, so the agent folds it in and tests again.
-    fn fold_message(&self, folder: &Path, onto: &CommitId, work: &Work) -> Result<String, Attempt> {
-        let paragraph = self.paragraph(folder, onto, work)?;
+    /// The message that hands the clashes that arrived during one turn to the agent, so it folds them all in and tests again.
+    fn fold_message(
+        &self,
+        folder: &Path,
+        onto: &CommitId,
+        works: &[Work],
+    ) -> Result<String, Attempt> {
+        let mut paragraphs = Vec::new();
+        for work in works {
+            paragraphs.push(self.paragraph(folder, onto, work)?);
+        }
+        let opening = if works.len() == 1 {
+            "Another hand-in clashes in the same files."
+        } else {
+            "Other hand-ins clash in the same files."
+        };
         Ok(format!(
-            "Another hand-in clashes in the same files.\n\n{paragraph}\n\nRun the tests around it again and report each test you ran."
+            "{opening}\n\n{}\n\nRun the tests around it again and report each test you ran.",
+            paragraphs.join("\n\n")
         ))
     }
 
@@ -429,7 +473,7 @@ impl AgentMerge {
         Ok((tests, tokens, started.elapsed().as_secs()))
     }
 
-    /// Answers each result the agent prints, folds in each clash that arrives, and lets the agent go once every message is answered.
+    /// Sends the clashes that arrived during each turn as one message when the turn ends, and lets the agent go once every message is answered.
     fn converse(
         &self,
         folder: &Path,
@@ -440,7 +484,9 @@ impl AgentMerge {
         started: Instant,
     ) -> Result<(Vec<String>, u64), Attempt> {
         if !send_message(stdin, &first) {
-            return Err(Attempt::Failed("it could not be sent a message".to_string()));
+            return Err(Attempt::Failed(
+                "it could not be sent a message".to_string(),
+            ));
         }
         let mut sent = 1;
         let mut answered = 0;
@@ -465,14 +511,8 @@ impl AgentMerge {
                 Event::Ended => {
                     return Err(Attempt::Failed("it ended before it answered".to_string()));
                 }
-                Event::Fold(work) => {
-                    let text = self.fold_message(folder, &lead.onto, &work)?;
-                    lead.works.push(work);
-                    if !send_message(stdin, &text) {
-                        return Err(Attempt::Failed("it could not be sent a message".to_string()));
-                    }
-                    sent += 1;
-                }
+                // A message sent during a turn gets the turn's one result, so a clash waits for the turn to end.
+                Event::Fold(work) => lead.waiting.push(work),
                 Event::Line(text) => {
                     let Ok(answer) = serde_json::from_str::<Value>(&text) else {
                         continue;
@@ -494,24 +534,13 @@ impl AgentMerge {
                     if answered >= sent {
                         // The list is locked while the inbox is read, so no clash can join between the last look and the close.
                         let mut open = lock(&self.open);
-                        let mut folded = false;
                         while let Ok(next) = lead.inbox.try_recv() {
                             match next {
-                                Event::Fold(work) => {
-                                    let text = self.fold_message(folder, &lead.onto, &work)?;
-                                    lead.works.push(work);
-                                    if !send_message(stdin, &text) {
-                                        return Err(Attempt::Failed(
-                                            "it could not be sent a message".to_string(),
-                                        ));
-                                    }
-                                    sent += 1;
-                                    folded = true;
-                                }
+                                Event::Fold(work) => lead.waiting.push(work),
                                 other => lead.parked.push_back(other),
                             }
                         }
-                        if !folded {
+                        if lead.waiting.is_empty() {
                             open.retain(|merge| !Arc::ptr_eq(&merge.outcome, &lead.outcome));
                             drop(open);
                             // Closing the agent's input tells it that no more messages will come.
@@ -519,6 +548,16 @@ impl AgentMerge {
                             wait_end(child, started)?;
                             return Ok((tests, tokens));
                         }
+                        // The lock is let go before the message is written, since a full pipe can hold the write for a long time.
+                        drop(open);
+                        let text = self.fold_message(folder, &lead.onto, &lead.waiting)?;
+                        lead.works.append(&mut lead.waiting);
+                        if !send_message(stdin, &text) {
+                            return Err(Attempt::Failed(
+                                "it could not be sent a message".to_string(),
+                            ));
+                        }
+                        sent += 1;
                     }
                 }
             }
@@ -573,6 +612,7 @@ impl MergeStep for AgentMerge {
             inbox,
             events,
             outcome: Arc::clone(&outcome),
+            waiting: Vec::new(),
             parked: VecDeque::new(),
         };
         let result = self.run_merge(&mut lead);
@@ -844,9 +884,10 @@ fn send_message(stdin: &mut Option<ChildStdin>, text: &str) -> bool {
     }
 }
 
-/// Takes in each fold still waiting in the inbox, and drops the agent's own lines, since the try that read them has ended.
+/// Takes in each fold still waiting, in the inbox or for a turn to end, and drops the agent's own lines, since the try that read them has ended.
 fn keep_folds(lead: &mut Lead) {
     lead.parked.clear();
+    lead.works.append(&mut lead.waiting);
     while let Ok(event) = lead.inbox.try_recv() {
         if let Event::Fold(work) = event {
             lead.works.push(work);

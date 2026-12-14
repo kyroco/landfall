@@ -74,6 +74,10 @@ impl GitWork for HeldGit {
         Ok(merged)
     }
 
+    fn holds(&self, newer: &CommitId, older: &CommitId) -> Result<bool, Fault> {
+        self.inner.holds(newer, older)
+    }
+
     fn content(&self, at: &CommitId, path: &str) -> Result<Option<String>, Fault> {
         self.inner.content(at, path)
     }

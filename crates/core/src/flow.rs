@@ -318,6 +318,12 @@ impl Flow {
         let mut by_agent = false;
         let (landed, tip) = loop {
             let tip = self.parts.git.tip()?;
+            // Another thread already landed this combined work, so this agent's open work only closes.
+            if by_agent && self.parts.git.holds(&tip, &work)? {
+                let mut open = self.open_work();
+                self.close(&mut open, agent, None)?;
+                break (tip.clone(), tip);
+            }
             let merged = match self.parts.git.merge(&tip, &work)? {
                 Merge::Merged(merged) => merged,
                 // Only work git cannot merge as text goes to the merge step, so clean work never waits on it.
@@ -327,6 +333,10 @@ impl Flow {
                             // A retry must merge the combined commit, or a landing made meanwhile sends the same clash to another merge agent.
                             work = combined.clone();
                             by_agent = true;
+                            // A combined commit that misses the newest tip must merge onto it again, so it does not land as it is.
+                            if !self.parts.git.holds(&combined, &tip)? {
+                                continue;
+                            }
                             combined
                         }
                         Merge::Clash(files) => return self.tell_clash(agent, &tip, files),
@@ -510,19 +520,31 @@ impl Flow {
         let mut open = self.open_work();
         let moved = self.parts.git.move_shared(tip, merged)?;
         if moved == Move::Moved {
-            open.remove(agent);
-            forget_near(&mut open, agent);
             let landing = Landing {
                 agent: agent.clone(),
                 before: tip.clone(),
                 after: merged.clone(),
             };
+            self.close(&mut open, agent, Some(&landing))?;
+        }
+        Ok(moved)
+    }
+
+    /// Closes the agent's work once it is on the shared branch, and tells the other open works of a landing only when this call moved the branch.
+    fn close(
+        &self,
+        open: &mut BTreeMap<AgentName, OpenWork>,
+        agent: &AgentName,
+        landing: Option<&Landing>,
+    ) -> Result<(), Fault> {
+        open.remove(agent);
+        forget_near(open, agent);
+        if let Some(landing) = landing {
             for other in open.values_mut() {
                 other.landed_since.push(landing.clone());
             }
-            self.parts.work.keep(&open)?;
         }
-        Ok(moved)
+        self.parts.work.keep(open)
     }
 
     /// Answers the agent that said it was done with the clash, and keeps the

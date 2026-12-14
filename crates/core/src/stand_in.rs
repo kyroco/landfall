@@ -198,6 +198,11 @@ impl GitWork for StandInGit {
         ))
     }
 
+    fn holds(&self, newer: &CommitId, older: &CommitId) -> Result<bool, Fault> {
+        // The walk from `newer` starts with `newer` itself, so a commit holds itself.
+        Ok(self.ancestors(newer).contains(older))
+    }
+
     fn content(&self, at: &CommitId, path: &str) -> Result<Option<String>, Fault> {
         let files = self.files(at)?;
         if let Some(content) = files.get(path) {

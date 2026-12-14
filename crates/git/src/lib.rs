@@ -69,23 +69,6 @@ impl Git {
         repo.object_cache_size_if_unset(64 << 20);
         Held { repo, _turn: turn }
     }
-
-    /// Whether `newer` holds `older`, reached through any parent, so that
-    /// moving from one to the other loses no commit.
-    pub fn holds(&self, newer: &CommitId, older: &CommitId) -> Result<bool, Fault> {
-        let repo = self.repo();
-        let older = id(&repo, older)?;
-        for found in repo
-            .rev_walk([id(&repo, newer)?])
-            .all()
-            .map_err(fault("walk the history"))?
-        {
-            if found.map_err(fault("walk the history"))?.id == older {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
 }
 
 /// The repository, held for one call while no other call reads it.
@@ -184,6 +167,22 @@ impl GitWork for Git {
             .new_commit_as(landfall, landfall, message, tree, [onto, work])
             .map_err(fault("write the merge commit"))?;
         Ok(Merge::Merged(CommitId(merged.id.to_string())))
+    }
+
+    fn holds(&self, newer: &CommitId, older: &CommitId) -> Result<bool, Fault> {
+        let repo = self.repo();
+        let older = id(&repo, older)?;
+        // A rev walk starts from `newer` and yields it first, so a commit holds itself.
+        for found in repo
+            .rev_walk([id(&repo, newer)?])
+            .all()
+            .map_err(fault("walk the history"))?
+        {
+            if found.map_err(fault("walk the history"))?.id == older {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn content(&self, at: &CommitId, path: &str) -> Result<Option<String>, Fault> {

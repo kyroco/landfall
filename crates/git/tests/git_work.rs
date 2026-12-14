@@ -304,6 +304,10 @@ impl GitWork for Raced {
         self.inner.merge(onto, work)
     }
 
+    fn holds(&self, newer: &CommitId, older: &CommitId) -> Result<bool, Fault> {
+        self.inner.holds(newer, older)
+    }
+
     fn content(&self, at: &CommitId, path: &str) -> Result<Option<String>, Fault> {
         self.inner.content(at, path)
     }

@@ -1,8 +1,10 @@
 //! Landfall's merge part. When a hand-in clashes as text with work already on
 //! the shared branch, one merge agent combines the two in a folder of its own,
-//! and the commit it makes goes back to the server to land. The part keeps a
-//! bare git folder of its own, and brings commits into it only through the git
-//! part.
+//! and the commit it makes goes back to the server to land. After a clean
+//! landing on top of work that landed since its base, one check agent runs the
+//! tests the two changes could break together, and its record becomes a git
+//! note on the landing. The part keeps a bare git folder of its own, and brings
+//! commits into it only through the git part.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -12,7 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use landfall_core::{AgentName, CommitId, Fault, GitWork, Merge, MergeStep};
+use landfall_core::{AgentName, CommitId, Fault, GitWork, LandingCheck, Merge, MergeStep};
 use serde_json::Value;
 
 /// How long one merge agent may run before it is stopped.
@@ -46,6 +48,30 @@ const AGENT_ARGS: &[&str] = &[
     r#"{"type":"object","properties":{"tests_run":{"type":"array","items":{"type":"object","properties":{"command":{"type":"string"},"passed":{"type":"boolean"}},"required":["command","passed"]}}},"required":["tests_run"]}"#,
 ];
 
+/// The arguments of each check agent: the merge agent's, but with no tool that edits a file, since a check changes nothing.
+const CHECK_ARGS: &[&str] = &[
+    "-p",
+    "--model",
+    "haiku",
+    "--effort",
+    "high",
+    "--output-format",
+    "json",
+    "--no-session-persistence",
+    // The empty argument is real, and keeps the owner's own settings, hooks and plugins out.
+    "--setting-sources",
+    "",
+    "--strict-mcp-config",
+    "--permission-mode",
+    "dontAsk",
+    "--allowedTools",
+    "Bash Read Glob Grep",
+    "--disallowedTools",
+    "Bash(git push:*)",
+    "--json-schema",
+    r#"{"type":"object","properties":{"tests_run":{"type":"array","items":{"type":"object","properties":{"command":{"type":"string"},"passed":{"type":"boolean"}},"required":["command","passed"]}},"tests_in_repository":{"type":"integer"}},"required":["tests_run","tests_in_repository"]}"#,
+];
+
 /// Whether `program` can start a merge agent: Ok, or one sentence saying why not and what to do.
 pub fn ready(program: &str) -> Result<(), String> {
     // The sign-in status prints the owner's email, so its output is never read or kept.
@@ -62,7 +88,7 @@ pub fn ready(program: &str) -> Result<(), String> {
     }
 }
 
-/// The merge part that starts a Claude Code merge agent on a text clash.
+/// The merge part that starts a Claude Code merge agent on a text clash, and a check agent after a clean landing on new work.
 pub struct AgentMerge {
     program: String,
     store: PathBuf,
@@ -200,7 +226,7 @@ impl AgentMerge {
             "{} clashed with the shared branch in {listed}; a merge agent started on it.",
             agent.0
         ));
-        let (answer, secs) = run_agent(&self.program, folder, prompt)?;
+        let (answer, secs) = run_agent(&self.program, AGENT_ARGS, folder, prompt)?;
         // Git's list of clashed files is read before the add, since the add clears it.
         let unmerged = git_text(
             folder_git(folder),
@@ -312,11 +338,148 @@ impl MergeStep for AgentMerge {
     }
 }
 
-/// Starts the merge agent in `folder` with `prompt` on its standard input, and hands back its answer and the seconds it ran, or why it failed.
-fn run_agent(program: &str, folder: &Path, prompt: String) -> Result<(Value, u64), Attempt> {
+impl AgentMerge {
+    /// Makes a folder of its own at the landing, runs the check in it, and takes the folder away again whatever happened.
+    fn check_attempt(
+        &self,
+        agent: &AgentName,
+        onto: &CommitId,
+        work: &CommitId,
+        landed: &CommitId,
+        base: &CommitId,
+    ) -> Result<Option<String>, Attempt> {
+        let number = FOLDERS.fetch_add(1, Ordering::Relaxed);
+        let folder =
+            std::env::temp_dir().join(format!("landfall-check-{}-{number}", std::process::id()));
+        let checked = self.check_in(&folder, agent, onto, work, landed, base);
+        let path = folder.to_string_lossy().into_owned();
+        // The folder is taken away even when the check failed, so the next check starts clean.
+        let _ = git_raw(
+            store_git(&self.store),
+            &["worktree", "remove", "--force", &path],
+            None,
+        );
+        let _ = git_raw(store_git(&self.store), &["worktree", "prune"], None);
+        checked
+    }
+
+    /// Sets up the folder at the landing, runs the check agent in it, and hands back the record it wrote.
+    fn check_in(
+        &self,
+        folder: &Path,
+        agent: &AgentName,
+        onto: &CommitId,
+        work: &CommitId,
+        landed: &CommitId,
+        base: &CommitId,
+    ) -> Result<Option<String>, Attempt> {
+        let path = folder.to_string_lossy().into_owned();
+        git_run(
+            store_git(&self.store),
+            &["worktree", "add", "-q", "--detach", &path, &landed.0],
+            None,
+        )?;
+        let landed_history = history(folder, &format!("{}..{}", work.0, onto.0))?;
+        let handed_history = history(folder, &format!("{}..{}", onto.0, work.0))?;
+        let prompt = format!(
+            "You are Landfall's check agent. The work of agent {agent} has just landed on the shared branch by a clean merge, on top of work that landed after that work's base, and nobody has run the two together yet.\n\n\
+             This folder holds the shared branch as it landed, commit {landed}. The work's own change is `git diff {base} {work}`, and what landed since its base is `git diff {base} {onto}`.\n\n\
+             Read both changes, then run only the tests that the two changes could break together: not the whole suite, and not a test that only one of the changes touches. Change, commit and push nothing, since Landfall writes your report as a note on the landing. Report each test you ran as the command it ran and whether it passed, and how many tests the repository holds in all, as you counted them.\n\n\
+             What the work that landed since its base says it did and why:\n{landed_history}\n\n\
+             What the work just landed says it did and why:\n{handed_history}\n",
+            agent = agent.0,
+            landed = landed.0,
+            base = base.0,
+            work = work.0,
+            onto = onto.0,
+        );
+        (self.say)(&format!(
+            "{}: a check agent started on {}, since work landed after its base.",
+            agent.0, landed.0
+        ));
+        let (answer, secs) = run_agent(&self.program, CHECK_ARGS, folder, prompt)?;
+        let tests = tests_of(&answer);
+        let total = answer
+            .get("structured_output")
+            .and_then(|out| out.get("tests_in_repository"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let ran = if tests.is_empty() {
+            "no tests".to_string()
+        } else {
+            tests.join(", ")
+        };
+        (self.say)(&format!(
+            "{}: the check agent ran {ran}, {} of the {total} tests it counted in the repository (its own count, not checked by Landfall), in {secs} seconds, and used {} tokens.",
+            agent.0,
+            tests.len(),
+            tokens_of(&answer)
+        ));
+        let mut record = format!(
+            "Checked by Landfall's check agent after {} landed.\nWork: {}\nLanded since its base: {}..{}\nRan {} of the {total} tests the agent counted in the repository (its own count, not checked by Landfall):\n",
+            agent.0,
+            work.0,
+            base.0,
+            onto.0,
+            tests.len()
+        );
+        for test in &tests {
+            record.push_str(test);
+            record.push('\n');
+        }
+        Ok(Some(record))
+    }
+}
+
+impl LandingCheck for AgentMerge {
+    /// Checks `work` against the work that landed since its base, and hands back the record to note on `landed`, or nothing when no work landed since the base or the check did not finish.
+    fn check(
+        &self,
+        agent: &AgentName,
+        onto: &CommitId,
+        work: &CommitId,
+        landed: &CommitId,
+    ) -> Result<Option<String>, Fault> {
+        self.ensure_store(onto)?;
+        self.bring(onto, work)?;
+        {
+            let _bringing = lock(&self.bringing);
+            if !holds(&self.store, landed)? {
+                index_pack(&self.store, &self.git.pack(landed, Some(onto))?)?;
+            }
+        }
+        let base = CommitId(git_text(
+            store_git(&self.store),
+            &["merge-base", &onto.0, &work.0],
+        )?);
+        // The work already holds the shared commit, so nothing landed after its base and nothing needs checking.
+        if base.0 == onto.0 {
+            return Ok(None);
+        }
+        match self.check_attempt(agent, onto, work, landed, &base) {
+            Ok(record) => Ok(record),
+            Err(Attempt::Stop(fault)) => Err(fault),
+            Err(Attempt::Failed(reason)) => {
+                (self.say)(&format!(
+                    "{}: the check agent failed ({reason}), so nothing was noted on {}.",
+                    agent.0, landed.0
+                ));
+                Ok(None)
+            }
+        }
+    }
+}
+
+/// Starts the agent program with `args` in `folder` and `prompt` on its standard input, and hands back its answer and the seconds it ran, or why it failed.
+fn run_agent(
+    program: &str,
+    args: &[&str],
+    folder: &Path,
+    prompt: String,
+) -> Result<(Value, u64), Attempt> {
     let started = Instant::now();
     let mut child = Command::new(program)
-        .args(AGENT_ARGS)
+        .args(args)
         .current_dir(folder)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

@@ -240,16 +240,26 @@ fn serve(args: &[String]) -> Result<(), String> {
     let remote = landfall_door::remote::open(data, &url, &branch, git.clone()).map_err(|f| f.0)?;
     let files = Arc::new(landfall_door::remote::HandIns(remote.clone()));
     let runner = Arc::new(landfall_door::remote::ReportedChecks(remote.clone()));
-    // A text clash goes to a merge agent only when one can start here, since otherwise it is answered as a clash.
-    let merger: Arc<dyn landfall_core::MergeStep> = if agents.is_ok() {
-        Arc::new(landfall_merge::AgentMerge::new(
+    // The merge agent and the check agent both start only when claude can start here, since otherwise a text clash is answered as a clash and new work is not checked after landing.
+    let (merger, checker): (
+        Arc<dyn landfall_core::MergeStep>,
+        Arc<dyn landfall_core::LandingCheck>,
+    ) = if agents.is_ok() {
+        let agent = Arc::new(landfall_merge::AgentMerge::new(
             "claude".to_string(),
             data.join("merge.git"),
             git.clone(),
             landfall_door::remote::say,
-        ))
+        ));
+        let merger: Arc<dyn landfall_core::MergeStep> = agent.clone();
+        let checker: Arc<dyn landfall_core::LandingCheck> = agent;
+        (merger, checker)
     } else {
-        Arc::new(landfall_core::stand_in::StandInMergeStep)
+        let merger: Arc<dyn landfall_core::MergeStep> =
+            Arc::new(landfall_core::stand_in::StandInMergeStep);
+        let checker: Arc<dyn landfall_core::LandingCheck> =
+            Arc::new(landfall_core::stand_in::StandInLandingCheck);
+        (merger, checker)
     };
     let parts = Parts {
         git,
@@ -257,6 +267,7 @@ fn serve(args: &[String]) -> Result<(), String> {
         files,
         runner,
         merger,
+        checker,
         news: Arc::new(
             landfall_news::SqliteNews::open(&data.join("news.sqlite")).map_err(|f| f.0)?,
         ),

@@ -60,6 +60,8 @@ struct Remote {
     place: PathBuf,
     origin: PathBuf,
     helpers: Vec<Child>,
+    /// Where the server is in `helpers`, so a test can stop it and start it again.
+    server: Option<usize>,
 }
 
 impl Remote {
@@ -101,6 +103,7 @@ impl Remote {
             place,
             origin,
             helpers: vec![],
+            server: None,
         }
     }
 
@@ -178,7 +181,32 @@ impl Remote {
             .stderr(log)
             .spawn()
             .unwrap();
+        self.server = Some(self.helpers.len());
         self.helpers.push(serving);
+    }
+
+    /// Stops the server `serve` started, so agents' hand-ins get no answer while it is down.
+    fn stop_server(&mut self) {
+        let server = &mut self.helpers[self.server.expect("no server was started")];
+        server.kill().unwrap();
+        server.wait().unwrap();
+    }
+
+    /// Starts the server again in its own folder, so the hand-ins left waiting get their answers.
+    fn restart_server(&mut self) {
+        let log = fs::OpenOptions::new()
+            .append(true)
+            .open(self.place.join("server.log"))
+            .unwrap();
+        let serving = Command::new(SERVER)
+            .args(["serve", "--remote", "origin"])
+            .current_dir(self.place.join("server"))
+            .stdin(Stdio::null())
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
+            .spawn()
+            .unwrap();
+        self.helpers[self.server.expect("no server was started")] = serving;
     }
 
     /// The same remote, for a thread that plays the server, which never clears the test's folder.
@@ -187,6 +215,7 @@ impl Remote {
             place: self.place.clone(),
             origin: self.origin.clone(),
             helpers: vec![],
+            server: None,
         })
     }
 
@@ -1607,4 +1636,52 @@ fn land63_s5_a_released_claim_is_open_again_and_the_next_claim_wins_sha1() {
 #[test]
 fn land63_s5_a_released_claim_is_open_again_and_the_next_claim_wins_sha256() {
     land63_s5_a_released_claim_is_open_again_and_the_next_claim_wins("sha256");
+}
+
+// LAND-63 S5, fix: a release while the holder's fix has no answer yet keeps the claim, so the fix that lands still marks the red fixed.
+fn land63_a_release_waits_for_the_holders_fix_to_land(format: &str) {
+    let mut remote = Remote::with_checks(format, LAND63_CHECKS);
+    remote.serve();
+    let answer = land63_report(&remote, "broken");
+    assert_eq!(answer["answer"]["answer"], "reported", "{answer}");
+    let ada = remote.agent("claude/ada", 10);
+    let cy = remote.agent("claude/cy", 10);
+
+    let claimed = ada.ask_with("claim", "1");
+    assert_eq!(claimed.code, 0, "{}", claimed.text);
+    let folder = ada.start();
+    commit(&folder, "a.txt", "fixed\n");
+
+    // The server is down, so Ada's hand-in gets no answer and waits on her branch.
+    remote.stop_server();
+    let lost = ada.ask("done");
+    assert_ne!(lost.code, 0, "{}", lost.text);
+
+    // Cy releases Ada's claim while her fix has no answer yet, and the release gets none either.
+    let released = cy.ask_with("release", "claude/ada");
+    assert_ne!(released.code, 0, "{}", released.text);
+
+    // With the server back, Ada's hand-in is answered, and it lands her fix.
+    remote.restart_server();
+    let done = ada.ask("done");
+    assert_eq!(done.code, 0, "{}", done.text);
+    let landing = git(&remote.origin, &["rev-parse", "main"]);
+    assert!(done.text.contains(&landing), "{}", done.text);
+
+    // The landed fix marks red 1 fixed, so the claim was kept until the landing.
+    let kept = kept_reds(&remote);
+    let reds = kept.as_array().unwrap();
+    assert_eq!(reds.len(), 1, "{kept}");
+    assert_eq!(reds[0]["red"], 1, "{kept}");
+    assert_eq!(reds[0]["fixed"], landing, "{kept}");
+}
+
+#[test]
+fn land63_a_release_waits_for_the_holders_fix_to_land_sha1() {
+    land63_a_release_waits_for_the_holders_fix_to_land("sha1");
+}
+
+#[test]
+fn land63_a_release_waits_for_the_holders_fix_to_land_sha256() {
+    land63_a_release_waits_for_the_holders_fix_to_land("sha256");
 }

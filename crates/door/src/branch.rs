@@ -19,8 +19,8 @@ use landfall_core::{
 
 use crate::helper::{in_use, lock, read_given, write_given};
 use crate::remote::{
-    ANSWER, ANSWERS, CLAIM, ClaimReport, HAND_IN, HandIn, RED, REDS, REDS_FILE, RESULTS,
-    RESULTS_FILE, RedReport, Reported, TAKEN,
+    ANSWER, ANSWERS, CLAIM, ClaimReport, HAND_IN, HandIn, RED, REDS, REDS_FILE, RELEASE, RESULTS,
+    RESULTS_FILE, RedReport, ReleaseReport, Reported, TAKEN,
 };
 use crate::wire::{Ask, Back, CheckTold, Heard, RedTold, Said, Step, Told};
 
@@ -277,6 +277,24 @@ impl Remote {
             )
         })?;
         Ok(claim)
+    }
+
+    /// Releases every red `holder` holds on the shared commit `on` as a commit on the agent's branch, which the server answers as it answers a claim.
+    pub fn release(&self, on: &CommitId, holder: &str) -> Result<CommitId, String> {
+        let body = serde_json::to_string(&ReleaseReport {
+            holder: holder.to_string(),
+        })
+        .expect("plain values");
+        let release = self
+            .commit_on(on, &format!("{RELEASE}\n\n{body}\n"))
+            .map_err(|e| format!("The helper could not make the release ({e}); check that your folder is a git repository, then release the claims again."))?;
+        self.push_own(&release).map_err(|e| {
+            format!(
+                "The helper could not push the release to branch {} of the remote ({e}); check that this machine may push that branch, then release the claims again.",
+                self.branch
+            )
+        })?;
+        Ok(release)
     }
 
     /// Reports `red` on the shared commit `on` as a commit on the agent's branch, which the server answers as it answers a hand-in.
@@ -607,6 +625,7 @@ impl OnBranch {
             Ask::WaitForNews => self.wait(),
             Ask::Red { check } => self.red(check),
             Ask::Claim { red } => self.claim(red),
+            Ask::Release { holder } => self.release(holder),
         };
         let back = match answered {
             Ok(answer) => Back::Reply(Said {
@@ -971,6 +990,11 @@ impl OnBranch {
                             check: red.check,
                             by: by.clone(),
                         });
+                    } else if red.fixed.is_none() && red.claimed_by.is_none() && told_by.is_some() {
+                        news.push(Heard::RedReleased {
+                            red: red.red,
+                            check: red.check,
+                        });
                     }
                 }
             }
@@ -994,6 +1018,29 @@ impl OnBranch {
         else {
             return Err(format!(
                 "No Landfall server answered within {} seconds. Your claim is on branch {} of the remote, and a server answers it when it runs; claim the red again to read its answer.",
+                self.local.answer_wait.as_secs(),
+                self.remote.branch()
+            ));
+        };
+        Ok(said.answer)
+    }
+
+    /// Releases the claims `holder` holds on top of the shared branch without open work, since a release is a commit of its own, and gives the server's answer.
+    fn release(&self, holder: String) -> Result<Told, String> {
+        let _busy = lock(&self.busy);
+        if lock(&self.work).awaiting {
+            return Err("Your last hand-in has no answer yet, and a release takes its place on your branch; say done to read the answer, then release the claims again.".to_string());
+        }
+        let on = self.remote.fetch_shared()?;
+        let released = self.remote.release(&on, &holder)?;
+        // The branch holds the release now, not the hand-in, so a later done hands in again.
+        lock(&self.work).handed = None;
+        let Some(said) = self
+            .remote
+            .answer_to(&released, self.local.answer_wait, &mut || {})?
+        else {
+            return Err(format!(
+                "No Landfall server answered within {} seconds. Your release is on branch {} of the remote, and a server answers it when it runs; release the claims again to read its answer.",
                 self.local.answer_wait.as_secs(),
                 self.remote.branch()
             ));
@@ -1115,6 +1162,7 @@ fn ask_name(ask: &Ask) -> &'static str {
         Ask::WaitForNews => "wait for news",
         Ask::Red { .. } => "report a red",
         Ask::Claim { .. } => "claim a red",
+        Ask::Release { .. } => "release claims",
     }
 }
 

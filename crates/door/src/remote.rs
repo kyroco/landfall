@@ -48,6 +48,8 @@ pub const REDS: &str = "refs/landfall/reds";
 pub const REDS_FILE: &str = "reds.json";
 /// The subject of the commit on top of a branch that claims a red on the shared branch.
 pub const CLAIM: &str = "landfall: claim";
+/// The subject of the commit on top of a branch that lets go of every red its holder holds on the shared branch.
+pub const RELEASE: &str = "landfall: release";
 /// Where the notes are: one record per landing commit, written only by the server, so the door may force-push it.
 pub const NOTES: &str = "refs/notes/landfall";
 /// How often the remote is asked for its refs.
@@ -155,6 +157,12 @@ pub struct RedReport {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ClaimReport {
     pub red: u64,
+}
+
+/// The body of a release commit: the branch whose claims the agent lets go of.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ReleaseReport {
+    pub holder: String,
 }
 
 /// The door's own git folder and what it knows of the remote.
@@ -593,6 +601,12 @@ impl RemoteDoor {
                 reported = true;
                 continue;
             }
+            // A release is answered in the same round too, so the reds file goes out with it.
+            if subject == RELEASE {
+                self.take_release(flow, &branch, tip);
+                reported = true;
+                continue;
+            }
             if subject != HAND_IN || !lock(landing).insert(branch.clone()) {
                 continue;
             }
@@ -731,6 +745,52 @@ impl RemoteDoor {
         say(&line);
         Ok(Said {
             answer,
+            news: vec![],
+        })
+    }
+
+    /// Takes the release commit `release` on `branch` into the flow, and answers it on that branch.
+    fn take_release(&self, flow: &Flow, branch: &str, release: &str) {
+        let said = match self.release_said(flow, branch, release) {
+            Ok(said) => said,
+            Err(fault) => Said {
+                answer: Told::Refused {
+                    why: format!("the server could not release the claims: {fault}"),
+                },
+                news: vec![],
+            },
+        };
+        told(branch, &said);
+        let _ = self.remote.answer(branch, release, &said);
+    }
+
+    /// Reads the release in the commit `release`, lets go of the reds its holder holds
+    /// through the flow, and says which reds were released.
+    fn release_said(&self, flow: &Flow, branch: &str, release: &str) -> Result<Said, Fault> {
+        let remote = &self.remote;
+        let body = remote.text(&["log", "-1", "--format=%b", release])?;
+        let asked: ReleaseReport = serde_json::from_str(&body)
+            .map_err(|_| Fault("the release is not written as ADR-0033 says".to_string()))?;
+        let reds = flow.release_reds(&AgentName(asked.holder.clone()))?;
+        let numbers: Vec<u64> = reds.iter().map(|red| red.number).collect();
+        let listed = if numbers.is_empty() {
+            "none".to_string()
+        } else {
+            numbers
+                .iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        say(&format!(
+            "{branch} released the claims of {}: reds {listed}.",
+            asked.holder
+        ));
+        Ok(Said {
+            answer: Told::Released {
+                holder: asked.holder,
+                reds: numbers,
+            },
             news: vec![],
         })
     }

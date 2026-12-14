@@ -24,6 +24,10 @@ pub enum Ask {
     Claim {
         red: u64,
     },
+    /// A release of every red `holder` holds, `landfall release <branch>`.
+    Release {
+        holder: String,
+    },
 }
 
 /// What the helper hands back to the command line: the server's reply, or one
@@ -124,6 +128,11 @@ pub enum Told {
         red: u64,
         check: String,
         commit: String,
+    },
+    /// The reds `holder` held are open and unclaimed again.
+    Released {
+        holder: String,
+        reds: Vec<u64>,
     },
     Refused {
         why: String,
@@ -232,6 +241,11 @@ pub enum Heard {
         red: u64,
         check: String,
         commit: String,
+    },
+    /// A red told before is open and unclaimed again.
+    RedReleased {
+        red: u64,
+        check: String,
     },
 }
 

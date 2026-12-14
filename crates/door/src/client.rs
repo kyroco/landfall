@@ -147,6 +147,7 @@ fn render_said(said: &Said) -> (String, i32) {
             ),
             1,
         ),
+        Told::Released { holder, reds } => (release_told(holder, reds), 0),
         Told::Refused { why } => (format!("Refused: {why}.\n"), 1),
     };
     let news = match &said.answer {
@@ -274,6 +275,22 @@ fn open_for(seconds: u64) -> String {
     format!("{minutes} {word}")
 }
 
+/// The words for a release: the reds the holder held, each open and unclaimed again.
+fn release_told(holder: &str, reds: &[u64]) -> String {
+    if reds.is_empty() {
+        return format!("{holder} holds no open red, so nothing was released.\n");
+    }
+    let list = reds
+        .iter()
+        .map(|red| format!("red {red}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let verb = if reds.len() == 1 { "is" } else { "are" };
+    format!(
+        "Released: {list} held by {holder} {verb} open and unclaimed again, and every listener is told.\n"
+    )
+}
+
 fn render_news(heard: &Heard) -> String {
     match heard {
         Heard::Landed { commit } => format!("News: your work landed as commit {commit}.\n"),
@@ -299,6 +316,9 @@ fn render_news(heard: &Heard) -> String {
         Heard::RedFixed { red, check, commit } => {
             format!("News: red {red} (check {check}) is fixed by landing {commit}.\n")
         }
+        Heard::RedReleased { red, check } => format!(
+            "News: red {red} (check {check}) is open and unclaimed again; landfall claim {red} takes it.\n"
+        ),
         Heard::Clash { files, with } => format!(
             "News: your work and {} changed the same lines in {}, {}.\n",
             met(with),

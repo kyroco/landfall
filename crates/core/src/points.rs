@@ -309,6 +309,11 @@ pub trait NewsDesk: Send + Sync {
     fn fix_reds(&self, _agent: &AgentName, _commit: &CommitId) -> Result<(), Fault> {
         Ok(())
     }
+    /// Lets go of every red `holder` holds that is not fixed, so each is open and unclaimed again, and hands those reds back as they are after.
+    fn release_reds(&self, _holder: &AgentName) -> Result<Vec<KeptRed>, Fault> {
+        // A news desk that keeps no reds holds no claim to let go.
+        Ok(vec![])
+    }
 }
 
 /// One landing: who landed, and the shared branch's commit before and after it.

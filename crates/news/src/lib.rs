@@ -204,6 +204,45 @@ impl NewsDesk for SqliteNews {
             .map_err(|e| fault("mark a red fixed", e))?;
         Ok(())
     }
+
+    fn release_reds(&self, holder: &AgentName) -> Result<Vec<KeptRed>, Fault> {
+        // One transaction, so a red cannot be claimed between the list and the release.
+        let mut db = self.db();
+        let tx = db
+            .transaction()
+            .map_err(|e| fault("let go of a claim", e))?;
+        let numbers: Vec<i64> = {
+            let mut query = tx
+                .prepare(
+                    "SELECT number FROM reds
+                     WHERE claimed_by = ?1 AND fixed IS NULL ORDER BY number",
+                )
+                .map_err(|e| fault("let go of a claim", e))?;
+            query
+                .query_map(params![holder.0], |row| row.get(0))
+                .and_then(|rows| rows.collect())
+                .map_err(|e| fault("let go of a claim", e))?
+        };
+        tx.execute(
+            "UPDATE reds SET claimed_by = NULL WHERE claimed_by = ?1 AND fixed IS NULL",
+            params![holder.0],
+        )
+        .map_err(|e| fault("let go of a claim", e))?;
+        let mut rows: Vec<RedRow> = Vec::with_capacity(numbers.len());
+        for number in numbers {
+            let row = tx
+                .query_row(
+                    "SELECT number, check_name, printed, landings, since, claimed_by, fixed
+                     FROM reds WHERE number = ?1",
+                    params![number],
+                    red_row,
+                )
+                .map_err(|e| fault("let go of a claim", e))?;
+            rows.push(row);
+        }
+        tx.commit().map_err(|e| fault("let go of a claim", e))?;
+        rows.into_iter().map(red_from_row).collect()
+    }
 }
 
 fn red_row(row: &rusqlite::Row) -> rusqlite::Result<RedRow> {

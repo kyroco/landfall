@@ -586,6 +586,17 @@ impl NewsDesk for StandInNews {
         }
         Ok(())
     }
+
+    fn release_reds(&self, holder: &AgentName) -> Result<Vec<KeptRed>, Fault> {
+        let mut released = vec![];
+        for kept in lock(&self.reds).iter_mut() {
+            if kept.claimed.as_ref() == Some(holder) && kept.fixed.is_none() {
+                kept.claimed = None;
+                released.push(kept.clone());
+            }
+        }
+        Ok(released)
+    }
 }
 
 /// Keeps every agent's open work in memory.

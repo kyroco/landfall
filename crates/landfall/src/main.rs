@@ -12,16 +12,17 @@ use landfall_door::wire::{Ask, Back};
 mod notice;
 
 const USAGE: &str = "\
-landfall helper      start this first, in your clone, on your work branch
-landfall start       get a folder holding the newest shared branch
-landfall check       run the project's checks on your work
-landfall done        hand your work in
-landfall red <check> report a check that fails on the shared branch
-landfall claim <red> claim a red, so you are the one to fix it
-landfall state       see where your work is
-landfall wait        wait for news on your work
-landfall mcp         the five requests as MCP tools, for an agent
-landfall --version   show which version this is
+landfall helper           start this first, in your clone, on your work branch
+landfall start            get a folder holding the newest shared branch
+landfall check            run the project's checks on your work
+landfall done             hand your work in
+landfall red <check>      report a check that fails on the shared branch
+landfall claim <red>      claim a red, so you are the one to fix it
+landfall release <branch> let go of every red that branch holds, when its worker ended
+landfall state            see where your work is
+landfall wait             wait for news on your work
+landfall mcp              the five requests as MCP tools, for an agent
+landfall --version        show which version this is
 
 The server is landfall-server. For a command's flags: landfall <command> --help
 ";
@@ -37,8 +38,8 @@ landfall helper [--remote <name>] [--branch <name>] [--answer-wait <seconds>] [-
   --folders      where the agents' folders go (~/landfall)
   --socket       where agents reach the helper (LANDFALL_HELPER, else ~/.landfall/helper.sock)
 ",
-        "start" | "check" | "done" | "red" | "claim" | "state" | "wait" | "mcp" => "\
-landfall start | check [<name>] | done | red <check> | claim <red> | state | wait | mcp  [--socket <path>]
+        "start" | "check" | "done" | "red" | "claim" | "release" | "state" | "wait" | "mcp" => "\
+landfall start | check [<name>] | done | red <check> | claim <red> | release <branch> | state | wait | mcp  [--socket <path>]
   --socket  where the helper listens (LANDFALL_HELPER, else ~/.landfall/helper.sock)
 ",
         _ => return None,
@@ -83,7 +84,7 @@ fn main() -> ExitCode {
             notice::at_start("landfall", |sentence| eprintln!("{sentence}"));
             helper(&args[1..])
         }
-        "start" | "check" | "done" | "red" | "claim" | "state" | "wait" => {
+        "start" | "check" | "done" | "red" | "claim" | "release" | "state" | "wait" => {
             return request(command, &args[1..]);
         }
         "mcp" => {
@@ -203,6 +204,17 @@ fn request(command: &str, args: &[String]) -> ExitCode {
             None => {
                 eprintln!(
                     "landfall claim takes the number of a red, as landfall wait and landfall state give it."
+                );
+                return ExitCode::from(2);
+            }
+        },
+        "release" => match args.first().filter(|arg| !arg.starts_with("--")) {
+            Some(holder) => Ask::Release {
+                holder: holder.clone(),
+            },
+            None => {
+                eprintln!(
+                    "landfall release takes the work branch of the worker whose claims to let go."
                 );
                 return ExitCode::from(2);
             }

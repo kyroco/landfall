@@ -164,6 +164,11 @@ impl Flow {
             .ok_or_else(|| Fault(format!("there is no red {number}")))
     }
 
+    /// Lets go of every red `holder` holds that is not fixed, for whatever started that worker once it ends, so the next claim wins; no timer does this.
+    pub fn release_reds(&self, holder: &AgentName) -> Result<Vec<KeptRed>, Fault> {
+        self.parts.news.release_reds(holder)
+    }
+
     /// Every red, open and fixed, oldest first.
     pub fn reds(&self) -> Result<Vec<KeptRed>, Fault> {
         self.parts.news.reds()

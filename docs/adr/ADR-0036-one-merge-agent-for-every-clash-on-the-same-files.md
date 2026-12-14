@@ -31,7 +31,9 @@ The `claude` program, started with `--input-format stream-json`, reads one
 message per line on standard input and answers each in the same session,
 with the `--json-schema` answer for each message. This was checked on the
 real program on Haiku before this record: a second message sent after the
-first answer was answered in the same session.
+first answer was answered in the same session, and a second message sent
+while the first was still being worked on was taken into that turn, with one
+answer for both.
 
 ## Options Considered
 
@@ -59,15 +61,20 @@ first answer was answered in the same session.
    prompt on standard input with one message per work: the first holds what
    ADR-0032 Decision 3 gives, and each later one names the work's commit, the
    `git diff` that shows what it changed, and the full message of each of its
-   commits. Standard input stays open until every message has its answer and
-   no join is waiting; only then is the merge taken off the list, so a later
+   commits. A message that reaches `claude` while it is still working is
+   taken into that turn and answered with one result for both, so the server
+   sends a message only when the turn before it has answered, and the works
+   that joined during a turn go in one message after it. Standard input stays
+   open until every message has its answer and no join is waiting; only then is the merge taken off the list, so a later
    clash starts a merge of its own on top of this one, and nothing starts
    over. The limits of ADR-0032 Decision 4 are unchanged.
 3. Each answer gives the tests the agent ran for that message. The log line
    of ADR-0032 Decision 7 lists every one of them, with the tokens of every
    answer added up.
 4. A try that fails is replaced once, as ADR-0032 Decision 6 says, and the
-   second try starts with every work that joined so far. After the second
+   second try starts with every work that joined so far. The merge is put
+   back on the list for the second try, so a clash in the same files during
+   it joins it too. After the second
    failure, every hand-in in the merge is answered "not landed, needs a
    person", with the reason.
 5. The combined commit has the shared commit and every work as its parents,

@@ -1745,16 +1745,28 @@ fn land61_s1_a_clashing_agent_is_told_taken_and_state_says_landed(format: &str) 
     );
 
     fs::write(&go, "").unwrap();
+    // Wait for the merged work on the shared branch, since the server writes the landing in a round.
     let started = Instant::now();
-    let state = loop {
-        let said = two.ask("state");
-        assert_eq!(said.code, 0, "{}", said.text);
-        if has_line(&said.text, "Your last hand-in landed:") {
-            break said;
-        }
-        assert!(started.elapsed() < Duration::from_secs(60), "{}", said.text);
+    while git(&remote.origin, &["show", "main:a.txt"]) != "from one and two" {
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "the merged work never reached main:\n{}",
+            fs::read_to_string(remote.place.join("server.log")).unwrap_or_default()
+        );
         std::thread::sleep(Duration::from_millis(500));
-    };
+    }
+    // The server finds this hand-in in a round that comes after the landing was written, so any second answer to two's claim is already written by the time this hand-in lands.
+    let again = one.start();
+    commit(&again, "b.txt", "from one again\n");
+    let said = one.ask("done");
+    assert_eq!(said.code, 0, "{}", said.text);
+    let state = two.ask("state");
+    assert_eq!(state.code, 0, "{}", state.text);
+    assert!(
+        has_line(&state.text, "Your last hand-in landed:"),
+        "{}",
+        state.text
+    );
     let landed = line_starting(&state.text, "Your last hand-in landed:");
     let commit_id = landed
         .split("as commit ")

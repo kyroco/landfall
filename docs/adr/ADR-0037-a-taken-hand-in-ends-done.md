@@ -56,7 +56,8 @@ for it to do, it exits as success, and a later `landfall state` says
    hand-in, even after new work starts.
 4. A server that is down still writes nothing, so done still ends after 2
    minutes in that case, as before.
-5. The server answers each claim and red report once, by branch and commit.
+5. The server answers each claim, red report and release once, by branch
+   and commit.
    A merge agent's final answer names the hand-in, not a claim the agent
    made since, so without this the server took the claim as unanswered and
    answered it again over the landing, and state never said landed.

@@ -472,7 +472,7 @@ pub struct RemoteDoor {
     results: Arc<dyn ResultStore>,
     every: Duration,
     opening: String,
-    /// The red report and claim commits already answered, by branch, so a later answer on the same ref, such as a merge agent's, does not make one look unanswered; two agents' claims can be the same commit.
+    /// The red report, claim and release commits already answered, by branch, so a later answer on the same ref, such as a merge agent's, does not make one look unanswered; two agents' claims can be the same commit.
     told: Mutex<HashSet<(String, String)>>,
 }
 
@@ -636,7 +636,12 @@ impl RemoteDoor {
             }
             // A release is answered in the same round too, so the reds file goes out with it.
             if subject == RELEASE {
+                let answered = (branch.clone(), tip.to_string());
+                if lock(&self.told).contains(&answered) {
+                    continue;
+                }
                 self.take_release(flow, &branch, tip, &waiting);
+                lock(&self.told).insert(answered);
                 reported = true;
                 continue;
             }

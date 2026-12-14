@@ -42,7 +42,8 @@ each team's own harness listens and decides who does.
   any commit, whose subject is `landfall: red` and whose body, after one
   blank line, is `{"check": name, "printed": text, "landings": [commit ids]}`,
   pushed to a branch of their own. The answer comes on
-  `refs/landfall/answers/<branch>`.
+  `refs/landfall/answers/<branch>`. A report that names no landing is
+  refused.
 - Landfall's own check agent reports inside the server, with `Flow::report_red`.
 - A report of a check that already has an open red gives that red, and
   announces nothing new.

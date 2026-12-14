@@ -57,8 +57,10 @@ tests before main. Claiming a red, and a fix that marks it fixed, are LAND-63.
    `{"check": name, "printed": text, "landings": [commit ids]}`. The server
    takes it in the same round it takes hand-ins, calls `report_red`, and
    answers on `refs/landfall/answers/<branch>` as it answers a hand-in, with
-   `{"answer": "reported", "red": number, "check": name}`. A report is
-   answered once, and a stop and start reads the answer there.
+   `{"answer": "reported", "red": number, "check": name}`. A report that
+   names no landing is refused, since every listener is told where the red
+   was found. A report is answered once, and a stop and start reads the
+   answer there.
 3. **The announcement.** The server writes every open red to
    `refs/landfall/reds`: a commit with no parent whose one file, `reds.json`,
    is a list of `{"red": number, "check": name, "printed": text,

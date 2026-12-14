@@ -140,7 +140,6 @@ pub struct Reported {
 pub struct RedReport {
     pub check: String,
     pub printed: String,
-    #[serde(default)]
     pub landings: Vec<String>,
 }
 
@@ -634,6 +633,13 @@ impl RemoteDoor {
         let body = remote.text(&["log", "-1", "--format=%b", report])?;
         let red: RedReport = serde_json::from_str(&body)
             .map_err(|_| Fault("the red report is not written as ADR-0031 says".to_string()))?;
+        // Every listener is told where the red was found, so a report that names no landing has nothing to announce.
+        if red.landings.is_empty() {
+            return Err(Fault(
+                "the red report names no landing; list the shared commits the check failed on"
+                    .to_string(),
+            ));
+        }
         let check = red.check.clone();
         let kept = flow.report_red(Red {
             check: CheckName(red.check),

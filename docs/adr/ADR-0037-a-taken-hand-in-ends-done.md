@@ -61,6 +61,14 @@ for it to do, it exits as success, and a later `landfall state` says
    made since, so without this the server took the claim as unanswered and
    answered it again over the landing, and state never said landed.
 
+Limit, left as it is by Robert, December 13, 2026, about 9:15 PM Eastern:
+"61 land as is". Each branch has one answer ref. A claim or red report from
+the same branch that reaches the server within about one server round (2
+seconds) before a merge agent's final answer is written is answered after
+it, and that answer replaces the final one, so state keeps saying the work
+is with a merge agent though it landed. Only an agent that starts a new task
+on the same branch during a merge can do this; the landed work is never lost.
+
 This revises ADR-0032 Decision 10.
 
 ## Rationale

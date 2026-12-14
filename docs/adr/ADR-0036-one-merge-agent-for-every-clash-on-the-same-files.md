@@ -65,9 +65,16 @@ answer for both.
    taken into that turn and answered with one result for both, so the server
    sends a message only when the turn before it has answered, and the works
    that joined during a turn go in one message after it. Standard input stays
-   open until every message has its answer and no join is waiting; only then is the merge taken off the list, so a later
-   clash starts a merge of its own on top of this one, and nothing starts
-   over. The limits of ADR-0032 Decision 4 are unchanged.
+   open until every message has its answer and no join is waiting; only
+   then is the merge taken off the list, so a later clash starts a merge of
+   its own on top of this one, and nothing starts over. A clash that comes
+   after the last answer and before the combined work lands, under a second
+   in a real run on December 13, 2026, also starts a merge of its own, on the
+   shared branch as it was, and its work is merged again once this one
+   lands. That costs one extra agent run and loses nothing. Robert accepted
+   it on December 13, 2026, about 9:10 PM Eastern, asked "Is an extra merge
+   agent run, for a clash in the last second before a merge lands,
+   acceptable?": "yes". The limits of ADR-0032 Decision 4 are unchanged.
 3. Each answer gives the tests the agent ran for that message. The log line
    of ADR-0032 Decision 7 lists every one of them, with the tokens of every
    answer added up.

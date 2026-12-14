@@ -20,6 +20,10 @@ pub enum Ask {
     Red {
         check: String,
     },
+    /// A claim of red `red` by the agent, `landfall claim <red>`.
+    Claim {
+        red: u64,
+    },
 }
 
 /// What the helper hands back to the command line: the server's reply, or one
@@ -104,6 +108,23 @@ pub enum Told {
         red: u64,
         check: String,
     },
+    /// The asker now holds red `red`.
+    Claimed {
+        red: u64,
+        check: String,
+    },
+    /// Someone else holds red `red`.
+    Taken {
+        red: u64,
+        check: String,
+        by: String,
+    },
+    /// A landing fixed red `red`, so no claim was taken.
+    AlreadyFixed {
+        red: u64,
+        check: String,
+        commit: String,
+    },
     Refused {
         why: String,
     },
@@ -128,6 +149,12 @@ pub struct RedTold {
     pub landings: Vec<String>,
     /// When it was reported, in seconds since 1970.
     pub since: u64,
+    /// The branch that holds it, when one does.
+    #[serde(default)]
+    pub claimed_by: Option<String>,
+    /// The landing that fixed it, once one has.
+    #[serde(default)]
+    pub fixed: Option<String>,
 }
 
 impl From<KeptRed> for RedTold {
@@ -143,7 +170,31 @@ impl From<KeptRed> for RedTold {
                 .map(|commit| commit.0)
                 .collect(),
             since: kept.since,
+            claimed_by: kept.claimed.map(|agent| agent.0),
+            fixed: kept.fixed.map(|commit| commit.0),
         }
+    }
+}
+
+/// The answer to a claim by `asker`, read from the red as it stands after the claim.
+pub fn claim_told(kept: KeptRed, asker: &str) -> Told {
+    let red = kept.number;
+    let check = kept.red.check.0;
+    match (kept.fixed, kept.claimed) {
+        (Some(commit), _) => Told::AlreadyFixed {
+            red,
+            check,
+            commit: commit.0,
+        },
+        (None, Some(by)) if by.0 == asker => Told::Claimed { red, check },
+        (None, Some(by)) => Told::Taken {
+            red,
+            check,
+            by: by.0,
+        },
+        (None, None) => Told::Refused {
+            why: "the server did not take the claim".to_string(),
+        },
     }
 }
 
@@ -170,6 +221,18 @@ pub enum Heard {
     },
     /// A red on the shared branch, announced to every listener.
     Red(RedTold),
+    /// A red told before is now held by `by`.
+    RedClaimed {
+        red: u64,
+        check: String,
+        by: String,
+    },
+    /// A red told before is now fixed by the landing `commit`.
+    RedFixed {
+        red: u64,
+        check: String,
+        commit: String,
+    },
 }
 
 fn names(agents: Vec<AgentName>) -> Vec<String> {

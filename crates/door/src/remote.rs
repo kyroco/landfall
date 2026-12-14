@@ -2,8 +2,8 @@
 //! already has, and writes each answer back there (ADR-0024). Every 2 seconds
 //! it asks the remote for its refs with git, fetches the branches when one
 //! changed, and lands each branch whose newest commit is a hand-in. It also
-//! takes each red report on a branch and writes every open red to
-//! `refs/landfall/reds` (ADR-0031). It keeps a bare git folder of its own and
+//! takes each red report and each claim of a red on a branch, and writes every
+//! open red to `refs/landfall/reds` (ADR-0031, ADR-0033). It keeps a bare git folder of its own and
 //! is the only thing that touches it; the server's repository is reached only
 //! through `GitWork`, by git packs.
 //!
@@ -26,7 +26,7 @@ use landfall_core::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::wire::{Ran, RedTold, Said, Told};
+use crate::wire::{Ran, RedTold, Said, Told, claim_told};
 
 /// The subject of the commit on top of an agent's work that hands it in.
 pub const HAND_IN: &str = "landfall: hand in";
@@ -46,6 +46,8 @@ pub const RED: &str = "landfall: red";
 pub const REDS: &str = "refs/landfall/reds";
 /// The name of that file.
 pub const REDS_FILE: &str = "reds.json";
+/// The subject of the commit on top of a branch that claims a red on the shared branch.
+pub const CLAIM: &str = "landfall: claim";
 /// How often the remote is asked for its refs.
 pub const EVERY: Duration = Duration::from_secs(2);
 /// How long a hand-in's work may run before the agent is told it is taken: a clean landing takes about a second, so only a merge agent's work outlasts this.
@@ -145,6 +147,12 @@ pub struct RedReport {
     pub check: String,
     pub printed: String,
     pub landings: Vec<String>,
+}
+
+/// The body of a claim commit: the number of the red the agent claims.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ClaimReport {
+    pub red: u64,
 }
 
 /// The door's own git folder and what it knows of the remote.
@@ -541,6 +549,12 @@ impl RemoteDoor {
                 reported = true;
                 continue;
             }
+            // A claim is answered here too, in the same round as a red report.
+            if subject == CLAIM {
+                self.take_claim(flow, &branch, tip);
+                reported = true;
+                continue;
+            }
             if subject != HAND_IN || !lock(landing).insert(branch.clone()) {
                 continue;
             }
@@ -647,6 +661,42 @@ impl RemoteDoor {
         let _ = self.remote.answer(branch, report, &said);
     }
 
+    /// Takes the claim commit `claim` on `branch` into the flow, and answers it on that branch.
+    fn take_claim(&self, flow: &Flow, branch: &str, claim: &str) {
+        let said = match self.claim_said(flow, branch, claim) {
+            Ok(said) => said,
+            Err(fault) => Said {
+                answer: Told::Refused {
+                    why: format!("the server could not take the claim: {fault}"),
+                },
+                news: vec![],
+            },
+        };
+        told(branch, &said);
+        let _ = self.remote.answer(branch, claim, &said);
+    }
+
+    /// Reads the claim in the commit `claim`, gives the red to `branch` through the flow,
+    /// and says whether it won.
+    fn claim_said(&self, flow: &Flow, branch: &str, claim: &str) -> Result<Said, Fault> {
+        let remote = &self.remote;
+        let body = remote.text(&["log", "-1", "--format=%b", claim])?;
+        let asked: ClaimReport = serde_json::from_str(&body)
+            .map_err(|_| Fault("the claim is not written as ADR-0033 says".to_string()))?;
+        let kept = flow.claim_red(&AgentName(branch.to_string()), asked.red)?;
+        let number = kept.number;
+        let answer = claim_told(kept, branch);
+        let line = match &answer {
+            Told::Claimed { .. } => format!("{branch} won red {number}."),
+            _ => format!("{branch} did not win red {number}."),
+        };
+        say(&line);
+        Ok(Said {
+            answer,
+            news: vec![],
+        })
+    }
+
     /// Reads the red report in the commit `report`, keeps it through the flow,
     /// and says which red it became.
     fn red_said(&self, flow: &Flow, branch: &str, report: &str) -> Result<Said, Fault> {
@@ -708,6 +758,8 @@ impl RemoteDoor {
         });
         told(branch, &said);
         if remote.answer(branch, hand_in, &said).is_ok() {
+            // A landing may fix a red, and the fix goes out with the landing's answer.
+            let _ = self.announce(flow);
             // A push that fails now is tried again next round.
             let _ = remote.publish();
         }

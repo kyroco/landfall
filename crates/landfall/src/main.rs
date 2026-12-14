@@ -17,6 +17,7 @@ landfall start       get a folder holding the newest shared branch
 landfall check       run the project's checks on your work
 landfall done        hand your work in
 landfall red <check> report a check that fails on the shared branch
+landfall claim <red> claim a red, so you are the one to fix it
 landfall state       see where your work is
 landfall wait        wait for news on your work
 landfall mcp         the five requests as MCP tools, for an agent
@@ -36,8 +37,8 @@ landfall helper [--remote <name>] [--branch <name>] [--answer-wait <seconds>] [-
   --folders      where the agents' folders go (~/landfall)
   --socket       where agents reach the helper (LANDFALL_HELPER, else ~/.landfall/helper.sock)
 ",
-        "start" | "check" | "done" | "red" | "state" | "wait" | "mcp" => "\
-landfall start | check [<name>] | done | red <check> | state | wait | mcp  [--socket <path>]
+        "start" | "check" | "done" | "red" | "claim" | "state" | "wait" | "mcp" => "\
+landfall start | check [<name>] | done | red <check> | claim <red> | state | wait | mcp  [--socket <path>]
   --socket  where the helper listens (LANDFALL_HELPER, else ~/.landfall/helper.sock)
 ",
         _ => return None,
@@ -82,7 +83,7 @@ fn main() -> ExitCode {
             notice::at_start("landfall", |sentence| eprintln!("{sentence}"));
             helper(&args[1..])
         }
-        "start" | "check" | "done" | "red" | "state" | "wait" => {
+        "start" | "check" | "done" | "red" | "claim" | "state" | "wait" => {
             return request(command, &args[1..]);
         }
         "mcp" => {
@@ -193,6 +194,15 @@ fn request(command: &str, args: &[String]) -> ExitCode {
             None => {
                 eprintln!(
                     "landfall red takes the name of the check that fails, as landfall check names it."
+                );
+                return ExitCode::from(2);
+            }
+        },
+        "claim" => match args.first().and_then(|arg| arg.parse().ok()) {
+            Some(red) => Ask::Claim { red },
+            None => {
+                eprintln!(
+                    "landfall claim takes the number of a red, as landfall wait and landfall state give it."
                 );
                 return ExitCode::from(2);
             }

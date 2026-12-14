@@ -19,8 +19,8 @@ use landfall_core::{
 
 use crate::helper::{in_use, lock, read_given, write_given};
 use crate::remote::{
-    ANSWER, ANSWERS, HAND_IN, HandIn, RED, REDS, REDS_FILE, RESULTS, RESULTS_FILE, RedReport,
-    Reported, TAKEN,
+    ANSWER, ANSWERS, CLAIM, ClaimReport, HAND_IN, HandIn, RED, REDS, REDS_FILE, RESULTS,
+    RESULTS_FILE, RedReport, Reported, TAKEN,
 };
 use crate::wire::{Ask, Back, CheckTold, Heard, RedTold, Said, Step, Told};
 
@@ -262,6 +262,21 @@ impl Remote {
             )
         })?;
         Ok(hand_in)
+    }
+
+    /// Claims red `red` on the shared commit `on` as a commit on the agent's branch, which the server answers as it answers a report.
+    pub fn claim(&self, on: &CommitId, red: u64) -> Result<CommitId, String> {
+        let body = serde_json::to_string(&ClaimReport { red }).expect("plain values");
+        let claim = self
+            .commit_on(on, &format!("{CLAIM}\n\n{body}\n"))
+            .map_err(|e| format!("The helper could not make the claim ({e}); check that your folder is a git repository, then claim the red again."))?;
+        self.push_own(&claim).map_err(|e| {
+            format!(
+                "The helper could not push the claim to branch {} of the remote ({e}); check that this machine may push that branch, then claim the red again.",
+                self.branch
+            )
+        })?;
+        Ok(claim)
     }
 
     /// Reports `red` on the shared commit `on` as a commit on the agent's branch, which the server answers as it answers a hand-in.
@@ -509,8 +524,8 @@ struct Work {
     landed: Option<CommitId>,
     /// The printed output of each check's last failing run here, by check name.
     failed: BTreeMap<String, String>,
-    /// The numbers of the reds this helper has already told.
-    told_reds: BTreeSet<u64>,
+    /// Each red's holder and fix as this helper last told them, by the red's number.
+    told_reds: BTreeMap<u64, (Option<String>, Option<String>)>,
     /// The open reds as last read, with the id of the reds ref on the remote they were read at.
     reds: Option<(String, Vec<RedTold>)>,
     /// Whether the last hand-in was pushed and its answer is not read yet.
@@ -591,6 +606,7 @@ impl OnBranch {
             Ask::State => self.state(),
             Ask::WaitForNews => self.wait(),
             Ask::Red { check } => self.red(check),
+            Ask::Claim { red } => self.claim(red),
         };
         let back = match answered {
             Ok(answer) => Back::Reply(Said {
@@ -926,17 +942,60 @@ impl OnBranch {
         Ok(reds)
     }
 
-    /// The open reds this helper has not told yet, each as news, and marks each as told.
+    /// The news of each open red as it has changed since this helper last told it,
+    /// a red new to it, a claim, or a fix, and marks each as told in its new state.
     fn untold_reds(&self, listed: Option<&str>) -> Result<Vec<Heard>, String> {
         let open = self.open_reds(listed)?;
         let mut work = lock(&self.work);
         let mut news = vec![];
         for red in open {
-            if work.told_reds.insert(red.red) {
-                news.push(Heard::Red(red));
+            let now = (red.claimed_by.clone(), red.fixed.clone());
+            match work.told_reds.insert(red.red, now) {
+                // A red fixed before this helper first saw it is not news.
+                None if red.fixed.is_none() => news.push(Heard::Red(red)),
+                None => {}
+                Some((told_by, told_fixed)) => {
+                    if let Some(commit) = &red.fixed
+                        && told_fixed.as_ref() != Some(commit)
+                    {
+                        news.push(Heard::RedFixed {
+                            red: red.red,
+                            check: red.check,
+                            commit: commit.clone(),
+                        });
+                    } else if let Some(by) = &red.claimed_by
+                        && told_by.as_ref() != Some(by)
+                    {
+                        news.push(Heard::RedClaimed {
+                            red: red.red,
+                            check: red.check,
+                            by: by.clone(),
+                        });
+                    }
+                }
             }
         }
         Ok(news)
+    }
+
+    /// Claims `red` on top of the shared branch without open work, since a claim is a commit of its own, and gives the server's answer.
+    fn claim(&self, red: u64) -> Result<Told, String> {
+        let _busy = lock(&self.busy);
+        if lock(&self.work).awaiting {
+            return Err("Your last hand-in has no answer yet, and a claim takes its place on your branch; say done to read the answer, then claim the red again.".to_string());
+        }
+        let on = self.remote.fetch_shared()?;
+        let claimed = self.remote.claim(&on, red)?;
+        // The branch holds the claim now, not the hand-in, so a later done hands in again.
+        lock(&self.work).handed = None;
+        let Some(said) = self.remote.answer_to(&claimed, self.local.answer_wait)? else {
+            return Err(format!(
+                "No Landfall server answered within {} seconds. Your claim is on branch {} of the remote, and a server answers it when it runs; claim the red again to read its answer.",
+                self.local.answer_wait.as_secs(),
+                self.remote.branch()
+            ));
+        };
+        Ok(said.answer)
     }
 
     fn state(&self) -> Result<Told, String> {
@@ -1052,6 +1111,7 @@ fn ask_name(ask: &Ask) -> &'static str {
         Ask::State => "see the state",
         Ask::WaitForNews => "wait for news",
         Ask::Red { .. } => "report a red",
+        Ask::Claim { .. } => "claim a red",
     }
 }
 

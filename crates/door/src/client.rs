@@ -129,6 +129,24 @@ fn render_said(said: &Said) -> (String, i32) {
             ),
             0,
         ),
+        Told::Claimed { red, check } => (
+            format!(
+                "Claimed: red {red} (check {check}) is yours to fix, and every listener is told you have it. Hand the fix in with landfall done.\n"
+            ),
+            0,
+        ),
+        Told::Taken { red, check, by } => (
+            format!(
+                "Taken: red {red} (check {check}) is already claimed by {by}; leave it to them.\n"
+            ),
+            1,
+        ),
+        Told::AlreadyFixed { red, check, commit } => (
+            format!(
+                "Already fixed: red {red} (check {check}) was fixed by landing {commit}; run landfall start for a folder that holds the fix.\n"
+            ),
+            1,
+        ),
         Told::Refused { why } => (format!("Refused: {why}.\n"), 1),
     };
     let news = match &said.answer {
@@ -215,21 +233,34 @@ fn render_state(
     out
 }
 
-/// One line for each open red, or one line saying the shared branch has none.
+/// One line for each red, and a line saying the shared branch has no open red when none is open.
 fn render_reds(reds: &[RedTold], now: u64) -> String {
-    if reds.is_empty() {
-        return "The shared branch has no open red.\n".to_string();
+    let mut out = String::new();
+    if reds.iter().all(|red| red.fixed.is_some()) {
+        out.push_str("The shared branch has no open red.\n");
     }
-    reds.iter()
-        .map(|red| {
-            format!(
+    for red in reds {
+        let line = match (&red.fixed, &red.claimed_by) {
+            (Some(commit), _) => format!(
+                "Red {}: check {} was fixed by landing {commit}.\n",
+                red.red, red.check
+            ),
+            (None, Some(by)) => format!(
+                "Red {}: check {} fails on the shared branch; claimed by {by}, open for {}.\n",
+                red.red,
+                red.check,
+                open_for(now.saturating_sub(red.since))
+            ),
+            (None, None) => format!(
                 "Red {}: check {} fails on the shared branch; open and unclaimed for {}.\n",
                 red.red,
                 red.check,
                 open_for(now.saturating_sub(red.since))
-            )
-        })
-        .collect()
+            ),
+        };
+        out.push_str(&line);
+    }
+    out
 }
 
 /// How long a red has been open: whole seconds under two minutes, else whole minutes.
@@ -246,13 +277,28 @@ fn open_for(seconds: u64) -> String {
 fn render_news(heard: &Heard) -> String {
     match heard {
         Heard::Landed { commit } => format!("News: your work landed as commit {commit}.\n"),
-        Heard::Red(red) => format!(
-            "News: red {} on the shared branch: check {} fails there, found on {}. It printed:\n{}Landfall starts no agent to fix it; your own harness decides who does.\n",
-            red.red,
-            red.check,
-            red.landings.join(", "),
-            indent(&red.printed)
-        ),
+        Heard::Red(red) => {
+            let holder = match &red.claimed_by {
+                Some(by) => format!("{by} has claimed it.\n"),
+                None => format!(
+                    "Nobody has claimed it; landfall claim {} takes it. Landfall starts no agent to fix it; your own harness decides who does.\n",
+                    red.red
+                ),
+            };
+            format!(
+                "News: red {} on the shared branch: check {} fails there, found on {}. It printed:\n{}{holder}",
+                red.red,
+                red.check,
+                red.landings.join(", "),
+                indent(&red.printed)
+            )
+        }
+        Heard::RedClaimed { red, check, by } => {
+            format!("News: red {red} (check {check}) is claimed by {by}.\n")
+        }
+        Heard::RedFixed { red, check, commit } => {
+            format!("News: red {red} (check {check}) is fixed by landing {commit}.\n")
+        }
         Heard::Clash { files, with } => format!(
             "News: your work and {} changed the same lines in {}, {}.\n",
             met(with),

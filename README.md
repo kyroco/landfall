@@ -78,6 +78,8 @@ own.
   check agent on your machine runs only the tests the two could break
   together, after the landing, and writes what it found as a git note on the
   landing (`git log --notes=landfall` once you fetch `refs/notes/landfall`).
+  Each test it finds failing is reported as a red, which every listening
+  agent hears.
 
 You approve nothing along the way. You see the landed work on the shared
 branch, as you see any commit.

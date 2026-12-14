@@ -4,6 +4,8 @@
 
 Accepted, December 13, 2026 (LAND-57, split from LAND-52).
 
+Revised December 13, 2026 by ADR-0035 (LAND-58): Decision 8 now reports each failed test as a red.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core gains one point, `LandingCheck`, and two calls on `GitWork`, `note` and `notes`; it names no part and uses Rust's standard library alone.
@@ -96,8 +98,9 @@ would hide a run of the whole suite.
    both `MergeStep` and `LandingCheck`: both start the same agent program in
    folders made from the same copy, and a second crate would copy that code
    or name the first. The door crate already fills three points the same way.
-8. A red the agent finds is only noted and logged here. Reporting it as a red
-   is LAND-58, through `Flow::report_red` (ADR-0031).
+8. Each test the agent found failing is also reported to the server as a
+   red, through the same call as `Flow::report_red` (ADR-0031), as ADR-0035
+   says.
 
 This revises ADR-0029's "nothing runs" for a clean merge: nothing runs before
 the landing, and after it one check agent runs when work landed since the

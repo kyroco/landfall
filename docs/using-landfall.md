@@ -35,7 +35,10 @@ The README gets you from nothing to a first landing. This page has the rest.
    note on the landing commit, on `refs/notes/landfall`. Read it with
    `git fetch origin refs/notes/landfall:refs/notes/landfall` and
    `git log --notes=landfall`. The server's log says the same, and that the
-   total is the agent's own count (ADR-0034).
+   total is the agent's own count (ADR-0034). Each test it found failing,
+   whether the two changes broke it or it was red already, is also reported
+   as a red on the shared branch, with what it printed and the two landings
+   it compared (ADR-0035).
 
 The merge agent needs `claude` installed and signed in on the Mac that runs
 the server. If it is not, `landfall-server start` says so in one sentence, and
@@ -61,7 +64,8 @@ each team's own harness listens and decides who does.
   pushed to a branch of their own. The answer comes on
   `refs/landfall/answers/<branch>`. A report that names no landing is
   refused.
-- Landfall's own check agent reports inside the server, with `Flow::report_red`.
+- Landfall's own check agent reports each test it found failing inside the
+  server, through the same call as `Flow::report_red` (ADR-0035).
 - A report of a check that already has an open red gives that red, and
   announces nothing new.
 - The server writes every red to `refs/landfall/reds`, one file,

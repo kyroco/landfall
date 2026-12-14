@@ -1544,3 +1544,67 @@ fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed_sha1() {
 fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed_sha256() {
     land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed("sha256");
 }
+
+// LAND-63 S5: a red whose claimer ends without a fix is open and unclaimed again, and the next claim wins.
+fn land63_s5_a_released_claim_is_open_again_and_the_next_claim_wins(format: &str) {
+    let mut remote = Remote::with_checks(format, LAND63_CHECKS);
+    remote.serve();
+    let answer = land63_report(&remote, "broken");
+    assert_eq!(answer["answer"]["answer"], "reported", "{answer}");
+    let ada = remote.agent("claude/ada", 60);
+    let bo = remote.agent("claude/bo", 60);
+    let cy = remote.agent("claude/cy", 60);
+    bo.start();
+
+    // Bo listens first, so it has been told about red 1 before anyone claims it.
+    let start = "News: red 1 on the shared branch: check broken fails there";
+    let told = bo.ask("wait");
+    assert_eq!(told.code, 0, "{}", told.text);
+    assert!(has_line(&told.text, start), "{}", told.text);
+
+    // Ada claims red 1, and Bo's next wait hears who holds it.
+    let claimed = ada.ask_with("claim", "1");
+    assert_eq!(claimed.code, 0, "{}", claimed.text);
+    let start = "News: red 1 (check broken) is claimed by claude/ada";
+    let heard = bo.ask("wait");
+    assert_eq!(heard.code, 0, "{}", heard.text);
+    assert!(has_line(&heard.text, start), "{}", heard.text);
+
+    // Ada's worker ends without a fix, and whatever started it releases its claim.
+    remote.stop_helper(&ada);
+    let released = cy.ask_with("release", "claude/ada");
+    assert_eq!(released.code, 0, "{}", released.text);
+    assert!(released.text.contains("red 1"), "{}", released.text);
+
+    // The remote keeps red 1 open, with no holder and no fix.
+    let kept = kept_reds(&remote);
+    let reds = kept.as_array().unwrap();
+    assert_eq!(reds.len(), 1, "{kept}");
+    assert_eq!(reds[0]["red"], 1, "{kept}");
+    assert!(reds[0]["claimed_by"].is_null(), "{kept}");
+    assert!(reds[0]["fixed"].is_null(), "{kept}");
+
+    // Bo hears that red 1 is open and unclaimed again.
+    let start = "News: red 1 (check broken) is open and unclaimed again";
+    let freed = bo.ask("wait");
+    assert_eq!(freed.code, 0, "{}", freed.text);
+    assert!(has_line(&freed.text, start), "{}", freed.text);
+
+    // The next claim on red 1 wins, and the remote keeps Bo as its holder.
+    let next = bo.ask_with("claim", "1");
+    assert_eq!(next.code, 0, "{}", next.text);
+    assert!(next.text.contains("Claimed"), "{}", next.text);
+    let kept = kept_reds(&remote);
+    let reds = kept.as_array().unwrap();
+    assert_eq!(reds[0]["claimed_by"], "claude/bo", "{kept}");
+}
+
+#[test]
+fn land63_s5_a_released_claim_is_open_again_and_the_next_claim_wins_sha1() {
+    land63_s5_a_released_claim_is_open_again_and_the_next_claim_wins("sha1");
+}
+
+#[test]
+fn land63_s5_a_released_claim_is_open_again_and_the_next_claim_wins_sha256() {
+    land63_s5_a_released_claim_is_open_again_and_the_next_claim_wins("sha256");
+}

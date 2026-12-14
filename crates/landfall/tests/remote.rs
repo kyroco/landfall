@@ -666,7 +666,7 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
     change(&three, "a.txt", "one\n2\nthree\n");
     let handed_three = hand_in(&three, "claude/three", vec![]);
     waited_for(&remote.place.join("agent-starts"), "claude/three");
-    // Four lands while the merge agent waits, so three's combined work is not on the shared branch when it tries to move.
+    // LAND-60 S2: four does not clash, so it lands while the merge agent still waits, and three's combined work is not on the shared branch when it tries to move.
     change(&four, "nine.txt", "nine\n");
     landed(remote.answer("claude/four", &hand_in(&four, "claude/four", vec![])));
     // The server says three's work is taken while the merge agent still waits, so three is not left to wait in silence.

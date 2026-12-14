@@ -130,7 +130,7 @@ impl Remote {
         self.serving = Some(serving);
     }
 
-    /// Makes the stand-in claude signed in and keeps each run's arguments and prompt, noting the first branch the prompt names; a run with stream-json runs `on_message` once per message it reads, and any other run runs it once after its whole prompt.
+    /// Makes the stand-in claude signed in and keeps each run's arguments and prompt, noting the first branch the prompt names; a stream-json run answers once per turn, and a message that arrives during a turn is taken into that turn, as the real claude does, while any other run runs `on_message` once after its whole prompt.
     fn merge_agent(&self, on_message: &str) {
         let starts = self.place.join("agent-starts").display().to_string();
         let args = self.place.join("args.txt").display().to_string();
@@ -144,14 +144,31 @@ impl Remote {
                  esac\n\
                  printf '%s\\n' \"$@\" > '{args}'\n\
                  if grep -qx stream-json '{args}'; then\n\
+                 lines=$(mktemp)\n\
+                 exec 3<&0\n\
+                 cat <&3 > \"$lines\" &\n\
+                 catpid=$!\n\
+                 handled=0\n\
                  first=1\n\
-                 while IFS= read -r line; do\n\
-                 printf '%s\\n' \"$line\" >> '{prompt}'\n\
+                 while :; do\n\
+                 n=$(wc -l < \"$lines\" | tr -d ' ')\n\
+                 if [ \"$n\" -gt \"$handled\" ]; then\n\
                  if [ $first = 1 ]; then\n\
-                 printf '%s\\n' \"$line\" | grep -o 'claude/[a-z-]*' | head -n 1 >> '{starts}'\n\
+                 sed -n 1p \"$lines\" | grep -o 'claude/[a-z-]*' | head -n 1 >> '{starts}'\n\
                  first=0\n\
                  fi\n\
-                 {on_message}\n\
+                 out=$( {on_message} )\n\
+                 st=$?\n\
+                 now=$(wc -l < \"$lines\" | tr -d ' ')\n\
+                 sed -n \"$((handled+1)),$now\"p \"$lines\" >> '{prompt}'\n\
+                 handled=$now\n\
+                 if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; fi\n\
+                 [ \"$st\" = 0 ] || exit \"$st\"\n\
+                 elif kill -0 \"$catpid\" 2>/dev/null; then\n\
+                 sleep 0.05\n\
+                 elif [ \"$(wc -l < \"$lines\" | tr -d ' ')\" -le \"$handled\" ]; then\n\
+                 exit 0\n\
+                 fi\n\
                  done\n\
                  else\n\
                  cat > '{prompt}'\n\
@@ -613,36 +630,9 @@ fn hand_ins_that_clash_sha256() {
     hand_ins_that_clash("sha256");
 }
 
-/// Clones claude/two and claude/three from the same shared commit, lands two's
-/// change to a.txt with a message of its own, then hands in three's change to
-/// a.txt, which clashes as text with it. Hands back three's hand-in and its answer.
-fn two_lands_and_three_clashes(remote: &Remote) -> (String, Told) {
-    let two = remote.agent("claude/two");
-    let three = remote.agent("claude/three");
-    fs::write(two.join("a.txt"), "one\nTWO\nthree\n").unwrap();
-    git(&two, &["add", "-A"]);
-    git(
-        &two,
-        &[
-            "commit",
-            "-q",
-            "-m",
-            "Spell two as a word",
-            "-m",
-            "Why: readers asked for words.",
-        ],
-    );
-    let handed_two = hand_in(&two, "claude/two", vec![]);
-    landed(remote.answer("claude/two", &handed_two));
-    change(&three, "a.txt", "one\n2\nthree\n");
-    let handed_three = hand_in(&three, "claude/three", vec![]);
-    let answer = remote.answer("claude/three", &handed_three);
-    (handed_three, answer)
-}
-
 fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
     let mut remote = Remote::new(format);
-    // The stand-in agent waits for the go file, then writes the combined text into a.txt in its folder and answers that its one check passed, once for each message it is given.
+    // The stand-in agent waits for the go file, then writes the combined text into a.txt in its folder and answers that its one check passed, once for each turn it takes.
     let go = remote.place.join("go");
     remote.merge_agent(&format!(
         "while [ ! -e '{}' ]; do sleep 0.1; done\n\
@@ -748,18 +738,47 @@ fn a_text_clash_is_combined_by_one_merge_agent_sha256() {
 
 fn a_merge_agent_that_fails_twice_needs_a_person(format: &str) {
     let mut remote = Remote::new(format);
-    // The stand-in agent exits with an error each time it is started, as a failed run does.
-    remote.merge_agent("exit 1");
+    let go = remote.place.join("go");
+    let starts = remote.place.join("agent-starts");
+    // The stand-in agent answers each time it is started and then exits with an error, as a failed run does; from its second start on, it waits for the go file before it answers.
+    remote.merge_agent(&format!(
+        "if [ \"$(wc -l < '{}')\" -ge 2 ]; then\n\
+         while [ ! -e '{}' ]; do sleep 0.1; done\n\
+         fi\n\
+         echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"tests_run\":[{{\"command\":\"good\",\"passed\":true}}]}},\"usage\":{{\"input_tokens\":10,\"output_tokens\":5,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}}}'\n\
+         exit 1",
+        starts.display(),
+        go.display()
+    ));
     remote.start();
     // LAND-59 S3: a merge agent that fails twice leaves the hand-in unlanded, and the answer says a person must decide.
-    let (handed_three, answer) = two_lands_and_three_clashes(&remote);
-    let Told::Refused { why } = &answer else {
-        panic!("not refused: {answer:?}");
-    };
-    assert!(why.contains("not landed, needs a person"), "{why}");
-    // The server starts the agent once more after the first failure, so exactly two starts are seen.
-    let starts = fs::read_to_string(remote.place.join("agent-starts")).unwrap_or_default();
-    assert_eq!(starts.lines().count(), 2, "{starts}");
+    // LAND-60 S1: a clash in the same files during the second try joins that try, so no third agent starts.
+    let two = remote.agent("claude/two");
+    let three = remote.agent("claude/three");
+    let five = remote.agent("claude/five");
+    change(&two, "a.txt", "one\nTWO\nthree\n");
+    landed(remote.answer("claude/two", &hand_in(&two, "claude/two", vec![])));
+    change(&three, "a.txt", "one\n2\nthree\n");
+    let handed_three = hand_in(&three, "claude/three", vec![]);
+    waited_for(&starts, "claude/three\nclaude/three");
+    change(&five, "a.txt", "one\nII\nthree\n");
+    let handed_five = hand_in(&five, "claude/five", vec![]);
+    waited_for(
+        &remote.place.join("server.log"),
+        "claude/five clashed in a.txt, where a merge agent is already combining",
+    );
+    fs::write(&go, "").unwrap();
+    let three_answer = remote.answer("claude/three", &handed_three);
+    let five_answer = remote.answer("claude/five", &handed_five);
+    for answer in [&three_answer, &five_answer] {
+        let Told::Refused { why } = answer else {
+            panic!("not refused: {answer:?}");
+        };
+        assert!(why.contains("not landed, needs a person"), "{why}");
+    }
+    // The server starts the agent once more after the first failure, and five's clash joins that second try, so exactly two starts are seen.
+    let started = fs::read_to_string(&starts).unwrap_or_default();
+    assert_eq!(started.lines().count(), 2, "{started}");
     let told = remote.told("claude/three", &handed_three);
     assert!(
         told.iter()

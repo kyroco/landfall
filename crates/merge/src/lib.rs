@@ -43,7 +43,7 @@ const AGENT_ARGS: &[&str] = &[
     "--disallowedTools",
     "Bash(git push:*)",
     "--json-schema",
-    r#"{"type":"object","properties":{"tests_run":{"type":"array","items":{"type":"string"}}},"required":["tests_run"]}"#,
+    r#"{"type":"object","properties":{"tests_run":{"type":"array","items":{"type":"object","properties":{"command":{"type":"string"},"passed":{"type":"boolean"}},"required":["command","passed"]}}},"required":["tests_run"]}"#,
 ];
 
 /// Whether `program` can start a merge agent: Ok, or one sentence saying why not and what to do.
@@ -191,7 +191,7 @@ impl AgentMerge {
         let prompt = format!(
             "You are Landfall's merge agent. The work of agent {} clashes as text with work already landed on the shared branch, in these files: {listed}.\n\n\
              This folder holds the shared branch with that work merged in, and git's conflict markers are in those files. Combine both sides so each keeps what it did, and never undo a landed change.\n\n\
-             Then run only the tests that cover the clashed files, the few that show the combination works, not the whole suite. Do not commit and do not push, since Landfall commits and lands the result. Report the tests you ran.\n\n\
+             Then run only the tests that cover the clashed files, the few that show the combination works, not the whole suite. Do not commit and do not push, since Landfall commits and lands the result. Report each test you ran as the command it ran and whether it passed.\n\n\
              What each landing you combine with says it did and why:\n{landed}\n\n\
              What the work being handed in says it did and why:\n{handed}\n",
             agent.0
@@ -374,7 +374,7 @@ fn run_agent(program: &str, folder: &Path, prompt: String) -> Result<(Value, u64
     Ok((answer, secs))
 }
 
-/// The names of the tests the agent said it ran, from its structured answer.
+/// The tests the agent said it ran, each as its command cut at the first line break and at 80 characters, with whether it passed, so the agent's own words stay out of the log.
 fn tests_of(answer: &Value) -> Vec<String> {
     answer
         .get("structured_output")
@@ -382,7 +382,14 @@ fn tests_of(answer: &Value) -> Vec<String> {
         .and_then(Value::as_array)
         .map(|list| {
             list.iter()
-                .filter_map(|test| test.as_str().map(str::to_string))
+                .filter_map(|test| {
+                    let command = test.get("command").and_then(Value::as_str)?;
+                    let first = command.split(['\r', '\n']).next().unwrap_or("");
+                    let cut: String = first.chars().take(80).collect();
+                    let passed = test.get("passed").and_then(Value::as_bool).unwrap_or(false);
+                    let word = if passed { "passed" } else { "failed" };
+                    Some(format!("{cut} ({word})"))
+                })
                 .collect()
         })
         .unwrap_or_default()

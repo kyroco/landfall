@@ -160,7 +160,15 @@ impl Flow {
         self.parts.news.keep_red(red, since)
     }
 
-    /// Every open red, oldest first.
+    /// Gives red `number` to `agent` when nobody holds it and it is not fixed, and hands the red back as it is after, so the asker sees whether it won.
+    pub fn claim_red(&self, agent: &AgentName, number: u64) -> Result<KeptRed, Fault> {
+        self.parts
+            .news
+            .claim_red(number, agent)?
+            .ok_or_else(|| Fault(format!("there is no red {number}")))
+    }
+
+    /// Every red, open and fixed, oldest first.
     pub fn reds(&self) -> Result<Vec<KeptRed>, Fault> {
         self.parts.news.reds()
     }
@@ -327,6 +335,8 @@ impl Flow {
             }
             // Someone landed between our merge and our move, so merge onto their work and land again.
         };
+        // The landing stands even when the news desk cannot mark the red it fixed.
+        let _ = self.parts.news.fix_reds(agent, &landed);
         self.tell_if_waiting(agent, News::Landed(landed.clone()));
         Ok(Answer::Landed { commit: landed })
     }

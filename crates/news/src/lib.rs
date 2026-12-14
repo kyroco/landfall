@@ -1,4 +1,4 @@
-//! The news part: keeps each agent's news and the open reds in one SQLite file, so
+//! The news part: keeps each agent's news and the reds, open and fixed, in one SQLite file, so
 //! news waiting for an agent outlives a restart of the server. It fills the core's
 //! `NewsDesk` point and is the only part that opens that file (docs/adr/ADR-0009).
 
@@ -32,7 +32,9 @@ const SCHEMA: &str = "
         check_name TEXT NOT NULL,
         printed TEXT NOT NULL,
         landings BLOB NOT NULL,
-        since INTEGER NOT NULL
+        since INTEGER NOT NULL,
+        claimed_by TEXT,
+        fixed TEXT
     );
 ";
 
@@ -56,8 +58,17 @@ impl SqliteNews {
 /// One row of the news table: kind, commit, check, printed, files, agents.
 type Row = (String, String, String, String, Vec<u8>, Vec<u8>);
 
-/// One row of the reds table: number, check, printed, landings, since.
-type RedRow = (i64, String, String, Vec<u8>, i64);
+/// One row of the reds table: number, check, printed, landings, since, the agent
+/// holding it, and the landing that fixed it.
+type RedRow = (
+    i64,
+    String,
+    String,
+    Vec<u8>,
+    i64,
+    Option<String>,
+    Option<String>,
+);
 
 impl NewsDesk for SqliteNews {
     fn keep(&self, agent: &AgentName, news: News) -> Result<(), Fault> {
@@ -112,8 +123,8 @@ impl NewsDesk for SqliteNews {
         let tx = db.transaction().map_err(|e| fault("keep a red", e))?;
         let open: Option<RedRow> = tx
             .query_row(
-                "SELECT number, check_name, printed, landings, since
-                 FROM reds WHERE check_name = ?1",
+                "SELECT number, check_name, printed, landings, since, claimed_by, fixed
+                 FROM reds WHERE check_name = ?1 AND fixed IS NULL",
                 params![red.check.0],
                 red_row,
             )
@@ -135,6 +146,8 @@ impl NewsDesk for SqliteNews {
                     red.printed,
                     landings,
                     since as i64,
+                    None,
+                    None,
                 )
             }
         };
@@ -147,7 +160,7 @@ impl NewsDesk for SqliteNews {
         let rows: Vec<RedRow> = {
             let mut query = db
                 .prepare(
-                    "SELECT number, check_name, printed, landings, since
+                    "SELECT number, check_name, printed, landings, since, claimed_by, fixed
                      FROM reds ORDER BY number",
                 )
                 .map_err(|e| fault("read the reds", e))?;
@@ -158,6 +171,39 @@ impl NewsDesk for SqliteNews {
         };
         rows.into_iter().map(red_from_row).collect()
     }
+
+    fn claim_red(&self, number: u64, agent: &AgentName) -> Result<Option<KeptRed>, Fault> {
+        // One transaction, so two claims cannot both win.
+        let mut db = self.db();
+        let tx = db.transaction().map_err(|e| fault("claim a red", e))?;
+        tx.execute(
+            "UPDATE reds SET claimed_by = ?2
+             WHERE number = ?1 AND claimed_by IS NULL AND fixed IS NULL",
+            params![number as i64, agent.0],
+        )
+        .map_err(|e| fault("claim a red", e))?;
+        let row: Option<RedRow> = tx
+            .query_row(
+                "SELECT number, check_name, printed, landings, since, claimed_by, fixed
+                 FROM reds WHERE number = ?1",
+                params![number as i64],
+                red_row,
+            )
+            .optional()
+            .map_err(|e| fault("claim a red", e))?;
+        tx.commit().map_err(|e| fault("claim a red", e))?;
+        row.map(red_from_row).transpose()
+    }
+
+    fn fix_reds(&self, agent: &AgentName, commit: &CommitId) -> Result<(), Fault> {
+        self.db()
+            .execute(
+                "UPDATE reds SET fixed = ?2 WHERE claimed_by = ?1 AND fixed IS NULL",
+                params![agent.0, commit.0],
+            )
+            .map_err(|e| fault("mark a red fixed", e))?;
+        Ok(())
+    }
 }
 
 fn red_row(row: &rusqlite::Row) -> rusqlite::Result<RedRow> {
@@ -167,10 +213,14 @@ fn red_row(row: &rusqlite::Row) -> rusqlite::Result<RedRow> {
         row.get(2)?,
         row.get(3)?,
         row.get(4)?,
+        row.get(5)?,
+        row.get(6)?,
     ))
 }
 
-fn red_from_row((number, check, printed, landings, since): RedRow) -> Result<KeptRed, Fault> {
+fn red_from_row(
+    (number, check, printed, landings, since, claimed, fixed): RedRow,
+) -> Result<KeptRed, Fault> {
     Ok(KeptRed {
         number: number as u64,
         since: since as u64,
@@ -179,6 +229,8 @@ fn red_from_row((number, check, printed, landings, since): RedRow) -> Result<Kep
             printed,
             landings: split(&landings)?.into_iter().map(CommitId).collect(),
         },
+        claimed: claimed.map(AgentName),
+        fixed: fixed.map(CommitId),
     })
 }
 

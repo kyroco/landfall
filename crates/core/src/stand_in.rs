@@ -507,7 +507,7 @@ impl MergeStep for StandInMergeStep {
     }
 }
 
-/// Keeps each agent's news in a queue in memory, and the open reds in a list.
+/// Keeps each agent's news in a queue in memory, and the reds, open and fixed, in a list.
 #[derive(Default)]
 pub struct StandInNews {
     queues: Mutex<HashMap<AgentName, Vec<News>>>,
@@ -529,13 +529,18 @@ impl NewsDesk for StandInNews {
 
     fn keep_red(&self, red: Red, since: u64) -> Result<KeptRed, Fault> {
         let mut reds = lock(&self.reds);
-        if let Some(open) = reds.iter().find(|kept| kept.red.check == red.check) {
+        if let Some(open) = reds
+            .iter()
+            .find(|kept| kept.red.check == red.check && kept.fixed.is_none())
+        {
             return Ok(open.clone());
         }
         let kept = KeptRed {
             number: reds.len() as u64 + 1,
             since,
             red,
+            claimed: None,
+            fixed: None,
         };
         reds.push(kept.clone());
         Ok(kept)
@@ -543,6 +548,26 @@ impl NewsDesk for StandInNews {
 
     fn reds(&self) -> Result<Vec<KeptRed>, Fault> {
         Ok(lock(&self.reds).clone())
+    }
+
+    fn claim_red(&self, number: u64, agent: &AgentName) -> Result<Option<KeptRed>, Fault> {
+        let mut reds = lock(&self.reds);
+        let Some(kept) = reds.iter_mut().find(|kept| kept.number == number) else {
+            return Ok(None);
+        };
+        if kept.claimed.is_none() && kept.fixed.is_none() {
+            kept.claimed = Some(agent.clone());
+        }
+        Ok(Some(kept.clone()))
+    }
+
+    fn fix_reds(&self, agent: &AgentName, commit: &CommitId) -> Result<(), Fault> {
+        for kept in lock(&self.reds).iter_mut() {
+            if kept.claimed.as_ref() == Some(agent) && kept.fixed.is_none() {
+                kept.fixed = Some(commit.clone());
+            }
+        }
+        Ok(())
     }
 }
 

@@ -130,12 +130,16 @@ pub struct Red {
 }
 
 /// A red as the server keeps it: its number, when it was reported in seconds
-/// since 1970, and the red.
+/// since 1970, the red, and who holds it and what fixed it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeptRed {
     pub number: u64,
     pub since: u64,
     pub red: Red,
+    /// The agent that holds this red, when anyone does.
+    pub claimed: Option<AgentName>,
+    /// The landing that fixed this red, once one has.
+    pub fixed: Option<CommitId>,
 }
 
 /// A part could not do its job. The words say why, and never hold a token or
@@ -260,14 +264,24 @@ pub trait NewsDesk: Send + Sync {
     /// Hands back the news kept for `agent`, oldest first, and keeps it no longer.
     fn take(&self, agent: &AgentName) -> Result<Vec<News>, Fault>;
     /// Keeps `red`, reported at `since`, and hands it back with its number;
-    /// when a red of the same check is already open, hands that one back and keeps nothing.
+    /// when a red of the same check is already open (not fixed), hands that one back and keeps nothing.
     fn keep_red(&self, _red: Red, _since: u64) -> Result<KeptRed, Fault> {
         // Only a news desk that keeps reds can take one.
         Err(Fault("this news desk keeps no reds".to_string()))
     }
-    /// Every open red, oldest first.
+    /// Every red, open and fixed, oldest first.
     fn reds(&self) -> Result<Vec<KeptRed>, Fault> {
         Ok(vec![])
+    }
+    /// Gives red `number` to `agent` when nobody holds it and it is not fixed, and
+    /// hands back the red as it is after that; `None` when no red has that number.
+    fn claim_red(&self, _number: u64, _agent: &AgentName) -> Result<Option<KeptRed>, Fault> {
+        // Only a news desk that keeps reds can hand one out.
+        Err(Fault("this news desk keeps no reds".to_string()))
+    }
+    /// Marks every red `agent` holds that is not fixed yet as fixed by the landing `commit`.
+    fn fix_reds(&self, _agent: &AgentName, _commit: &CommitId) -> Result<(), Fault> {
+        Ok(())
     }
 }
 

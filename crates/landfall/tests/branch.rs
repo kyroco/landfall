@@ -1733,6 +1733,16 @@ fn land61_s1_a_clashing_agent_is_told_taken_and_state_says_landed(format: &str) 
     assert!(has_line(&said.text, "Taken:"), "{}", said.text);
     // The shared branch keeps one's landing, since the combined work has not landed yet.
     assert_eq!(git(&remote.origin, &["show", "main:a.txt"]), "from one");
+    // An agent told it is finished takes up its next work while the merge agent still works.
+    let said = two.ask_with("claim", "1");
+    // The server's answer (no red 1 exists), not the helper refusing while a hand-in waits.
+    assert_eq!(said.code, 1, "{}", said.text);
+    // The new folder holds the newest shared branch, not the taken work.
+    let next = two.start();
+    assert_eq!(
+        fs::read_to_string(next.join("a.txt")).unwrap(),
+        "from one\n"
+    );
 
     fs::write(&go, "").unwrap();
     let started = Instant::now();

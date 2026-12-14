@@ -46,8 +46,13 @@ for it to do, it exits as success, and a later `landfall state` says
    with the reason, and the helper treats a landing as `done` does, so work
    starts from it and `wait` tells of it. Until then state says the hand-in
    is with a merge agent.
-3. Saying done again for the same work reads the answer ref again, so it
-   says taken again, or gives the final answer once it is there.
+3. Once taken, the work is no longer open: the helper closes it as a
+   landing closes it, with the folder's own commit as its base, so the next
+   `landfall start` gives a folder with the newest shared branch, and
+   `claim` and `red` are not held back. A red report or a claim first reads
+   a final answer already on the answer ref, since its own answer replaces
+   it there. State says what became of the taken work until the next
+   hand-in, even after new work starts.
 4. A server that is down still writes nothing, so done still ends after 2
    minutes in that case, as before. The server's side is unchanged.
 

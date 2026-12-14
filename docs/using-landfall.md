@@ -27,8 +27,9 @@ The README gets you from nothing to a first landing. This page has the rest.
    and each piece of work lands. If the agent fails twice, the answer is "not
    landed, needs a person", with the reason.
 6. The helper reads the answer and tells the agent: landed, with the commit,
-   or a clash, with the files, when no merge agent can start. While a merge
-   agent works, the helper says so and keeps waiting.
+   or a clash, with the files, when no merge agent can start. When a merge
+   agent takes the work, the helper says so and the agent is finished;
+   `landfall state` later says whether it landed.
 7. When the work landed by a clean merge on top of work that landed since its
    base, the server then starts one check agent, `claude` on Haiku at high
    effort, in a folder of its own. Nobody waits for it. It runs only the tests

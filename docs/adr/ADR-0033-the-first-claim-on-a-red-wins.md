@@ -89,7 +89,7 @@ much of a fan of timers if you didn't notice".
    exactly `landfall: release` and whose body is `{"holder": branch}`,
    pushed to its own branch. The server calls `Flow::release_reds`
    (`NewsDesk::release_reds`), answers `{"answer": "released", "holder":
-   branch, "reds": [numbers]}`, and writes the reds file. Each released red
+   branch, "reds": [numbers]}`, and writes the reds file. A release of a holder whose hand-in has no answer yet is refused, since that landing may be the fix; it is sent again once the work is answered. Each released red
    is open and unclaimed again, `landfall wait` tells it so to every listener
    that was told it was claimed, and the next claim wins. No timer releases a
    claim.

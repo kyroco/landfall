@@ -580,9 +580,17 @@ impl RemoteDoor {
                 (subject == ANSWER).then(|| (branch, parent.to_string()))
             })
             .collect();
+        // A hand-in with no answer yet may be the fix for a red, so its holder's release waits, and so does work already being landed.
+        let listed_in = remote.refs(IN, "objectname)%00%(subject")?;
+        let mut waiting: HashSet<String> = lock(landing).iter().cloned().collect();
+        waiting.extend(listed_in.iter().filter_map(|(branch, line)| {
+            let (tip, subject) = line.split_once('\0')?;
+            (subject == HAND_IN && answered.get(branch).map(String::as_str) != Some(tip))
+                .then(|| branch.clone())
+        }));
         let mut new = vec![];
         let mut reported = false;
-        for (branch, line) in remote.refs(IN, "objectname)%00%(subject")? {
+        for (branch, line) in listed_in {
             let Some((tip, subject)) = line.split_once('\0') else {
                 continue;
             };
@@ -603,7 +611,7 @@ impl RemoteDoor {
             }
             // A release is answered in the same round too, so the reds file goes out with it.
             if subject == RELEASE {
-                self.take_release(flow, &branch, tip);
+                self.take_release(flow, &branch, tip, &waiting);
                 reported = true;
                 continue;
             }
@@ -750,8 +758,8 @@ impl RemoteDoor {
     }
 
     /// Takes the release commit `release` on `branch` into the flow, and answers it on that branch.
-    fn take_release(&self, flow: &Flow, branch: &str, release: &str) {
-        let said = match self.release_said(flow, branch, release) {
+    fn take_release(&self, flow: &Flow, branch: &str, release: &str, waiting: &HashSet<String>) {
+        let said = match self.release_said(flow, branch, release, waiting) {
             Ok(said) => said,
             Err(fault) => Said {
                 answer: Told::Refused {
@@ -766,11 +774,32 @@ impl RemoteDoor {
 
     /// Reads the release in the commit `release`, lets go of the reds its holder holds
     /// through the flow, and says which reds were released.
-    fn release_said(&self, flow: &Flow, branch: &str, release: &str) -> Result<Said, Fault> {
+    fn release_said(
+        &self,
+        flow: &Flow,
+        branch: &str,
+        release: &str,
+        waiting: &HashSet<String>,
+    ) -> Result<Said, Fault> {
         let remote = &self.remote;
         let body = remote.text(&["log", "-1", "--format=%b", release])?;
         let asked: ReleaseReport = serde_json::from_str(&body)
             .map_err(|_| Fault("the release is not written as ADR-0033 says".to_string()))?;
+        let holder = &asked.holder;
+        // The holder's hand-in may be the fix for a red, so its claims are kept until that hand-in is answered.
+        if waiting.contains(holder) {
+            say(&format!(
+                "{branch} asked to release the claims of {holder}, whose hand-in has no answer yet."
+            ));
+            return Ok(Said {
+                answer: Told::Refused {
+                    why: format!(
+                        "{holder} has work handed in with no answer yet, and its landing may fix the red; release the claims again once that work is answered."
+                    ),
+                },
+                news: vec![],
+            });
+        }
         let reds = flow.release_reds(&AgentName(asked.holder.clone()))?;
         let numbers: Vec<u64> = reds.iter().map(|red| red.number).collect();
         let listed = if numbers.is_empty() {

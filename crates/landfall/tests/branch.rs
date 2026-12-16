@@ -4,7 +4,6 @@
 // push only its own work branch, as a cloud session may. The test plays the
 // server by writing the refs ADR-0024 lays out, so only the agent's side is
 // under test, on real repositories in both formats.
-#![cfg(target_os = "linux")]
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -14,7 +13,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
 use landfall_core::{CheckName, CheckRun, Input, ResultStore};
+#[cfg(target_os = "linux")]
 use landfall_results::SqliteResults;
 
 const LANDFALL: &str = env!("CARGO_BIN_EXE_landfall");
@@ -166,6 +167,7 @@ impl Remote {
     }
 
     /// Starts a new helper for the agent, in the same clone, after `stop_helper`.
+    #[cfg(target_os = "linux")]
     fn start_helper(&mut self, agent: &Agent) {
         self.helpers[agent.helper] = self.helper(agent);
     }
@@ -221,6 +223,7 @@ impl Remote {
     }
 
     /// The same remote, for a thread that plays the server, which never clears the test's folder.
+    #[cfg(target_os = "linux")]
     fn server(&self) -> std::mem::ManuallyDrop<Remote> {
         std::mem::ManuallyDrop::new(Remote {
             place: self.place.clone(),
@@ -284,6 +287,7 @@ impl Remote {
 
     /// Plays the server: lands the hand-in on `branch` as a merge onto main,
     /// keeps the results it reports, and answers that it landed.
+    #[cfg(target_os = "linux")]
     fn land(&self, branch: &str) -> String {
         let (hand_in, work, reported) = self.hand_in(branch).expect("a hand-in");
         let main = git(&self.origin, &["rev-parse", "main"]);
@@ -314,6 +318,7 @@ impl Remote {
     }
 
     /// Plays the server: keeps the reported results in one file on refs/landfall/results.
+    #[cfg(target_os = "linux")]
     fn keep(&self, reported: &serde_json::Value) {
         let file = self.place.join("results.sqlite");
         let _ = fs::remove_file(&file);
@@ -359,6 +364,7 @@ impl Remote {
     }
 
     /// Plays the server: answers `hand_in` on `branch` with `said`, as JSON.
+    #[cfg(target_os = "linux")]
     fn answer(&self, branch: &str, hand_in: &str, said: &str) {
         let answer = git(
             &self.origin,
@@ -400,11 +406,13 @@ impl Remote {
     }
 
     /// Plays another agent's landing: main moves with `file` holding `text`.
+    #[cfg(target_os = "linux")]
     fn others_land(&self, file: &str, text: &str) {
         self.others_land_many(&[file.to_string()], text);
     }
 
     /// Plays another agent's landing that writes `text` into every file of `files`.
+    #[cfg(target_os = "linux")]
     fn others_land_many(&self, files: &[String], text: &str) {
         let other = self.place.join("other");
         let _ = fs::remove_dir_all(&other);
@@ -467,6 +475,7 @@ impl Agent {
         command
     }
 
+    #[cfg(target_os = "linux")]
     fn by_mcp(self) -> Self {
         Agent { mcp: true, ..self }
     }
@@ -581,6 +590,8 @@ fn commit(folder: &Path, file: &str, text: &str) {
     git(folder, &["commit", "-q", "-m", file]);
 }
 
+// It runs checks through the helper, which only Linux does (ADR-0038).
+#[cfg(target_os = "linux")]
 fn hand_in_and_hear_back(format: &str) {
     // Two checks read a.txt, so a landing that changes it concerns both; only again lists the top folder.
     let mut remote = Remote::with_checks(
@@ -793,15 +804,19 @@ fn hand_in_and_hear_back(format: &str) {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn an_agent_hands_in_and_hears_back_through_its_branch_sha1() {
     hand_in_and_hear_back("sha1");
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn an_agent_hands_in_and_hears_back_through_its_branch_sha256() {
     hand_in_and_hear_back("sha256");
 }
 
+// It runs checks through the helper, which only Linux does (ADR-0038).
+#[cfg(target_os = "linux")]
 fn open_work_after_a_helper_restart(format: &str) {
     let mut remote = Remote::new(format);
     let base = git(&remote.origin, &["rev-parse", "main"]);
@@ -882,11 +897,13 @@ fn open_work_after_a_helper_restart(format: &str) {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn open_work_is_kept_after_a_helper_restart_sha1() {
     open_work_after_a_helper_restart("sha1");
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn open_work_is_kept_after_a_helper_restart_sha256() {
     open_work_after_a_helper_restart("sha256");
 }
@@ -1014,6 +1031,8 @@ fn ten_agents_hand_in_at_once_sha256() {
     ten_agents_at_once("sha256");
 }
 
+// It runs checks through the helper, which only Linux does (ADR-0038).
+#[cfg(target_os = "linux")]
 fn big_hand_in_and_answer(format: &str) {
     // 1,500 files with long names, so a check that reads them all reports far more than 128 KiB.
     let mut remote = Remote::with_checks(format, "[checks]\nmany = \"cat big/* >/dev/null\"\n");
@@ -1053,16 +1072,20 @@ fn big_hand_in_and_answer(format: &str) {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn a_big_hand_in_and_its_answer_go_through_sha1() {
     big_hand_in_and_answer("sha1");
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn a_big_hand_in_and_its_answer_go_through_sha256() {
     big_hand_in_and_answer("sha256");
 }
 
 // LAND-62 S1: a red an agent reports is heard once by every listening helper, and the remote keeps it.
+// It runs checks through the helper, which only Linux does (ADR-0038).
+#[cfg(target_os = "linux")]
 fn land62_s1_a_reported_red_is_announced_to_every_listener(format: &str) {
     let mut remote = Remote::with_checks(
         format,
@@ -1138,11 +1161,13 @@ fn land62_s1_a_reported_red_is_announced_to_every_listener(format: &str) {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn land62_s1_a_reported_red_is_announced_to_every_listener_sha1() {
     land62_s1_a_reported_red_is_announced_to_every_listener("sha1");
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn land62_s1_a_reported_red_is_announced_to_every_listener_sha256() {
     land62_s1_a_reported_red_is_announced_to_every_listener("sha256");
 }
@@ -1792,4 +1817,27 @@ fn land61_s1_a_clashing_agent_is_told_taken_and_state_says_landed_sha1() {
 #[test]
 fn land61_s1_a_clashing_agent_is_told_taken_and_state_says_landed_sha256() {
     land61_s1_a_clashing_agent_is_told_taken_and_state_says_landed("sha256");
+}
+
+// LAND-66 S4: on a Mac the helper runs no check, since its folder cannot see what a check reads.
+#[cfg(not(target_os = "linux"))]
+fn land66_s4_a_mac_agent_runs_no_check(format: &str) {
+    let mut remote = Remote::with_checks(format, "[checks]\nmarks = \"touch ran.txt\"\n");
+    let agent = remote.agent("claude/agent-mac", 2);
+    let folder = agent.start();
+    let said = agent.ask("check");
+    assert_ne!(said.code, 0, "{}", said.text);
+    assert!(!folder.join("ran.txt").exists(), "{}", said.text);
+}
+
+#[test]
+#[cfg(not(target_os = "linux"))]
+fn land66_s4_a_mac_agent_runs_no_check_sha1() {
+    land66_s4_a_mac_agent_runs_no_check("sha1");
+}
+
+#[test]
+#[cfg(not(target_os = "linux"))]
+fn land66_s4_a_mac_agent_runs_no_check_sha256() {
+    land66_s4_a_mac_agent_runs_no_check("sha256");
 }

@@ -19,9 +19,7 @@ landfall-results = { path = "../results" }
 landfall-merge = { path = "../merge" }
 landfall-news = { path = "../news" }
 landfall-work = { path = "../work" }
-
-# The helper's parts: the agent's folder needs Linux, so only a Linux build carries them.
-[target.'cfg(target_os = "linux")'.dependencies]
+# The helper's part that gives each agent its folder.
 landfall-folder = { path = "../folder" }
 
 [dev-dependencies]

@@ -1,6 +1,7 @@
 //! The plain checkout a folder is served from, made with the git library so both
 //! SHA-1 and SHA-256 repositories work.
 
+#[cfg(target_os = "linux")]
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -145,6 +146,7 @@ pub fn content_as(
 /// Which of `paths` git ignores in the checkout now, and the `.gitignore`
 /// files whose rules decided it: one in each folder above the first part of
 /// each path that git ignores.
+#[cfg(target_os = "linux")]
 pub fn ignored<'a>(
     checkout: &Path,
     paths: impl IntoIterator<Item = &'a String>,

@@ -127,8 +127,13 @@ fn socket(args: &[String]) -> PathBuf {
         .unwrap_or_else(|| home().join(".landfall").join("helper.sock"))
 }
 
-/// The helper that hands work in through the clone's remote (ADR-0024).
+/// The agent's folders: on Linux they note what a check reads, and a Mac has no FUSE, so there they are plain checkouts (ADR-0038).
 #[cfg(target_os = "linux")]
+type Folders = landfall_folder::LinuxFolders;
+#[cfg(not(target_os = "linux"))]
+type Folders = landfall_folder::PlainFolders;
+
+/// The helper that hands work in through the clone's remote (ADR-0024).
 fn helper(args: &[String]) -> Result<(), String> {
     use std::sync::Arc;
     use std::time::Duration;
@@ -158,7 +163,7 @@ fn helper(args: &[String]) -> Result<(), String> {
     let agent = remote.agent().0;
     let socket = socket(args);
     let listener = landfall_door::helper::listen(&socket)?;
-    let files = Arc::new(landfall_folder::LinuxFolders::new(
+    let files = Arc::new(Folders::new(
         remote.mirror().to_string_lossy().into_owned(),
         folders.clone(),
     ));
@@ -174,11 +179,6 @@ fn helper(args: &[String]) -> Result<(), String> {
         answer_wait,
     };
     OnBranch::new(remote, local).serve(listener)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn helper(_args: &[String]) -> Result<(), String> {
-    Err("The helper runs only on Linux, because the agent's folder needs Linux; run it on the agent's Linux machine.".to_string())
 }
 
 fn request(command: &str, args: &[String]) -> ExitCode {

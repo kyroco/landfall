@@ -24,10 +24,11 @@ use crate::remote::{
 };
 use crate::wire::{Ask, Back, CheckTold, Heard, Merge, RedTold, Said, Step, Told};
 
-/// How often the remote is asked for an answer or a landing.
 /// What check says where the folder cannot see what a check reads (ADR-0038).
 const NO_CHECK_HERE: &str =
     "Landfall runs no check on this machine: run the tests your change can affect yourself, then landfall done.";
+
+/// How often the remote is asked for an answer or a landing.
 const ASK_EVERY: Duration = Duration::from_secs(1);
 
 /// How long a "wait for news" stays open when nothing lands.

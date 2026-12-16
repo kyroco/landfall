@@ -61,6 +61,8 @@ each team's own harness listens and decides who does.
   branch's files runs `landfall red <name>`. The helper reports what that
   check printed and the shared commit the folder came from, and gives the
   red's number. It is refused while the agent's last hand-in has no answer.
+  On a Mac, where the agent runs its own tests, `landfall red <name>` reports
+  the test it ran and saw fail, with nothing printed (ADR-0038).
 - Anyone who can push a branch can report one with git: a commit on top of
   any commit, whose subject is `landfall: red` and whose body, after one
   blank line, is `{"check": name, "printed": text, "landings": [commit ids]}`,

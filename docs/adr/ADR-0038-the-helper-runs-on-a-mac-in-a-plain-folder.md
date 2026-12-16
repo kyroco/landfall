@@ -49,10 +49,16 @@ nothing on the landing path needs the file list.
    Linux checkout does, with no mount.
 2. The helper on a Mac starts with `PlainFolders` in place of refusing. Every
    request works as on Linux except `check`.
-3. `check` on a Mac runs nothing and says, in one sentence, that the agent
-   runs its own tests and then says done. A hand-in from a Mac carries no
-   check results, so nothing it ran is kept for others.
-4. Linux keeps its FUSE folder and `check` as ADR-0004 says.
+3. `check` on a Mac runs nothing, before any lookup of kept results, and
+   says in one sentence that the agent runs its own tests and then says
+   done. `start` lists no checks there, so a repository whose checks a
+   command lists works too. A hand-in from a Mac carries no check results,
+   so nothing it ran is kept for others.
+4. `red` on a Mac takes the agent's word that the test it ran fails on the
+   shared branch, since no check run through the helper can show it.
+5. `start` on a Mac keeps a folder that a program has as its working
+   folder, as ADR-0018 says, found with `lsof`, since a Mac has no `/proc`.
+6. Linux keeps its FUSE folder and `check` as ADR-0004 says.
 
 ## Rationale
 
@@ -84,14 +90,14 @@ Builds: Linux x86_64 and Mac arm64. The helper now runs on both.
   answer, landed or taken, as on Linux (LAND-66 S2, S3).
 - AC-3: On a Mac, `landfall check` exits with a failure and runs no command
   (LAND-66 S4).
-- AC-4: On a Mac, `red`, `claim`, `release`, `state` and `wait` work as on
-  Linux (LAND-66 S5).
+- AC-4: On a Mac, `red` reports a test the agent ran itself, and `claim`,
+  `release`, `state` and `wait` work as on Linux (LAND-66 S5).
 - AC-5: On Linux every request is unchanged, `check` included (LAND-66 S6).
 
 ## You Are Done When
 
 - AC-1 to AC-4: `crates/landfall/tests/branch.rs` passes on the Mac, with
-  `ten_agents_hand_in_at_once`, `land61_s1_...`, the `land62_s2` and `land63`
+  `ten_agents_hand_in_at_once`, `land61_s1_...`, the `land62` and `land63`
   tests and `land66_s4_a_mac_agent_runs_no_check`, in both formats.
 - AC-5: the same file passes on Linux, with the tests that run checks.
 - `cargo test --workspace --locked` passes.

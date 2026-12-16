@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use landfall_core::{AgentFiles, AgentName, CommitId, Fault, Folder, FolderRun};
+use landfall_core::{AgentFiles, AgentName, CommitId, Fault, Folder};
 
 use crate::{checkout, fault, folder_name, no_folder};
 
@@ -51,12 +51,5 @@ impl AgentFiles for PlainFolders {
 
     fn read(&self, agent: &AgentName, path: &str) -> Result<Option<Vec<u8>>, Fault> {
         checkout::read(&self.checkout(agent)?, path)
-    }
-
-    fn run(&self, _agent: &AgentName, _command: &mut std::process::Command) -> Result<FolderRun, Fault> {
-        // Nothing here can see what a command reads, so the agent picks and runs its own tests (ADR-0038).
-        Err(Fault(
-            "Landfall runs no check on a Mac: run the tests your change can affect yourself, then landfall done.".into(),
-        ))
     }
 }

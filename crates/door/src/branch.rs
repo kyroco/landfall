@@ -25,6 +25,9 @@ use crate::remote::{
 use crate::wire::{Ask, Back, CheckTold, Heard, Merge, RedTold, Said, Step, Told};
 
 /// How often the remote is asked for an answer or a landing.
+/// What check says where the folder cannot see what a check reads (ADR-0038).
+const NO_CHECK_HERE: &str =
+    "Landfall runs no check on this machine: run the tests your change can affect yourself, then landfall done.";
 const ASK_EVERY: Duration = Duration::from_secs(1);
 
 /// How long a "wait for news" stays open when nothing lands.
@@ -511,6 +514,8 @@ pub struct Local {
     pub results_at: PathBuf,
     /// How long "I am done" waits for the server's answer.
     pub answer_wait: Duration,
+    /// Whether the folder can see what a check reads; where it cannot, the agent runs its own tests (ADR-0038).
+    pub runs_checks: bool,
 }
 
 /// What the helper knows of the agent's work.
@@ -662,10 +667,9 @@ impl OnBranch {
             work.failed.clear();
             work.landed = None;
         }
-        let checks = self.local.runner.checks(&self.agent).map_err(|f| {
+        let checks = self.listed().map_err(|problem| {
             format!(
-                "{}\nYour new folder is {}, holding the newest shared branch.",
-                lists_no_checks(f),
+                "{problem}\nYour new folder is {}, holding the newest shared branch.",
                 folder.0
             )
         })?;
@@ -698,6 +702,9 @@ impl OnBranch {
         if lock(&self.work).started.is_none() {
             return Ok(refused_without_work());
         }
+        if !self.local.runs_checks {
+            return Err(NO_CHECK_HERE.to_string());
+        }
         let names = match check {
             Some(name) => vec![CheckName(name)],
             None => self.listed()?,
@@ -709,8 +716,11 @@ impl OnBranch {
         })
     }
 
-    /// Every check the repository lists in the agent's folder.
+    /// Every check the repository lists in the agent's folder, or none where the agent runs its own tests.
     fn listed(&self) -> Result<Vec<CheckName>, String> {
+        if !self.local.runs_checks {
+            return Ok(vec![]);
+        }
         self.local
             .runner
             .checks(&self.agent)
@@ -936,7 +946,12 @@ impl OnBranch {
         if lock(&self.work).awaiting {
             return Err("Your last hand-in has no answer yet, and a report takes its place on your branch; say done to read the answer, then report the red again.".to_string());
         }
-        let failed = lock(&self.work).failed.get(&check).cloned();
+        // Where the agent runs its own tests, its word that one fails is the report (ADR-0038).
+        let failed = if self.local.runs_checks {
+            lock(&self.work).failed.get(&check).cloned()
+        } else {
+            Some(String::new())
+        };
         let Some(printed) = failed else {
             return Err(format!(
                 "Check {check} has not failed in your folder; run landfall check {check}, and report it only when it fails on the shared branch."

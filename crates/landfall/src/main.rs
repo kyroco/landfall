@@ -177,6 +177,7 @@ fn helper(args: &[String]) -> Result<(), String> {
         given_at: folders.join(format!(".given-{agent}")),
         results_at: folders.join(format!(".results-{agent}.sqlite")),
         answer_wait,
+        runs_checks: cfg!(target_os = "linux"),
     };
     OnBranch::new(remote, local).serve(listener)
 }

@@ -40,10 +40,23 @@ pub(crate) fn in_use(given: &Given) -> Option<String> {
     let (folder, _) = lock(given).clone()?;
     // A program's working folder and open files are named by their real path, so the folder is matched by its real path too.
     let real = std::fs::canonicalize(&folder).unwrap_or_else(|_| folder.clone());
-    let inside = |link: PathBuf| std::fs::read_link(link).is_ok_and(|to| to.starts_with(&real));
-    // Only Linux has /proc, and only Linux serves the folder, so elsewhere nothing is found.
-    let programs = std::fs::read_dir("/proc").ok()?;
-    let held = programs.flatten().any(|program| {
+    let held = held_inside(&real);
+    held.then(|| {
+        format!(
+            "Your folder {} is in use by a program inside it, such as a shell whose working folder is there, so it was kept as it is; leave the folder, for example with cd ~, then start work again.",
+            folder.display()
+        )
+    })
+}
+
+/// Whether a program other than the helper has its working folder or an open file inside `real`, read from /proc.
+#[cfg(target_os = "linux")]
+fn held_inside(real: &Path) -> bool {
+    let inside = |link: PathBuf| std::fs::read_link(link).is_ok_and(|to| to.starts_with(real));
+    let Ok(programs) = std::fs::read_dir("/proc") else {
+        return false;
+    };
+    programs.flatten().any(|program| {
         // Only numbered entries are programs, and the helper itself may have been started inside the folder but never needs to leave it.
         let number = program
             .file_name()
@@ -58,12 +71,29 @@ pub(crate) fn in_use(given: &Given) -> Option<String> {
             .flatten()
             .flatten();
         inside(at.join("cwd")) || open.map(|file| file.path()).any(&inside)
-    });
-    held.then(|| {
-        format!(
-            "Your folder {} is in use by a program inside it, such as a shell whose working folder is there, so it was kept as it is; leave the folder, for example with cd ~, then start work again.",
-            folder.display()
-        )
+    })
+}
+
+/// Whether a program other than the helper has its working folder inside `real`, as lsof lists them, since a Mac has no /proc.
+#[cfg(not(target_os = "linux"))]
+fn held_inside(real: &Path) -> bool {
+    let Ok(listed) = std::process::Command::new("lsof")
+        .args(["-a", "-d", "cwd", "-F", "pn"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+    else {
+        return false;
+    };
+    let me = std::process::id().to_string();
+    let mut program = String::new();
+    String::from_utf8_lossy(&listed.stdout).lines().any(|line| {
+        if let Some(number) = line.strip_prefix('p') {
+            program = number.to_string();
+            return false;
+        }
+        line.strip_prefix('n')
+            .is_some_and(|path| program != me && Path::new(path).starts_with(real))
     })
 }
 

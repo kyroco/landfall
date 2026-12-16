@@ -171,9 +171,12 @@ check results an agent reports are trusted.
   them. A failed check says the PATH and locale it ran with.
 - `landfall mcp` offers the same five as MCP tools: `start_work`,
   `run_check`, `done`, `state` and `wait_for_news`.
-- The agent's machine is Linux (x86_64) and needs git and FUSE (`/dev/fuse`),
-  since the folder is served through it. An agent that does not run as root
-  also needs `fusermount3` (the `fuse3` package on Ubuntu and Debian).
+- The agent's machine is Linux (x86_64) or a Mac (Apple silicon). On Linux it
+  needs git and FUSE (`/dev/fuse`), since the folder is served through it, and
+  an agent that does not run as root also needs `fusermount3` (the `fuse3`
+  package on Ubuntu and Debian). On a Mac the folder is a plain clone, and
+  `check` runs nothing: the agent runs the tests its change can affect itself,
+  then `done` (ADR-0038).
 - The commands find the helper at `~/.landfall/helper.sock`. To run two
   agents on one machine, give each its own home folder, or its own
   `--socket` and `--folders`.

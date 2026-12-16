@@ -22,7 +22,7 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0001](ADR-0001-core-and-points.md) | The core knows only the flow, and every part plugs in through a declared point | Accepted |
 | [ADR-0002](ADR-0002-git-part.md) | The git part uses gitoxide and takes an agent's work in as a git pack | Accepted |
 | [ADR-0003](ADR-0003-results-in-one-sqlite-file.md) | The results of checks are kept in one SQLite file, found by a key of their exact inputs | Accepted |
-| [ADR-0004](ADR-0004-agent-folder-on-linux.md) | An agent's folder on Linux is a FUSE mount over a plain checkout, and the kernel moves file contents | Accepted |
+| [ADR-0004](ADR-0004-agent-folder-on-linux.md) | An agent's folder on Linux is a FUSE mount over a plain checkout, and the kernel moves file contents | Accepted, revised by ADR-0038 |
 | [ADR-0005](ADR-0005-the-lander.md) | The lander takes the pack in with "I am done", and names the agents whose landed work it met | Accepted, revised by ADR-0029 |
 | [ADR-0006](ADR-0006-copy-out-to-github.md) | Each landing is copied out by pushing the newest landed commit to GitHub, forward only | Replaced by ADR-0026 |
 | [ADR-0007](ADR-0007-checks-run-through-the-helper.md) | Checks are listed in landfall.toml and run with sh in a folder, and at landing in a second folder made from a pack | Accepted, revised by ADR-0029 |
@@ -56,3 +56,4 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0035](ADR-0035-the-check-agent-reports-each-failed-test-as-a-red.md) | The check agent reports each test it found failing to the server as a red | Accepted |
 | [ADR-0036](ADR-0036-one-merge-agent-for-every-clash-on-the-same-files.md) | Hand-ins that clash on the same files are combined by one merge agent, which takes in each later clash as one more message | Accepted |
 | [ADR-0037](ADR-0037-a-taken-hand-in-ends-done.md) | An agent whose work is taken by a merge agent is done at once, and state says when it lands | Accepted |
+| [ADR-0038](ADR-0038-the-helper-runs-on-a-mac-in-a-plain-folder.md) | The helper runs on a Mac in a plain folder, and there the agent picks and runs its own tests | Accepted |

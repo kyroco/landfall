@@ -12,6 +12,9 @@ Revised December 7, 2026 (LAND-18, ADR-0010): a path the run changed is named
 as it was just before the first change to it after the run read it (ADR-0010
 says which changes count), not after the run (decision 3).
 
+Revised December 16, 2026 (LAND-66, ADR-0038): on a Mac the folder is a plain
+checkout with no file list, and the agent runs its own tests (decision 1).
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The folder is its own crate, `crates/folder`, and the core does not name it.

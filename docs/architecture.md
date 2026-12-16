@@ -76,7 +76,7 @@ the program chooses each part, and the core never does.
 |---|---|---|---|
 | Doing the git work | `GitWork` | A Rust git library (gitoxide), on SHA-1 and SHA-256 | LAND-3 |
 | Keeping the results of checks | `ResultStore` | One SQLite file on the server | LAND-4 |
-| Giving an agent its files | `AgentFiles` | A folder on Linux that the helper serves file by file: `crates/folder` (ADR-0004) | LAND-2 |
+| Giving an agent its files | `AgentFiles` | A folder on Linux that the helper serves file by file, and a plain clone on a Mac: `crates/folder` (ADR-0004, ADR-0038) | LAND-2, LAND-66 |
 | Running a check | `CheckRunner` | On the agent's own machine, through the helper: `crates/checks` (ADR-0007) | LAND-5 |
 | Combining work that clashes as text | `MergeStep` | One merge agent, the `claude` program on Haiku at high effort, in a folder of its own, for every clash on the same files: `crates/merge` (ADR-0032, ADR-0036) | LAND-59, LAND-60 |
 | Checking what a clean landing does with work landed since its base | `LandingCheck` | One check agent, the same program on Haiku at high effort, in a folder of its own: `crates/merge` (ADR-0034) | LAND-57 |

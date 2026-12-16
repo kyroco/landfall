@@ -107,7 +107,8 @@ For Claude Code agents, this gives them the same steps as tools:
 
     claude mcp add landfall -- landfall mcp
 
-Agents run on Linux (x86_64). Landfall needs git on every machine, and the
+Agents run on Linux (x86_64) or a Mac (Apple silicon). On a Mac, `landfall check`
+runs nothing: the agent runs its own tests. Landfall needs git on every machine, and the
 sign-in git already uses there: there is no account, no key and nothing to
 open to the internet.
 

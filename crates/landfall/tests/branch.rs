@@ -1084,8 +1084,6 @@ fn a_big_hand_in_and_its_answer_go_through_sha256() {
 }
 
 // LAND-62 S1: a red an agent reports is heard once by every listening helper, and the remote keeps it.
-// It runs checks through the helper, which only Linux does (ADR-0038).
-#[cfg(target_os = "linux")]
 fn land62_s1_a_reported_red_is_announced_to_every_listener(format: &str) {
     let mut remote = Remote::with_checks(
         format,
@@ -1100,8 +1098,12 @@ fn land62_s1_a_reported_red_is_announced_to_every_listener(format: &str) {
     // A check or a red takes its name first, as the command line reads it.
     let heard = std::thread::scope(|threads| {
         let listening = threads.spawn(|| bo.ask("wait"));
-        let broken = ada.ask_with("check", "broken");
-        assert_eq!(broken.code, 1, "{}", broken.text);
+        // A Mac agent runs its tests itself, so only on Linux does the check go through the helper (ADR-0038).
+        #[cfg(target_os = "linux")]
+        {
+            let broken = ada.ask_with("check", "broken");
+            assert_eq!(broken.code, 1, "{}", broken.text);
+        }
         let reported = ada.ask_with("red", "broken");
         assert_eq!(reported.code, 0, "{}", reported.text);
         assert!(reported.text.contains("red 1"), "{}", reported.text);
@@ -1121,6 +1123,7 @@ fn land62_s1_a_reported_red_is_announced_to_every_listener(format: &str) {
         "{}",
         heard.text
     );
+    #[cfg(target_os = "linux")]
     assert!(
         heard.text.contains("    the shared branch is broken\n"),
         "{}",
@@ -1161,13 +1164,11 @@ fn land62_s1_a_reported_red_is_announced_to_every_listener(format: &str) {
 }
 
 #[test]
-#[cfg(target_os = "linux")]
 fn land62_s1_a_reported_red_is_announced_to_every_listener_sha1() {
     land62_s1_a_reported_red_is_announced_to_every_listener("sha1");
 }
 
 #[test]
-#[cfg(target_os = "linux")]
 fn land62_s1_a_reported_red_is_announced_to_every_listener_sha256() {
     land62_s1_a_reported_red_is_announced_to_every_listener("sha256");
 }
@@ -1819,15 +1820,28 @@ fn land61_s1_a_clashing_agent_is_told_taken_and_state_says_landed_sha256() {
     land61_s1_a_clashing_agent_is_told_taken_and_state_says_landed("sha256");
 }
 
-// LAND-66 S4: on a Mac the helper runs no check, since its folder cannot see what a check reads.
+// LAND-66 S4: on a Mac the helper runs no check, since its folder cannot see what a check reads,
+// even where the checks are listed by a command, and a start keeps a folder a program sits in.
 #[cfg(not(target_os = "linux"))]
 fn land66_s4_a_mac_agent_runs_no_check(format: &str) {
-    let mut remote = Remote::with_checks(format, "[checks]\nmarks = \"touch ran.txt\"\n");
+    let mut remote = Remote::with_checks(
+        format,
+        "[checks_from]\nlist = \"echo marks; touch listed.txt\"\nrun = \"touch ran.txt\"\n",
+    );
     let agent = remote.agent("claude/agent-mac", 2);
     let folder = agent.start();
     let said = agent.ask("check");
     assert_ne!(said.code, 0, "{}", said.text);
     assert!(!folder.join("ran.txt").exists(), "{}", said.text);
+    assert!(!folder.join("listed.txt").exists(), "{}", said.text);
+    // A program sitting in the folder keeps it, edits not yet committed included, as ADR-0018 says.
+    fs::write(folder.join("draft.txt"), "not committed\n").unwrap();
+    let mut sitting = Command::new("sleep").arg("60").current_dir(&folder).spawn().unwrap();
+    let again = agent.ask("start");
+    sitting.kill().unwrap();
+    sitting.wait().unwrap();
+    assert_ne!(again.code, 0, "{}", again.text);
+    assert!(folder.join("draft.txt").exists(), "{}", again.text);
 }
 
 #[test]

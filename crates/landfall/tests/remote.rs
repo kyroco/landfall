@@ -104,6 +104,11 @@ impl Remote {
     /// Starts the server with `envs` set, as the owner types it: no flags.
     /// The stand-in claude in place/bin comes first on its PATH, so it never finds the real one.
     fn start_with(&mut self, envs: &[(&str, &Path)]) {
+        self.launch(envs, &[]);
+    }
+
+    /// Starts the server with `envs` set and the owner's `flags` after start.
+    fn launch(&mut self, envs: &[(&str, &Path)], flags: &[&str]) {
         let own = envs.iter().find(|(name, _)| *name == "PATH").map_or_else(
             || std::env::var_os("PATH").unwrap_or_default(),
             |(_, path)| path.as_os_str().to_os_string(),
@@ -119,6 +124,7 @@ impl Remote {
             .unwrap();
         let serving = Command::new(SERVER)
             .arg("start")
+            .args(flags)
             .current_dir(&self.server)
             .envs(envs.iter().copied())
             .env("PATH", &path)
@@ -1116,6 +1122,45 @@ fn a_clean_merge_on_new_work_gets_one_check_agent(format: &str) {
     );
 }
 
+fn an_agent_past_its_limit_is_asked_to_stop_and_cleans_up_first(format: &str) {
+    let mut remote = Remote::new(format);
+    // LAND-76 S1: the stand-in check agent runs past the limit and, asked to stop, cleans up in its folder before it ends, as a test script that takes down its database does.
+    let cleaned = remote.place.join("cleaned");
+    remote.merge_agent(&format!(
+        "trap 'sleep 1; [ -f a.txt ] && pwd > {}; kill $holder; exit 143' TERM\n\
+         sleep 30 & holder=$!\n\
+         wait $holder",
+        cleaned.display()
+    ));
+    remote.launch(&[], &["--agent-limit", "2s"]);
+    let first = remote.agent("claude/first");
+    let second = remote.agent("claude/second");
+    change(&first, "first.txt", "first\n");
+    landed(remote.answer("claude/first", &hand_in(&first, "claude/first", vec![])));
+    // Second's work landed after first's, from the same base, so a check agent starts on it.
+    change(&second, "second.txt", "second\n");
+    landed(remote.answer("claude/second", &hand_in(&second, "claude/second", vec![])));
+    let server_log = remote.place.join("server.log");
+    let said = polled(&server_log, "the check agent was stopped", || {
+        fs::read_to_string(&server_log)
+            .ok()
+            .filter(|log| log.contains("the check agent failed (it ran past 2 seconds)"))
+    });
+    let at = fs::read_to_string(&cleaned).unwrap_or_default();
+    assert!(at.contains("landfall-check-"), "{said}");
+    assert!(!Path::new(at.trim()).exists(), "{said}");
+}
+
+#[test]
+fn an_agent_past_its_limit_is_asked_to_stop_and_cleans_up_first_sha1() {
+    an_agent_past_its_limit_is_asked_to_stop_and_cleans_up_first("sha1");
+}
+
+#[test]
+fn an_agent_past_its_limit_is_asked_to_stop_and_cleans_up_first_sha256() {
+    an_agent_past_its_limit_is_asked_to_stop_and_cleans_up_first("sha256");
+}
+
 #[test]
 fn a_clean_merge_on_new_work_gets_one_check_agent_sha1() {
     a_clean_merge_on_new_work_gets_one_check_agent("sha1");
@@ -1528,12 +1573,20 @@ fn the_background_server_signs_in_as_the_terminal_does(format: &str) {
     assert!(said.contains(REFUSED), "{said}");
 
     // LAND-44 S2: the terminal signs in through an SSH agent, and the background server does too: work lands.
-    let out = stay_up(Some(SSH_AGENT), &[]);
+    // LAND-76 S3: the time limit the owner gives is kept by the server started at each login.
+    let out = stay_up(Some(SSH_AGENT), &["--agent-limit", "20m"]);
     assert!(
         out.status.success(),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    let kept: String = fs::read_dir(home.join("Library/LaunchAgents"))
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.path().to_string_lossy().ends_with(".plist.args"))
+        .map(|entry| fs::read_to_string(entry.path()).unwrap())
+        .collect();
+    assert!(kept.contains("--agent-limit\n20m\n"), "{kept}");
     let one = remote.agent("claude/background");
     change(&one, "b.txt", "new\n");
     landed(remote.answer(

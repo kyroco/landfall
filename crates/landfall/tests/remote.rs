@@ -352,7 +352,7 @@ fn hand_in(folder: &Path, branch: &str, reported: Vec<Reported>) -> String {
             "push",
             "-q",
             "origin",
-            &format!("{commit}:refs/heads/{branch}"),
+            &format!("+{commit}:refs/heads/{branch}"),
         ],
     );
     commit
@@ -577,7 +577,8 @@ fn hand_ins_that_clash(format: &str) {
         remote.answer("claude/three", &handed_three),
     ];
     // Nine is handed in only once the clash is answered, so it shows landing goes on after one.
-    let nine_landed = landed(remote.answer("claude/nine", &hand_in(&nine, "claude/nine", vec![])));
+    let handed_nine = hand_in(&nine, "claude/nine", vec![]);
+    let nine_landed = landed(remote.answer("claude/nine", &handed_nine));
     assert_eq!(
         git(
             &remote.github,
@@ -618,6 +619,21 @@ fn hand_ins_that_clash(format: &str) {
         1,
         "{said}"
     );
+    // LAND-73: work built on top of an old hand-in commit is refused, so that commit never lands, and the command the answer gives lets the work land.
+    git(&nine, &["reset", "-q", "--hard", &handed_nine]);
+    change(&nine, "more.txt", "more\n");
+    let why = match remote.answer("claude/nine", &hand_in(&nine, "claude/nine", vec![])) {
+        Told::Refused { why } => why,
+        other => panic!("not refused: {other:?}"),
+    };
+    let command = why.split('`').nth(1).unwrap_or_else(|| panic!("no command: {why}"));
+    let words: Vec<&str> = command.split(' ').collect();
+    assert_eq!(words[0], "git", "{why}");
+    git(&nine, &words[1..]);
+    let more = self::landed(remote.answer("claude/nine", &hand_in(&nine, "claude/nine", vec![])));
+    assert_eq!(git(&remote.github, &["show", &format!("{more}:more.txt")]), "more");
+    let subjects = git(&remote.github, &["log", "--format=%s", &more]);
+    assert!(!subjects.lines().any(|subject| subject == HAND_IN), "{subjects}");
     // LAND-71: a person pushes straight to the shared branch, and work started before that push still lands on top of it.
     let late = remote.agent("claude/late");
     let person = remote.agent("person");

@@ -1831,7 +1831,7 @@ fn land66_s4_a_mac_agent_runs_no_check(format: &str) {
     let agent = remote.agent("claude/agent-mac", 2);
     let folder = agent.start();
     let said = agent.ask("check");
-    assert_ne!(said.code, 0, "{}", said.text);
+    assert_eq!(said.code, 1, "{}", said.text);
     assert!(!folder.join("ran.txt").exists(), "{}", said.text);
     assert!(!folder.join("listed.txt").exists(), "{}", said.text);
     // A program sitting in the folder keeps it, edits not yet committed included, as ADR-0018 says.

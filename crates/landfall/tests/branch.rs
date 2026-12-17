@@ -1834,6 +1834,9 @@ fn land66_s4_a_mac_agent_runs_no_check(format: &str) {
     remote.serve();
     let agent = remote.agent("claude/agent-mac", 60);
     let folder = agent.start();
+    // LAND-72: the folder's origin is the repository's own remote, so the repository's scripts can fetch any branch from it.
+    git(&remote.origin, &["branch", "elsewhere", "HEAD"]);
+    git(&folder, &["fetch", "-q", "origin", "elsewhere"]);
     let said = agent.ask("check");
     assert_eq!(said.code, 1, "{}", said.text);
     assert!(!folder.join("ran.txt").exists(), "{}", said.text);

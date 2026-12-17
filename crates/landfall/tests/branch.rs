@@ -242,8 +242,9 @@ impl Remote {
             {
                 return hand_in;
             }
+            // A busy Mac pushes ten hand-ins slowly, so this waits as long as done itself waits for an answer.
             assert!(
-                started.elapsed() < Duration::from_secs(20),
+                started.elapsed() < Duration::from_secs(120),
                 "no hand-in came"
             );
             std::thread::sleep(Duration::from_millis(100));

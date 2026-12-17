@@ -1859,9 +1859,21 @@ fn land66_s4_a_mac_agent_runs_no_check(format: &str) {
     fs::write(folder.join("next.txt"), "next\n").unwrap();
     git(&folder, &["add", "next.txt"]);
     git(&folder, &["commit", "-q", "-m", "next"]);
+    // LAND-70: stop keeps a folder that holds work not handed in, and the helper still answers.
+    let kept = agent.ask("stop");
+    assert_eq!(kept.code, 1, "{}", kept.text);
+    assert!(folder.join("next.txt").exists(), "{}", kept.text);
     let landed = agent.ask("done");
     assert_eq!(landed.code, 0, "{}", landed.text);
     assert!(!folder.exists(), "{}", landed.text);
+    // LAND-70: once nothing waits, stop leaves nothing of the agent's behind and the helper ends.
+    let root = folder.parent().unwrap().to_path_buf();
+    let stopped = agent.ask("stop");
+    assert_eq!(stopped.code, 0, "{}", stopped.text);
+    let left: Vec<_> = fs::read_dir(&root).unwrap().flatten().map(|entry| entry.file_name()).collect();
+    assert!(left.is_empty(), "{left:?}");
+    assert!(!agent.socket.exists(), "{}", stopped.text);
+    assert_eq!(agent.ask("state").code, 2, "the helper still answers");
 }
 
 #[test]

@@ -34,6 +34,11 @@ pub fn ask(socket: &Path, ask: &Ask, on_step: &mut dyn FnMut(&str)) -> Back {
                 "The helper answered in a form this command cannot read; check that the helper and this command are the same version of Landfall.".to_string(),
             )
         }),
+        // Someone who types stop with no helper running most likely means the server.
+        Err(e) if matches!(ask, Ask::Stop) => Back::Problem(format!(
+            "No Landfall helper answers at {} ({e}), so there is no helper to stop; to stop the server, run landfall-server stop in the clone it keeps.",
+            socket.display()
+        )),
         Err(e) => Back::Problem(format!(
             "No Landfall helper answers at {} ({e}); start one with `landfall helper` in a clone of the repository, on your work branch, then try again.",
             socket.display()

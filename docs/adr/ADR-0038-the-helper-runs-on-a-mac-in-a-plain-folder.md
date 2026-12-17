@@ -59,6 +59,9 @@ nothing on the landing path needs the file list.
 5. `start` on a Mac keeps a folder that a program has as its working
    folder, as ADR-0018 says, found with `lsof`, since a Mac has no `/proc`.
 6. Linux keeps its FUSE folder and `check` as ADR-0004 says.
+7. On a Mac, once `done` answers landed or taken by a merge agent, the helper
+   takes the folder away, unless a program sits in it, so finished sessions
+   leave no clone behind (LAND-69).
 
 ## Rationale
 

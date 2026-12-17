@@ -28,6 +28,8 @@ pub enum Ask {
     Release {
         holder: String,
     },
+    /// The helper cleans up after the agent and ends, `landfall stop`.
+    Stop,
 }
 
 /// What the helper hands back to the command line: the server's reply, or one
@@ -143,6 +145,8 @@ pub enum Told {
     },
     /// The server has the hand-in and a merge agent is combining it, so the agent has nothing more to do.
     Combining,
+    /// The helper took away what it kept for the agent and ends.
+    Stopped,
 }
 
 /// What became of a hand-in that was taken for a merge agent, as the helper last read it.

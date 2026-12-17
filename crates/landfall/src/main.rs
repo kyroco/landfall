@@ -20,6 +20,7 @@ landfall red <check>      report a check that fails on the shared branch
 landfall claim <red>      claim a red, so you are the one to fix it
 landfall release <branch> let go of every red that branch holds, when its worker ended
 landfall state            see where your work is
+landfall stop             clean up and end the helper, when the session ends
 landfall wait             wait for news on your work
 landfall mcp              the five requests as MCP tools, for an agent
 landfall --version        show which version this is
@@ -38,8 +39,8 @@ landfall helper [--remote <name>] [--branch <name>] [--answer-wait <seconds>] [-
   --folders      where the agents' folders go (~/landfall)
   --socket       where agents reach the helper (LANDFALL_HELPER, else ~/.landfall/helper.sock)
 ",
-        "start" | "check" | "done" | "red" | "claim" | "release" | "state" | "wait" | "mcp" => "\
-landfall start | check [<name>] | done | red <check> | claim <red> | release <branch> | state | wait | mcp  [--socket <path>]
+        "start" | "check" | "done" | "red" | "claim" | "release" | "state" | "wait" | "stop" | "mcp" => "\
+landfall start | check [<name>] | done | red <check> | claim <red> | release <branch> | state | wait | stop | mcp  [--socket <path>]
   --socket  where the helper listens (LANDFALL_HELPER, else ~/.landfall/helper.sock)
 ",
         _ => return None,
@@ -50,7 +51,6 @@ landfall start | check [<name>] | done | red <check> | claim <red> | release <br
 fn server_command(command: &str) -> Option<String> {
     let (server, does) = match command {
         "serve" | "start" => ("start", "starts the server"),
-        "stop" => ("stop", "stops the server"),
         "init" => ("init", "writes the checks file"),
         _ => return None,
     };
@@ -84,7 +84,7 @@ fn main() -> ExitCode {
             notice::at_start("landfall", |sentence| eprintln!("{sentence}"));
             helper(&args[1..])
         }
-        "start" | "check" | "done" | "red" | "claim" | "release" | "state" | "wait" => {
+        "start" | "check" | "done" | "red" | "claim" | "release" | "state" | "wait" | "stop" => {
             return request(command, &args[1..]);
         }
         "mcp" => {
@@ -221,6 +221,7 @@ fn request(command: &str, args: &[String]) -> ExitCode {
             }
         },
         "state" => Ask::State,
+        "stop" => Ask::Stop,
         _ => Ask::WaitForNews,
     };
     let back = client::ask(&socket(args), &ask, &mut |step| {

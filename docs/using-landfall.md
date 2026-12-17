@@ -144,7 +144,7 @@ check results an agent reports are trusted.
 ## The agent's side
 
     landfall helper [--remote <name>] [--branch <name>] [--answer-wait <seconds>] [--folders <folder>] [--socket <path>]
-    landfall start | check [<name>] | done | state | wait | red <name> | claim <red> | release <branch>
+    landfall start | check [<name>] | done | state | wait | red <name> | claim <red> | release <branch> | stop
     landfall mcp
 
 - The helper runs inside a clone of the repository, on the agent's own work
@@ -168,6 +168,10 @@ check results an agent reports are trusted.
   red on the shared branch. `claim` claims a red by its number, so the agent
   is the one to fix it. `release` lets go of every red a branch holds, for
   whatever started that branch's worker once it ends.
+- `stop`, when the session ends, takes away the folder, the helper's copy of
+  the repository, its notes and its socket, and ends the helper. It refuses,
+  keeping everything, while the folder holds commits not handed in or a
+  program sits inside it.
 - Checks run with the PATH and locale the helper started with, not those of
   the shell that typed the command, so start the helper again after changing
   them. A failed check says the PATH and locale it ran with.

@@ -62,6 +62,9 @@ nothing on the landing path needs the file list.
 7. On a Mac, once `done` answers landed or taken by a merge agent, the helper
    takes the folder away, unless a program sits in it, so finished sessions
    leave no clone behind (LAND-69).
+8. `landfall stop` ends the helper leaving nothing behind: the folder, the
+   helper's copy of the repository, its notes and its socket, unless work
+   waits to be handed in or a program sits in the folder (LAND-70).
 
 ## Rationale
 

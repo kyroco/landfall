@@ -561,6 +561,8 @@ pub struct OnBranch {
     work: Mutex<Work>,
     /// One request that changes the folder or the work at a time.
     busy: Mutex<()>,
+    /// Where the agent's commands reach the helper, taken away when it stops.
+    socket: Mutex<Option<PathBuf>>,
 }
 
 impl OnBranch {
@@ -573,11 +575,16 @@ impl OnBranch {
             given,
             work: Mutex::default(),
             busy: Mutex::new(()),
+            socket: Mutex::new(None),
         }
     }
 
     /// Answers the agent's requests made through `listener`, for good.
     pub fn serve(self, listener: UnixListener) -> Result<(), String> {
+        *lock(&self.socket) = listener
+            .local_addr()
+            .ok()
+            .and_then(|at| at.as_pathname().map(Path::to_path_buf));
         let helper = Arc::new(self);
         eprintln!(
             "landfall helper: serving {}; checks run with the PATH and locale this helper started with, so start it again after changing them",
@@ -611,6 +618,12 @@ impl OnBranch {
         out.push(b'\n');
         // A command line that hung up gets no answer, and nothing else is lost.
         let _ = (&stream).write_all(&out);
+        if matches!(back, Back::Reply(Said { answer: Told::Stopped, .. })) {
+            if let Some(socket) = lock(&self.socket).as_ref() {
+                let _ = std::fs::remove_file(socket);
+            }
+            std::process::exit(0);
+        }
     }
 
     fn carry(&self, ask: Ask, tell: &mut dyn FnMut(Step)) -> Back {
@@ -628,6 +641,7 @@ impl OnBranch {
             Ask::Red { check } => self.red(check),
             Ask::Claim { red } => self.claim(red),
             Ask::Release { holder } => self.release(holder),
+            Ask::Stop => self.stop(),
         };
         let back = match answered {
             Ok(answer) => Back::Reply(Said {
@@ -919,6 +933,38 @@ impl OnBranch {
             self.put_away();
         }
         Ok(said.answer)
+    }
+
+    /// Takes away the folder, the helper's copy of the repository and its notes, so the helper can end leaving nothing behind.
+    fn stop(&self) -> Result<Told, String> {
+        let _busy = lock(&self.busy);
+        if let Some((folder, _)) = self.not_handed_in() {
+            return Ok(Told::Refused {
+                why: format!(
+                    "your folder {} holds commits not handed in; hand them in with landfall done, then stop the helper",
+                    folder.display()
+                ),
+            });
+        }
+        if in_use(&self.given).is_some() {
+            return Ok(Told::Refused {
+                why: "a program sits inside your folder, such as a shell; leave the folder, then stop the helper".to_string(),
+            });
+        }
+        let gone = |what: &str, done: std::io::Result<()>| match done {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!(
+                "The helper could not take away {what} ({e}); mend what it names, then stop it again."
+            )),
+            _ => Ok(()),
+        };
+        self.local
+            .files
+            .put_away(&self.agent)
+            .map_err(|f| format!("The helper could not take away your folder: {f}; mend what it names, then stop it again."))?;
+        gone("its copy of the repository", std::fs::remove_dir_all(self.remote.mirror()))?;
+        gone("its note of your folder", std::fs::remove_file(&self.local.given_at))?;
+        gone("its kept results", std::fs::remove_file(&self.local.results_at))?;
+        Ok(Told::Stopped)
     }
 
     /// Takes the folder away once the work is on the remote, unless a program sits in it (ADR-0018).
@@ -1250,6 +1296,7 @@ fn ask_name(ask: &Ask) -> &'static str {
         Ask::Red { .. } => "report a red",
         Ask::Claim { .. } => "claim a red",
         Ask::Release { .. } => "release claims",
+        Ask::Stop => "stop the helper",
     }
 }
 

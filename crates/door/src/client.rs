@@ -115,6 +115,10 @@ fn render_said(said: &Said) -> (String, i32) {
             render_state(shared, open_work, others, *handing_in, reds, merge, now),
             0,
         ),
+        Told::Stopped => (
+            "Stopped: the helper took away your folder, its copy of the repository, its notes and its socket, and ended.\n".to_string(),
+            0,
+        ),
         Told::Combining => (
             "Taken: the server has your work, and a merge agent is combining it with the work it clashed with, then lands it. There is nothing more for you to do; landfall state says landed once it has.\n".to_string(),
             0,

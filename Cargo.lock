@@ -1505,7 +1505,7 @@ dependencies = [
 
 [[package]]
 name = "landfall"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "landfall-checks",
  "landfall-core",

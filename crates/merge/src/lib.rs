@@ -23,8 +23,10 @@ use landfall_core::{
 };
 use serde_json::Value;
 
-/// How long one merge agent may run before it is stopped.
+/// How long one merge or check agent may run before it is asked to stop, unless the owner sets another limit.
 const LIMIT: Duration = Duration::from_secs(600);
+/// How long an agent asked to stop is given to end, so what it started can clean up while its folder is still there.
+const GRACE: Duration = Duration::from_secs(30);
 /// How often a running merge agent is looked at to see whether it has ended.
 const POLL: Duration = Duration::from_millis(500);
 /// Counts the folders made, so each merge agent gets a folder of its own.
@@ -100,6 +102,8 @@ pub struct AgentMerge {
     store: PathBuf,
     git: Arc<dyn GitWork>,
     say: fn(&str),
+    /// How long one agent may run before it is asked to stop.
+    limit: Duration,
     /// Held while commits are brought into the store, so two merges never bring at once.
     bringing: Mutex<()>,
     /// The merges being combined now, so a clash on their files joins the one already running.
@@ -167,9 +171,16 @@ impl AgentMerge {
             store,
             git,
             say,
+            limit: LIMIT,
             bringing: Mutex::default(),
             open: Mutex::default(),
         }
+    }
+
+    /// The same part, with each agent asked to stop once it has run for `limit`.
+    pub fn with_limit(mut self, limit: Duration) -> Self {
+        self.limit = limit;
+        self
     }
 
     /// Makes the store a bare git folder when it is not there yet, with ids as long as the shared branch's.
@@ -493,15 +504,14 @@ impl AgentMerge {
         let mut tests = Vec::new();
         let mut tokens = 0;
         loop {
-            let left = LIMIT
+            let left = self
+                .limit
                 .checked_sub(started.elapsed())
-                .ok_or_else(|| Attempt::Failed("it ran past 10 minutes".to_string()))?;
+                .ok_or_else(|| ran_past(self.limit))?;
             let event = match lead.parked.pop_front() {
                 Some(event) => event,
                 None => lead.inbox.recv_timeout(left).map_err(|error| match error {
-                    RecvTimeoutError::Timeout => {
-                        Attempt::Failed("it ran past 10 minutes".to_string())
-                    }
+                    RecvTimeoutError::Timeout => ran_past(self.limit),
                     RecvTimeoutError::Disconnected => {
                         Attempt::Failed("it could not be watched".to_string())
                     }
@@ -545,7 +555,7 @@ impl AgentMerge {
                             drop(open);
                             // Closing the agent's input tells it that no more messages will come.
                             *stdin = None;
-                            wait_end(child, started)?;
+                            wait_end(child, started, self.limit)?;
                             return Ok((tests, tokens));
                         }
                         // The lock is let go before the message is written, since a full pipe can hold the write for a long time.
@@ -684,7 +694,7 @@ impl AgentMerge {
             "{}: a check agent started on {}, since work landed after its base.",
             agent.0, landed.0
         ));
-        let (answer, secs) = run_agent(&self.program, CHECK_ARGS, folder, prompt)?;
+        let (answer, secs) = run_agent(&self.program, CHECK_ARGS, folder, prompt, self.limit)?;
         let tests = tests_of(&answer);
         let reds = reds_of(&answer, onto, landed);
         let total = answer
@@ -804,6 +814,7 @@ fn run_agent(
     args: &[&str],
     folder: &Path,
     prompt: String,
+    limit: Duration,
 ) -> Result<(Value, u64), Attempt> {
     let started = Instant::now();
     let mut child = Command::new(program)
@@ -832,10 +843,10 @@ fn run_agent(
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < LIMIT => std::thread::sleep(POLL),
+            Ok(None) if started.elapsed() < limit => std::thread::sleep(POLL),
             Ok(None) => {
                 stop(&mut child);
-                return Err(Attempt::Failed("it ran past 10 minutes".to_string()));
+                return Err(ran_past(limit));
             }
             Err(_) => {
                 stop(&mut child);
@@ -896,12 +907,12 @@ fn keep_folds(lead: &mut Lead) {
 }
 
 /// Waits for the merge agent to end once its input is closed, and fails when it ended with a non-zero status.
-fn wait_end(child: &mut Child, started: Instant) -> Result<(), Attempt> {
+fn wait_end(child: &mut Child, started: Instant, limit: Duration) -> Result<(), Attempt> {
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < LIMIT => std::thread::sleep(POLL),
-            Ok(None) => return Err(Attempt::Failed("it ran past 10 minutes".to_string())),
+            Ok(None) if started.elapsed() < limit => std::thread::sleep(POLL),
+            Ok(None) => return Err(ran_past(limit)),
             Err(_) => return Err(Attempt::Failed("it could not be watched".to_string())),
         }
     };
@@ -1106,10 +1117,33 @@ fn git_text(git: Command, args: &[&str]) -> Result<String, Fault> {
         .to_string())
 }
 
-/// Stops a merge agent that is still running, and waits for it to end.
+/// Asks an agent that is still running to stop, so it passes the stop on to what it started, and ends it outright if it has not ended within the grace time.
 fn stop(child: &mut Child) {
+    let asked = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    let since = Instant::now();
+    while asked && since.elapsed() < GRACE {
+        match child.try_wait() {
+            Ok(None) => std::thread::sleep(POLL),
+            _ => return,
+        }
+    }
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// Why an agent was stopped at `limit`, said in minutes when the limit is whole minutes.
+fn ran_past(limit: Duration) -> Attempt {
+    let secs = limit.as_secs();
+    Attempt::Failed(match (secs % 60, secs / 60) {
+        (0, 1) => "it ran past 1 minute".to_string(),
+        (0, minutes) if minutes > 0 => format!("it ran past {minutes} minutes"),
+        _ => format!("it ran past {secs} seconds"),
+    })
 }
 
 /// Takes the lock, carrying on when an earlier holder panicked, since the value is still whole.

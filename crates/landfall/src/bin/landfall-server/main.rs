@@ -30,8 +30,9 @@ fn flags_of(command: &str) -> Option<&'static str> {
     Some(match command {
         "start" | "serve" => {
             "\
-landfall-server start [--stay-up] [--remote <name>] [--branch <name>] [--repo <path>]
+landfall-server start [--stay-up] [--remote <name>] [--branch <name>] [--agent-limit <time>] [--repo <path>]
   --stay-up  run in the background, now and after each restart (a Mac)
+  --agent-limit  how long a merge or check agent may run before it is asked to stop, such as 20m or 90s (10m)
   --remote   the remote work comes in through (origin)
   --branch   the shared branch (landing when the remote has it, else its default branch)
   --repo     the clone to run in, when it is not this folder
@@ -126,6 +127,20 @@ fn say(args: &[String]) -> fn(&str) {
     }
 }
 
+/// The time `said` gives for --agent-limit: minutes with m or no letter, seconds with s.
+fn agent_limit(said: &str) -> Result<Option<std::time::Duration>, String> {
+    let (number, unit) = match said.strip_suffix('s') {
+        Some(number) => (number, 1),
+        None => (said.strip_suffix('m').unwrap_or(said), 60),
+    };
+    match number.parse::<u64>() {
+        Ok(count) if count > 0 => Ok(Some(std::time::Duration::from_secs(count * unit))),
+        _ => Err(format!(
+            "--agent-limit takes a time such as 20m or 90s, not {said:?}."
+        )),
+    }
+}
+
 /// The value given after `flag`, if any.
 fn flag(args: &[String], flag: &str) -> Option<String> {
     args.iter()
@@ -211,8 +226,13 @@ fn serve(args: &[String]) -> Result<(), String> {
     if let Err(sentence) = &agents {
         say(args)(sentence);
     }
+    let limit = flag(args, "--agent-limit");
+    let limit_time = match &limit {
+        Some(said) => agent_limit(said)?,
+        None => None,
+    };
     if args.iter().any(|arg| arg == "--stay-up") {
-        return stay_up::start(&place, &name, &branch);
+        return stay_up::start(&place, &name, &branch, limit.as_deref());
     }
     // A remote out of reach at start is waited for, so a server started at login comes up once the network does.
     let mut reach = landfall_door::remote::Reach::default();
@@ -245,12 +265,16 @@ fn serve(args: &[String]) -> Result<(), String> {
         Arc<dyn landfall_core::MergeStep>,
         Arc<dyn landfall_core::LandingCheck>,
     ) = if agents.is_ok() {
-        let agent = Arc::new(landfall_merge::AgentMerge::new(
+        let agent = landfall_merge::AgentMerge::new(
             "claude".to_string(),
             data.join("merge.git"),
             git.clone(),
             landfall_door::remote::say,
-        ));
+        );
+        let agent = Arc::new(match limit_time {
+            Some(limit) => agent.with_limit(limit),
+            None => agent,
+        });
         let merger: Arc<dyn landfall_core::MergeStep> = agent.clone();
         let checker: Arc<dyn landfall_core::LandingCheck> = agent;
         (merger, checker)

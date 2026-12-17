@@ -6,9 +6,11 @@ The README gets you from nothing to a first landing. This page has the rest.
 
 1. An agent runs `landfall start` and gets a folder holding the newest
    commit of the shared branch.
-2. It changes files there and commits with git. `landfall check` runs the
-   checks as it goes. A check that already passed on exactly the same files
-   is answered from the kept results and not run again.
+2. It changes files there and commits with git, and runs the tests its
+   change can affect. On Linux, `landfall check` runs the listed checks as it
+   goes, and a check that already passed on exactly the same files is
+   answered from the kept results and not run again. On a Mac it runs
+   nothing, and the agent runs its own tests (ADR-0038).
 3. It runs `landfall done`. The helper runs no check: it pushes the work
    once to the agent's own branch with one extra commit on top, the hand-in,
    which carries the results of the checks the agent ran. Whether to run

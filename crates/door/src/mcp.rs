@@ -79,7 +79,7 @@ fn reply(method: Option<&str>, params: &Value) -> Result<Value, (i64, String)> {
                 "protocolVersion": version,
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "landfall", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": "Landfall lands your work on the shared branch. Call start_work for a folder, commit your change there, run_check as you go, and call done to land it; state and wait_for_news tell you what other agents are doing."
+                "instructions": instructions()
             }))
         }
         Some("ping") => Ok(json!({})),
@@ -91,6 +91,32 @@ fn reply(method: Option<&str>, params: &Value) -> Result<Value, (i64, String)> {
     }
 }
 
+/// How an agent uses Landfall from start to end, since these words are all an agent with no other instructions learns.
+fn instructions() -> String {
+    [
+        "Landfall lands your work on the shared branch at once, with no waiting line. ",
+        "These tools need `landfall helper` running in your clone of the repository, on a work branch of your own; ",
+        "if another agent runs on this machine, start your helper with its own `--socket <path>` and `--folders <folder>`, and add the same `--socket` to `landfall mcp`. ",
+        "Call start_work to get a folder holding the newest shared branch, and make and commit your change in that folder. ",
+        RUN_CHECKS,
+        "Call done to hand your work in, and read the answer: it landed; or a merge agent took it and you are finished; or it clashed, and the answer says what to do. ",
+        "state and wait_for_news tell you what other agents are doing. ",
+        "When your session ends, run `landfall stop` with the same `--socket`, which takes away your folder and ends the helper.",
+    ]
+    .concat()
+}
+
+/// What the agent does about tests, which differs where the folder cannot see what a check reads (ADR-0038).
+#[cfg(target_os = "linux")]
+const RUN_CHECKS: &str = "Call run_check to run the repository's checks on your work; a check that already passed on exactly these files is not run again. ";
+#[cfg(not(target_os = "linux"))]
+const RUN_CHECKS: &str = "On this machine Landfall runs no checks: pick the tests your change can affect, run them yourself in your folder, and fix what fails before you call done. ";
+
+#[cfg(target_os = "linux")]
+const RUN_CHECK_TOOL: &str = "Run one check by name, or every check when no name is given, in your folder. A check that already passed on exactly these files is not run again.";
+#[cfg(not(target_os = "linux"))]
+const RUN_CHECK_TOOL: &str = "Refuses on this machine, where Landfall runs no checks: run the tests your change can affect yourself, in your folder.";
+
 fn tools() -> Value {
     let none = json!({"type": "object", "properties": {}});
     json!([
@@ -101,7 +127,7 @@ fn tools() -> Value {
         },
         {
             "name": "run_check",
-            "description": "Run one check by name, or every check when no name is given, in your folder. A check that already passed on exactly these files is not run again.",
+            "description": RUN_CHECK_TOOL,
             "inputSchema": {
                 "type": "object",
                 "properties": {"name": {"type": "string", "description": "The check to run; leave it out to run every check."}},

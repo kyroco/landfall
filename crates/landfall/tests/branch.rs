@@ -922,7 +922,8 @@ fn ten_agents_at_once(format: &str) {
         "f0.txt", "f1.txt", "f2.txt", "f3.txt", "f4.txt", "f5.txt", "x.txt", "x.txt", "y.txt",
         "y.txt",
     ];
-    let agents: Vec<(Agent, &str, PathBuf, String)> = files
+    // Each agent's work is noted before it lands, since a Mac takes the folder away after (LAND-69).
+    let agents: Vec<(Agent, &str, String, String)> = files
         .iter()
         .enumerate()
         .map(|(i, file)| {
@@ -930,7 +931,8 @@ fn ten_agents_at_once(format: &str) {
             let agent = remote.agent(&branch, 120);
             let folder = agent.start();
             commit(&folder, file, &format!("from agent {i}\n"));
-            (agent, *file, folder, branch)
+            let work = git(&folder, &["rev-parse", "HEAD"]);
+            (agent, *file, work, branch)
         })
         .collect();
 
@@ -952,8 +954,8 @@ fn ten_agents_at_once(format: &str) {
     });
     let log = || fs::read_to_string(remote.place.join("server.log")).unwrap_or_default();
     let mut landed = 0;
-    for (said, (_, file, folder, branch)) in answers.iter().zip(&agents) {
-        let work = git(folder, &["rev-parse", "HEAD"]);
+    for (said, (_, file, work, branch)) in answers.iter().zip(&agents) {
+        let work = work.clone();
         // LAND-50 S1, S2, S3: each agent handed in exactly once, and the helper merged nothing into its folder.
         let pushes = git(
             &remote.origin,

@@ -904,6 +904,8 @@ impl OnBranch {
             work.awaiting = false;
             work.merge = Some(Merge::Combining);
             work.taken = Some((head, hand_in));
+            drop(work);
+            self.put_away();
             return Ok(Told::Combining);
         }
         {
@@ -914,8 +916,18 @@ impl OnBranch {
         }
         if let Told::Landed { commit } = &said.answer {
             self.take_landing(&folder, head, commit);
+            self.put_away();
         }
         Ok(said.answer)
+    }
+
+    /// Takes the folder away once the work is on the remote, unless a program sits in it (ADR-0018).
+    fn put_away(&self) {
+        if in_use(&self.given).is_some() {
+            return;
+        }
+        // A folder that stays is replaced at the next start, so a failure here loses nothing.
+        let _ = self.local.files.put_away(&self.agent);
     }
 
     /// Done and state both record a landing here, so the folder and the open work agree whichever is asked first.

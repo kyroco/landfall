@@ -243,6 +243,11 @@ pub trait AgentFiles: Send + Sync {
         // Only a folder that can see what a command reads can run one.
         Err(Fault(format!("{}'s folder cannot run a command", agent.0)))
     }
+    /// Takes away the agent's folder once its work is on the remote.
+    fn put_away(&self, _agent: &AgentName) -> Result<(), Fault> {
+        // A folder the helper serves goes when the helper stops, so nothing is left behind.
+        Ok(())
+    }
 }
 
 /// Running a check, on the agent's own machine.

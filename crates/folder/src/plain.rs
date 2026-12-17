@@ -41,6 +41,15 @@ impl AgentFiles for PlainFolders {
         Ok(Folder(folder.to_string_lossy().into_owned()))
     }
 
+    fn put_away(&self, agent: &AgentName) -> Result<(), Fault> {
+        let folder = self.root.join(folder_name(agent)?);
+        if folder.exists() {
+            std::fs::remove_dir_all(&folder)
+                .map_err(|e| fault("could not take the folder away", &folder, e))?;
+        }
+        Ok(())
+    }
+
     fn handed_in(&self, agent: &AgentName) -> Result<CommitId, Fault> {
         checkout::head(&self.checkout(agent)?)
     }

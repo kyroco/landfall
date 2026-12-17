@@ -119,6 +119,11 @@ impl Remote {
         AgentName(folder_name(&self.branch))
     }
 
+    /// The address of the repository's own remote, as the agent's clone names it.
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
     /// The bare git folder the agent's folders are cloned from.
     pub fn mirror(&self) -> &Path {
         &self.mirror

@@ -11,6 +11,23 @@ use landfall_core::{CommitId, Fault};
 
 /// Clones `source` into `into` and checks out commit `at` on the branch the
 /// clone starts on, so the agent works on that branch as it always would.
+/// Points the checkout's origin at `url`, leaving the branches it already fetched as they are.
+pub fn set_origin(folder: &Path, url: &str) -> Result<(), Fault> {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(folder)
+        .args(["remote", "set-url", "origin", url])
+        .output()
+        .map_err(|e| failed("run git remote set-url", e))?;
+    if !out.status.success() {
+        return Err(Fault(format!(
+            "could not point the folder's origin at the repository's remote: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
+    }
+    Ok(())
+}
+
 pub fn clone_at(source: &str, into: &Path, at: &CommitId) -> Result<(), Fault> {
     let stop = AtomicBool::new(false);
     let mut clone = gix::prepare_clone(source, into).map_err(|e| failed("prepare the clone", e))?;

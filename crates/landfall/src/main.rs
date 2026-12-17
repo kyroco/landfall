@@ -163,10 +163,10 @@ fn helper(args: &[String]) -> Result<(), String> {
     let agent = remote.agent().0;
     let socket = socket(args);
     let listener = landfall_door::helper::listen(&socket)?;
-    let files = Arc::new(Folders::new(
-        remote.mirror().to_string_lossy().into_owned(),
-        folders.clone(),
-    ));
+    let files = Folders::new(remote.mirror().to_string_lossy().into_owned(), folders.clone());
+    #[cfg(not(target_os = "linux"))]
+    let files = files.with_origin(remote.url());
+    let files = Arc::new(files);
     let local = Local {
         files: files.clone(),
         runner: Arc::new(landfall_checks::FolderChecks::new(files)),

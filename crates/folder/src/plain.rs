@@ -10,6 +10,7 @@ use crate::{checkout, fault, folder_name, no_folder};
 pub struct PlainFolders {
     source: String,
     root: PathBuf,
+    origin: Option<String>,
 }
 
 impl PlainFolders {
@@ -18,7 +19,14 @@ impl PlainFolders {
         PlainFolders {
             source: source.into(),
             root: root.into(),
+            origin: None,
         }
+    }
+
+    /// Points each folder's origin at `url` once cloned, so the repository's own scripts fetch from the real remote and not from `source`, which holds only the shared branch.
+    pub fn with_origin(mut self, url: impl Into<String>) -> Self {
+        self.origin = Some(url.into());
+        self
     }
 
     fn checkout(&self, agent: &AgentName) -> Result<PathBuf, Fault> {
@@ -38,6 +46,9 @@ impl AgentFiles for PlainFolders {
                 .map_err(|e| fault("could not clear the old folder", &folder, e))?;
         }
         checkout::clone_at(&self.source, &folder, at)?;
+        if let Some(url) = &self.origin {
+            checkout::set_origin(&folder, url)?;
+        }
         Ok(Folder(folder.to_string_lossy().into_owned()))
     }
 

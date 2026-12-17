@@ -1752,6 +1752,9 @@ fn land61_s1_a_clashing_agent_is_told_taken_and_state_says_landed(format: &str) 
     // Both start before either hands in, so both work from the same base.
     let folder_one = one.start();
     let folder_two = two.start();
+    // LAND-75: the folder is on the agent's own branch and names no default branch for its remote, so a tool that names its copy after the branch never takes the agent's work for the shared branch.
+    assert_eq!(git(&folder_one, &["branch", "--show-current"]), "claude/one");
+    assert_eq!(git(&folder_one, &["for-each-ref", "refs/remotes/origin/HEAD"]), "");
 
     commit(&folder_one, "a.txt", "from one\n");
     let said = one.ask("done");

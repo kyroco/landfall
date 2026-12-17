@@ -26,7 +26,7 @@ use crate::wire::{Ask, Back, CheckTold, Heard, Merge, RedTold, Said, Step, Told}
 
 /// What check says where the folder cannot see what a check reads (ADR-0038).
 const NO_CHECK_HERE: &str =
-    "Landfall runs no check on this machine: run the tests your change can affect yourself, then landfall done.";
+    "Landfall runs no check on this machine: run the tests your change can affect yourself, then landfall done";
 
 /// How often the remote is asked for an answer or a landing.
 const ASK_EVERY: Duration = Duration::from_secs(1);
@@ -704,7 +704,9 @@ impl OnBranch {
             return Ok(refused_without_work());
         }
         if !self.local.runs_checks {
-            return Err(NO_CHECK_HERE.to_string());
+            return Ok(Told::Refused {
+                why: NO_CHECK_HERE.to_string(),
+            });
         }
         let names = match check {
             Some(name) => vec![CheckName(name)],

@@ -311,6 +311,31 @@ impl Remote {
         ])?))
     }
 
+    /// Takes a move of the shared branch that someone else made on the remote into the server's own branch,
+    /// so the server neither pushes an older copy nor lands work on one.
+    fn follow(&self) -> Result<(), Fault> {
+        let (theirs, ours) = (self.remote_shared()?, self.git.tip()?);
+        if theirs == ours {
+            return Ok(());
+        }
+        self.bring(&ours)?;
+        // Only a move that holds the server's branch is taken; a landing not pushed yet goes out as it is.
+        if self
+            .run(&["merge-base", "--is-ancestor", &ours.0, &theirs.0], None)
+            .is_err()
+        {
+            return Ok(());
+        }
+        let wanted = format!("{}\n^{}\n", theirs.0, ours.0);
+        let pack = self.run(
+            &["pack-objects", "--revs", "--stdout", "-q"],
+            Some(wanted.as_bytes()),
+        )?;
+        self.git.take_in(&pack)?;
+        self.git.move_shared(&ours, &theirs)?;
+        Ok(())
+    }
+
     /// Makes sure the door's folder holds `commit`, taking it from the server's repository when it does not.
     fn bring(&self, commit: &CommitId) -> Result<(), Fault> {
         let wanted = format!("{}^{{commit}}", commit.0);
@@ -567,6 +592,8 @@ impl RemoteDoor {
         let answers = remote.refs(ANSWERS, "objectname")?;
         let results = remote.refs(RESULTS, "objectname")?;
         let reds = remote.refs(REDS, "objectname")?;
+        // A failure leaves the branch as it was, and the next round tries again.
+        let _ = remote.follow();
         let shared = theirs.get(format!("refs/heads/{}", remote.shared).as_str());
         let behind = shared != Some(&remote.git.tip()?.0.as_str())
             || answers.iter().any(|(branch, id)| {

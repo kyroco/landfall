@@ -618,6 +618,21 @@ fn hand_ins_that_clash(format: &str) {
         1,
         "{said}"
     );
+    // LAND-71: a person pushes straight to the shared branch, and work started before that push still lands on top of it.
+    let late = remote.agent("claude/late");
+    let person = remote.agent("person");
+    change(&person, "direct.txt", "direct\n");
+    git(&person, &["push", "-q", "origin", "HEAD:main"]);
+    let direct = git(&person, &["rev-parse", "HEAD"]);
+    change(&late, "late.txt", "late\n");
+    let late_landed = self::landed(remote.answer("claude/late", &hand_in(&late, "claude/late", vec![])));
+    polled(&remote.place.join("server.log"), "the late landing on the remote", || {
+        (remote.at("main").as_deref() == Some(late_landed.as_str())).then_some(())
+    });
+    git(&remote.github, &["merge-base", "--is-ancestor", &direct, &late_landed]);
+    assert_eq!(git(&remote.github, &["show", &format!("{late_landed}:late.txt")]), "late");
+    let said = fs::read_to_string(remote.place.join("server.log")).unwrap();
+    assert!(!said.contains("could not push"), "{said}");
 }
 
 #[test]

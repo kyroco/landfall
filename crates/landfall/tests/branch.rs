@@ -234,6 +234,7 @@ impl Remote {
     }
 
     /// Plays the server: waits for a hand-in on `branch` other than `old`, and hands back its id.
+    #[cfg(target_os = "linux")]
     fn next_hand_in(&self, branch: &str, old: Option<&str>) -> String {
         let started = Instant::now();
         loop {
@@ -242,9 +243,8 @@ impl Remote {
             {
                 return hand_in;
             }
-            // A busy Mac pushes ten hand-ins slowly, so this waits as long as done itself waits for an answer.
             assert!(
-                started.elapsed() < Duration::from_secs(120),
+                started.elapsed() < Duration::from_secs(20),
                 "no hand-in came"
             );
             std::thread::sleep(Duration::from_millis(100));
@@ -944,8 +944,11 @@ fn ten_agents_at_once(format: &str) {
             .iter()
             .map(|(agent, ..)| threads.spawn(|| agent.ask("done")))
             .collect();
-        for (_, _, _, branch) in &agents {
-            remote.next_hand_in(branch, None);
+        // Each branch is pushed once, by its hand-in, and is looked for as a file: on a Mac a git started here could share its output pipe with a done starting at the same moment, and wait for it to end.
+        let started = Instant::now();
+        while !agents.iter().all(|(_, _, _, branch)| remote.origin.join("refs/heads").join(branch).exists()) {
+            assert!(started.elapsed() < Duration::from_secs(20), "no hand-in came");
+            std::thread::sleep(Duration::from_millis(100));
         }
         remote.serve();
         asking

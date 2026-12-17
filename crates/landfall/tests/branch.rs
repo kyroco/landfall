@@ -1828,7 +1828,8 @@ fn land66_s4_a_mac_agent_runs_no_check(format: &str) {
         format,
         "[checks_from]\nlist = \"echo marks; touch listed.txt\"\nrun = \"touch ran.txt\"\n",
     );
-    let agent = remote.agent("claude/agent-mac", 2);
+    remote.serve();
+    let agent = remote.agent("claude/agent-mac", 60);
     let folder = agent.start();
     let said = agent.ask("check");
     assert_eq!(said.code, 1, "{}", said.text);
@@ -1842,6 +1843,23 @@ fn land66_s4_a_mac_agent_runs_no_check(format: &str) {
     sitting.wait().unwrap();
     assert_ne!(again.code, 0, "{}", again.text);
     assert!(folder.join("draft.txt").exists(), "{}", again.text);
+
+    // LAND-69: once the work landed, the folder is taken away, unless a program still sits in it.
+    git(&folder, &["add", "draft.txt"]);
+    git(&folder, &["commit", "-q", "-m", "draft"]);
+    let mut sitting = Command::new("sleep").arg("60").current_dir(&folder).spawn().unwrap();
+    let landed = agent.ask("done");
+    sitting.kill().unwrap();
+    sitting.wait().unwrap();
+    assert_eq!(landed.code, 0, "{}", landed.text);
+    assert!(folder.join("draft.txt").exists(), "{}", landed.text);
+    let folder = agent.start();
+    fs::write(folder.join("next.txt"), "next\n").unwrap();
+    git(&folder, &["add", "next.txt"]);
+    git(&folder, &["commit", "-q", "-m", "next"]);
+    let landed = agent.ask("done");
+    assert_eq!(landed.code, 0, "{}", landed.text);
+    assert!(!folder.exists(), "{}", landed.text);
 }
 
 #[test]

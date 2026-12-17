@@ -311,6 +311,16 @@ impl Remote {
         ])?))
     }
 
+    /// A hand-in commit inside `work` that the shared branch lacks, left there when an agent kept committing on top of one it made itself.
+    fn old_hand_in(&self, work: &CommitId) -> Result<Option<String>, Fault> {
+        let shared = format!("^{}", self.remote_shared()?.0);
+        let listed = self.text(&["log", "--format=%H%x00%s", &work.0, &shared])?;
+        Ok(listed.lines().find_map(|line| {
+            let (commit, subject) = line.split_once('\0')?;
+            (subject == HAND_IN).then(|| commit.to_string())
+        }))
+    }
+
     /// Takes a move of the shared branch that someone else made on the remote into the server's own branch,
     /// so the server neither pushes an older copy nor lands work on one.
     fn follow(&self) -> Result<(), Fault> {
@@ -736,6 +746,11 @@ impl RemoteDoor {
             }
         }
         let work = CommitId(remote.text(&["rev-parse", "--verify", &format!("{hand_in}^1")])?);
+        if let Some(old) = remote.old_hand_in(&work)? {
+            return Err(Fault(format!(
+                "your work has an old hand-in commit inside it, {old}, which must not land; run `git rebase --onto {old}^ {old}` where your commits are to drop it, then hand in again"
+            )));
+        }
         let agent = AgentName(branch.to_string());
         let checks = reported
             .results

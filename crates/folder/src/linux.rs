@@ -21,6 +21,7 @@ use crate::{checkout, fault, folder_name, mount, no_folder};
 pub struct LinuxFolders {
     source: String,
     root: PathBuf,
+    branch: Option<String>,
     served: Mutex<HashMap<AgentName, mount::Served>>,
 }
 
@@ -31,8 +32,15 @@ impl LinuxFolders {
         LinuxFolders {
             source: source.into(),
             root: root.into(),
+            branch: None,
             served: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Puts each folder's work on `branch`, the agent's own branch, once cloned.
+    pub fn with_branch(mut self, branch: impl Into<String>) -> Self {
+        self.branch = Some(branch.into());
+        self
     }
 
     fn served(&self) -> MutexGuard<'_, HashMap<AgentName, mount::Served>> {
@@ -61,6 +69,9 @@ impl LinuxFolders {
                 .map_err(|e| fault("could not clear the old checkout", &checkout, e))?;
         }
         checkout::clone_at(&self.source, &checkout, at)?;
+        if let Some(branch) = &self.branch {
+            checkout::work_on(&checkout, branch)?;
+        }
         self.serve(&mut served, agent, &checkout, &folder)?;
         Ok(Folder(folder.to_string_lossy().into_owned()))
     }

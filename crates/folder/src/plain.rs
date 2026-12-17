@@ -11,6 +11,7 @@ pub struct PlainFolders {
     source: String,
     root: PathBuf,
     origin: Option<String>,
+    branch: Option<String>,
 }
 
 impl PlainFolders {
@@ -20,12 +21,19 @@ impl PlainFolders {
             source: source.into(),
             root: root.into(),
             origin: None,
+            branch: None,
         }
     }
 
     /// Points each folder's origin at `url` once cloned, so the repository's own scripts fetch from the real remote and not from `source`, which holds only the shared branch.
     pub fn with_origin(mut self, url: impl Into<String>) -> Self {
         self.origin = Some(url.into());
+        self
+    }
+
+    /// Puts each folder's work on `branch`, the agent's own branch, once cloned.
+    pub fn with_branch(mut self, branch: impl Into<String>) -> Self {
+        self.branch = Some(branch.into());
         self
     }
 
@@ -46,6 +54,9 @@ impl AgentFiles for PlainFolders {
                 .map_err(|e| fault("could not clear the old folder", &folder, e))?;
         }
         checkout::clone_at(&self.source, &folder, at)?;
+        if let Some(branch) = &self.branch {
+            checkout::work_on(&folder, branch)?;
+        }
         if let Some(url) = &self.origin {
             checkout::set_origin(&folder, url)?;
         }

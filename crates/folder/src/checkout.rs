@@ -28,6 +28,38 @@ pub fn set_origin(folder: &Path, url: &str) -> Result<(), Fault> {
     Ok(())
 }
 
+/// Puts the checkout's work on `branch` in place of the branch the clone started on, and drops the clone's note of the remote's default branch.
+pub fn work_on(folder: &Path, branch: &str) -> Result<(), Fault> {
+    let started = git_in(folder, &["branch", "--show-current"])?;
+    git_in(folder, &["switch", "-q", "-c", branch])?;
+    if !started.is_empty() && started != branch {
+        git_in(folder, &["branch", "-q", "-D", &started])?;
+    }
+    // A tool that reads the remote's default branch takes the folder for a checkout of it, so the folder names none.
+    git_in(
+        folder,
+        &["update-ref", "--no-deref", "-d", "refs/remotes/origin/HEAD"],
+    )?;
+    Ok(())
+}
+
+fn git_in(folder: &Path, args: &[&str]) -> Result<String, Fault> {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(folder)
+        .args(args)
+        .output()
+        .map_err(|e| failed("run git", e))?;
+    if !out.status.success() {
+        return Err(Fault(format!(
+            "could not put the folder's work on its own branch (git {}): {}",
+            args[0],
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
 pub fn clone_at(source: &str, into: &Path, at: &CommitId) -> Result<(), Fault> {
     let stop = AtomicBool::new(false);
     let mut clone = gix::prepare_clone(source, into).map_err(|e| failed("prepare the clone", e))?;

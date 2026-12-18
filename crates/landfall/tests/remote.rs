@@ -1371,7 +1371,7 @@ fn a_merge_or_check_agent_starts_in_a_copy_already_built(format: &str) {
         landed(remote.answer(name, &hand_in(&folder, name, vec![])))
     };
 
-    // LAND-56 S1: the server makes a copy ready when it starts, and the check agent starts in it without building first.
+    // LAND-56 S1: the server makes a copy ready when it starts, and the check agent on the first landing starts in it without building first.
     remote.start();
     polled(&server_log, "a copy was made ready at start", || {
         fs::read_to_string(&server_log)
@@ -1379,31 +1379,20 @@ fn a_merge_or_check_agent_starts_in_a_copy_already_built(format: &str) {
             .filter(|log| log.contains("made ready ahead of need"))
     });
     assert_eq!(built(), 1);
-    let one = remote.agent("claude/one");
-    let two = remote.agent("claude/two");
-    change(&one, ".gitignore", "built/\n");
-    landed(remote.answer("claude/one", &hand_in(&one, "claude/one", vec![])));
-    // Two started from the same commit as one, so its landing is on new work and a check agent starts.
-    change(&two, "two.txt", "two\n");
-    let two_landed = landed(remote.answer("claude/two", &hand_in(&two, "claude/two", vec![])));
+    let one_landed = land(&remote, "claude/one", ".gitignore", "built/\n");
     let rows = noted(1);
-    assert_eq!(rows[0][1], two_landed);
+    assert_eq!(rows[0][1], one_landed);
     assert_eq!(rows[0][2], "setup");
     assert_eq!(built(), 1, "{rows:?}");
 
     // LAND-56 S2: while the only ready copy is in use, one more check agent is needed, so one more copy is made ready and both agents start.
     fs::write(&hold, "").unwrap();
-    let four = remote.agent("claude/four");
-    let five = remote.agent("claude/five");
+    land(&remote, "claude/two", "two.txt", "two\n");
     land(&remote, "claude/three", "three.txt", "three\n");
-    change(&four, "four.txt", "four\n");
-    landed(remote.answer("claude/four", &hand_in(&four, "claude/four", vec![])));
-    change(&five, "five.txt", "five\n");
-    landed(remote.answer("claude/five", &hand_in(&five, "claude/five", vec![])));
     let starts = remote.place.join("agent-starts");
     polled(&server_log, "both check agents started", || {
         let said = fs::read_to_string(&starts).ok()?;
-        (said.contains("claude/four\n") && said.contains("claude/five\n")).then_some(())
+        (said.contains("claude/two\n") && said.contains("claude/three\n")).then_some(())
     });
     assert_eq!(built(), 2);
     fs::remove_file(&hold).unwrap();
@@ -1411,37 +1400,33 @@ fn a_merge_or_check_agent_starts_in_a_copy_already_built(format: &str) {
     assert_ne!(rows[1][0], rows[2][0], "{rows:?}");
 
     // LAND-56 S3: the copies were handed back, so the next check agent uses one again, brought to the newest landing, with no build.
-    let seven = remote.agent("claude/seven");
-    land(&remote, "claude/six", "six.txt", "six\n");
-    change(&seven, "seven.txt", "seven\n");
-    let seven_landed = landed(remote.answer("claude/seven", &hand_in(&seven, "claude/seven", vec![])));
+    let four_landed = land(&remote, "claude/four", "four.txt", "four\n");
     let rows = noted(4);
     assert!(rows[..3].iter().any(|row| row[0] == rows[3][0]), "{rows:?}");
-    assert_eq!(rows[3][1], seven_landed);
+    assert_eq!(rows[3][1], four_landed);
     assert_eq!(built(), 2, "{rows:?}");
 
     // LAND-56 S1 and S3 for a merge agent: a text clash is combined in a kept copy, brought to the newest landing, with no build.
     let twelve = remote.agent("claude/twelve");
     let eleven_landed = land(&remote, "claude/eleven", "a.txt", "one\nELEVEN\nthree\n");
+    noted(5);
     change(&twelve, "a.txt", "one\nTWELVE\nthree\n");
     landed(remote.answer("claude/twelve", &hand_in(&twelve, "claude/twelve", vec![])));
-    let rows = noted(5);
-    assert!(rows[..4].iter().any(|row| row[0] == rows[4][0]), "{rows:?}");
-    assert_eq!(rows[4][1], eleven_landed);
-    assert_eq!(rows[4][2], "setup");
+    let rows = noted(6);
+    assert!(rows[..5].iter().any(|row| row[0] == rows[5][0]), "{rows:?}");
+    assert_eq!(rows[5][1], eleven_landed);
+    assert_eq!(rows[5][2], "setup");
     assert_eq!(built(), 2, "{rows:?}");
 
     // LAND-56 S4: the repository now needs no setup, so after a restart the check agent starts in a plain folder, as before, and no built copy is left on the disk.
     land(&remote, "claude/eight", "landfall.toml", "[checks]\ngood = \"cat a.txt\"\n");
+    noted(7);
     remote.stop();
     remote.start();
-    let ten = remote.agent("claude/ten");
     land(&remote, "claude/nine", "nine.txt", "nine\n");
-    change(&ten, "ten.txt", "ten\n");
-    landed(remote.answer("claude/ten", &hand_in(&ten, "claude/ten", vec![])));
-    let rows = noted(6);
-    assert!(rows[5][0].contains("landfall-check-"), "{rows:?}");
-    assert_eq!(rows[5].len(), 2, "{rows:?}");
+    let rows = noted(8);
+    assert!(rows[7][0].contains("landfall-check-"), "{rows:?}");
+    assert_eq!(rows[7].len(), 2, "{rows:?}");
     assert_eq!(built(), 2, "{rows:?}");
     let copies = remote.server.join(".git/landfall/merge.copies");
     let left = fs::read_dir(&copies).map(|dir| dir.count()).unwrap_or(0);

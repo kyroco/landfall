@@ -102,8 +102,11 @@ Builds: Linux x86_64 and Mac arm64.
   Keeping them from the key needs another user or a sandbox. Robert ruled,
   December 18, 2026, to land with this limit written here ("Yes", on
   LAND-78).
-- When a landing is taken back, the core has already acted on it (reds
-  marked fixed, a check agent started). Pending a ruling (see LAND-78).
+- When a landing is taken back, the core has already acted on it: it marked
+  the agent's reds fixed, started a check agent, and told other agents it
+  landed. This happens only while the remote refuses the server's push.
+  Robert ruled, December 18, 2026, to land now and fix it in an issue of its
+  own ("yes land now, and open an issue", on LAND-78).
 
 ## Falsifiability
 

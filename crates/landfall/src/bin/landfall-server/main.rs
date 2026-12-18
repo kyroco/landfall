@@ -225,9 +225,17 @@ fn serve(args: &[String]) -> Result<(), String> {
     let place = place(args)?;
     stay_up::retire_old_setup();
     let name = flag(args, "--remote").unwrap_or_else(|| "origin".to_string());
-    let key = flag(args, "--ssh-key")
-        .map(|given| ssh_key(&given))
-        .transpose()?;
+    let key = match flag(args, "--ssh-key") {
+        Some(given) => Some(ssh_key(&given)?),
+        // A flag left with nothing after it would quietly start the server on the machine's own sign-in.
+        None if args.iter().any(|arg| arg == "--ssh-key") => {
+            return Err(
+                "--ssh-key takes the path of the SSH key file Landfall signs in with; give it one, then start again."
+                    .to_string(),
+            );
+        }
+        None => None,
+    };
     let ssh = key.as_deref().map(landfall_door::remote::ssh_command);
     let ssh = ssh.as_deref();
     let url = git(place.folder(), &["remote", "get-url", &name], None).map_err(|_| {

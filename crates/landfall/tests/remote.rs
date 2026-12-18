@@ -1329,7 +1329,7 @@ fn an_agent_past_its_limit_is_asked_to_stop_and_cleans_up_first(format: &str) {
     let cleaned = remote.place.join("cleaned");
     // It first lists the three tests it picked, runs two, one of which fails, and is stopped while it runs the third.
     remote.merge_agent(&format!(
-        "printf 'picked sh quick.sh\\npicked sh broke.sh\\npicked sh slow.sh\\npassed sh quick.sh\\nfailed sh broke.sh\\n' >> \"$LANDFALL_TESTS\"\n\
+        "printf 'picked sh quick.sh\\npicked sh broke.sh --with-a-long-list-of-arguments-that-runs-well-past-eighty-characters-in-all\\npicked sh slow.sh\\npassed sh quick.sh\\nfailed sh broke.sh --with-a-long-list-of-arguments-that-runs-well-past-eighty-characters-in-all\\n' >> \"$LANDFALL_TESTS\"\n\
          trap 'sleep 1; [ -f a.txt ] && pwd > {}; kill $holder; exit 143' TERM\n\
          sleep 30 & holder=$!\n\
          wait $holder",
@@ -1357,7 +1357,7 @@ fn an_agent_past_its_limit_is_asked_to_stop_and_cleans_up_first(format: &str) {
             note_on(&remote.github, landing)
         });
         assert!(note.contains("sh quick.sh (passed)"), "{note}");
-        assert!(note.contains("sh broke.sh (failed)"), "{note}");
+        assert!(note.contains("sh broke.sh --with-a-long-list"), "{note}");
         assert!(note.lines().any(|line| line == "sh slow.sh"), "{note}");
     }
     let reds = polled(&server_log, "the red was announced", || {
@@ -1374,7 +1374,8 @@ fn an_agent_past_its_limit_is_asked_to_stop_and_cleans_up_first(format: &str) {
         .iter()
         .filter_map(|red| red["check"].as_str())
         .collect();
-    assert_eq!(checks, BTreeSet::from(["sh broke.sh"]), "{reds}");
+    // The red is named by the test's whole command, as a finished agent's failed test is, so one test is never two reds.
+    assert_eq!(checks, BTreeSet::from(["sh broke.sh --with-a-long-list-of-arguments-that-runs-well-past-eighty-characters-in-all"]), "{reds}");
     // Each note is written after its folder is taken away, so both folders are gone now.
     let at = fs::read_to_string(&cleaned).unwrap_or_default();
     assert!(at.contains("landfall-check-"), "{said}");

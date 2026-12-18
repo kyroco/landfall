@@ -94,9 +94,14 @@ Builds: Linux x86_64 and Mac arm64.
 
 ## Known limits
 
-- The merge and check agents run as the same user as the server, so they
-  can read the key file; keeping them from it needs another user or a
-  sandbox. Pending a ruling (see LAND-78).
+- The merge, check and setup agents run as the same user as the server, so
+  they can read the key file, and their rule against `git push` does not
+  stop `git send-pack` or a push with the key named another way. Such an
+  agent could push to the shared branch as the server. This is not new
+  reach: before the key, those agents could already push as the owner.
+  Keeping them from the key needs another user or a sandbox. Robert ruled,
+  December 18, 2026, to land with this limit written here ("Yes", on
+  LAND-78).
 - When a landing is taken back, the core has already acted on it (reds
   marked fixed, a check agent started). Pending a ruling (see LAND-78).
 

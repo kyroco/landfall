@@ -790,13 +790,15 @@ impl AgentMerge {
                     ran.len(),
                     ran.len() + left.len()
                 );
+                // The note cuts each command as `tests_of` does, while each red keeps the whole command, so one test is never two reds.
+                let short = |command: &str| -> String { command.chars().take(80).collect() };
                 for (command, passed) in &ran {
                     let word = if *passed { "passed" } else { "failed" };
-                    record.push_str(&format!("{command} ({word})\n"));
+                    record.push_str(&format!("{} ({word})\n", short(command)));
                 }
                 record.push_str("Picked and not run:\n");
                 for test in &left {
-                    record.push_str(test);
+                    record.push_str(&short(test));
                     record.push('\n');
                 }
                 return Ok(Some((record, reds)));
@@ -1067,9 +1069,9 @@ fn tests_of(answer: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// From the list a check agent kept as it went, each test it ran with whether it passed, and each test it picked and did not run, cut as `tests_of` cuts them.
+/// From the list a check agent kept as it went, each test it ran with whether it passed, and each test it picked and did not run, each as its whole command, as `reds_of` names a red.
 fn picked_of(listed: &str) -> (Vec<(String, bool)>, Vec<String>) {
-    let cut = |command: &str| -> String { command.trim().chars().take(80).collect() };
+    let cut = |command: &str| -> String { command.trim().to_string() };
     let mut picked: Vec<String> = Vec::new();
     let mut ran: Vec<(String, bool)> = Vec::new();
     for line in listed.lines() {

@@ -767,9 +767,18 @@ impl AgentMerge {
         );
         let (answer, secs) = match answer {
             Ok(done) => done,
-            // An agent stopped at its limit still leaves its list, so the note says what it ran and what it picked and did not run, and no red.
+            // An agent stopped at its limit still leaves its list, so the note says what it ran and what it picked and did not run, and each test it saw fail is still a red.
             Err(Attempt::Failed(reason)) if started.elapsed() >= self.limit => {
                 let (ran, left) = picked_of(&listed);
+                let reds = ran
+                    .iter()
+                    .filter(|(_, passed)| !passed)
+                    .map(|(command, _)| Red {
+                        check: CheckName(command.clone()),
+                        printed: String::new(),
+                        landings: vec![onto.clone(), landed.clone()],
+                    })
+                    .collect();
                 (self.say)(&format!(
                     "{}: the check agent failed ({reason}), after it ran {} of the {} tests it picked.",
                     agent.0,
@@ -781,16 +790,16 @@ impl AgentMerge {
                     ran.len(),
                     ran.len() + left.len()
                 );
-                for test in &ran {
-                    record.push_str(test);
-                    record.push('\n');
+                for (command, passed) in &ran {
+                    let word = if *passed { "passed" } else { "failed" };
+                    record.push_str(&format!("{command} ({word})\n"));
                 }
                 record.push_str("Picked and not run:\n");
                 for test in &left {
                     record.push_str(test);
                     record.push('\n');
                 }
-                return Ok(Some((record, Vec::new())));
+                return Ok(Some((record, reds)));
             }
             Err(other) => return Err(other),
         };
@@ -1058,11 +1067,11 @@ fn tests_of(answer: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// From the list a check agent kept as it went, each test it ran with passed or failed, and each test it picked and did not run, cut as `tests_of` cuts them.
-fn picked_of(listed: &str) -> (Vec<String>, Vec<String>) {
+/// From the list a check agent kept as it went, each test it ran with whether it passed, and each test it picked and did not run, cut as `tests_of` cuts them.
+fn picked_of(listed: &str) -> (Vec<(String, bool)>, Vec<String>) {
     let cut = |command: &str| -> String { command.trim().chars().take(80).collect() };
     let mut picked: Vec<String> = Vec::new();
-    let mut ran: Vec<(String, &str)> = Vec::new();
+    let mut ran: Vec<(String, bool)> = Vec::new();
     for line in listed.lines() {
         let Some((word, command)) = line.split_once(' ') else {
             continue;
@@ -1070,17 +1079,13 @@ fn picked_of(listed: &str) -> (Vec<String>, Vec<String>) {
         let command = cut(command);
         match word {
             "picked" if !picked.contains(&command) => picked.push(command),
-            "passed" | "failed" => ran.push((command, word)),
+            "passed" | "failed" if !command.is_empty() => ran.push((command, word == "passed")),
             _ => {}
         }
     }
     let left = picked
         .into_iter()
         .filter(|command| !ran.iter().any(|(done, _)| done == command))
-        .collect();
-    let ran = ran
-        .into_iter()
-        .map(|(command, word)| format!("{command} ({word})"))
         .collect();
     (ran, left)
 }

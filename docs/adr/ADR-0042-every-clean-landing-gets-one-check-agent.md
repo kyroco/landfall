@@ -64,8 +64,9 @@ with no rule that skips it.
    `failed <command>`. When it runs past the owner's limit (ADR-0034
    Decision 4, set with `--agent-limit`), the note says it ran out of time,
    lists each test it ran with passed or failed, and lists each test it
-   picked and did not run. That is no red. The file is removed with the
-   folder.
+   picked and did not run. Running out of time is no red, but each test the
+   list says failed is still reported as a red, as ADR-0035 says, with
+   nothing printed. The file is removed with the folder.
 
 ## Rationale
 
@@ -101,7 +102,7 @@ and signed in.
 - AC-5 (LAND-77 S7): ten hand-ins in the same seconds are each answered
   while every one of their check agents still waits.
 - AC-6: an agent stopped at its limit leaves a note with what it ran and
-  what it picked and did not run, and no red.
+  what it picked and did not run, and each test it saw fail is a red.
 
 ## You Are Done When
 

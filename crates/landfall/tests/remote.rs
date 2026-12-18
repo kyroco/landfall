@@ -2019,17 +2019,20 @@ fn the_server_pushes_with_a_key_of_its_own(format: &str) {
     let log = remote.place.join("server.log");
     let before = remote.at("main").unwrap();
 
-    // LAND-78 S4: a key that is not there stops the server before it starts, naming the key.
+    // LAND-78 S4: a key that is not there, or --ssh-key with no key after it, stops the server before it starts, naming the key.
     let missing = remote.place.join("no-such-key");
-    let out = Command::new(SERVER)
-        .args(["start", "--ssh-key", missing.to_str().unwrap()])
-        .current_dir(&remote.server)
-        .env("PATH", &path)
-        .output()
-        .unwrap();
-    let said = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success(), "{said}");
-    assert!(said.contains(missing.to_str().unwrap()), "{said}");
+    for given in [vec!["--ssh-key", missing.to_str().unwrap()], vec!["--ssh-key"]] {
+        let out = Command::new(SERVER)
+            .arg("start")
+            .args(&given)
+            .current_dir(&remote.server)
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{said}");
+        assert!(said.contains(given.last().unwrap()), "{said}");
+    }
 
     // LAND-78 S2: the remote takes main only from Landfall's key and the server has none, so nothing lands and the agent is refused.
     remote.launch(&[("PATH", Path::new(&path))], &[]);

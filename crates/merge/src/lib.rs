@@ -1,10 +1,10 @@
 //! Landfall's merge part. When hand-ins clash as text with work already on
 //! the shared branch, one merge agent combines them all in a folder of its own,
 //! taking in each clash that arrives while it runs, and the commit it makes goes
-//! back to the server to land. After a clean
-//! landing on top of work that landed since its base, one check agent runs the
-//! tests the two changes could break together, and its record becomes a git
-//! note on the landing. Each failed test is reported to the server as a red.
+//! back to the server to land. After every clean
+//! landing, one check agent runs the tests the change could break, or the tests
+//! it and work that landed since its base could break together, and its record
+//! becomes a git note on the landing. Each failed test is reported to the server as a red.
 //! The part keeps a bare git folder of its own, and brings commits into it only
 //! through the git part.
 
@@ -98,7 +98,7 @@ pub fn ready(program: &str) -> Result<(), String> {
     }
 }
 
-/// The merge part that starts a Claude Code merge agent on a text clash, and a check agent after a clean landing on new work.
+/// The merge part that starts a Claude Code merge agent on a text clash, and a check agent after every clean landing.
 pub struct AgentMerge {
     program: String,
     store: PathBuf,
@@ -704,32 +704,96 @@ impl AgentMerge {
         )
         .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))?;
         let env = setup::run_setup(folder, &self.setup_line(landed), self.limit)?;
-        let landed_history = history(folder, &format!("{}..{}", work.0, onto.0))?;
         let handed_history = history(folder, &format!("{}..{}", onto.0, work.0))?;
+        // The work holds the shared commit when nothing landed after its base, so there is one change to check, not two.
+        let alone = base.0 == onto.0;
+        let (situation, changes, pick, landed_part, since) = if alone {
+            (
+                "on the newest shared commit, so it landed alone".to_string(),
+                format!("The work's change is `git diff {} {}`.", base.0, work.0),
+                "Read the change, then run only the tests that this change could break: not the whole suite. When the change can break no test, as a change to a document cannot, run none.",
+                String::new(),
+                format!("Landed alone on: {}", onto.0),
+            )
+        } else {
+            let landed_history = history(folder, &format!("{}..{}", work.0, onto.0))?;
+            (
+                "on top of work that landed after that work's base, and nobody has run the two together yet".to_string(),
+                format!(
+                    "The work's own change is `git diff {base} {work}`, and what landed since its base is `git diff {base} {onto}`.",
+                    base = base.0,
+                    work = work.0,
+                    onto = onto.0
+                ),
+                "Read both changes, then run only the tests that the two changes could break together: not the whole suite, and not a test that only one of the changes touches.",
+                format!("What the work that landed since its base says it did and why:\n{landed_history}\n\n"),
+                format!("Landed since its base: {}..{}", base.0, onto.0),
+            )
+        };
         let prompt = format!(
-            "You are Landfall's check agent. The work of agent {agent} has just landed on the shared branch by a clean merge, on top of work that landed after that work's base, and nobody has run the two together yet.\n\n\
-             This folder holds the shared branch as it landed, commit {landed}. The work's own change is `git diff {base} {work}`, and what landed since its base is `git diff {base} {onto}`.\n\n\
-             Read both changes, then run only the tests that the two changes could break together: not the whole suite, and not a test that only one of the changes touches. Run each test in the foreground and wait for it to end, however long it takes, and never sleep to wait for one. Change, commit and push nothing, since Landfall writes your report as a note on the landing. Report each test you ran as the command it ran and whether it passed, and how many tests the repository holds in all, as you counted them. For each test that failed, whether the two changes broke it together or it was red already, give the end of what it printed as `printed`. Landfall reports every failed test to the server as a red on the shared branch, and you fix nothing.\n\n\
-             What the work that landed since its base says it did and why:\n{landed_history}\n\n\
-             What the work just landed says it did and why:\n{handed_history}\n",
+            "You are Landfall's check agent. The work of agent {agent} has just landed on the shared branch by a clean merge, {situation}.\n\n\
+             This folder holds the shared branch as it landed, commit {landed}. {changes}\n\n\
+             {pick} Run tests only: skip lint, format and every other check that is not a test. Before you run any test, append one line `picked <command>` for each test command you picked to the file named in the environment variable LANDFALL_TESTS, and after each test ends append `passed <command>` or `failed <command>` there, so Landfall knows what ran if you run out of time. Run each test in the foreground and wait for it to end, however long it takes, and never sleep to wait for one. Change, commit and push nothing in this folder, since Landfall writes your report as a note on the landing. Report each test you ran as the command it ran and whether it passed, and how many tests the repository holds in all, as you counted them. For each test that failed, whether the change broke it or it was red already, give the end of what it printed as `printed`. Landfall reports every failed test to the server as a red on the shared branch, and you fix nothing.\n\n\
+             {landed_part}What the work just landed says it did and why:\n{handed_history}\n",
             agent = agent.0,
             landed = landed.0,
-            base = base.0,
-            work = work.0,
-            onto = onto.0,
         );
         (self.say)(&format!(
-            "{}: a check agent started on {}, since work landed after its base.",
-            agent.0, landed.0
+            "{}: a check agent started on {}{}.",
+            agent.0,
+            landed.0,
+            if alone {
+                ", which landed alone"
+            } else {
+                ", since work landed after its base"
+            }
         ));
-        let (answer, secs) = run_agent(
+        let tests_file = PathBuf::from(format!("{path}.tests"));
+        let started = Instant::now();
+        let answer = run_agent(
             &self.program,
             CHECK_ARGS,
             folder,
             prompt,
             self.limit,
             env.as_ref(),
-        )?;
+            Some(&tests_file),
+        );
+        let listed = std::fs::read_to_string(&tests_file).unwrap_or_default();
+        let _ = std::fs::remove_file(&tests_file);
+        let head = format!(
+            "Checked by Landfall's check agent after {} landed.\nWork: {}\n{since}\n",
+            agent.0, work.0
+        );
+        let (answer, secs) = match answer {
+            Ok(done) => done,
+            // An agent stopped at its limit still leaves its list, so the note says what it ran and what it picked and did not run, and no red.
+            Err(Attempt::Failed(reason)) if started.elapsed() >= self.limit => {
+                let (ran, left) = picked_of(&listed);
+                (self.say)(&format!(
+                    "{}: the check agent failed ({reason}), after it ran {} of the {} tests it picked.",
+                    agent.0,
+                    ran.len(),
+                    ran.len() + left.len()
+                ));
+                let mut record = format!(
+                    "{head}The agent ran out of time ({reason}). It ran {} of the {} tests it picked:\n",
+                    ran.len(),
+                    ran.len() + left.len()
+                );
+                for test in &ran {
+                    record.push_str(test);
+                    record.push('\n');
+                }
+                record.push_str("Picked and not run:\n");
+                for test in &left {
+                    record.push_str(test);
+                    record.push('\n');
+                }
+                return Ok(Some((record, Vec::new())));
+            }
+            Err(other) => return Err(other),
+        };
         let tests = tests_of(&answer);
         let reds = reds_of(&answer, onto, landed);
         let total = answer
@@ -749,11 +813,7 @@ impl AgentMerge {
             tokens_of(&answer)
         ));
         let mut record = format!(
-            "Checked by Landfall's check agent after {} landed.\nWork: {}\nLanded since its base: {}..{}\nRan {} of the {total} tests the agent counted in the repository (its own count, not checked by Landfall):\n",
-            agent.0,
-            work.0,
-            base.0,
-            onto.0,
+            "{head}Ran {} of the {total} tests the agent counted in the repository (its own count, not checked by Landfall):\n",
             tests.len()
         );
         for test in &tests {
@@ -783,16 +843,12 @@ impl AgentMerge {
         }
         let text = git_text(store_git(&self.store), &["merge-base", &onto.0, &work.0]);
         let base = CommitId(text.map_err(filled)?);
-        // The work already holds the shared commit, so nothing landed after its base and nothing needs checking.
-        if base.0 == onto.0 {
-            return Ok(None);
-        }
         self.check_attempt(agent, onto, work, landed, &base)
     }
 }
 
 impl LandingCheck for AgentMerge {
-    /// Checks `work` against the work that landed since its base, and logs every failure itself, since the core keeps no log.
+    /// Checks `work` as it landed, with the work that landed since its base if any, and logs every failure itself, since the core keeps no log.
     fn check(
         &self,
         agent: &AgentName,
@@ -851,10 +907,14 @@ fn run_agent(
     prompt: String,
     limit: Duration,
     env: Option<&setup::Env>,
+    tests_file: Option<&Path>,
 ) -> Result<(Value, u64), Attempt> {
     let started = Instant::now();
     let mut command = Command::new(program);
     setup::with_env(&mut command, env);
+    if let Some(file) = tests_file {
+        command.env("LANDFALL_TESTS", file);
+    }
     let mut child = command
         .args(args)
         .current_dir(folder)
@@ -996,6 +1056,33 @@ fn tests_of(answer: &Value) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// From the list a check agent kept as it went, each test it ran with passed or failed, and each test it picked and did not run, cut as `tests_of` cuts them.
+fn picked_of(listed: &str) -> (Vec<String>, Vec<String>) {
+    let cut = |command: &str| -> String { command.trim().chars().take(80).collect() };
+    let mut picked: Vec<String> = Vec::new();
+    let mut ran: Vec<(String, &str)> = Vec::new();
+    for line in listed.lines() {
+        let Some((word, command)) = line.split_once(' ') else {
+            continue;
+        };
+        let command = cut(command);
+        match word {
+            "picked" if !picked.contains(&command) => picked.push(command),
+            "passed" | "failed" => ran.push((command, word)),
+            _ => {}
+        }
+    }
+    let left = picked
+        .into_iter()
+        .filter(|command| !ran.iter().any(|(done, _)| done == command))
+        .collect();
+    let ran = ran
+        .into_iter()
+        .map(|(command, word)| format!("{command} ({word})"))
+        .collect();
+    (ran, left)
 }
 
 /// The failed tests the agent reported, each as a red on the shared branch with the end of what it printed.

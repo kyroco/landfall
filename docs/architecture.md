@@ -34,10 +34,13 @@ Decisions are in `docs/adr`. Written December 7, 2026 for LAND-1.
    `landfall: taken` commit there, so the agent's `done` ends at once and its
    `state` gives the final answer (ADR-0032, ADR-0037).
 6. After a clean merge, on a thread of its own so nothing waits, the flow
-   hands the landing to the landing check (`LandingCheck`). When work landed
-   since the hand-in's base, it starts one check agent, which runs only the
-   tests the two changes could break together, and its record becomes a git
-   note on the landing commit, on `refs/notes/landfall` (ADR-0034). Each test
+   hands the landing to the landing check (`LandingCheck`), which starts one
+   check agent for every such landing. It runs only the tests the change
+   could break, or, when work landed since the hand-in's base, the tests the
+   two changes could break together, and its record becomes a git note on
+   the landing commit, on `refs/notes/landfall` (ADR-0034, ADR-0042). An
+   agent stopped at its time limit still gets a note saying what it ran and
+   what it picked and did not run. Each test
    it found failing is kept as a red through the call the flow hands it, the
    same one `Flow::report_red` uses (ADR-0035).
 
@@ -79,7 +82,7 @@ the program chooses each part, and the core never does.
 | Giving an agent its files | `AgentFiles` | A folder on Linux that the helper serves file by file, and a plain clone on a Mac: `crates/folder` (ADR-0004, ADR-0038) | LAND-2, LAND-66 |
 | Running a check | `CheckRunner` | On the agent's own machine, through the helper: `crates/checks` (ADR-0007) | LAND-5 |
 | Combining work that clashes as text | `MergeStep` | One merge agent, the `claude` program on Haiku at high effort, in a folder of its own, for every clash on the same files: `crates/merge` (ADR-0032, ADR-0036) | LAND-59, LAND-60 |
-| Checking what a clean landing does with work landed since its base | `LandingCheck` | One check agent, the same program on Haiku at high effort, in a folder of its own: `crates/merge` (ADR-0034) | LAND-57 |
+| Checking what a clean landing breaks, alone or with work landed since its base | `LandingCheck` | One check agent, the same program on Haiku at high effort, in a folder of its own: `crates/merge` (ADR-0034, ADR-0042) | LAND-57, LAND-77 |
 | Keeping an agent's news | `NewsDesk` | One SQLite file on the server; the core answers open waits | LAND-8 |
 | Keeping each agent's open work | `WorkBook` | One SQLite file on the server: `crates/work` (ADR-0015) | LAND-20 |
 | Taking requests from agents | `FrontDoor` | Hand-ins on agents' branches of the repository's remote, answered there: `RemoteDoor` in `crates/door/src/remote.rs` (ADR-0024, ADR-0026) | LAND-33, LAND-35 |
@@ -162,8 +165,8 @@ content of a path in the merged commit.
   whose merge agent runs the repository's tests around a text clash
   (ADR-0032); when `claude` is not
   found or not signed in at start, its stand-in answers the clash. The same
-  part fills `LandingCheck` and starts a check agent after a clean merge on
-  new work (ADR-0034); without `claude`, its stand-in checks nothing. These
+  part fills `LandingCheck` and starts a check agent after every clean
+  landing (ADR-0034, ADR-0042); without `claude`, its stand-in checks nothing. These
   two agents are the only code from the repository the server starts.
 - The server keeps its data, and a bare copy of the repository that only the
   git part reads and moves, in `<git folder>/landfall` of the clone it runs

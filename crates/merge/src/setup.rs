@@ -109,6 +109,7 @@ impl AgentMerge {
                 SETUP_PROMPT.to_string(),
                 self.limit,
                 None,
+                None,
             )
         });
         let _ = git_raw(

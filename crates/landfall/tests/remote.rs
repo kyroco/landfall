@@ -1672,7 +1672,12 @@ fn said_at_start(remote: &mut Remote, releases: &str) -> String {
         if let Some(at) = said.find(serving) {
             // The opening line starts with the time, so what was said before it ends at that line's start.
             let line = said[..at].rfind('\n').map_or(0, |end| end + 1);
-            return said[..line].to_string();
+            // The setup is checked at start too, on a thread of its own, so its lines are left out.
+            return said[..line]
+                .lines()
+                .filter(|said| !said.contains("setup"))
+                .map(|said| format!("{said}\n"))
+                .collect();
         }
         assert!(
             started.elapsed() < Duration::from_secs(30),

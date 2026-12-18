@@ -1987,6 +1987,10 @@ impl Remote {
              \x20 [ \"$1\" = -i ] && key=$(cat \"$2\")\n\
              \x20 shift\n\
              done\n\
+             if [ \"$key\" = not-taken-here ]; then\n\
+             \x20 echo 'Permission denied (publickey).' >&2\n\
+             \x20 exit 255\n\
+             fi\n\
              SIGNED_IN=\"$key\" exec sh -c \"git ${1#git-}\"\n",
         );
         tool(
@@ -2019,9 +2023,32 @@ fn the_server_pushes_with_a_key_of_its_own(format: &str) {
     let log = remote.place.join("server.log");
     let before = remote.at("main").unwrap();
 
-    // LAND-78 S4: a key that is not there, or --ssh-key with no key after it, stops the server before it starts, naming the key.
+    // LAND-78 S4: a key that is not there, cannot be read, is not taken by the remote, or is given for a remote that is not reached over ssh, or --ssh-key with no key after it, stops the server before it starts, naming the key.
     let missing = remote.place.join("no-such-key");
-    for given in [vec!["--ssh-key", missing.to_str().unwrap()], vec!["--ssh-key"]] {
+    let locked = remote.place.join("locked-key");
+    fs::write(&locked, KEY).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    let not_taken = remote.place.join("not-taken-key");
+    fs::write(&not_taken, "not-taken-here\n").unwrap();
+    git(
+        &remote.server,
+        &["remote", "add", "web", "https://landfall-test.invalid/repo.git"],
+    );
+    let (key_at, locked_at, not_taken_at) = (
+        key.to_str().unwrap(),
+        locked.to_str().unwrap(),
+        not_taken.to_str().unwrap(),
+    );
+    for given in [
+        vec!["--ssh-key", missing.to_str().unwrap()],
+        vec!["--ssh-key", locked_at],
+        vec!["--ssh-key", not_taken_at],
+        vec!["--remote", "web", "--ssh-key", key_at],
+        vec!["--ssh-key"],
+    ] {
         let out = Command::new(SERVER)
             .arg("start")
             .args(&given)

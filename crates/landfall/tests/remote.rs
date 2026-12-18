@@ -758,12 +758,6 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
             note_on(&remote.github, landing)
         });
     }
-    assert!(note_on(&remote.github, &commit).is_none());
-    // One merge agent started for the clash, and it was the only one: the landing that came while it worked did not start another.
-    let starts = fs::read_to_string(remote.place.join("agent-starts")).unwrap_or_default();
-    let mut started: Vec<&str> = starts.lines().collect();
-    started.sort_unstable();
-    assert_eq!(started, ["claude/four", "claude/three", "claude/two"], "{starts}");
     // The stand-in claude gets the model and effort the merge agent is meant to run with.
     let text = fs::read_to_string(remote.place.join("args.txt")).unwrap();
     let args: Vec<&str> = text.lines().collect();
@@ -790,6 +784,23 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
         "{told:?}"
     );
     assert!(told.iter().any(|line| line.contains("landed")), "{told:?}");
+    // Six lands alone after the combined landing, so its check starts after any check of the combined landing would have, and once six's note is written that one would have shown too.
+    let six = remote.agent("claude/six");
+    change(&six, "six.txt", "six\n");
+    let six_landed = landed(remote.answer("claude/six", &hand_in(&six, "claude/six", vec![])));
+    polled(&server_log, "six's landing got its note", || {
+        note_on(&remote.github, &six_landed)
+    });
+    assert!(note_on(&remote.github, &commit).is_none());
+    // One merge agent started for the clash, and it was the only one: the landing that came while it worked did not start another.
+    let starts = fs::read_to_string(remote.place.join("agent-starts")).unwrap_or_default();
+    let mut started: Vec<&str> = starts.lines().collect();
+    started.sort_unstable();
+    assert_eq!(
+        started,
+        ["claude/four", "claude/six", "claude/three", "claude/two"],
+        "{starts}"
+    );
 }
 
 #[test]

@@ -155,6 +155,17 @@ fn ssh_key(given: &str) -> Result<PathBuf, String> {
     Ok(key)
 }
 
+/// Whether git reaches the remote at `url` through ssh, the only way an SSH key is used.
+fn over_ssh(url: &str) -> bool {
+    match url.split_once("://") {
+        Some((scheme, _)) => ["ssh", "git+ssh", "ssh+git"].contains(&scheme),
+        // A short address such as git@host:path is ssh, as git reads it, when a colon comes before any slash.
+        None => url
+            .find(':')
+            .is_some_and(|colon| !url[..colon].contains('/')),
+    }
+}
+
 /// The value given after `flag`, if any.
 fn flag(args: &[String], flag: &str) -> Option<String> {
     args.iter()
@@ -243,9 +254,23 @@ fn serve(args: &[String]) -> Result<(), String> {
             "This clone has no remote named {name}; run start in a clone of the repository, or give --remote one that `git remote` lists."
         )
     })?;
+    // Said with every failure to reach the remote, so a key the remote does not take is named.
+    let signed_in = key
+        .as_deref()
+        .map(|key| format!(" Landfall signs in with the key {}.", key.display()))
+        .unwrap_or_default();
+    if let Some(key) = &key
+        && !over_ssh(&url)
+    {
+        return Err(format!(
+            "The key {} given to --ssh-key is used only over ssh, and {name} is not reached over ssh; set {name} to the repository's ssh address, such as git@github.com:owner/repo.git, then start again.",
+            key.display()
+        ));
+    }
     let branch = match flag(args, "--branch") {
         Some(branch) => branch,
-        None => landfall_door::branch::default_shared(&url, ssh)?,
+        None => landfall_door::branch::default_shared(&url, ssh)
+            .map_err(|sentence| format!("{sentence}{signed_in}"))?,
     };
     // Said before --stay-up goes to the background, so the person who typed the command reads it.
     notice::at_start("landfall-server", say(args));
@@ -266,11 +291,12 @@ fn serve(args: &[String]) -> Result<(), String> {
     let mut reach = landfall_door::remote::Reach::default();
     while let Err(words) = git(place.folder(), &["ls-remote", &url, "HEAD"], ssh) {
         let words = landfall_door::remote::plain(&words);
-        reach.failed(if words.is_empty() {
-            "git ls-remote failed"
+        let words = if words.is_empty() {
+            "git ls-remote failed".to_string()
         } else {
-            &words
-        });
+            words
+        };
+        reach.failed(&format!("{words}{signed_in}"));
         std::thread::sleep(landfall_door::remote::EVERY);
     }
     reach.reached();

@@ -25,6 +25,9 @@ pub(crate) type Env = Vec<(OsString, OsString)>;
 /// The file in the store that keeps the setup line and the files it was learned from, so a restart need not ask again.
 const SAVED: &str = "landfall-setup.json";
 
+/// Marks a saved line as learned for folders that are kept and set up again, so a line learned only for fresh folders is learned again.
+const AGAIN: &str = "runs_again";
+
 /// How many of the last lines a failed setup printed are told to the owner.
 const TAIL_LINES: usize = 5;
 
@@ -52,9 +55,9 @@ const SETUP_ARGS: &[&str] = &[
     r#"{"type":"object","properties":{"setup":{"type":"string"},"read":{"type":"array","items":{"type":"string"}}},"required":["setup","read"]}"#,
 ];
 
-const SETUP_PROMPT: &str = "You are Landfall's setup agent. Landfall starts its merge and check agents in fresh folders like this one, a copy of the repository with nothing built, and each must build and run tests the way this repository expects.\n\n\
+const SETUP_PROMPT: &str = "You are Landfall's setup agent. Landfall starts its merge and check agents in folders like this one, a copy of the repository, and each must build and run tests the way this repository expects. A folder starts with nothing built. After an agent, Landfall keeps the folder, brings it to a newer commit with git reset and git clean, which keep every file git ignores, and runs the line again there before the next agent.\n\n\
 Find out from the repository itself how a fresh folder is made ready: read its instructions (such as README, CLAUDE.md, AGENTS.md and CONTRIBUTING), its tool version files, its settings and the scripts they name, for the tool versions it requires and where they are on this machine, the environment it sets, and what it fetches before a build.\n\n\
-Then write one shell line that Landfall runs with sh in each fresh folder before an agent starts. It may export environment variables, which the agent inherits, and fetch what the build needs. It must not run the tests, change or commit a tracked file, or push, and it should write only files git ignores. Join its commands with && so it stops at the first failure. Try the line once in this folder. If the repository needs no setup, the line is empty.\n\n\
+Then write one shell line that Landfall runs with sh in each folder before an agent starts, in a fresh folder and again in a folder it already set up, where it must succeed too and should redo only what changed. It may export environment variables, which the agent inherits, and fetch what the build needs. It must not run the tests, change or commit a tracked file, or push, and it should write only files git ignores. Join its commands with && so it stops at the first failure. Try the line twice in this folder, to see that it also succeeds the second time. If the repository needs no setup, the line is empty.\n\n\
 Report the line as `setup`, and as `read` the path, from the top of the repository, of each file in the repository you read to decide, since Landfall asks you again when one of them changes.\n";
 
 impl AgentMerge {
@@ -78,6 +81,7 @@ impl AgentMerge {
     fn kept_setup(&self, at: &CommitId) -> Option<String> {
         let saved: Value =
             serde_json::from_slice(&std::fs::read(self.store.join(SAVED)).ok()?).ok()?;
+        saved.get(AGAIN)?.as_bool().filter(|again| *again)?;
         let line = saved.get("setup")?.as_str()?.to_string();
         for (path, blob) in saved.get("read")?.as_object()? {
             if self.blob(at, path) != blob.as_str()? {
@@ -158,7 +162,7 @@ impl AgentMerge {
             .iter()
             .map(|file| (file.clone(), Value::String(self.blob(at, file))))
             .collect();
-        let saved = serde_json::json!({ "setup": line, "read": blobs });
+        let saved = serde_json::json!({ "setup": line, "read": blobs, AGAIN: true });
         if std::fs::write(self.store.join(SAVED), saved.to_string()).is_err() {
             (self.say)(
                 "The setup could not be saved, so the server asks for it again when it starts again.",

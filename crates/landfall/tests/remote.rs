@@ -1328,9 +1328,10 @@ fn a_merge_or_check_agent_starts_in_a_copy_already_built(format: &str) {
     let seen = remote.place.join("seen");
     let hold = remote.place.join("hold");
     let builds = remote.place.join("builds");
-    // The stand-in check agent waits while the hold file is there, notes its folder, its commit and the environment the setup left, and passes.
+    // The stand-in agent waits while the hold file is there, settles a clash in a.txt when it is a merge agent, notes its folder, its commit and the environment the setup left, and passes.
     remote.merge_agent(&format!(
         "while [ -e '{}' ]; do sleep 0.1; done\n\
+         if grep -q '^<<<<<<<' a.txt; then printf 'one\\nTWELVE\\nthree\\n' > a.txt; fi\n\
          echo \"$(pwd) $(git rev-parse HEAD) $SET_UP_BY\" >> '{}'\n\
          echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"tests_run\":[{{\"command\":\"good\",\"passed\":true}}],\"tests_in_repository\":1}},\"usage\":{{\"input_tokens\":10,\"output_tokens\":5,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}}}'",
         hold.display(),
@@ -1419,7 +1420,18 @@ fn a_merge_or_check_agent_starts_in_a_copy_already_built(format: &str) {
     assert_eq!(rows[3][1], seven_landed);
     assert_eq!(built(), 2, "{rows:?}");
 
-    // LAND-56 S4: the repository now needs no setup, so after a restart the check agent starts in a plain folder, as before.
+    // LAND-56 S1 and S3 for a merge agent: a text clash is combined in a kept copy, brought to the newest landing, with no build.
+    let twelve = remote.agent("claude/twelve");
+    let eleven_landed = land(&remote, "claude/eleven", "a.txt", "one\nELEVEN\nthree\n");
+    change(&twelve, "a.txt", "one\nTWELVE\nthree\n");
+    landed(remote.answer("claude/twelve", &hand_in(&twelve, "claude/twelve", vec![])));
+    let rows = noted(5);
+    assert!(rows[..4].iter().any(|row| row[0] == rows[4][0]), "{rows:?}");
+    assert_eq!(rows[4][1], eleven_landed);
+    assert_eq!(rows[4][2], "setup");
+    assert_eq!(built(), 2, "{rows:?}");
+
+    // LAND-56 S4: the repository now needs no setup, so after a restart the check agent starts in a plain folder, as before, and no built copy is left on the disk.
     land(&remote, "claude/eight", "landfall.toml", "[checks]\ngood = \"cat a.txt\"\n");
     remote.stop();
     remote.start();
@@ -1427,10 +1439,13 @@ fn a_merge_or_check_agent_starts_in_a_copy_already_built(format: &str) {
     land(&remote, "claude/nine", "nine.txt", "nine\n");
     change(&ten, "ten.txt", "ten\n");
     landed(remote.answer("claude/ten", &hand_in(&ten, "claude/ten", vec![])));
-    let rows = noted(5);
-    assert!(rows[4][0].contains("landfall-check-"), "{rows:?}");
-    assert_eq!(rows[4].len(), 2, "{rows:?}");
+    let rows = noted(6);
+    assert!(rows[5][0].contains("landfall-check-"), "{rows:?}");
+    assert_eq!(rows[5].len(), 2, "{rows:?}");
     assert_eq!(built(), 2, "{rows:?}");
+    let copies = remote.server.join(".git/landfall/merge.copies");
+    let left = fs::read_dir(&copies).map(|dir| dir.count()).unwrap_or(0);
+    assert_eq!(left, 0, "{rows:?}");
 }
 
 #[test]

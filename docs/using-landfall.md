@@ -127,7 +127,7 @@ that prints the check names and a command that runs one. With no
 
 ## The server
 
-    landfall-server start [--stay-up] [--remote <name>] [--branch <name>]
+    landfall-server start [--stay-up] [--remote <name>] [--branch <name>] [--ssh-key <file>]
 
 - Run it in a clone of the repository. It talks to the clone's remote
   `origin`, or the one `--remote` names.
@@ -136,6 +136,12 @@ that prints the check names and a command that runs one. With no
 - It signs in the way git on the machine already does (its credential
   helper or SSH key), so that sign-in must be able to push to the shared
   branch.
+- `--ssh-key <file>` gives it a sign-in of its own: it then fetches and
+  pushes with that SSH key and no other. Make the key, let it write to the
+  repository (on GitHub, a deploy key with write access), and the host can
+  then refuse every other push to the shared branch, so work reaches it only
+  through a hand-in. If the remote refuses the server's push, nothing lands,
+  and the agent and the log say so.
 - It keeps its own copy of the repository and its data in `.git/landfall`
   inside the clone, so your own branches and files are never moved.
 - It writes only to the shared branch and to `refs/landfall/` on the remote:

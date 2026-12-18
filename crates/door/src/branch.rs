@@ -72,7 +72,7 @@ impl Remote {
         let format = asked(&["rev-parse", "--show-object-format"])?;
         let shared = match shared {
             Some(shared) => shared,
-            None => default_shared(&url)?,
+            None => default_shared(&url, None)?,
         };
         let agent = folder_name(&branch);
         let mirror = root.join(format!(".remote-{agent}.git"));
@@ -464,12 +464,14 @@ impl Remote {
 }
 
 /// The remote's `landing` branch when it has one, or else its default branch;
-/// the server picks the shared branch the same way. The error is one sentence.
-pub fn default_shared(url: &str) -> Result<String, String> {
-    let listed = text(git(
-        Path::new("."),
-        &["ls-remote", "--symref", url, "HEAD", "refs/heads/landing"],
-    ))
+/// the server picks the shared branch the same way, signing in through `ssh`
+/// when it has a key of its own. The error is one sentence.
+pub fn default_shared(url: &str, ssh: Option<&str>) -> Result<String, String> {
+    let mut asked = Command::new("git");
+    asked
+        .args(["ls-remote", "--symref", url, "HEAD", "refs/heads/landing"])
+        .envs(ssh.map(|ssh| ("GIT_SSH_COMMAND", ssh)));
+    let listed = text(ran(asked.output()))
     .map_err(|e| format!("Landfall could not reach the remote at {url} ({e}); check this machine's network and git sign-in, then start it again."))?;
     if listed
         .lines()

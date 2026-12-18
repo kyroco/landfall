@@ -30,8 +30,9 @@ fn flags_of(command: &str) -> Option<&'static str> {
     Some(match command {
         "start" | "serve" => {
             "\
-landfall-server start [--stay-up] [--remote <name>] [--branch <name>] [--agent-limit <time>] [--repo <path>]
+landfall-server start [--stay-up] [--remote <name>] [--branch <name>] [--agent-limit <time>] [--ssh-key <file>] [--repo <path>]
   --stay-up  run in the background, now and after each restart (a Mac)
+  --ssh-key  the SSH key file Landfall signs in to the remote with, in place of this machine's own sign-in
   --agent-limit  how long a merge or check agent may run before it is asked to stop, such as 20m or 90s (10m)
   --remote   the remote work comes in through (origin)
   --branch   the shared branch (landing when the remote has it, else its default branch)
@@ -141,6 +142,19 @@ fn agent_limit(said: &str) -> Result<Option<std::time::Duration>, String> {
     }
 }
 
+/// The full path of the SSH key file `given` for --ssh-key, once it is known to be there and readable.
+fn ssh_key(given: &str) -> Result<PathBuf, String> {
+    let unread = |e: std::io::Error| {
+        format!(
+            "Landfall could not read the key {given} given to --ssh-key ({e}); give the path of a private key file this user may read."
+        )
+    };
+    let key = std::fs::canonicalize(given).map_err(unread)?;
+    // Read once only to prove it can be; what it holds is never kept or written.
+    std::fs::read(&key).map_err(unread)?;
+    Ok(key)
+}
+
 /// The value given after `flag`, if any.
 fn flag(args: &[String], flag: &str) -> Option<String> {
     args.iter()
@@ -188,12 +202,13 @@ fn place(args: &[String]) -> Result<Place, String> {
     Ok(Place { repo, data })
 }
 
-/// Runs git in `folder` and hands back what it printed, or what it said was wrong.
-fn git(folder: &Path, args: &[&str]) -> Result<String, String> {
+/// Runs git in `folder`, signing in through `ssh` when the server has a key of its own, and hands back what it printed, or what it said was wrong.
+fn git(folder: &Path, args: &[&str], ssh: Option<&str>) -> Result<String, String> {
     let out = Command::new("git")
         .arg("-C")
         .arg(folder)
         .args(args)
+        .envs(ssh.map(|ssh| ("GIT_SSH_COMMAND", ssh)))
         // A sign-in git cannot make on its own must fail, not wait for a person.
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
@@ -210,14 +225,19 @@ fn serve(args: &[String]) -> Result<(), String> {
     let place = place(args)?;
     stay_up::retire_old_setup();
     let name = flag(args, "--remote").unwrap_or_else(|| "origin".to_string());
-    let url = git(place.folder(), &["remote", "get-url", &name]).map_err(|_| {
+    let key = flag(args, "--ssh-key")
+        .map(|given| ssh_key(&given))
+        .transpose()?;
+    let ssh = key.as_deref().map(landfall_door::remote::ssh_command);
+    let ssh = ssh.as_deref();
+    let url = git(place.folder(), &["remote", "get-url", &name], None).map_err(|_| {
         format!(
             "This clone has no remote named {name}; run start in a clone of the repository, or give --remote one that `git remote` lists."
         )
     })?;
     let branch = match flag(args, "--branch") {
         Some(branch) => branch,
-        None => landfall_door::branch::default_shared(&url)?,
+        None => landfall_door::branch::default_shared(&url, ssh)?,
     };
     // Said before --stay-up goes to the background, so the person who typed the command reads it.
     notice::at_start("landfall-server", say(args));
@@ -232,11 +252,11 @@ fn serve(args: &[String]) -> Result<(), String> {
         None => None,
     };
     if args.iter().any(|arg| arg == "--stay-up") {
-        return stay_up::start(&place, &name, &branch, limit.as_deref());
+        return stay_up::start(&place, &name, &branch, limit.as_deref(), key.as_deref());
     }
     // A remote out of reach at start is waited for, so a server started at login comes up once the network does.
     let mut reach = landfall_door::remote::Reach::default();
-    while let Err(words) = git(place.folder(), &["ls-remote", &url, "HEAD"]) {
+    while let Err(words) = git(place.folder(), &["ls-remote", &url, "HEAD"], ssh) {
         let words = landfall_door::remote::plain(&words);
         reach.failed(if words.is_empty() {
             "git ls-remote failed"
@@ -253,11 +273,13 @@ fn serve(args: &[String]) -> Result<(), String> {
             data.display()
         )
     })?;
-    let git: Arc<dyn GitWork> = Arc::new(copy(&place, &url, &name, &branch)?);
+    let git: Arc<dyn GitWork> = Arc::new(copy(&place, &url, &name, &branch, ssh)?);
     let results: Arc<dyn landfall_core::ResultStore> = Arc::new(
         landfall_results::SqliteResults::open(&data.join("results.sqlite")).map_err(|f| f.0)?,
     );
-    let remote = landfall_door::remote::open(data, &url, &branch, git.clone()).map_err(|f| f.0)?;
+    let remote =
+        landfall_door::remote::open(data, &url, &branch, git.clone(), ssh.map(str::to_string))
+            .map_err(|f| f.0)?;
     let files = Arc::new(landfall_door::remote::HandIns(remote.clone()));
     let runner = Arc::new(landfall_door::remote::ReportedChecks(remote.clone()));
     // The merge agent and the check agent both start only when claude can start here, since otherwise a text clash is answered as a clash and new work is not checked after landing.
@@ -319,7 +341,13 @@ fn serve(args: &[String]) -> Result<(), String> {
 /// its files from the clone the first time, but its shared branch only from
 /// the remote, so the only commits it holds that the remote lacks are its own
 /// landings, and the person's own clone and branches are never moved.
-fn copy(place: &Place, url: &str, name: &str, branch: &str) -> Result<landfall_git::Git, String> {
+fn copy(
+    place: &Place,
+    url: &str,
+    name: &str,
+    branch: &str,
+    ssh: Option<&str>,
+) -> Result<landfall_git::Git, String> {
     let copy = place.data.join("repo.git");
     let again = "then run start again";
     let shared = format!("refs/heads/{branch}");
@@ -334,7 +362,7 @@ fn copy(place: &Place, url: &str, name: &str, branch: &str) -> Result<landfall_g
             "Could not read the branch {branch} from {name} ({e}); check this machine's network and git sign-in, and that {name} has {branch}, {again}."
         )
     };
-    let listed = git(place.folder(), &["ls-remote", url, &shared]).map_err(unreached)?;
+    let listed = git(place.folder(), &["ls-remote", url, &shared], ssh).map_err(unreached)?;
     let theirs = listed
         .lines()
         .find_map(|line| line.strip_suffix(&format!("\t{shared}")))
@@ -345,7 +373,7 @@ fn copy(place: &Place, url: &str, name: &str, branch: &str) -> Result<landfall_g
         let new = place.data.join("repo.git.new");
         let _ = std::fs::remove_dir_all(&new);
         let _ = std::fs::create_dir_all(&place.data);
-        git(place.folder(), &["clone", "--bare", "--quiet", ".", &new.to_string_lossy()]).map_err(
+        git(place.folder(), &["clone", "--bare", "--quiet", ".", &new.to_string_lossy()], None).map_err(
             |_| {
                 format!(
                     "Could not make Landfall's copy of this clone in {}; check there is room and who may write there, {again}.",
@@ -357,6 +385,7 @@ fn copy(place: &Place, url: &str, name: &str, branch: &str) -> Result<landfall_g
         git(
             &new,
             &["fetch", "--quiet", url, &format!("+{shared}:{shared}")],
+            ssh,
         )
         .map_err(unreached)?;
         std::fs::rename(&new, &copy).map_err(|e| {
@@ -373,11 +402,12 @@ fn copy(place: &Place, url: &str, name: &str, branch: &str) -> Result<landfall_g
         git(
             &copy,
             &["fetch", "--quiet", url, &format!("{shared}:{shared}")],
+            ssh,
         )
         .map_err(unreached)?;
         return open(&copy);
     };
-    git(&copy, &["fetch", "--quiet", url, &shared]).map_err(unreached)?;
+    git(&copy, &["fetch", "--quiet", url, &shared], ssh).map_err(unreached)?;
     let faulted =
         |f: landfall_core::Fault| format!("Could not read Landfall's copy ({f}); {again}.");
     if repo.holds(&tip, &theirs).map_err(faulted)? {

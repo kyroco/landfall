@@ -69,6 +69,14 @@ pub fn say(line: &str) {
     eprintln!("{now}  {line}");
 }
 
+/// The `GIT_SSH_COMMAND` that makes git sign in with the SSH key file at
+/// `key` and nothing else, so the remote's host can tell the server from the
+/// owner's own agents (ADR-0041).
+pub fn ssh_command(key: &Path) -> String {
+    let quoted = key.display().to_string().replace('\'', "'\\''");
+    format!("ssh -i '{quoted}' -o IdentitiesOnly=yes -o BatchMode=yes")
+}
+
 /// What git printed when it failed, on one line, with any user name and
 /// password taken out of addresses, since an https address can hold a token.
 pub fn plain(printed: &str) -> String {
@@ -171,6 +179,8 @@ pub struct Remote {
     url: String,
     shared: String,
     git: Arc<dyn GitWork>,
+    /// How git signs in to the remote when the owner gave the server a key of its own.
+    ssh: Option<String>,
     /// The work each agent handed in, as the first parent of its hand-in
     /// commit, and the checks it reported with it.
     handed: Mutex<HashMap<AgentName, (CommitId, Vec<CheckName>)>>,
@@ -180,17 +190,20 @@ pub struct Remote {
 
 /// Opens the door's own folder under `data` for the remote at `url`, whose
 /// branch `shared` is the shared branch, making it when it is not there yet.
+/// Git reaches the remote through `ssh` when it is given, as `ssh_command` makes it.
 pub fn open(
     data: &Path,
     url: &str,
     shared: &str,
     git: Arc<dyn GitWork>,
+    ssh: Option<String>,
 ) -> Result<Arc<Remote>, Fault> {
     let remote = Remote {
         folder: data.join("remote.git"),
         url: url.to_string(),
         shared: shared.to_string(),
         git,
+        ssh,
         handed: Mutex::default(),
         pushing: Mutex::new(Reach::pushing()),
     };
@@ -269,24 +282,38 @@ impl Remote {
     /// Runs git in the door's folder to reach the remote, and on failure
     /// hands back git's own words, for the server's log only.
     fn reach(&self, args: &[&str]) -> Result<String, Fault> {
+        self.reach_printed(args).0
+    }
+
+    /// The same, also handing back what git printed on its standard output when it failed.
+    fn reach_printed(&self, args: &[&str]) -> (Result<String, Fault>, String) {
         let out = Command::new("git")
             .arg("--git-dir")
             .arg(&self.folder)
             .args(args)
+            .envs(self.ssh.iter().map(|ssh| ("GIT_SSH_COMMAND", ssh)))
             // A sign-in git cannot make on its own must fail, not wait for a person.
             .env("GIT_TERMINAL_PROMPT", "0")
             .stdin(Stdio::null())
-            .output()
-            .map_err(|e| Fault(format!("could not run git {}: {e}", args[0])))?;
-        if !out.status.success() {
-            let words = plain(&String::from_utf8_lossy(&out.stderr));
-            return Err(Fault(if words.is_empty() {
-                format!("git {} failed ({})", args[0], out.status)
-            } else {
-                words
-            }));
+            .output();
+        let out = match out {
+            Ok(out) => out,
+            Err(e) => {
+                let fault = Fault(format!("could not run git {}: {e}", args[0]));
+                return (Err(fault), String::new());
+            }
+        };
+        let printed = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if out.status.success() {
+            return (Ok(printed), String::new());
         }
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+        let words = plain(&String::from_utf8_lossy(&out.stderr));
+        let fault = Fault(if words.is_empty() {
+            format!("git {} failed ({})", args[0], out.status)
+        } else {
+            words
+        });
+        (Err(fault), printed)
     }
 
     /// Each ref under `prefix` in the door's folder, by its name after the prefix, with `field`.
@@ -375,42 +402,132 @@ impl Remote {
     /// Pushes the server's shared branch, every answer, the kept results and the notes to the remote.
     fn publish(&self) -> Result<(), Fault> {
         let mut pushing = lock(&self.pushing);
-        let tip = self.git.tip()?;
-        self.bring(&tip)?;
-        let shared = format!("{}:refs/heads/{}", tip.0, self.shared);
-        let mut args = vec!["push", "-q", self.url.as_str(), shared.as_str()];
+        self.push_all(&mut pushing)
+    }
+
+    /// What a push of the shared branch at `tip`, every answer, the kept
+    /// results and the notes sends after the remote's address, and the notes it sends.
+    fn sent(&self, tip: &CommitId) -> Result<(Vec<String>, Option<CommitId>), Fault> {
+        self.bring(tip)?;
+        let mut specs = vec![format!("{}:refs/heads/{}", tip.0, self.shared)];
         if !self.refs(ANSWERS, "objectname")?.is_empty() {
-            args.push("+refs/landfall/answers/*:refs/landfall/answers/*");
+            specs.push("+refs/landfall/answers/*:refs/landfall/answers/*".to_string());
         }
         if !self.refs(RESULTS, "objectname")?.is_empty() {
-            args.push("+refs/landfall/results:refs/landfall/results");
+            specs.push("+refs/landfall/results:refs/landfall/results".to_string());
         }
         if !self.refs(REDS, "objectname")?.is_empty() {
-            args.push("+refs/landfall/reds:refs/landfall/reds");
+            specs.push("+refs/landfall/reds:refs/landfall/reds".to_string());
         }
         let notes = self.git.notes()?;
         if let Some(notes) = &notes {
             self.bring_notes(notes)?;
+            specs.push(format!("+{}:{NOTES}", notes.0));
         }
-        let notes_push = notes.as_ref().map(|notes| format!("+{}:{NOTES}", notes.0));
-        if let Some(notes_push) = &notes_push {
-            args.push(notes_push.as_str());
-        }
+        Ok((specs, notes))
+    }
+
+    /// The push `publish` makes, while `pushing` is held.
+    fn push_all(&self, pushing: &mut Reach) -> Result<(), Fault> {
+        let tip = self.git.tip()?;
+        let (specs, notes) = self.sent(&tip)?;
+        let mut args = vec!["push", "-q", self.url.as_str()];
+        args.extend(specs.iter().map(String::as_str));
         // The remote may move its branch on its own, and the answers still go out beside it.
         let pushed = self.reach(&args);
         match &pushed {
             Ok(_) => pushing.reached(),
             Err(fault) => pushing.failed(&fault.0),
         }
-        let _ = self.run(
-            &["update-ref", &format!("{IN}{}", self.shared), &tip.0],
-            None,
-        );
+        self.set_remote_shared(&tip);
         if let (Ok(_), Some(notes)) = (&pushed, &notes) {
             // The door's own notes ref moves only once the remote has them, so the next pack holds only new notes.
             let _ = self.run(&["update-ref", NOTES, &notes.0], None);
         }
         pushed.map(|_| ())
+    }
+
+    /// Notes in the door's folder that the remote's shared branch is at `at`.
+    fn set_remote_shared(&self, at: &CommitId) {
+        let _ = self.run(
+            &["update-ref", &format!("{IN}{}", self.shared), &at.0],
+            None,
+        );
+    }
+
+    /// Answers the hand-in commit `hand_in` on `branch` with `said`, which says
+    /// its work landed as `landed`, and pushes that answer in one push with the
+    /// landing. When the remote refuses the shared branch, as a host's rule
+    /// does for a sign-in it does not allow, the server's branch goes back to
+    /// the remote's and the answer becomes a refusal, so nothing lands that its
+    /// agent was told did not (ADR-0041). Hands back the answer given.
+    fn publish_landing(
+        &self,
+        branch: &str,
+        hand_in: &str,
+        said: &Said,
+        landed: &CommitId,
+    ) -> Result<Said, Fault> {
+        let mut pushing = lock(&self.pushing);
+        let tip = self.git.tip()?;
+        // A landing that another refused push took back is refused too, and its answer never says it landed.
+        if self.git.holds(&tip, landed)? {
+            // Written only while the push is held, so no other push sends this answer without the landing.
+            self.answer(branch, hand_in, said)?;
+            let (specs, notes) = self.sent(&tip)?;
+            let mut args = vec!["push", "-q", "--atomic", "--porcelain", self.url.as_str()];
+            args.extend(specs.iter().map(String::as_str));
+            let (out, printed) = self.reach_printed(&args);
+            let Err(fault) = out else {
+                pushing.reached();
+                self.set_remote_shared(&tip);
+                if let Some(notes) = &notes {
+                    let _ = self.run(&["update-ref", NOTES, &notes.0], None);
+                }
+                return Ok(said.clone());
+            };
+            let Some(why) = self.refused_shared(&printed) else {
+                // Any other failure is pushed one ref at a time, as before, and tried again next round.
+                let _ = self.push_all(&mut pushing);
+                return Ok(said.clone());
+            };
+            pushing.failed(&format!("{} {why}", fault.0));
+            let listed = self.reach(&[
+                "ls-remote",
+                self.url.as_str(),
+                &format!("refs/heads/{}", self.shared),
+            ])?;
+            let theirs = CommitId(listed.split('\t').next().unwrap_or_default().to_string());
+            // A move someone else made on the remote is followed as before; only the server's own landings are taken back.
+            if self.git.holds(&tip, &theirs)? {
+                // A landing made on top meanwhile is pushed, refused and taken back the same way.
+                let _ = self.git.move_shared(&tip, &theirs);
+                self.set_remote_shared(&theirs);
+            }
+        }
+        let refused = Said {
+            answer: Told::Refused {
+                why: format!(
+                    "The remote refused Landfall's push to {}. Start the server with --ssh-key and a key that may push there",
+                    self.shared
+                ),
+            },
+            news: vec![],
+        };
+        self.answer(branch, hand_in, &refused)?;
+        let _ = self.push_all(&mut pushing);
+        Ok(refused)
+    }
+
+    /// Why the remote refused the shared branch, from what `git push --porcelain` printed, when the remote itself refused it.
+    fn refused_shared(&self, printed: &str) -> Option<String> {
+        let shared = format!(":refs/heads/{}", self.shared);
+        printed.lines().find_map(|line| {
+            let mut parts = line.split('\t');
+            let (flag, refs, summary) = (parts.next()?, parts.next()?, parts.next()?);
+            (flag == "!" && refs.ends_with(&shared) && summary.starts_with("[remote rejected]"))
+                .then(|| summary.to_string())
+        })
     }
 
     /// Writes `bytes` as the file `name` in a commit with no parent, under the
@@ -956,13 +1073,25 @@ impl RemoteDoor {
                 }
             }
         });
+        // A landing may fix a red, and the fix goes out with the landing's answer.
+        let said = match &said.answer {
+            Told::Landed { commit } => {
+                let _ = self.announce(flow);
+                let landed = CommitId(commit.clone());
+                // A push that fails now is tried again next round.
+                remote
+                    .publish_landing(branch, hand_in, &said, &landed)
+                    .unwrap_or(said)
+            }
+            _ => {
+                if remote.answer(branch, hand_in, &said).is_ok() {
+                    let _ = self.announce(flow);
+                    let _ = remote.publish();
+                }
+                said
+            }
+        };
         told(branch, &said);
-        if remote.answer(branch, hand_in, &said).is_ok() {
-            // A landing may fix a red, and the fix goes out with the landing's answer.
-            let _ = self.announce(flow);
-            // A push that fails now is tried again next round.
-            let _ = remote.publish();
-        }
     }
 
     fn hand_in(&self, flow: &Flow, agent: &AgentName) -> Result<Said, Fault> {

@@ -61,6 +61,13 @@ branch, as you see any commit.
    `landfall-server stop` stops it. Work lands on the branch `landing` if
    your repository has one, or else on its default branch, such as `main`.
 
+   To make the hand-in the only way onto that branch, give the server a
+   key of its own: make an SSH key, add it to the repository with write
+   access (on GitHub, a deploy key), and start the server with
+   `--ssh-key <file>`. Then set a rule at your host that only that key may
+   push to the branch. On GitHub, that is a ruleset on the branch that
+   restricts updates, with the deploy key allowed to bypass it.
+
 4. **Tell your agents to use it.** Install Landfall with the same line
    wherever they run (for cloud agents, in the environment's setup script),
    and paste the steps under [For your agents](#for-your-agents) into their

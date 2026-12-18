@@ -68,7 +68,13 @@ fn xml(text: &str) -> String {
 }
 
 /// Writes the launch agent that runs start for this clone at each login and again if it stops, and starts it now.
-pub fn start(place: &Place, remote: &str, branch: &str, limit: Option<&str>) -> Result<(), String> {
+pub fn start(
+    place: &Place,
+    remote: &str,
+    branch: &str,
+    limit: Option<&str>,
+    key: Option<&Path>,
+) -> Result<(), String> {
     let home = home()?;
     let me = std::env::current_exe().map_err(|e| {
         format!("Could not tell where landfall-server is ({e}); run it by its full path.")
@@ -77,6 +83,7 @@ pub fn start(place: &Place, remote: &str, branch: &str, limit: Option<&str>) -> 
     let plist = agents(&home).join(format!("{label}.plist"));
     let log = place.data().join("server.log");
     let limit = limit.map(|limit| ["--agent-limit".to_string(), limit.to_string()]);
+    let key = key.map(|key| ["--ssh-key".to_string(), key.display().to_string()]);
     let program: String = [
         me.display().to_string(),
         "start".to_string(),
@@ -91,6 +98,7 @@ pub fn start(place: &Place, remote: &str, branch: &str, limit: Option<&str>) -> 
     ]
     .into_iter()
     .chain(limit.into_iter().flatten())
+    .chain(key.into_iter().flatten())
     .chain([IN_BACKGROUND.to_string()])
     .map(|arg| format!("    <string>{}</string>\n", xml(&arg)))
     .collect();

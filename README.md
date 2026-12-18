@@ -66,7 +66,9 @@ branch, as you see any commit.
    access (on GitHub, a deploy key), and start the server with
    `--ssh-key <file>`. Then set a rule at your host that only that key may
    push to the branch. On GitHub, that is a ruleset on the branch that
-   restricts updates, with the deploy key allowed to bypass it.
+   restricts updates, with "Deploy keys" on its bypass list. GitHub lets
+   every deploy key of the repository through that way, not one named key,
+   so give no other deploy key write access.
 
 4. **Tell your agents to use it.** Install Landfall with the same line
    wherever they run (for cloud agents, in the environment's setup script),

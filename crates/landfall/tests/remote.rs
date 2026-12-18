@@ -141,12 +141,25 @@ impl Remote {
         let starts = self.place.join("agent-starts").display().to_string();
         let args = self.place.join("args.txt").display().to_string();
         let prompt = self.place.join("prompt.txt").display().to_string();
+        let learned = self.place.join("setups-learned").display().to_string();
+        let answers = self.place.join("setup-answers").display().to_string();
         tool(
             &self.place.join("bin/claude"),
             &format!(
                 "#!/bin/sh\n\
                  case \"$1\" in\n\
                  auth) exit 0 ;;\n\
+                 esac\n\
+                 case \"$*\" in\n\
+                 *'\"setup\"'*)\n\
+                 cat > /dev/null\n\
+                 echo learned >> '{learned}'\n\
+                 n=$(wc -l < '{learned}' | tr -d ' ')\n\
+                 answer=$(sed -n \"${{n}}p\" '{answers}' 2>/dev/null)\n\
+                 [ -n \"$answer\" ] || answer=$(tail -n 1 '{answers}' 2>/dev/null)\n\
+                 [ -n \"$answer\" ] || answer='{{\"setup\":\"\",\"read\":[]}}'\n\
+                 echo \"{{\\\"type\\\":\\\"result\\\",\\\"subtype\\\":\\\"success\\\",\\\"is_error\\\":false,\\\"result\\\":\\\"done\\\",\\\"structured_output\\\":$answer,\\\"usage\\\":{{\\\"input_tokens\\\":1,\\\"output_tokens\\\":1,\\\"cache_creation_input_tokens\\\":0,\\\"cache_read_input_tokens\\\":0}}}}\"\n\
+                 exit 0 ;;\n\
                  esac\n\
                  printf '%s\\n' \"$@\" > '{args}'\n\
                  if grep -qx stream-json '{args}'; then\n\
@@ -1120,6 +1133,80 @@ fn a_clean_merge_on_new_work_gets_one_check_agent(format: &str) {
         git(&remote.github, &["show", &format!("{ten_landed}:a.txt")]),
         "ONE\ntwo\nthree\nfour"
     );
+}
+
+fn a_repository_is_set_up_once_and_every_agent_starts_set_up(format: &str) {
+    let mut remote = Remote::new(format);
+    // The stand-in check agent notes whether its folder was set up, and the environment the setup left, and passes.
+    let seen = remote.place.join("seen");
+    remote.merge_agent(&format!(
+        "if [ -f ready.txt ]; then echo \"ready $SET_UP_BY\"; else echo bare; fi >> '{}'\n\
+         echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"tests_run\":[{{\"command\":\"good\",\"passed\":true}}],\"tests_in_repository\":1}},\"usage\":{{\"input_tokens\":10,\"output_tokens\":5,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}}}'",
+        seen.display()
+    ));
+    // The stand-in setup agent first reads landfall.toml and answers a working setup, and the next time one that fails.
+    fs::write(
+        remote.place.join("setup-answers"),
+        "{\"setup\":\"touch ready.txt && export SET_UP_BY=setup\",\"read\":[\"landfall.toml\"]}\n\
+         {\"setup\":\"echo broken; exit 3\",\"read\":[\"landfall.toml\"]}\n",
+    )
+    .unwrap();
+    let server_log = remote.place.join("server.log");
+    let learned_file = remote.place.join("setups-learned");
+    let learned = || {
+        fs::read_to_string(&learned_file)
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    let checked = |remote: &Remote, names: [&str; 2], said: &str, times: usize| {
+        let one = remote.agent(names[0]);
+        let two = remote.agent(names[1]);
+        change(&one, &format!("{}.txt", names[0].replace('/', "-")), "one\n");
+        landed(remote.answer(names[0], &hand_in(&one, names[0], vec![])));
+        // Two started from the same commit as one, so its landing is on new work and a check agent starts.
+        change(&two, &format!("{}.txt", names[1].replace('/', "-")), "two\n");
+        landed(remote.answer(names[1], &hand_in(&two, names[1], vec![])));
+        polled(&server_log, said, || {
+            let log = fs::read_to_string(&server_log).ok()?;
+            (log.matches(said).count() == times).then_some(log)
+        })
+    };
+
+    // LAND-74 S1 and S2: the server learns the setup once, and the check agent starts in a folder it set up, with the tools the setup chose.
+    remote.start();
+    let log = checked(&remote, ["claude/one", "claude/two"], "the check agent ran good (passed)", 1);
+    assert_eq!(learned(), 1, "{log}");
+    assert!(log.contains("touch ready.txt"), "{log}");
+    assert_eq!(fs::read_to_string(&seen).unwrap(), "ready setup\n", "{log}");
+
+    // LAND-74 S3: after a restart, with nothing the setup agent read changed, the setup is kept and no setup agent starts.
+    remote.stop();
+    remote.start();
+    let log = checked(&remote, ["claude/three", "claude/four"], "the check agent ran good (passed)", 2);
+    assert_eq!(learned(), 1, "{log}");
+    assert_eq!(fs::read_to_string(&seen).unwrap(), "ready setup\nready setup\n", "{log}");
+
+    // LAND-74 S4 and S5: a file the setup agent read changed on the shared branch, so after a restart it is asked again; its new setup fails, so no check agent starts and the log says which command failed and what it printed.
+    let five = remote.agent("claude/five");
+    change(&five, "landfall.toml", "[checks]\ngood = \"cat a.txt\"\n");
+    landed(remote.answer("claude/five", &hand_in(&five, "claude/five", vec![])));
+    remote.stop();
+    remote.start();
+    let log = checked(&remote, ["claude/six", "claude/seven"], "echo broken; exit 3", 2);
+    assert_eq!(learned(), 2, "{log}");
+    assert!(log.contains("broken"), "{log}");
+    assert_eq!(fs::read_to_string(&seen).unwrap(), "ready setup\nready setup\n", "{log}");
+}
+
+#[test]
+fn a_repository_is_set_up_once_and_every_agent_starts_set_up_sha1() {
+    a_repository_is_set_up_once_and_every_agent_starts_set_up("sha1");
+}
+
+#[test]
+fn a_repository_is_set_up_once_and_every_agent_starts_set_up_sha256() {
+    a_repository_is_set_up_once_and_every_agent_starts_set_up("sha256");
 }
 
 fn an_agent_past_its_limit_is_asked_to_stop_and_cleans_up_first(format: &str) {

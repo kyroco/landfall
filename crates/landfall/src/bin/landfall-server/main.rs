@@ -275,6 +275,9 @@ fn serve(args: &[String]) -> Result<(), String> {
             Some(limit) => agent.with_limit(limit),
             None => agent,
         });
+        // A copy is made ready on a thread of its own, so the server answers at once while it builds.
+        let ahead = agent.clone();
+        std::thread::spawn(move || ahead.ready_ahead());
         let merger: Arc<dyn landfall_core::MergeStep> = agent.clone();
         let checker: Arc<dyn landfall_core::LandingCheck> = agent;
         (merger, checker)

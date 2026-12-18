@@ -12,7 +12,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -23,6 +23,7 @@ use landfall_core::{
 };
 use serde_json::Value;
 
+mod copies;
 mod setup;
 
 /// How long one merge or check agent may run before it is asked to stop, unless the owner sets another limit.
@@ -112,6 +113,8 @@ pub struct AgentMerge {
     open: Mutex<Vec<Open>>,
     /// The setup line, once it is known in this run of the server.
     setup: Mutex<Option<String>>,
+    /// The built copies no agent is using now, ready to be used again.
+    copies: Mutex<Vec<PathBuf>>,
 }
 
 /// One try at a merge agent: a reason to try again, or a fault that stops at once.
@@ -172,13 +175,14 @@ impl AgentMerge {
     pub fn new(program: String, store: PathBuf, git: Arc<dyn GitWork>, say: fn(&str)) -> Self {
         AgentMerge {
             program,
-            store,
             git,
             say,
             limit: LIMIT,
             bringing: Mutex::default(),
             open: Mutex::default(),
             setup: Mutex::default(),
+            copies: Mutex::new(Self::kept_copies(&store)),
+            store,
         }
     }
 
@@ -272,31 +276,17 @@ impl AgentMerge {
 
     /// Makes a folder of its own, runs the merge in it, and takes the folder away again whatever happened.
     fn attempt(&self, lead: &mut Lead) -> Result<CommitId, Attempt> {
-        let number = FOLDERS.fetch_add(1, Ordering::Relaxed);
-        let folder =
-            std::env::temp_dir().join(format!("landfall-merge-{}-{number}", std::process::id()));
-        let tried = self.merge_in(&folder, lead);
+        let line = self.setup_line(&lead.onto);
+        let folder = self.folder_at("merge", &lead.onto, &line)?;
+        let tried = self.merge_in(&folder, lead, &line);
         let _ = std::fs::remove_file(folder.with_extension("setup-made"));
-        let path = folder.to_string_lossy().into_owned();
-        // The folder is taken away even when the try failed, so the next try starts clean.
-        let _ = git_raw(
-            store_git(&self.store),
-            &["worktree", "remove", "--force", &path],
-            None,
-        );
-        let _ = git_raw(store_git(&self.store), &["worktree", "prune"], None);
+        // A folder whose try failed is taken away, so the next try starts clean.
+        self.hand_back(&folder, &line, tried.is_ok());
         tried
     }
 
     /// Sets up the folder with every side of the merge, runs the agent in it, and commits what it made.
-    fn merge_in(&self, folder: &Path, lead: &mut Lead) -> Result<CommitId, Attempt> {
-        let path = folder.to_string_lossy().into_owned();
-        git_run(
-            store_git(&self.store),
-            &["worktree", "add", "-q", "--detach", &path, &lead.onto.0],
-            None,
-        )
-        .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))?;
+    fn merge_in(&self, folder: &Path, lead: &mut Lead, line: &str) -> Result<CommitId, Attempt> {
         // Git exits non-zero when the merge leaves conflict markers, which the agent is there to fix, so its status is not read.
         git_raw(
             folder_git(folder),
@@ -310,7 +300,7 @@ impl AgentMerge {
             None,
         )
         .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))?;
-        let env = setup::run_setup(folder, &self.setup_line(&lead.onto), self.limit)?;
+        let env = setup::run_setup(folder, line, self.limit)?;
         // What the setup wrote is kept out of the merge's commit, since only the agent's combining lands.
         let made = git_run(
             folder_git(folder),
@@ -671,18 +661,11 @@ impl AgentMerge {
         landed: &CommitId,
         base: &CommitId,
     ) -> Result<Option<(String, Vec<Red>)>, Attempt> {
-        let number = FOLDERS.fetch_add(1, Ordering::Relaxed);
-        let folder =
-            std::env::temp_dir().join(format!("landfall-check-{}-{number}", std::process::id()));
+        let line = self.setup_line(landed);
+        let folder = self.folder_at("check", landed, &line)?;
         let checked = self.check_in(&folder, agent, onto, work, landed, base);
-        let path = folder.to_string_lossy().into_owned();
-        // The folder is taken away even when the check failed, so the next check starts clean.
-        let _ = git_raw(
-            store_git(&self.store),
-            &["worktree", "remove", "--force", &path],
-            None,
-        );
-        let _ = git_raw(store_git(&self.store), &["worktree", "prune"], None);
+        // A folder whose check failed is taken away, so the next check starts clean.
+        self.hand_back(&folder, &line, checked.is_ok());
         checked
     }
 
@@ -696,13 +679,7 @@ impl AgentMerge {
         landed: &CommitId,
         base: &CommitId,
     ) -> Result<Option<(String, Vec<Red>)>, Attempt> {
-        let path = folder.to_string_lossy().into_owned();
-        git_run(
-            store_git(&self.store),
-            &["worktree", "add", "-q", "--detach", &path, &landed.0],
-            None,
-        )
-        .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))?;
+        // The line is known by now, since the folder was chosen by it.
         let env = setup::run_setup(folder, &self.setup_line(landed), self.limit)?;
         let handed_history = history(folder, &format!("{}..{}", onto.0, work.0))?;
         // The work holds the shared commit when nothing landed after its base, so there is one change to check, not two.

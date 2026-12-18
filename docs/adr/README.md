@@ -57,5 +57,6 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0036](ADR-0036-one-merge-agent-for-every-clash-on-the-same-files.md) | Hand-ins that clash on the same files are combined by one merge agent, which takes in each later clash as one more message | Accepted |
 | [ADR-0037](ADR-0037-a-taken-hand-in-ends-done.md) | An agent whose work is taken by a merge agent is done at once, and state says when it lands | Accepted |
 | [ADR-0038](ADR-0038-the-helper-runs-on-a-mac-in-a-plain-folder.md) | The helper runs on a Mac in a plain folder, and there the agent picks and runs its own tests | Accepted |
-| [ADR-0039](ADR-0039-a-setup-agent-learns-once-how-a-folder-is-made-ready.md) | A setup agent learns once how a folder is made ready, and each merge or check agent starts in a folder set up that way | Accepted |
+| [ADR-0039](ADR-0039-a-setup-agent-learns-once-how-a-folder-is-made-ready.md) | A setup agent learns once how a folder is made ready, and each merge or check agent starts in a folder set up that way | Accepted, revised by ADR-0040 |
+| [ADR-0040](ADR-0040-agents-start-in-copies-kept-built.md) | Merge and check agents start in copies of the repository that are kept built and used again | Accepted |
 | [ADR-0042](ADR-0042-every-clean-landing-gets-one-check-agent.md) | Every clean landing gets one check agent, which runs only the tests it picks | Accepted |

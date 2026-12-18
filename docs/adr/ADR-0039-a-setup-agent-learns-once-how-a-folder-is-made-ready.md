@@ -4,6 +4,8 @@
 
 Accepted, December 17, 2026 (LAND-74).
 
+Revised December 18, 2026 by ADR-0040: the line is learned or checked when the server starts, which also makes the first copy ready.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core is not touched.

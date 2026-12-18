@@ -18,7 +18,8 @@ impl AgentMerge {
             .map(|dir| {
                 dir.filter_map(Result::ok)
                     .map(|entry| entry.path())
-                    .filter(|path| path.is_dir())
+                    // A folder with no .git file of its own was left part way through being taken away, and git run in it would reach the repository around it.
+                    .filter(|path| path.join(".git").is_file())
                     .collect()
             })
             .unwrap_or_default()
@@ -80,20 +81,27 @@ impl AgentMerge {
         }
         let kept = lock(&self.copies).pop();
         if let Some(copy) = kept {
+            // A copy that lost its .git file is not reset, since git run in it would reach the repository around it.
+            let whole = copy.join(".git").is_file();
             // Reset and clean keep what git ignores, which is where a build leaves its output.
-            let moved = git_run(folder_git(&copy), &["reset", "-q", "--hard", &at.0], None)
-                .and_then(|_| git_run(folder_git(&copy), &["clean", "-q", "-f", "-d"], None));
-            if moved.is_ok() {
+            let moved = whole
+                && git_run(folder_git(&copy), &["reset", "-q", "--hard", &at.0], None)
+                    .and_then(|_| git_run(folder_git(&copy), &["clean", "-q", "-f", "-d"], None))
+                    .is_ok();
+            if moved {
                 return Ok(copy);
             }
             self.remove(&copy);
         } else {
             (self.say)("Every ready copy of the repository is in use, so one more is made ready.");
         }
-        let folder = self
-            .store
-            .with_extension("copies")
-            .join(format!("copy-{pid}-{number}"));
+        // A kept copy from an earlier run of the server can carry the same name, and is in use, so the next free name is taken.
+        let copies = self.store.with_extension("copies");
+        let mut number = number;
+        while copies.join(format!("copy-{pid}-{number}")).exists() {
+            number = FOLDERS.fetch_add(1, Ordering::Relaxed);
+        }
+        let folder = copies.join(format!("copy-{pid}-{number}"));
         self.add(&folder, at).map(|_| folder)
     }
 

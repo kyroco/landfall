@@ -256,13 +256,28 @@ impl Remote {
     /// starts with its name after the time.
     fn told(&self, branch: &str, hand_in: &str) -> Vec<String> {
         assert_eq!(self.logged(branch, Some(hand_in)).len(), 1);
-        self.logged(branch, None)
-            .into_iter()
-            .filter(|line| {
-                line.split_once("  ")
-                    .is_some_and(|(_, said)| said.starts_with(branch))
-            })
-            .collect()
+        let about = |line: &String| {
+            line.split_once("  ")
+                .is_some_and(|(_, said)| said.starts_with(branch))
+        };
+        // The answer's own line is written once its push is done, so it may come just after the answer is seen.
+        let answered = |line: &String| {
+            let said = line.split_once("  ").map_or("", |(_, said)| said);
+            let clashed = said.starts_with(&format!("{branch} clashed with"))
+                && !said.contains("a merge agent started");
+            ["landed as", "was refused:"]
+                .iter()
+                .any(|told| said.starts_with(&format!("{branch} {told}")))
+                || clashed
+        };
+        polled(&self.place.join("server.log"), "told", || {
+            let lines: Vec<String> = self
+                .logged(branch, None)
+                .into_iter()
+                .filter(about)
+                .collect();
+            lines.iter().any(answered).then_some(lines)
+        })
     }
 
     /// The one log line about the answer to the hand-in `hand_in` on `branch`,

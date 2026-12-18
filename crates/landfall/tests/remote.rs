@@ -420,7 +420,7 @@ fn lands_and_answers_on_the_remote(format: &str) {
     let trace = remote.place.join("trace.json");
     remote.start_with(&[("GIT_TRACE2_EVENT", &trace)]);
 
-    // LAND-35 S1, LAND-33 S1 and S4, LAND-49 S1: a hand-in on the newest shared commit lands within 10 seconds and within one look, on any branch name, and its reported results are kept on the remote; it lists a check it reports no result for, which is neither asked for nor run.
+    // LAND-35 S1, LAND-33 S1 and S4, LAND-49 S1, LAND-78 S3: a hand-in on the newest shared commit lands within 10 seconds and within one look, on any branch name, and its reported results are kept on the remote; it lists a check it reports no result for, which is neither asked for nor run.
     let one = remote.agent("claude/landing");
     let ran = remote.place.join("ran-on-the-server");
     change(
@@ -1929,8 +1929,14 @@ fn the_background_server_signs_in_as_the_terminal_does(format: &str) {
     assert!(said.contains(REFUSED), "{said}");
 
     // LAND-44 S2: the terminal signs in through an SSH agent, and the background server does too: work lands.
-    // LAND-76 S3: the time limit the owner gives is kept by the server started at each login.
-    let out = stay_up(Some(SSH_AGENT), &["--agent-limit", "20m"]);
+    // LAND-76 S3 and LAND-78 S5: the time limit and the key the owner gives are kept by the server started at each login.
+    let key = remote.place.join("landfall-key");
+    fs::write(&key, KEY).unwrap();
+    let key = key.display().to_string();
+    let out = stay_up(
+        Some(SSH_AGENT),
+        &["--agent-limit", "20m", "--ssh-key", key.as_str()],
+    );
     assert!(
         out.status.success(),
         "{}",
@@ -1943,6 +1949,7 @@ fn the_background_server_signs_in_as_the_terminal_does(format: &str) {
         .map(|entry| fs::read_to_string(entry.path()).unwrap())
         .collect();
     assert!(kept.contains("--agent-limit\n20m\n"), "{kept}");
+    assert!(kept.contains(&format!("--ssh-key\n{key}\n")), "{kept}");
     let one = remote.agent("claude/background");
     change(&one, "b.txt", "new\n");
     landed(remote.answer(
@@ -1959,4 +1966,110 @@ fn the_background_server_signs_in_as_the_terminal_does_sha1() {
 #[test]
 fn the_background_server_signs_in_as_the_terminal_does_sha256() {
     the_background_server_signs_in_as_the_terminal_does("sha256");
+}
+
+/// A stand-in for the server's own key file, which only the stand-in ssh reads.
+const KEY: &str = "landfall-test-secret\n";
+
+impl Remote {
+    /// Makes the remote take pushes to main only from the key at `key`, as a
+    /// host's rule does, and points the owner's clone at it over ssh, through a
+    /// stand-in ssh that tells the remote which key it was given with -i.
+    /// Hands back the PATH that finds that ssh first.
+    fn held_to(&self, key: &Path) -> std::ffi::OsString {
+        let tools = self.place.join("tools");
+        fs::create_dir_all(&tools).unwrap();
+        tool(
+            &tools.join("ssh"),
+            "#!/bin/sh\n\
+             key=\n\
+             while [ $# -gt 1 ]; do\n\
+             \x20 [ \"$1\" = -i ] && key=$(cat \"$2\")\n\
+             \x20 shift\n\
+             done\n\
+             SIGNED_IN=\"$key\" exec sh -c \"git ${1#git-}\"\n",
+        );
+        tool(
+            &self.github.join("hooks/pre-receive"),
+            &format!(
+                "#!/bin/sh\n\
+                 while read old new name; do\n\
+                 \x20 if [ \"$name\" = refs/heads/main ] && [ \"$SIGNED_IN\" != \"$(cat '{}')\" ]; then\n\
+                 \x20   echo 'only Landfall may push to main' >&2\n\
+                 \x20   exit 1\n\
+                 \x20 fi\n\
+                 done\n",
+                key.display()
+            ),
+        );
+        let url = format!("ssh://landfall-test{}", self.github.display());
+        git(&self.server, &["remote", "set-url", "origin", &url]);
+        std::env::join_paths(std::iter::once(tools).chain(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        )))
+        .unwrap()
+    }
+}
+
+fn the_server_pushes_with_a_key_of_its_own(format: &str) {
+    let mut remote = Remote::new(format);
+    let key = remote.place.join("landfall-key");
+    fs::write(&key, KEY).unwrap();
+    let path = remote.held_to(&key);
+    let log = remote.place.join("server.log");
+    let before = remote.at("main").unwrap();
+
+    // LAND-78 S4: a key that is not there stops the server before it starts, naming the key.
+    let missing = remote.place.join("no-such-key");
+    let out = Command::new(SERVER)
+        .args(["start", "--ssh-key", missing.to_str().unwrap()])
+        .current_dir(&remote.server)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{said}");
+    assert!(said.contains(missing.to_str().unwrap()), "{said}");
+
+    // LAND-78 S2: the remote takes main only from Landfall's key and the server has none, so nothing lands and the agent is refused.
+    remote.launch(&[("PATH", Path::new(&path))], &[]);
+    waited_for(&log, "Landfall is taking work in");
+    let one = remote.agent("claude/one");
+    change(&one, "b.txt", "from one\n");
+    let refused = git(&one, &["rev-parse", "HEAD"]);
+    let told = remote.answer("claude/one", &hand_in(&one, "claude/one", vec![]));
+    assert!(matches!(told, Told::Refused { .. }), "{told:?}");
+    assert_eq!(remote.at("main").unwrap(), before);
+    remote.stop();
+
+    // LAND-78 S1: started with the key, the server lands the next hand-in, and the refused work never reaches main.
+    remote.launch(
+        &[("PATH", Path::new(&path))],
+        &["--ssh-key", key.to_str().unwrap()],
+    );
+    let two = remote.agent("claude/two");
+    change(&two, "c.txt", "from two\n");
+    let commit = landed(remote.answer("claude/two", &hand_in(&two, "claude/two", vec![])));
+    assert_eq!(remote.at("main").unwrap(), commit);
+    let holds_refused = Command::new("git")
+        .arg("--git-dir")
+        .arg(&remote.github)
+        .args(["merge-base", "--is-ancestor", &refused, &commit])
+        .status()
+        .unwrap();
+    assert!(!holds_refused.success());
+
+    // LAND-78 S6: the key's secret is never written to the log.
+    let said = fs::read_to_string(&log).unwrap();
+    assert!(!said.contains("landfall-test-secret"), "{said}");
+}
+
+#[test]
+fn the_server_pushes_with_a_key_of_its_own_sha1() {
+    the_server_pushes_with_a_key_of_its_own("sha1");
+}
+
+#[test]
+fn the_server_pushes_with_a_key_of_its_own_sha256() {
+    the_server_pushes_with_a_key_of_its_own("sha256");
 }

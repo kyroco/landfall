@@ -427,24 +427,37 @@ impl Remote {
         Ok((specs, notes))
     }
 
-    /// The push `publish` makes, while `pushing` is held.
+    /// The push `publish` makes, while `pushing` is held. It is all or
+    /// nothing, so an answer that says a landing landed goes out only with the
+    /// landing. When the remote refuses the shared branch, as a host's rule
+    /// does for a sign-in it does not allow, the server's branch goes back to
+    /// the remote's, and every answer whose landing that took back becomes a
+    /// refusal before the answers go out (ADR-0041).
     fn push_all(&self, pushing: &mut Reach) -> Result<(), Fault> {
         let tip = self.git.tip()?;
         let (specs, notes) = self.sent(&tip)?;
-        let mut args = vec!["push", "-q", self.url.as_str()];
+        let mut args = vec!["push", "-q", "--atomic", "--porcelain", self.url.as_str()];
         args.extend(specs.iter().map(String::as_str));
-        // The remote may move its branch on its own, and the answers still go out beside it.
-        let pushed = self.reach(&args);
-        match &pushed {
-            Ok(_) => pushing.reached(),
-            Err(fault) => pushing.failed(&fault.0),
-        }
-        self.set_remote_shared(&tip);
-        if let (Ok(_), Some(notes)) = (&pushed, &notes) {
-            // The door's own notes ref moves only once the remote has them, so the next pack holds only new notes.
-            let _ = self.run(&["update-ref", NOTES, &notes.0], None);
-        }
-        pushed.map(|_| ())
+        let (pushed, printed) = self.reach_printed(&args);
+        let Err(fault) = pushed else {
+            pushing.reached();
+            self.set_remote_shared(&tip);
+            if let Some(notes) = &notes {
+                // The door's own notes ref moves only once the remote has them, so the next pack holds only new notes.
+                let _ = self.run(&["update-ref", NOTES, &notes.0], None);
+            }
+            return Ok(());
+        };
+        let Some(why) = self.refused_shared(&printed) else {
+            // Nothing went out, and the next round pushes it all again.
+            pushing.failed(&fault.0);
+            return Err(fault);
+        };
+        pushing.failed(&format!("{} {why}", fault.0));
+        self.take_back(&tip)?;
+        self.refuse_taken_back()?;
+        // The shared branch is now where the remote has it, so this push sends only the answers.
+        self.push_all(pushing)
     }
 
     /// Notes in the door's folder that the remote's shared branch is at `at`.
@@ -456,56 +469,34 @@ impl Remote {
     }
 
     /// Answers the hand-in commit `hand_in` on `branch` with `said`, which says
-    /// its work landed as `landed`, and pushes that answer in one push with the
-    /// landing. When the remote refuses the shared branch, as a host's rule
-    /// does for a sign-in it does not allow, the server's branch goes back to
-    /// the remote's and the answer becomes a refusal, so nothing lands that its
-    /// agent was told did not (ADR-0041). When the push fails any other way,
-    /// the agent is told only that its work is taken, and the next round pushes
-    /// it again. Hands back the answer given, or `None` while it is only taken.
+    /// its work landed as `landed`, and pushes it with the landing. Hands back
+    /// the answer given, a refusal when the remote refused the landing.
     fn publish_landing(
         &self,
         branch: &str,
         hand_in: &str,
         said: &Said,
         landed: &CommitId,
-    ) -> Result<Option<Said>, Fault> {
+    ) -> Result<Said, Fault> {
         let mut pushing = lock(&self.pushing);
-        let tip = self.git.tip()?;
         // A landing that another refused push took back is refused too, and its answer never says it landed.
-        if self.git.holds(&tip, landed)? {
-            // Written only while the push is held, so no other push sends this answer without the landing.
+        if self.git.holds(&self.git.tip()?, landed)? {
             self.answer(branch, hand_in, said)?;
-            let (specs, notes) = self.sent(&tip)?;
-            let mut args = vec!["push", "-q", "--atomic", "--porcelain", self.url.as_str()];
-            args.extend(specs.iter().map(String::as_str));
-            let (out, printed) = self.reach_printed(&args);
-            let Err(fault) = out else {
-                pushing.reached();
-                self.set_remote_shared(&tip);
-                if let Some(notes) = &notes {
-                    let _ = self.run(&["update-ref", NOTES, &notes.0], None);
-                }
-                return Ok(Some(said.clone()));
-            };
-            let taken_back = match self.refused_shared(&printed) {
-                Some(why) => {
-                    pushing.failed(&format!("{} {why}", fault.0));
-                    self.take_back(&tip)
-                }
-                None => {
-                    pushing.failed(&fault.0);
-                    Err(fault)
-                }
-            };
-            if taken_back.is_err() {
-                // The landed answer is replaced before the push is let go, so no later push sends it while the landing is not on the remote.
-                self.taken(branch, hand_in)?;
-                let _ = self.push_all(&mut pushing);
-                return Ok(None);
+            // A push that fails now is tried again next round, with this answer beside its landing.
+            let _ = self.push_all(&mut pushing);
+            if self.git.holds(&self.git.tip()?, landed)? {
+                return Ok(said.clone());
             }
         }
-        let refused = Said {
+        let refused = self.refused_push();
+        self.answer(branch, hand_in, &refused)?;
+        let _ = self.push_all(&mut pushing);
+        Ok(refused)
+    }
+
+    /// The answer to a hand-in whose landing the remote refused.
+    fn refused_push(&self) -> Said {
+        Said {
             answer: Told::Refused {
                 why: format!(
                     "The remote refused Landfall's push to {}. Start the server with --ssh-key and a key that may push there",
@@ -513,10 +504,7 @@ impl Remote {
                 ),
             },
             news: vec![],
-        };
-        self.answer(branch, hand_in, &refused)?;
-        let _ = self.push_all(&mut pushing);
-        Ok(Some(refused))
+        }
     }
 
     /// Moves the server's branch back from `tip` to the remote's, when the remote's is one `tip` holds.
@@ -527,13 +515,42 @@ impl Remote {
             &format!("refs/heads/{}", self.shared),
         ])?;
         let theirs = CommitId(listed.split('\t').next().unwrap_or_default().to_string());
-        // A move someone else made on the remote is followed as before; only the server's own landings are taken back.
-        if !self.git.holds(tip, &theirs)? {
+        // A move someone else made on the remote is followed as before; only the server's own landings are taken back, and a branch already level has none.
+        if theirs == *tip || !self.git.holds(tip, &theirs)? {
             return Err(Fault("the remote's branch moved on its own".to_string()));
         }
         // A landing made on top meanwhile is pushed, refused and taken back the same way.
-        let _ = self.git.move_shared(tip, &theirs);
+        if self.git.move_shared(tip, &theirs)? == landfall_core::Move::SomeoneMovedIt {
+            return Err(Fault(
+                "a landing was made while the branch was taken back".to_string(),
+            ));
+        }
         self.set_remote_shared(&theirs);
+        Ok(())
+    }
+
+    /// Makes every answer that says its work landed, on a landing the shared branch no longer holds, a refusal.
+    fn refuse_taken_back(&self) -> Result<(), Fault> {
+        let tip = self.git.tip()?;
+        for (branch, line) in self.refs(ANSWERS, "parent)%00%(subject")? {
+            let Some((hand_in, subject)) = line.split_once('\0') else {
+                continue;
+            };
+            if subject != ANSWER {
+                continue;
+            }
+            let body = self.text(&["log", "-1", "--format=%b", &format!("{ANSWERS}{branch}")])?;
+            let Ok(Said {
+                answer: Told::Landed { commit },
+                ..
+            }) = serde_json::from_str(&body)
+            else {
+                continue;
+            };
+            if !self.git.holds(&tip, &CommitId(commit))? {
+                self.answer(&branch, hand_in, &self.refused_push())?;
+            }
+        }
         Ok(())
     }
 
@@ -1123,10 +1140,7 @@ impl RemoteDoor {
 fn answer_and_push(remote: &Remote, branch: &str, hand_in: &str, said: Said) -> Option<Said> {
     if let Told::Landed { commit } = &said.answer {
         let landed = CommitId(commit.clone());
-        return remote
-            .publish_landing(branch, hand_in, &said, &landed)
-            .ok()
-            .flatten();
+        return remote.publish_landing(branch, hand_in, &said, &landed).ok();
     }
     if remote.answer(branch, hand_in, &said).is_ok() {
         // A push that fails now is tried again next round.

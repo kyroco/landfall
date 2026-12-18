@@ -29,8 +29,11 @@ is an SSH key file and that the server fetches with it too.
   would inherit it. Not chosen.
 - **Push the shared branch alone before writing the answer.** Costs a second
   push on every landing. Not chosen.
-- **Hand the key to each git command that reaches the remote, and push a
-  landing and its answer in one all-or-nothing push.** Chosen.
+- **Push one ref at a time, as before, and send answers beside a branch the
+  remote turned away.** An agent could be told "landed" when nothing landed.
+  Not chosen.
+- **Hand the key to each git command that reaches the remote, and make every
+  push all or nothing.** Chosen.
 
 ## Decision
 
@@ -41,12 +44,18 @@ is an SSH key file and that the server fetches with it too.
    fetch and push) gets `GIT_SSH_COMMAND` set to
    `ssh -i <file> -o IdentitiesOnly=yes -o BatchMode=yes`. Nothing else gets
    it, so the merge and check agents still cannot push with it.
-3. A landing is pushed with its answer in one `git push --atomic`. When the
-   remote refuses the shared branch, the server moves its own branch back to
-   the remote's, and the agent is answered "refused" with one sentence that
-   names the fix. The log says the same, with the remote's own words.
-4. Any other failure of that push falls back to the push of before, one ref
-   at a time.
+3. Every push the server makes is one `git push --atomic`, so an answer that
+   says a landing landed goes out only with the landing. When the remote
+   refuses the shared branch, the server moves its own branch back to the
+   remote's, and every answer whose landing that took back becomes
+   "refused", with one sentence that names the fix. The log says the same,
+   with the remote's own words.
+4. Any other failure sends nothing, and the next round pushes it all again.
+   While the remote's branch has moved in a way the server cannot follow,
+   no answer goes out.
+5. `--ssh-key` with no file, a file that cannot be read, a key the remote
+   does not take, or a remote not reached over ssh stops the start and
+   names the key.
 
 ## Rationale
 
@@ -82,6 +91,14 @@ Builds: Linux x86_64 and Mac arm64.
   `the_background_server_signs_in_as_the_terminal_does`, all in
   `crates/landfall/tests/remote.rs`, pass in both formats.
 - `cargo test --workspace --locked` passes.
+
+## Known limits
+
+- The merge and check agents run as the same user as the server, so they
+  can read the key file; keeping them from it needs another user or a
+  sandbox. Pending a ruling (see LAND-78).
+- When a landing is taken back, the core has already acted on it (reds
+  marked fixed, a check agent started). Pending a ruling (see LAND-78).
 
 ## Falsifiability
 

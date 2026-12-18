@@ -69,10 +69,6 @@ impl AgentMerge {
             return line.clone();
         }
         let line = self.kept_setup(at).unwrap_or_else(|| self.learn_setup(at));
-        // Copies built under an earlier line are no use once the repository needs no setup, and are taken away before any agent goes on.
-        if line.is_empty() {
-            self.remove_copies();
-        }
         *known = Some(line.clone());
         line
     }
@@ -91,6 +87,10 @@ impl AgentMerge {
         (self.say)(
             "Landfall kept the setup it learned before, since none of the files it was learned from changed.",
         );
+        // Copies built under an earlier line are no use once the repository needs no setup, and are taken away while the lock holds every agent back.
+        if line.is_empty() {
+            self.remove_copies();
+        }
         Some(line)
     }
 
@@ -177,6 +177,8 @@ impl AgentMerge {
             (self.say)(&format!(
                 "Landfall learned that a folder of this repository needs no setup, from {from}."
             ));
+            // Only a learned answer takes the copies away, never a setup agent that failed.
+            self.remove_copies();
         } else {
             (self.say)(&format!(
                 "Landfall learned how a folder of this repository is made ready, `{line}`, from {from}."

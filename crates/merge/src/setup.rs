@@ -66,6 +66,10 @@ impl AgentMerge {
             return line.clone();
         }
         let line = self.kept_setup(at).unwrap_or_else(|| self.learn_setup(at));
+        // Copies built under an earlier line are no use once the repository needs no setup, and are taken away before any agent goes on.
+        if line.is_empty() {
+            self.remove_copies();
+        }
         *known = Some(line.clone());
         line
     }

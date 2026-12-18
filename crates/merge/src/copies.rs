@@ -97,6 +97,21 @@ impl AgentMerge {
         self.add(&folder, at).map(|_| folder)
     }
 
+    /// Takes away every kept copy, since a repository with no setup line uses none.
+    pub(crate) fn remove_copies(&self) {
+        let kept: Vec<PathBuf> = lock(&self.copies).drain(..).collect();
+        if kept.is_empty() {
+            return;
+        }
+        for copy in &kept {
+            self.remove(copy);
+        }
+        (self.say)(&format!(
+            "{} built copies of the repository were taken away, since it needs no setup now.",
+            kept.len()
+        ));
+    }
+
     /// Hands a folder back after its agent: a copy whose agent ended well is kept to be used again, and any other folder is taken away.
     pub(crate) fn hand_back(&self, folder: &Path, line: &str, ended_well: bool) {
         if !line.is_empty() && ended_well {

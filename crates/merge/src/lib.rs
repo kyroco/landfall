@@ -663,9 +663,11 @@ impl AgentMerge {
     ) -> Result<Option<(String, Vec<Red>)>, Attempt> {
         let line = self.setup_line(landed);
         let folder = self.folder_at("check", landed, &line)?;
+        let started = Instant::now();
         let checked = self.check_in(&folder, agent, onto, work, landed, base);
-        // A folder whose check failed is taken away, so the next check starts clean.
-        self.hand_back(&folder, &line, checked.is_ok());
+        // A folder whose check failed or ran out of time is taken away, since what its agent started may still be in it.
+        let ended_well = checked.is_ok() && started.elapsed() < self.limit;
+        self.hand_back(&folder, &line, ended_well);
         checked
     }
 
@@ -725,7 +727,7 @@ impl AgentMerge {
                 ", since work landed after its base"
             }
         ));
-        let tests_file = PathBuf::from(format!("{path}.tests"));
+        let tests_file = PathBuf::from(format!("{}.tests", folder.display()));
         let started = Instant::now();
         let answer = run_agent(
             &self.program,

@@ -43,7 +43,7 @@ is an SSH key file and that the server fetches with it too.
 2. Every git command the server runs that reaches the remote (ls-remote,
    fetch and push) gets `GIT_SSH_COMMAND` set to
    `ssh -i <file> -o IdentitiesOnly=yes -o BatchMode=yes`. Nothing else gets
-   it, so the merge and check agents still cannot push with it.
+   it, and no agent the server starts is handed it (but see Known limits).
 3. Every push the server makes is one `git push --atomic`, so an answer that
    says a landing landed goes out only with the landing. When the remote
    refuses the shared branch, the server moves its own branch back to the

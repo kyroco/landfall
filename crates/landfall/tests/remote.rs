@@ -2040,12 +2040,9 @@ fn the_server_pushes_with_a_key_of_its_own(format: &str) {
 
     // LAND-78 S4: a key that is not there, cannot be read, is not taken by the remote, or is given for a remote that is not reached over ssh, or --ssh-key with no key after it, stops the server before it starts, naming the key.
     let missing = remote.place.join("no-such-key");
+    // A folder cannot be read as a file by anyone, root included, so the test does not hang when it runs as root.
     let locked = remote.place.join("locked-key");
-    fs::write(&locked, KEY).unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
-    }
+    fs::create_dir_all(&locked).unwrap();
     let not_taken = remote.place.join("not-taken-key");
     fs::write(&not_taken, "not-taken-here\n").unwrap();
     git(

@@ -4,6 +4,7 @@
 // repository stands in for GitHub, and each agent is a plain clone that
 // pushes with git.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -1315,9 +1316,9 @@ fn an_agent_past_its_limit_is_asked_to_stop_and_cleans_up_first(format: &str) {
     let mut remote = Remote::new(format);
     // LAND-76 S1: the stand-in check agent runs past the limit and, asked to stop, cleans up in its folder before it ends, as a test script that takes down its database does.
     let cleaned = remote.place.join("cleaned");
-    // It first lists the two tests it picked, runs one, and is stopped while it runs the other.
+    // It first lists the three tests it picked, runs two, one of which fails, and is stopped while it runs the third.
     remote.merge_agent(&format!(
-        "printf 'picked sh quick.sh\\npicked sh slow.sh\\npassed sh quick.sh\\n' >> \"$LANDFALL_TESTS\"\n\
+        "printf 'picked sh quick.sh\\npicked sh broke.sh\\npicked sh slow.sh\\npassed sh quick.sh\\nfailed sh broke.sh\\n' >> \"$LANDFALL_TESTS\"\n\
          trap 'sleep 1; [ -f a.txt ] && pwd > {}; kill $holder; exit 143' TERM\n\
          sleep 30 & holder=$!\n\
          wait $holder",
@@ -1339,15 +1340,30 @@ fn an_agent_past_its_limit_is_asked_to_stop_and_cleans_up_first(format: &str) {
             .ok()
             .filter(|log| log.contains("the check agent failed (it ran past 2 seconds)"))
     });
-    // LAND-77: the note on a landing whose agent ran out of time lists the test it ran and the test it picked and did not run, and running out of time is no red.
+    // LAND-77: the note on a landing whose agent ran out of time lists the tests it ran and the test it picked and did not run, the test it saw fail is kept as a red, and running out of time is no red of its own.
     for landing in [&first_landed, &second_landed] {
         let note = polled(&server_log, "the landing got its note", || {
             note_on(&remote.github, landing)
         });
         assert!(note.contains("sh quick.sh (passed)"), "{note}");
+        assert!(note.contains("sh broke.sh (failed)"), "{note}");
         assert!(note.lines().any(|line| line == "sh slow.sh"), "{note}");
     }
-    assert!(remote.at("refs/landfall/reds").is_none(), "{said}");
+    let reds = polled(&server_log, "the red was announced", || {
+        remote.at("refs/landfall/reds")?;
+        let said = git(
+            &remote.github,
+            &["cat-file", "blob", "refs/landfall/reds:reds.json"],
+        );
+        serde_json::from_str::<serde_json::Value>(&said).ok()
+    });
+    let checks: BTreeSet<&str> = reds
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|red| red["check"].as_str())
+        .collect();
+    assert_eq!(checks, BTreeSet::from(["sh broke.sh"]), "{reds}");
     // Each note is written after its folder is taken away, so both folders are gone now.
     let at = fs::read_to_string(&cleaned).unwrap_or_default();
     assert!(at.contains("landfall-check-"), "{said}");

@@ -32,18 +32,24 @@ The README gets you from nothing to a first landing. This page has the rest.
    or a clash, with the files, when no merge agent can start. When a merge
    agent takes the work, the helper says so and the agent is finished;
    `landfall state` later says whether it landed.
-7. When the work landed by a clean merge on top of work that landed since its
-   base, the server then starts one check agent, `claude` on Haiku at high
-   effort, in a folder of its own. Nobody waits for it. It runs only the tests
-   the two changes could break together, and its record (each test it ran,
-   passed or failed, out of the tests it counted in the repository) becomes a
-   note on the landing commit, on `refs/notes/landfall`. Read it with
+7. When the work landed by a clean merge, the server then starts one check
+   agent, `claude` on Haiku at high effort, in a folder of its own. Nobody
+   waits for it. It runs tests only, never lint or format: when the work
+   landed alone, the tests the change could break, and when other work
+   landed since its base, the tests the two changes could break together. A
+   change no test can be affected by, such as a document, runs none. Its
+   record (each test it ran, passed or failed, out of the tests it counted
+   in the repository) becomes a note on the landing commit, on
+   `refs/notes/landfall`. Read it with
    `git fetch origin refs/notes/landfall:refs/notes/landfall` and
    `git log --notes=landfall`. The server's log says the same, and that the
-   total is the agent's own count (ADR-0034). Each test it found failing,
-   whether the two changes broke it or it was red already, is also reported
-   as a red on the shared branch, with what it printed and the two landings
-   it compared (ADR-0035).
+   total is the agent's own count (ADR-0034, ADR-0042). Each test it found
+   failing, whether the change broke it or it was red already, is also
+   reported as a red on the shared branch, with what it printed and the
+   landings it compared (ADR-0035). An agent stopped at the owner's time
+   limit still gets a note, which says it ran out of time and lists the
+   tests it ran and the ones it picked and did not run; a test it saw fail
+   is still a red.
 
 The merge agent needs `claude` installed and signed in on the Mac that runs
 the server. If it is not, `landfall-server start` says so in one sentence, and

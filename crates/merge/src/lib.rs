@@ -23,6 +23,8 @@ use landfall_core::{
 };
 use serde_json::Value;
 
+mod setup;
+
 /// How long one merge or check agent may run before it is asked to stop, unless the owner sets another limit.
 const LIMIT: Duration = Duration::from_secs(600);
 /// How long an agent asked to stop is given to end, so what it started can clean up while its folder is still there.
@@ -108,6 +110,8 @@ pub struct AgentMerge {
     bringing: Mutex<()>,
     /// The merges being combined now, so a clash on their files joins the one already running.
     open: Mutex<Vec<Open>>,
+    /// The setup line, once it is known in this run of the server.
+    setup: Mutex<Option<String>>,
 }
 
 /// One try at a merge agent: a reason to try again, or a fault that stops at once.
@@ -174,6 +178,7 @@ impl AgentMerge {
             limit: LIMIT,
             bringing: Mutex::default(),
             open: Mutex::default(),
+            setup: Mutex::default(),
         }
     }
 
@@ -271,6 +276,7 @@ impl AgentMerge {
         let folder =
             std::env::temp_dir().join(format!("landfall-merge-{}-{number}", std::process::id()));
         let tried = self.merge_in(&folder, lead);
+        let _ = std::fs::remove_file(folder.with_extension("setup-made"));
         let path = folder.to_string_lossy().into_owned();
         // The folder is taken away even when the try failed, so the next try starts clean.
         let _ = git_raw(
@@ -304,6 +310,21 @@ impl AgentMerge {
             None,
         )
         .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))?;
+        let env = setup::run_setup(folder, &self.setup_line(&lead.onto), self.limit)?;
+        // What the setup wrote is kept out of the merge's commit, since only the agent's combining lands.
+        let made = git_run(
+            folder_git(folder),
+            &["ls-files", "--others", "--exclude-standard", "--directory"],
+            None,
+        )
+        .map_err(|_| Attempt::Failed("its folder could not be read".to_string()))?;
+        let kept_out = folder.with_extension("setup-made");
+        let anchored: String = String::from_utf8_lossy(&made)
+            .lines()
+            .map(|file| format!("/{file}\n"))
+            .collect();
+        std::fs::write(&kept_out, anchored)
+            .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))?;
         let first = &lead.works[0];
         let agent = first.agent.0.clone();
         let landed = history(folder, &format!("{}..{}", first.work.0, lead.onto.0))?;
@@ -325,14 +346,17 @@ impl AgentMerge {
         (self.say)(&format!(
             "{agent} clashed with the shared branch in {listed}; a merge agent started on it."
         ));
-        let (tests, tokens, secs) = self.run_stream(folder, lead, prompt)?;
+        let (tests, tokens, secs) = self.run_stream(folder, lead, prompt, env.as_ref())?;
         // Git's list of clashed files is read before the add, since the add clears it.
         let unmerged = git_text(
             folder_git(folder),
             &["diff", "--name-only", "--diff-filter=U"],
         )
         .map_err(|_| Attempt::Failed("its folder could not be read".to_string()))?;
-        git_run(folder_git(folder), &["add", "-A"], None)
+        let mut add = folder_git(folder);
+        add.arg("-c")
+            .arg(format!("core.excludesFile={}", kept_out.display()));
+        git_run(add, &["add", "-A"], None)
             .map_err(|_| Attempt::Failed("its folder could not be staged".to_string()))?;
         let mut checked: Vec<String> = unmerged
             .lines()
@@ -450,9 +474,12 @@ impl AgentMerge {
         folder: &Path,
         lead: &mut Lead,
         first: String,
+        env: Option<&setup::Env>,
     ) -> Result<(Vec<String>, u64, u64), Attempt> {
         let started = Instant::now();
-        let mut child = Command::new(&self.program)
+        let mut command = Command::new(&self.program);
+        setup::with_env(&mut command, env);
+        let mut child = command
             .args(stream_args())
             .current_dir(folder)
             .stdin(Stdio::piped())
@@ -676,12 +703,13 @@ impl AgentMerge {
             None,
         )
         .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))?;
+        let env = setup::run_setup(folder, &self.setup_line(landed), self.limit)?;
         let landed_history = history(folder, &format!("{}..{}", work.0, onto.0))?;
         let handed_history = history(folder, &format!("{}..{}", onto.0, work.0))?;
         let prompt = format!(
             "You are Landfall's check agent. The work of agent {agent} has just landed on the shared branch by a clean merge, on top of work that landed after that work's base, and nobody has run the two together yet.\n\n\
              This folder holds the shared branch as it landed, commit {landed}. The work's own change is `git diff {base} {work}`, and what landed since its base is `git diff {base} {onto}`.\n\n\
-             Read both changes, then run only the tests that the two changes could break together: not the whole suite, and not a test that only one of the changes touches. Change, commit and push nothing, since Landfall writes your report as a note on the landing. Report each test you ran as the command it ran and whether it passed, and how many tests the repository holds in all, as you counted them. For each test that failed, whether the two changes broke it together or it was red already, give the end of what it printed as `printed`. Landfall reports every failed test to the server as a red on the shared branch, and you fix nothing.\n\n\
+             Read both changes, then run only the tests that the two changes could break together: not the whole suite, and not a test that only one of the changes touches. Run each test in the foreground and wait for it to end, however long it takes, and never sleep to wait for one. Change, commit and push nothing, since Landfall writes your report as a note on the landing. Report each test you ran as the command it ran and whether it passed, and how many tests the repository holds in all, as you counted them. For each test that failed, whether the two changes broke it together or it was red already, give the end of what it printed as `printed`. Landfall reports every failed test to the server as a red on the shared branch, and you fix nothing.\n\n\
              What the work that landed since its base says it did and why:\n{landed_history}\n\n\
              What the work just landed says it did and why:\n{handed_history}\n",
             agent = agent.0,
@@ -694,7 +722,14 @@ impl AgentMerge {
             "{}: a check agent started on {}, since work landed after its base.",
             agent.0, landed.0
         ));
-        let (answer, secs) = run_agent(&self.program, CHECK_ARGS, folder, prompt, self.limit)?;
+        let (answer, secs) = run_agent(
+            &self.program,
+            CHECK_ARGS,
+            folder,
+            prompt,
+            self.limit,
+            env.as_ref(),
+        )?;
         let tests = tests_of(&answer);
         let reds = reds_of(&answer, onto, landed);
         let total = answer
@@ -815,9 +850,12 @@ fn run_agent(
     folder: &Path,
     prompt: String,
     limit: Duration,
+    env: Option<&setup::Env>,
 ) -> Result<(Value, u64), Attempt> {
     let started = Instant::now();
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    setup::with_env(&mut command, env);
+    let mut child = command
         .args(args)
         .current_dir(folder)
         .stdin(Stdio::piped())

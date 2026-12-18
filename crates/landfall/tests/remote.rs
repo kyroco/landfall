@@ -1947,7 +1947,8 @@ fn the_background_server_signs_in_as_the_terminal_does(format: &str) {
     // LAND-76 S3 and LAND-78 S5: the time limit and the key the owner gives are kept by the server started at each login.
     let key = remote.place.join("landfall-key");
     fs::write(&key, KEY).unwrap();
-    let key = key.display().to_string();
+    // The server keeps the key's real path, which differs where a folder above it is a link, as /tmp is on a Mac.
+    let key = fs::canonicalize(&key).unwrap().display().to_string();
     let out = stay_up(
         Some(SSH_AGENT),
         &["--agent-limit", "20m", "--ssh-key", key.as_str()],

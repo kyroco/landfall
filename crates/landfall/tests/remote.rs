@@ -1765,10 +1765,9 @@ impl Remote {
     /// While a file `stall` sits there, a look or fetch connects and never
     /// answers, noting its process in `stalled`; while `slow-look` does, a
     /// look or fetch waits 5 seconds first; while `slow-fetch` does, a fetch
-    /// says it is still packing each second for 125 seconds before it sends
-    /// its pack; while `slow-push` does, a push waits 12 seconds first; and
-    /// while `stall-push` does, a push connects and never answers, noting its
-    /// process in `stalled-push`.
+    /// sends its pack 2 KB a second; while `slow-push` does, a push waits 12
+    /// seconds first; and while `stall-push` does, a push connects and never
+    /// answers, noting its process in `stalled-push`.
     /// Hands back the folder of stand-in tools, first on the PATH it also gives.
     fn over_ssh(&self) -> (PathBuf, std::ffi::OsString) {
         let tools = self.place.join("tools");
@@ -1778,7 +1777,17 @@ impl Remote {
         let at = |name: &str| self.place.join(name).display().to_string();
         tool(
             &tools.join("slow-pack"),
-            "#!/bin/sh\nfor second in $(seq 125); do echo \"still packing, $second seconds\" >&2; sleep 1; done\nexec \"$@\"\n",
+            "#!/bin/sh\n\
+             pack=$(mktemp)\n\
+             \"$@\" > \"$pack\"\n\
+             size=$(wc -c < \"$pack\")\n\
+             sent=0\n\
+             while [ $((sent * 2048)) -lt \"$size\" ]; do\n\
+             \x20 dd if=\"$pack\" bs=2048 skip=$sent count=1 2>/dev/null\n\
+             \x20 sent=$((sent + 1))\n\
+             \x20 sleep 1\n\
+             done\n\
+             rm -f \"$pack\"\n",
         );
         tool(
             &tools.join("ssh"),
@@ -2039,9 +2048,26 @@ fn a_stalled_call_to_the_remote_is_ended_and_tried_again(format: &str) {
     }
     lands("claude/two", "two.txt");
 
-    // LAND-81 S3: a fetch that moves for longer than 2 minutes finishes, and the hand-in lands.
+    // LAND-81 S3: a fetch of 300 KB that moves 2 KB a second, so for longer than 2 minutes, finishes, and the hand-in lands.
     mark("slow-fetch");
-    lands("claude/three", "three.txt");
+    let three = remote.agent("claude/three");
+    // Bytes that do not compress, so the pack is as big as the file.
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let noise: Vec<u8> = (0..300_000)
+        .map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 24) as u8
+        })
+        .collect();
+    fs::write(three.join("three.bin"), noise).unwrap();
+    git(&three, &["add", "-A"]);
+    git(&three, &["commit", "-q", "-m", "three"]);
+    let three_in = hand_in(&three, "claude/three", vec![]);
+    answered("claude/three", &three_in);
+    let commit = landed(remote.answer("claude/three", &three_in));
+    assert_eq!(remote.at("main").unwrap(), commit);
     unmark("slow-fetch");
 
     // LAND-81 S4: a push that takes longer than 10 seconds finishes, and the answer is on the remote.

@@ -1765,9 +1765,10 @@ impl Remote {
     /// While a file `stall` sits there, a look or fetch connects and never
     /// answers, noting its process in `stalled`; while `slow-look` does, a
     /// look or fetch waits 5 seconds first; while `slow-fetch` does, a fetch
-    /// waits 12 seconds before it sends its pack; while `slow-push` does, a
-    /// push waits 12 seconds first; and while `stall-push` does, a push
-    /// connects and never answers, noting its process in `stalled-push`.
+    /// says it is still packing each second for 125 seconds before it sends
+    /// its pack; while `slow-push` does, a push waits 12 seconds first; and
+    /// while `stall-push` does, a push connects and never answers, noting its
+    /// process in `stalled-push`.
     /// Hands back the folder of stand-in tools, first on the PATH it also gives.
     fn over_ssh(&self) -> (PathBuf, std::ffi::OsString) {
         let tools = self.place.join("tools");
@@ -1777,7 +1778,7 @@ impl Remote {
         let at = |name: &str| self.place.join(name).display().to_string();
         tool(
             &tools.join("slow-pack"),
-            "#!/bin/sh\nsleep 12\nexec \"$@\"\n",
+            "#!/bin/sh\nfor second in $(seq 125); do echo \"still packing, $second seconds\" >&2; sleep 1; done\nexec \"$@\"\n",
         );
         tool(
             &tools.join("ssh"),
@@ -1979,10 +1980,31 @@ fn a_stalled_call_to_the_remote_is_ended_and_tried_again(format: &str) {
     waited_for(&log, "Landfall is taking work in");
     let mark = |name: &str| fs::write(remote.place.join(name), "").unwrap();
     let unmark = |name: &str| fs::remove_file(remote.place.join(name)).unwrap();
+    let answered = |branch: &str, hand_in: &str| {
+        let answers = format!("refs/landfall/answers/{branch}");
+        let started = Instant::now();
+        loop {
+            let shown = remote
+                .at(&answers)
+                .map(|_| git(&remote.github, &["log", "-1", "--format=%P%n%s", &answers]));
+            if shown.as_deref() == Some(format!("{hand_in}\nlandfall: answer").as_str()) {
+                return;
+            }
+            // A fetch or push may move for more than 2 minutes, or stall for 2 before it is ended, and a stall never ended lasts 10.
+            assert!(
+                started.elapsed() < Duration::from_secs(240),
+                "no answer to {branch}: {}",
+                fs::read_to_string(&log).unwrap_or_default()
+            );
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    };
     let lands = |branch: &str, file: &str| {
         let folder = remote.agent(branch);
         change(&folder, file, "mine\n");
-        let commit = landed(remote.answer(branch, &hand_in(&folder, branch, vec![])));
+        let handed = hand_in(&folder, branch, vec![]);
+        answered(branch, &handed);
+        let commit = landed(remote.answer(branch, &handed));
         assert_eq!(remote.at("main").unwrap(), commit);
     };
 
@@ -2017,7 +2039,7 @@ fn a_stalled_call_to_the_remote_is_ended_and_tried_again(format: &str) {
     }
     lands("claude/two", "two.txt");
 
-    // LAND-81 S3: a fetch that takes longer than 10 seconds finishes, and the hand-in lands.
+    // LAND-81 S3: a fetch that moves for longer than 2 minutes finishes, and the hand-in lands.
     mark("slow-fetch");
     lands("claude/three", "three.txt");
     unmark("slow-fetch");
@@ -2039,25 +2061,6 @@ fn a_stalled_call_to_the_remote_is_ended_and_tried_again(format: &str) {
     let six = remote.agent("claude/six");
     change(&six, "six.txt", "mine\n");
     let six_in = hand_in(&six, "claude/six", vec![]);
-    let answered = |branch: &str, hand_in: &str| {
-        let answers = format!("refs/landfall/answers/{branch}");
-        let started = Instant::now();
-        loop {
-            let shown = remote
-                .at(&answers)
-                .map(|_| git(&remote.github, &["log", "-1", "--format=%P%n%s", &answers]));
-            if shown.as_deref() == Some(format!("{hand_in}\nlandfall: answer").as_str()) {
-                return;
-            }
-            // The longer limit is 2 minutes, and a stall that is never ended lasts 10.
-            assert!(
-                started.elapsed() < Duration::from_secs(240),
-                "no answer to {branch}: {}",
-                fs::read_to_string(&log).unwrap_or_default()
-            );
-            std::thread::sleep(Duration::from_millis(200));
-        }
-    };
     answered("claude/five", &five_in);
     answered("claude/six", &six_in);
     for (branch, hand_in) in [("claude/five", &five_in), ("claude/six", &six_in)] {

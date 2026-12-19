@@ -90,7 +90,9 @@ Builds: Linux x86_64 and Mac arm64.
 
 - The held list is kept in memory. A server stopped while a landing's push
   is failing never tells of that landing after it starts again, though the
-  next round still pushes it and answers its agent.
+  next round still pushes it and answers its agent. Robert ruled, December
+  19, 2026, to land with this limit ("Known limit is fine we'll see if it
+  happens and deal with it then", on LAND-80).
 
 ## Falsifiability
 

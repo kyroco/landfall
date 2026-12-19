@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use landfall_core::{CheckName, Known, ResultStore};
-use landfall_door::remote::{CLAIM, HAND_IN, HandIn, RED, Reported};
+use landfall_door::remote::{CLAIM, HAND_IN, HandIn, RED, RELEASE, Reported};
 use landfall_door::wire::{Ran, RedTold, Said, Told};
 
 const SERVER: &str = env!("CARGO_BIN_EXE_landfall-server");
@@ -1910,8 +1910,12 @@ fn says_once_why_the_remote_cannot_be_reached(format: &str) {
         (failed.lines().count() >= 2).then_some(())
     });
     assert!(remote.agents_started().is_empty());
+    // Whatever started four lets go of its claims as the remote comes back, and the claim stays with the fix four handed in.
+    let release = remote.say("owner/release", RELEASE, r#"{"holder":"claude/four"}"#);
     fs::remove_file(remote.place.join("push-down")).unwrap();
     let commit = landed(remote.answer("claude/four", &handed));
+    let told = remote.answer("owner/release", &release);
+    assert!(matches!(&told, Told::Released { reds, .. } if reds.is_empty()), "{told:?}");
     let reds = polled(&log, "red 1 showed fixed", || {
         let reds = remote.reds();
         reds[0].fixed.is_some().then_some(reds)
@@ -2089,6 +2093,11 @@ impl Remote {
     /// as `branch`, as the owner reports a red or an agent claims one with plain
     /// git, and waits for its answer.
     fn said(&self, branch: &str, subject: &str, body: &str) -> Told {
+        self.answer(branch, &self.say(branch, subject, body))
+    }
+
+    /// Pushes the same commit as `said` does, and hands it back without waiting for its answer.
+    fn say(&self, branch: &str, subject: &str, body: &str) -> String {
         let owner = self.place.join("owner");
         if !owner.exists() {
             git(&self.place, &["clone", "-q", "github", "owner"]);
@@ -2111,7 +2120,7 @@ impl Remote {
             &owner,
             &["push", "-q", "origin", &format!("+{commit}:refs/heads/{branch}")],
         );
-        self.answer(branch, &commit)
+        commit
     }
 
     /// Every red the remote's reds file lists.
@@ -2308,6 +2317,13 @@ fn the_server_pushes_with_a_key_of_its_own(format: &str) {
     let told = remote.answer("claude/three", &hand_in(&three, "claude/three", vec![]));
     assert!(matches!(told, Told::Refused { .. }), "{told:?}");
     assert_eq!(remote.at("main").unwrap(), one_landed);
+    // A red reported after the refusal is announced in a later round, with every red as the server keeps it by then.
+    let told = remote.said(
+        "owner/report",
+        RED,
+        &format!(r#"{{"check":"third","printed":"broken","landings":["{one_landed}"]}}"#),
+    );
+    assert!(matches!(told, Told::Reported { .. }), "{told:?}");
     let reds = remote.reds();
     assert_eq!(reds[1].claimed_by.as_deref(), Some("claude/three"), "{reds:?}");
     assert_eq!(reds[1].fixed, None, "{reds:?}");

@@ -1476,17 +1476,18 @@ fn land63_s2_a_landed_fix_shows_the_red_fixed(format: &str) {
     let landing = git(&remote.origin, &["rev-parse", "main"]);
     assert!(done.text.contains(&landing), "{}", done.text);
 
-    // Bo hears that red 1 is fixed by the landing commit.
-    let heard = bo.ask("wait");
-    assert_eq!(heard.code, 0, "{}", heard.text);
-    assert!(
-        has_line(
-            &heard.text,
-            &format!("News: red 1 (check broken) is fixed by landing {landing}.")
-        ),
-        "{}",
-        heard.text
-    );
+    // Bo hears that red 1 is fixed by the landing commit, which the round after the landing announces (ADR-0043), so news of the claim may come first.
+    let fixed = format!("News: red 1 (check broken) is fixed by landing {landing}.");
+    let mut heard = String::new();
+    for _ in 0..3 {
+        let said = bo.ask("wait");
+        assert_eq!(said.code, 0, "{}", said.text);
+        heard.push_str(&said.text);
+        if has_line(&said.text, &fixed) {
+            break;
+        }
+    }
+    assert!(has_line(&heard, &fixed), "{heard}");
 
     // Bo's state shows the red as fixed by the same landing commit.
     let state = bo.ask("state");
@@ -1717,8 +1718,15 @@ fn land63_s6_a_release_leaves_the_claim_with_the_handed_in_fix(format: &str) {
     assert_eq!(said["answer"]["reds"], serde_json::json!([]), "{said}");
     assert_eq!(said["answer"]["with_fix"], serde_json::json!([1]), "{said}");
 
-    // The landed fix marks red 1 fixed, so the claim was kept until the landing.
-    let kept = kept_reds(&remote);
+    // The landed fix marks red 1 fixed, so the claim was kept until the landing; the round after the landing announces it (ADR-0043).
+    let started = Instant::now();
+    let kept = loop {
+        let kept = kept_reds(&remote);
+        if !kept[0]["fixed"].is_null() || started.elapsed() > Duration::from_secs(30) {
+            break kept;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
     let reds = kept.as_array().unwrap();
     assert_eq!(reds.len(), 1, "{kept}");
     assert_eq!(reds[0]["red"], 1, "{kept}");

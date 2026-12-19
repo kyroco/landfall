@@ -1898,17 +1898,23 @@ fn land66_s4_a_mac_agent_runs_no_check_sha256() {
     land66_s4_a_mac_agent_runs_no_check("sha256");
 }
 
-/// Waits until the server has answered the hand-in on `branch`, as a server that was down does once it runs again.
-fn answered(remote: &Remote, branch: &str) {
+/// Waits until the server's final answer to the hand-in on `branch` is on the remote, as a server that was down gives once it runs again, and gives the commit it landed as.
+fn landed_late(remote: &Remote, branch: &str) -> String {
     let answers = format!("refs/landfall/answers/{branch}");
     let started = Instant::now();
-    while Command::new("git")
-        .arg("-C")
-        .arg(&remote.origin)
-        .args(["rev-parse", "-q", "--verify", &answers])
-        .output()
-        .map_or(true, |out| !out.status.success())
-    {
+    loop {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(&remote.origin)
+            .args(["log", "-1", "--format=%s%x00%b", &answers])
+            .output()
+            .unwrap();
+        let shown = String::from_utf8_lossy(&out.stdout).to_string();
+        if let Some(body) = shown.strip_prefix("landfall: answer\0") {
+            let said: serde_json::Value = serde_json::from_str(body).unwrap();
+            assert_eq!(said["answer"]["answer"], "landed", "{said}");
+            return said["answer"]["commit"].as_str().unwrap().to_string();
+        }
         assert!(
             started.elapsed() < Duration::from_secs(30),
             "no answer came on {branch}"
@@ -1917,19 +1923,25 @@ fn answered(remote: &Remote, branch: &str) {
     }
 }
 
-// LAND-82: an answer that comes after done stopped waiting is read when the agent next asks state or stop, so the folder is settled.
+// LAND-82: an answer that comes after done stopped waiting is read when the agent next asks state, stop or wait, so the folder is settled.
 fn land82_a_late_answer_settles_the_folder(format: &str) {
     let mut remote = Remote::new(format);
     remote.serve();
     // Each helper waits 2 seconds, since the server is down when they hand in.
-    let ada = remote.agent("claude/ada", 2);
-    let cy = remote.agent("claude/cy", 2);
-    let ada_folder = ada.start();
-    commit(&ada_folder, "ada.txt", "from ada\n");
-    let cy_folder = cy.start();
-    commit(&cy_folder, "cy.txt", "from cy\n");
+    let agents: Vec<(Agent, PathBuf)> = ["ada", "cy", "di"]
+        .iter()
+        .map(|name| {
+            let agent = remote.agent(&format!("claude/{name}"), 2);
+            let folder = agent.start();
+            commit(&folder, &format!("{name}.txt"), &format!("from {name}\n"));
+            (agent, folder)
+        })
+        .collect();
+    let [(ada, ada_folder), (cy, _), (di, _)] = &agents[..] else {
+        unreachable!()
+    };
     remote.stop_server();
-    for agent in [&ada, &cy] {
+    for (agent, _) in &agents {
         let said = agent.ask("done");
         assert_eq!(said.code, 2, "{}", said.text);
         assert!(
@@ -1957,28 +1969,36 @@ fn land82_a_late_answer_settles_the_folder(format: &str) {
     );
 
     remote.restart_server();
-    answered(&remote, "claude/ada");
-    answered(&remote, "claude/cy");
-    let landed = git(&remote.origin, &["rev-parse", "main"]);
+    landed_late(&remote, "claude/ada");
+    let cy_landed = landed_late(&remote, "claude/cy");
+    let di_landed = landed_late(&remote, "claude/di");
 
     // LAND-82 S1: stop reads the late answer, so the landed work is not open and stop takes the folder away.
     let said = ada.ask("stop");
     assert_eq!(said.code, 0, "{}", said.text);
     assert!(!ada_folder.exists(), "{}", said.text);
 
-    // LAND-82 S2: state reads the late answer and shows no open work on the landing, and the next start begins from the landing.
+    // LAND-82 S2: state reads the late answer and says the work landed, with its own landing commit, and the next start begins from the landing.
     let said = cy.ask("state");
     assert!(
-        said.text
-            .contains(&format!("The shared branch is at commit {landed}."))
-            && said.text.contains("You have no open work.")
+        said.text.contains(&format!(
+            "Landed: your work is on the shared branch as commit {cy_landed}."
+        )) && said.text.contains("You have no open work.")
             && !said.text.contains("in flight"),
         "{}",
         said.text
     );
     let folder = cy.start();
-    assert_eq!(git(&folder, &["rev-parse", "HEAD"]), landed);
-    assert_eq!(git(&folder, &["show", "HEAD:cy.txt"]), "from cy");
+    git(&folder, &["merge-base", "--is-ancestor", &cy_landed, "HEAD"]);
+
+    // A wait reads the late answer too, and tells of the agent's own landing at once.
+    let said = di.ask("wait");
+    assert!(
+        said.text
+            .contains(&format!("News: your work landed as commit {di_landed}.")),
+        "{}",
+        said.text
+    );
 }
 
 #[test]

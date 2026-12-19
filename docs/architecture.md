@@ -42,7 +42,9 @@ Decisions are in `docs/adr`. Written December 7, 2026 for LAND-1.
    agent stopped at its time limit still gets a note saying what it ran and
    what it picked and did not run, and each test it saw fail is a red. Each test
    it found failing is kept as a red through the call the flow hands it, the
-   same one `Flow::report_red` uses (ADR-0035).
+   same one `Flow::report_red` uses (ADR-0035). On the server started on a
+   remote, a landing marks its reds fixed and starts its check only once the
+   remote has it, and never when the remote refused it (ADR-0043).
 
 The agent can also ask **what is the state** and **wait for news**. The five
 requests are `Request` in `crates/core/src/flow.rs`, and `Flow::handle`

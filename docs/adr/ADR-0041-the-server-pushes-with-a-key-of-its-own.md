@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, December 18, 2026 (LAND-78).
+Accepted, December 18, 2026 (LAND-78). Revised by ADR-0043.
 
 ## Principle Alignment
 
@@ -102,11 +102,8 @@ Builds: Linux x86_64 and Mac arm64.
   Keeping them from the key needs another user or a sandbox. Robert ruled,
   December 18, 2026, to land with this limit written here ("Yes", on
   LAND-78).
-- When a landing is taken back, the core has already acted on it: it marked
-  the agent's reds fixed, started a check agent, and told other agents it
-  landed. This happens only while the remote refuses the server's push.
-  Robert ruled, December 18, 2026, to land now and fix it in an issue of its
-  own ("yes land now, and open an issue", on LAND-78).
+- A landing taken back had already been acted on by the core; since
+  ADR-0043 the core waits until the remote has the landing (LAND-80).
 
 ## Falsifiability
 

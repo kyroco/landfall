@@ -367,7 +367,7 @@ fn serve(args: &[String]) -> Result<(), String> {
         "{TAKING} through {name} and landing it on {branch}. Agents run `landfall helper` in their own clone, on a branch of their own. {stop}."
     );
     landfall_door::remote::RemoteDoor::new(remote, results, opening)
-        .serve(&Flow::new(parts).map_err(|f| f.0)?)
+        .serve(&Flow::new(parts).map_err(|f| f.0)?.held_until_published())
         .map_err(|f| f.0)
 }
 

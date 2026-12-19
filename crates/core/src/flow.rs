@@ -106,6 +106,17 @@ struct Waits {
     handed: HashMap<AgentName, Vec<News>>,
 }
 
+/// A landing on the shared branch: whose work it was, the shared commit it
+/// was merged onto, that work, the commit it landed as, and whether a merge
+/// agent combined it.
+struct Landed {
+    agent: AgentName,
+    onto: CommitId,
+    work: CommitId,
+    landed: CommitId,
+    by_agent: bool,
+}
+
 /// The core. It holds the parts, which agents have work open, and who waits for news.
 pub struct Flow {
     parts: Parts,
@@ -113,6 +124,8 @@ pub struct Flow {
     waits: Mutex<Waits>,
     news_came: Condvar,
     wait_limit: Duration,
+    /// The landings not yet told of, kept until the front door says where they are published, or `None` when each is told of as it lands.
+    held: Option<Mutex<Vec<Landed>>>,
 }
 
 impl Flow {
@@ -125,7 +138,55 @@ impl Flow {
             waits: Mutex::default(),
             news_came: Condvar::new(),
             wait_limit: WAIT_LIMIT,
+            held: None,
         })
+    }
+
+    /// The same flow, which marks no red fixed, starts no check and tells no
+    /// one of a landing until `published` says the published shared branch holds it.
+    pub fn held_until_published(self) -> Self {
+        Flow {
+            held: Some(Mutex::default()),
+            ..self
+        }
+    }
+
+    /// Says the published shared branch is at `published`. Each held landing it
+    /// holds is told of now, in the order they landed; each the shared branch no
+    /// longer holds was taken back, so it is told of never and other open works
+    /// stop counting it; the rest wait for a later call.
+    pub fn published(&self, published: &CommitId) -> Result<(), Fault> {
+        let Some(held) = &self.held else {
+            return Ok(());
+        };
+        let tip = self.parts.git.tip()?;
+        let (mut ready, mut taken_back) = (vec![], vec![]);
+        {
+            let mut held = held.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            for landing in std::mem::take(&mut *held) {
+                match (
+                    self.parts.git.holds(published, &landing.landed),
+                    self.parts.git.holds(&tip, &landing.landed),
+                ) {
+                    (Ok(true), _) => ready.push(landing),
+                    (Ok(false), Ok(false)) => taken_back.push(landing.landed),
+                    // A landing whose place cannot be read now is kept, so it is not lost.
+                    _ => held.push(landing),
+                }
+            }
+        }
+        if !taken_back.is_empty() {
+            let mut open = self.open_work();
+            for work in open.values_mut() {
+                work.landed_since
+                    .retain(|landing| !taken_back.contains(&landing.after));
+            }
+            self.parts.work.keep(&open)?;
+        }
+        for landing in ready {
+            self.tell_landed(landing);
+        }
+        Ok(())
     }
 
     /// The same flow, with "wait for news" open for `limit` when nothing happens.
@@ -348,12 +409,39 @@ impl Flow {
             }
             // Someone landed between our merge and our move, so merge onto their work and land again.
         };
+        let landing = Landed {
+            agent: agent.clone(),
+            onto: tip,
+            work,
+            landed: landed.clone(),
+            by_agent,
+        };
+        match &self.held {
+            Some(held) => held
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(landing),
+            None => self.tell_landed(landing),
+        }
+        Ok(Answer::Landed { commit: landed })
+    }
+
+    /// Marks the agent's claimed reds fixed by the landing, starts its check
+    /// unless a merge agent combined it, and tells the agent's open wait.
+    fn tell_landed(&self, landing: Landed) {
+        let Landed {
+            agent,
+            onto,
+            work,
+            landed,
+            by_agent,
+        } = landing;
         // The landing stands even when the news desk cannot mark the red it fixed.
-        let _ = self.parts.news.fix_reds(agent, &landed);
+        let _ = self.parts.news.fix_reds(&agent, &landed);
+        self.tell_if_waiting(&agent, News::Landed(landed.clone()));
         if !by_agent {
             let checker = self.parts.checker.clone();
             let news = self.parts.news.clone();
-            let (agent, onto, work, landed) = (agent.clone(), tip, work.clone(), landed.clone());
             // The check runs on a thread of its own, so no landing waits for it.
             std::thread::spawn(move || {
                 let report = |red: Red| keep_red(&*news, red);
@@ -361,8 +449,6 @@ impl Flow {
                 let _ = checker.check(&agent, &onto, &work, &landed, &report);
             });
         }
-        self.tell_if_waiting(agent, News::Landed(landed.clone()));
-        Ok(Answer::Landed { commit: landed })
     }
 
     /// When `agent` changed a file that this run of `check` read, tells it and

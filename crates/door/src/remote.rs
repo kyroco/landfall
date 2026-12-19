@@ -871,6 +871,10 @@ impl RemoteDoor {
                 }
             }
         }
+        // A landing whose push failed before is told of once a later push gets it to the remote.
+        if let Ok(published) = remote.remote_shared() {
+            let _ = flow.published(&published);
+        }
         Ok(to_land)
     }
 
@@ -1109,10 +1113,12 @@ impl RemoteDoor {
                 }
             }
         });
-        // A landing may fix a red, and the fix goes out with the landing's answer.
-        let _ = self.announce(flow);
         if let Some(said) = answer_and_push(remote, branch, hand_in, said) {
             told(branch, &said);
+        }
+        // The landing is told of only once the remote has it and before its branch stops landing, so a release meanwhile keeps the claims it fixes.
+        if let Ok(published) = remote.remote_shared() {
+            let _ = flow.published(&published);
         }
     }
 

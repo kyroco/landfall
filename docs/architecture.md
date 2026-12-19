@@ -35,7 +35,7 @@ Decisions are in `docs/adr`. Written December 7, 2026 for LAND-1.
    `state` gives the final answer (ADR-0032, ADR-0037).
 6. After a clean merge, on a thread of its own so nothing waits, the flow
    hands the landing to the landing check (`LandingCheck`), which starts one
-   check agent for every such landing. It runs only the tests the change
+   check agent for every such landing, one at a time (ADR-0045). It runs only the tests the change
    could break, or, when work landed since the hand-in's base, the tests the
    two changes could break together, and its record becomes a git note on
    the landing commit, on `refs/notes/landfall` (ADR-0034, ADR-0042). An

@@ -25,8 +25,8 @@ pub(crate) type Env = Vec<(OsString, OsString)>;
 /// The file in the store that keeps the setup line and the files it was learned from, so a restart need not ask again.
 const SAVED: &str = "landfall-setup.json";
 
-/// Marks a saved line as learned for folders that are kept and set up again, so a line learned only for fresh folders is learned again.
-const AGAIN: &str = "runs_again";
+/// Marks a saved line as learned for kept folders with what the tests need running, so a line learned without either is learned again.
+const AGAIN: &str = "with_what_tests_need";
 
 /// How many of the last lines a failed setup printed are told to the owner.
 const TAIL_LINES: usize = 5;
@@ -56,8 +56,8 @@ const SETUP_ARGS: &[&str] = &[
 ];
 
 const SETUP_PROMPT: &str = "You are Landfall's setup agent. Landfall starts its merge and check agents in folders like this one, a copy of the repository, and each must build and run tests the way this repository expects. A folder starts with nothing built. After an agent, Landfall keeps the folder, brings it to a newer commit with git reset and git clean, which keep every file git ignores, and runs the line again there before the next agent.\n\n\
-Find out from the repository itself how a fresh folder is made ready: read its instructions (such as README, CLAUDE.md, AGENTS.md and CONTRIBUTING), its tool version files, its settings and the scripts they name, for the tool versions it requires and where they are on this machine, the environment it sets, and what it fetches before a build.\n\n\
-Then write one shell line that Landfall runs with sh in each folder before an agent starts, in a fresh folder and again in a folder it already set up, where it must succeed too and should redo only what changed. It may export environment variables, which the agent inherits, and fetch what the build needs. It must not run the tests, change or commit a tracked file, or push, and it should write only files git ignores. Join its commands with && so it stops at the first failure. Try the line twice in this folder, to see that it also succeeds the second time. If the repository needs no setup, the line is empty.\n\n\
+Find out from the repository itself how a fresh folder is made ready: read its instructions (such as README, CLAUDE.md, AGENTS.md and CONTRIBUTING), its tool version files, its settings and the scripts they name, for the tool versions it requires and where they are on this machine, the environment it sets, and what it fetches before a build. Find out too what its tests need running while they run, such as a database or a cache, and the repository's own way to bring that up when it is down and leave it running.\n\n\
+Then write one shell line that Landfall runs with sh in each folder before an agent starts, in a fresh folder and again in a folder it already set up, where it must succeed too and should redo only what changed. It may export environment variables, which the agent inherits, and fetch what the build needs. It also brings up what the tests need running, only when that is down, in the way that leaves it running for the next agent, and never takes it down or empties it. One agent at a time checks in a folder, so the next finds it still up. It must not run the tests, change or commit a tracked file, or push, and it should write only files git ignores. Join its commands with && so it stops at the first failure. Try the line twice in this folder, to see that it also succeeds the second time. If the repository needs no setup, the line is empty.\n\n\
 Report the line as `setup`, and as `read` the path, from the top of the repository, of each file in the repository you read to decide, since Landfall asks you again when one of them changes.\n";
 
 impl AgentMerge {

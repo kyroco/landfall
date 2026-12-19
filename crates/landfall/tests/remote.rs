@@ -192,7 +192,7 @@ impl Remote {
                  done\n\
                  else\n\
                  asked=$(cat)\n\
-                 printf '%s\\n' \"$asked\" > '{prompt}'\n\
+                 printf '%s\\n' \"$asked\" >> '{prompt}'\n\
                  printf '%s\\n' \"$asked\" | grep -o 'claude/[a-z-]*' | head -n 1 >> '{starts}'\n\
                  {on_message}\n\
                  fi\n"
@@ -1253,9 +1253,12 @@ fn every_clean_landing_gets_one_check_agent(format: &str) {
         .zip(&handed)
         .map(|(branch, hand_in)| landed(remote.answer(branch, hand_in)))
         .collect();
+    // One check agent runs at a time, in no set order, so every one is let go before any is looked for.
+    for branch in &many {
+        go(branch);
+    }
     for branch in &many {
         started(branch);
-        go(branch);
     }
     for commit in &commits {
         polled(&server_log, "each landing got its note", || {

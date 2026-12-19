@@ -115,6 +115,8 @@ pub struct AgentMerge {
     setup: Mutex<Option<String>>,
     /// The built copies no agent is using now, ready to be used again.
     copies: Mutex<Vec<PathBuf>>,
+    /// Held by the one check agent running now, so each check uses the kept copy, and what its setup brought up, again.
+    checking: Mutex<()>,
 }
 
 /// One try at a merge agent: a reason to try again, or a fault that stops at once.
@@ -182,6 +184,7 @@ impl AgentMerge {
             open: Mutex::default(),
             setup: Mutex::default(),
             copies: Mutex::new(Self::kept_copies(&store)),
+            checking: Mutex::default(),
             store,
         }
     }
@@ -652,6 +655,20 @@ impl MergeStep for AgentMerge {
 }
 
 impl AgentMerge {
+    /// The turn of the one check agent, or of the copy made ready at start, waited for when another holds it, which the log says for `agent`.
+    pub(crate) fn turn(&self, agent: Option<&AgentName>) -> MutexGuard<'_, ()> {
+        if let Ok(turn) = self.checking.try_lock() {
+            return turn;
+        }
+        if let Some(agent) = agent {
+            (self.say)(&format!(
+                "{}: its check agent waits its turn, since one check agent runs at a time.",
+                agent.0
+            ));
+        }
+        lock(&self.checking)
+    }
+
     /// Makes a folder of its own at the landing, runs the check in it, and takes the folder away again whatever happened.
     fn check_attempt(
         &self,
@@ -661,6 +678,7 @@ impl AgentMerge {
         landed: &CommitId,
         base: &CommitId,
     ) -> Result<Option<(String, Vec<Red>)>, Attempt> {
+        let _turn = self.turn(Some(agent));
         let line = self.setup_line(landed);
         let folder = self.folder_at("check", landed, &line)?;
         let started = Instant::now();
@@ -682,7 +700,16 @@ impl AgentMerge {
         base: &CommitId,
     ) -> Result<Option<(String, Vec<Red>)>, Attempt> {
         // The line is known by now, since the folder was chosen by it.
-        let env = setup::run_setup(folder, &self.setup_line(landed), self.limit)?;
+        let line = self.setup_line(landed);
+        let env = setup::run_setup(folder, &line, self.limit)?;
+        // The agent is told how its folder was made ready, so it runs tests the same way and builds nothing again.
+        let ready = if line.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " The folder is already made ready for you by `{line}`, and you start with the environment that left: do not build or set it up again, and run each test with the tools and from the folder that line and the repository's instructions use."
+            )
+        };
         let handed_history = history(folder, &format!("{}..{}", onto.0, work.0))?;
         // The work holds the shared commit when nothing landed after its base, so there is one change to check, not two.
         let alone = base.0 == onto.0;
@@ -711,8 +738,8 @@ impl AgentMerge {
         };
         let prompt = format!(
             "You are Landfall's check agent. The work of agent {agent} has just landed on the shared branch by a clean merge, {situation}.\n\n\
-             This folder holds the shared branch as it landed, commit {landed}. {changes}\n\n\
-             {pick} Run tests only: skip lint, format and every other check that is not a test. Before you run any test, append one line `picked <command>` for each test command you picked to the file named in the environment variable LANDFALL_TESTS, and after each test ends append `passed <command>` or `failed <command>` there, so Landfall knows what ran if you run out of time. Run each test in the foreground and wait for it to end, however long it takes, and never sleep to wait for one. Change, commit and push nothing in this folder, since Landfall writes your report as a note on the landing. Report each test you ran as the command it ran and whether it passed, and how many tests the repository holds in all, as you counted them. For each test that failed, whether the change broke it or it was red already, give the end of what it printed as `printed`. Landfall reports every failed test to the server as a red on the shared branch, and you fix nothing.\n\n\
+             This folder holds the shared branch as it landed, commit {landed}.{ready} {changes}\n\n\
+             {pick} Run tests only: skip lint, format and every other check that is not a test. Before you run any test, append one line `picked <command>` for each test command you picked to the file named in the environment variable LANDFALL_TESTS, and after each test ends append `passed <command>` or `failed <command>` there, so Landfall knows what ran if you run out of time. Run each test in the foreground and wait for it to end, however long it takes, and never sleep to wait for one. Change, commit and push nothing in this folder, since Landfall writes your report as a note on the landing. A command that could not run its tests at all, because of the folder it ran in or of something missing around it, is not a failed test: find the right way, run it again, and neither list nor report the run that could not start. Report each test you ran as the command it ran and whether it passed, and how many tests the repository holds in all, as you counted them. For each test that failed, whether the change broke it or it was red already, give the end of what it printed as `printed`. Landfall reports every failed test to the server as a red on the shared branch, and you fix nothing.\n\n\
              {landed_part}What the work just landed says it did and why:\n{handed_history}\n",
             agent = agent.0,
             landed = landed.0,

@@ -49,6 +49,8 @@ ruled on December 18, 2026, "yes land now, and open an issue".
    push gets it to the remote tells of it.
 5. The reds file that shows a red fixed goes out with the next round's push,
    up to one round after the landing's answer.
+6. While an agent's landing is held, a release of that agent's claims lets
+   go of none, so the claims stay with the fix as ADR-0033 says.
 
 ## Rationale
 

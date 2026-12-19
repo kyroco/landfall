@@ -159,10 +159,11 @@ impl Flow {
         let Some(held) = &self.held else {
             return Ok(());
         };
-        let tip = self.parts.git.tip()?;
         let (mut ready, mut taken_back) = (vec![], vec![]);
         {
             let mut held = held.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            // The tip is read under the lock a landing takes to be held, so a landing made meanwhile is not taken for one taken back.
+            let tip = self.parts.git.tip()?;
             for landing in std::mem::take(&mut *held) {
                 match (
                     self.parts.git.holds(published, &landing.landed),
@@ -175,6 +176,10 @@ impl Flow {
                 }
             }
         }
+        // The published landings are told of first, so a work book that cannot be written loses none of them.
+        for landing in ready {
+            self.tell_landed(landing);
+        }
         if !taken_back.is_empty() {
             let mut open = self.open_work();
             for work in open.values_mut() {
@@ -182,9 +187,6 @@ impl Flow {
                     .retain(|landing| !taken_back.contains(&landing.after));
             }
             self.parts.work.keep(&open)?;
-        }
-        for landing in ready {
-            self.tell_landed(landing);
         }
         Ok(())
     }
@@ -227,6 +229,16 @@ impl Flow {
 
     /// Lets go of every red `holder` holds that is not fixed, for whatever started that worker once it ends, so the next claim wins; no timer does this.
     pub fn release_reds(&self, holder: &AgentName) -> Result<Vec<KeptRed>, Fault> {
+        // A landing not yet published may be the fix, so its agent's claims stay with it until it is told of.
+        if let Some(held) = &self.held
+            && held
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .iter()
+                .any(|landing| landing.agent == *holder)
+        {
+            return Ok(vec![]);
+        }
         self.parts.news.release_reds(holder)
     }
 

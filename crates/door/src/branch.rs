@@ -668,6 +668,8 @@ impl OnBranch {
 
     fn start(&self) -> Result<Told, String> {
         let _busy = lock(&self.busy);
+        // A remote out of reach leaves the work as it was, so this goes on with what the folder holds.
+        let _ = self.settle();
         if let Some((folder, at)) = self.not_handed_in() {
             return self.take_up(folder, at);
         }
@@ -914,9 +916,14 @@ impl OnBranch {
                 self.remote.branch()
             ));
         };
+        Ok(self.heard(&folder, head, hand_in, said))
+    }
+
+    /// Acts on the server's answer to `hand_in`, which carries the folder's `head`, the same whether done read it in time or a later ask read it late.
+    fn heard(&self, folder: &Path, head: CommitId, hand_in: CommitId, said: Said) -> Told {
         // The server has the work, so the agent's next start begins from the shared branch.
         if matches!(said.answer, Told::Combining) {
-            write_given(&self.local.given_at, &folder, &head);
+            write_given(&self.local.given_at, folder, &head);
             if let Some((_, base)) = lock(&self.given).as_mut() {
                 *base = head.clone();
             }
@@ -927,7 +934,7 @@ impl OnBranch {
             work.taken = Some((head, hand_in));
             drop(work);
             self.put_away();
-            return Ok(Told::Combining);
+            return Told::Combining;
         }
         {
             let mut work = lock(&self.work);
@@ -936,15 +943,55 @@ impl OnBranch {
             work.taken = None;
         }
         if let Told::Landed { commit } = &said.answer {
-            self.take_landing(&folder, head, commit);
+            self.take_landing(folder, head, commit);
             self.put_away();
         }
-        Ok(said.answer)
+        said.answer
+    }
+
+    /// Reads an answer to the last hand-in that came after done stopped waiting, so the folder is settled without done again (LAND-82).
+    fn settle_late(&self) -> Result<(), String> {
+        let late = {
+            let work = lock(&self.work);
+            // A done still waiting reads the answer itself.
+            if work.awaiting && !work.handing_in {
+                work.handed.clone()
+            } else {
+                None
+            }
+        };
+        let Some((handed, hand_in)) = late else {
+            return Ok(());
+        };
+        let Some(said) = self.remote.answer_to(&hand_in, Duration::ZERO)? else {
+            return Ok(());
+        };
+        let Some((folder, _)) = lock(&self.given).clone() else {
+            return Ok(());
+        };
+        // Only the first ask to read the answer acts on it.
+        if !std::mem::replace(&mut lock(&self.work).awaiting, false) {
+            return Ok(());
+        }
+        // Commits made since the hand-in are open work, so the folder stays as it is and the next done hands them all in.
+        if self.local.files.handed_in(&self.agent).ok() != Some(handed.clone()) {
+            return Ok(());
+        }
+        self.heard(&folder, handed, hand_in, said);
+        Ok(())
+    }
+
+    /// Reads any answer that came after its wait ended, both to a hand-in a merge agent took and to a hand-in done stopped waiting for.
+    fn settle(&self) -> Result<(), String> {
+        self.settle_taken()?;
+        self.settle_late()
     }
 
     /// Takes away the folder, the helper's copy of the repository and its notes, so the helper can end leaving nothing behind.
     fn stop(&self) -> Result<Told, String> {
         let _busy = lock(&self.busy);
+        // A remote out of reach leaves the work as it was, so this goes on with what the folder holds.
+        let _ = self.settle();
         if let Some((folder, _)) = self.not_handed_in() {
             return Ok(Told::Refused {
                 why: format!(
@@ -968,9 +1015,18 @@ impl OnBranch {
             .files
             .put_away(&self.agent)
             .map_err(|f| format!("The helper could not take away your folder: {f}; mend what it names, then stop it again."))?;
-        gone("its copy of the repository", std::fs::remove_dir_all(self.remote.mirror()))?;
-        gone("its note of your folder", std::fs::remove_file(&self.local.given_at))?;
-        gone("its kept results", std::fs::remove_file(&self.local.results_at))?;
+        gone(
+            "its copy of the repository",
+            std::fs::remove_dir_all(self.remote.mirror()),
+        )?;
+        gone(
+            "its note of your folder",
+            std::fs::remove_file(&self.local.given_at),
+        )?;
+        gone(
+            "its kept results",
+            std::fs::remove_file(&self.local.results_at),
+        )?;
         Ok(Told::Stopped)
     }
 
@@ -1004,7 +1060,7 @@ impl OnBranch {
     /// Reports `check` as red on the shared commit the agent's folder came from, and gives the server's answer.
     fn red(&self, check: String) -> Result<Told, String> {
         let _busy = lock(&self.busy);
-        self.settle_taken()?;
+        self.settle()?;
         if lock(&self.work).started.is_none() {
             return Ok(refused_without_work());
         }
@@ -1101,7 +1157,7 @@ impl OnBranch {
     /// Claims `red` on top of the shared branch without open work, since a claim is a commit of its own, and gives the server's answer.
     fn claim(&self, red: u64) -> Result<Told, String> {
         let _busy = lock(&self.busy);
-        self.settle_taken()?;
+        self.settle()?;
         if lock(&self.work).awaiting {
             return Err("Your last hand-in has no answer yet, and a claim takes its place on your branch; say done to read the answer, then claim the red again.".to_string());
         }
@@ -1122,7 +1178,7 @@ impl OnBranch {
     /// Releases the claims `holder` holds on top of the shared branch without open work, since a release is a commit of its own, and gives the server's answer.
     fn release(&self, holder: String) -> Result<Told, String> {
         let _busy = lock(&self.busy);
-        self.settle_taken()?;
+        self.settle()?;
         if lock(&self.work).awaiting {
             return Err("Your last hand-in has no answer yet, and a release takes its place on your branch; say done to read the answer, then release the claims again.".to_string());
         }
@@ -1190,10 +1246,15 @@ impl OnBranch {
         let shared = self.remote.fetch_shared()?;
         let listed = self.remote.ids(&[REDS.to_string()])?;
         let reds = self.open_reds(listed.get(REDS).map(String::as_str))?;
-        self.settle_taken()?;
+        self.settle()?;
         let (started, handing_in, merge) = {
             let work = lock(&self.work);
-            (work.started.clone(), work.handing_in, work.merge.clone())
+            // A hand-in whose answer is not read yet is still in flight, whether or not done still waits.
+            (
+                work.started.clone(),
+                work.handing_in || work.awaiting,
+                work.merge.clone(),
+            )
         };
         let open_work = match started {
             Some(started) => {

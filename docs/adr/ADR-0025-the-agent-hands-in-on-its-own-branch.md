@@ -6,6 +6,8 @@ Accepted, December 12, 2026 (LAND-34).
 
 Revised December 13, 2026 by ADR-0030 (LAND-50): done runs and looks up no check, hands in once with the runs the agent made with check, and gives the one answer; the loop that merged a newer shared commit and handed in again, and AC-1's rerun, end.
 
+Revised December 19, 2026 by ADR-0043 (LAND-82): an answer that comes after done stops waiting is read at the agent's next state, stop, start, claim, red or release, so a late landing settles the folder without done again.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core is not changed.

@@ -15,6 +15,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
@@ -56,6 +57,13 @@ pub const NOTES: &str = "refs/notes/landfall";
 pub const EVERY: Duration = Duration::from_secs(2);
 /// How long a hand-in's work may run before the agent is told it is taken: a clean landing takes about a second, so only a merge agent's work outlasts this.
 const TAKEN_AFTER: Duration = Duration::from_secs(5);
+
+/// How long a look at the remote's refs may take before it is ended and tried again next round: a healthy look takes under a second (LAND-81).
+const LOOK_LIMIT: Duration = Duration::from_secs(10);
+/// How long a fetch or a push may take before it is ended and tried again: a first fetch of a 361 MB repository took 25 seconds (LAND-81).
+const MOVE_LIMIT: Duration = Duration::from_secs(120);
+/// How long git is given to clean up after it is asked to stop.
+const GRACE: Duration = Duration::from_secs(2);
 
 /// Where the door keeps the remote's branches in its own folder.
 const IN: &str = "refs/landfall/in/";
@@ -286,16 +294,49 @@ impl Remote {
     }
 
     /// The same, also handing back what git printed on its standard output when it failed.
+    /// A call still running at its limit is ended with all it started, and fails.
     fn reach_printed(&self, args: &[&str]) -> (Result<String, Fault>, String) {
-        let out = Command::new("git")
-            .arg("--git-dir")
+        let limit = if args[0] == "ls-remote" {
+            LOOK_LIMIT
+        } else {
+            MOVE_LIMIT
+        };
+        let mut git = Command::new("git");
+        git.arg("--git-dir")
             .arg(&self.folder)
             .args(args)
             .envs(self.ssh.iter().map(|ssh| ("GIT_SSH_COMMAND", ssh)))
             // A sign-in git cannot make on its own must fail, not wait for a person.
             .env("GIT_TERMINAL_PROMPT", "0")
             .stdin(Stdio::null())
-            .output();
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            // Its own process group, so ending it also ends the ssh or https helper it started.
+            .process_group(0);
+        let child = match git.spawn() {
+            Ok(child) => child,
+            Err(e) => {
+                let fault = Fault(format!("could not run git {}: {e}", args[0]));
+                return (Err(fault), String::new());
+            }
+        };
+        let group = child.id();
+        let (sent, heard) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sent.send(child.wait_with_output());
+        });
+        let out = match heard.recv_timeout(limit) {
+            Ok(out) => out,
+            Err(_) => {
+                end_group(group, &heard);
+                let fault = Fault(format!(
+                    "git {} did not finish within {} seconds, so Landfall ended it",
+                    args[0],
+                    limit.as_secs()
+                ));
+                return (Err(fault), String::new());
+            }
+        };
         let out = match out {
             Ok(out) => out,
             Err(e) => {
@@ -644,6 +685,24 @@ fn red_numbers(numbers: &[u64]) -> String {
         .map(u64::to_string)
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// Asks every program in the process group `group` to stop, so git takes away
+/// its lock and part-written files, and ends any still running after `GRACE`.
+/// Returns once git itself has ended and `ended` has heard it.
+fn end_group<T>(group: u32, ended: &mpsc::Receiver<T>) {
+    let signal = |name: &str| {
+        let _ = Command::new("kill")
+            .args([name, "--", &format!("-{group}")])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    };
+    signal("-TERM");
+    if ended.recv_timeout(GRACE).is_err() {
+        signal("-KILL");
+        let _ = ended.recv();
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

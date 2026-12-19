@@ -15,7 +15,6 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
@@ -294,7 +293,7 @@ impl Remote {
     }
 
     /// The same, also handing back what git printed on its standard output when it failed.
-    /// A call still running at its limit is ended with all it started, and fails.
+    /// A call still running at its limit is asked to stop, which also stops the ssh or https helper it started, and fails.
     fn reach_printed(&self, args: &[&str]) -> (Result<String, Fault>, String) {
         let limit = if args[0] == "ls-remote" {
             LOOK_LIMIT
@@ -310,9 +309,7 @@ impl Remote {
             .env("GIT_TERMINAL_PROMPT", "0")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            // Its own process group, so ending it also ends the ssh or https helper it started.
-            .process_group(0);
+            .stderr(Stdio::piped());
         let child = match git.spawn() {
             Ok(child) => child,
             Err(e) => {
@@ -320,7 +317,7 @@ impl Remote {
                 return (Err(fault), String::new());
             }
         };
-        let group = child.id();
+        let pid = child.id();
         let (sent, heard) = mpsc::channel();
         std::thread::spawn(move || {
             let _ = sent.send(child.wait_with_output());
@@ -328,7 +325,7 @@ impl Remote {
         let out = match heard.recv_timeout(limit) {
             Ok(out) => out,
             Err(_) => {
-                end_group(group, &heard);
+                end(pid, &heard);
                 let fault = Fault(format!(
                     "git {} did not finish within {} seconds, so Landfall ended it",
                     args[0],
@@ -687,13 +684,13 @@ fn red_numbers(numbers: &[u64]) -> String {
         .join(", ")
 }
 
-/// Asks every program in the process group `group` to stop, so git takes away
-/// its lock and part-written files, and ends any still running after `GRACE`.
-/// Returns once git itself has ended and `ended` has heard it.
-fn end_group<T>(group: u32, ended: &mpsc::Receiver<T>) {
+/// Asks git at `pid` to stop, so it takes away its lock and part-written files
+/// and the helper it started, and ends it if it still runs after `GRACE`.
+/// Returns once git has ended and `ended` has heard it.
+fn end<T>(pid: u32, ended: &mpsc::Receiver<T>) {
     let signal = |name: &str| {
         let _ = Command::new("kill")
-            .args([name, "--", &format!("-{group}")])
+            .args([name, &pid.to_string()])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();

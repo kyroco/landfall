@@ -1762,12 +1762,23 @@ impl Remote {
     /// `down` sits beside the remote, and notes each refusal in `refused`.
     /// While a file `push-down` sits there too, it lets no push through, as a
     /// network that drops, and notes each one in `push-failed`.
+    /// While a file `stall` sits there, a look or fetch connects and never
+    /// answers, noting its process in `stalled`; while `slow-look` does, a
+    /// look or fetch waits 5 seconds first; while `slow-fetch` does, a fetch
+    /// waits 12 seconds before it sends its pack; while `slow-push` does, a
+    /// push waits 12 seconds first; and while `stall-push` does, a push
+    /// connects and never answers, noting its process in `stalled-push`.
     /// Hands back the folder of stand-in tools, first on the PATH it also gives.
     fn over_ssh(&self) -> (PathBuf, std::ffi::OsString) {
         let tools = self.place.join("tools");
         fs::create_dir_all(&tools).unwrap();
         let down = self.place.join("down");
         let refused = self.place.join("refused");
+        let at = |name: &str| self.place.join(name).display().to_string();
+        tool(
+            &tools.join("slow-pack"),
+            "#!/bin/sh\nsleep 12\nexec \"$@\"\n",
+        );
         tool(
             &tools.join("ssh"),
             &format!(
@@ -1778,14 +1789,31 @@ impl Remote {
                  \x20 echo 'git@landfall-test: {REFUSED}' >&2\n\
                  \x20 exit 255\n\
                  fi\n\
-                 case \"$last\" in *receive-pack*) if [ -e '{push_down}' ]; then\n\
-                 \x20 echo pushed >> '{push_failed}'\n\
-                 \x20 echo 'ssh: connect to host landfall-test port 22: Connection refused' >&2\n\
-                 \x20 exit 255\n\
-                 fi ;; esac\n\
+                 case \"$last\" in\n\
+                 git-upload-pack*)\n\
+                 \x20 if [ -e '{stall}' ]; then echo $$ >> '{stalled}'; exec sleep 600; fi\n\
+                 \x20 [ -e '{slow_look}' ] && sleep 5\n\
+                 \x20 [ -e '{slow_fetch}' ] && exec sh -c \"git -c uploadpack.packObjectsHook='{hook}' ${{last#git-}}\";;\n\
+                 git-receive-pack*)\n\
+                 \x20 if [ -e '{push_down}' ]; then\n\
+                 \x20   echo pushed >> '{push_failed}'\n\
+                 \x20   echo 'ssh: connect to host landfall-test port 22: Connection refused' >&2\n\
+                 \x20   exit 255\n\
+                 \x20 fi\n\
+                 \x20 if [ -e '{stall_push}' ]; then echo $$ >> '{stalled_push}'; exec sleep 600; fi\n\
+                 \x20 [ -e '{slow_push}' ] && sleep 12;;\n\
+                 esac\n\
                  exec sh -c \"git ${{last#git-}}\"\n",
                 down.display(),
                 refused.display(),
+                stall = at("stall"),
+                stalled = at("stalled"),
+                slow_look = at("slow-look"),
+                slow_fetch = at("slow-fetch"),
+                slow_push = at("slow-push"),
+                stall_push = at("stall-push"),
+                stalled_push = at("stalled-push"),
+                hook = tools.join("slow-pack").display(),
                 push_down = self.place.join("push-down").display(),
                 push_failed = self.place.join("push-failed").display(),
             ),
@@ -1938,6 +1966,112 @@ fn says_once_why_the_remote_cannot_be_reached_sha1() {
 #[test]
 fn says_once_why_the_remote_cannot_be_reached_sha256() {
     says_once_why_the_remote_cannot_be_reached("sha256");
+}
+
+fn a_stalled_call_to_the_remote_is_ended_and_tried_again(format: &str) {
+    let mut remote = Remote::new(format);
+    let (_, path) = remote.over_ssh();
+    remote.start_with(&[
+        ("PATH", Path::new(&path)),
+        ("SSH_AUTH_SOCK", Path::new(SSH_AGENT)),
+    ]);
+    let log = remote.place.join("server.log");
+    waited_for(&log, "Landfall is taking work in");
+    let mark = |name: &str| fs::write(remote.place.join(name), "").unwrap();
+    let unmark = |name: &str| fs::remove_file(remote.place.join(name)).unwrap();
+    let lands = |branch: &str, file: &str| {
+        let folder = remote.agent(branch);
+        change(&folder, file, "mine\n");
+        let commit = landed(remote.answer(branch, &hand_in(&folder, branch, vec![])));
+        assert_eq!(remote.at("main").unwrap(), commit);
+    };
+
+    // LAND-81 S2: the remote answers each look slowly but within 10 seconds, and the hand-in is picked up as before.
+    mark("slow-look");
+    lands("claude/one", "one.txt");
+    unmark("slow-look");
+
+    // LAND-81 S1: a look connects and never answers; the server ends it, and a later round picks the waiting hand-in up.
+    mark("stall");
+    let stalled = polled(&log, "stalled a look", || {
+        fs::read_to_string(remote.place.join("stalled")).ok()
+    });
+    unmark("stall");
+    lands("claude/two", "two.txt");
+
+    // LAND-81 S7: nothing the ended call started is left running.
+    let pid = stalled.trim();
+    polled(&log, "ended the stalled call's programs", || {
+        let alive = Command::new("kill")
+            .args(["-0", pid])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success();
+        (!alive).then_some(())
+    });
+
+    // LAND-81 S3: a fetch that takes longer than 10 seconds finishes, and the hand-in lands.
+    mark("slow-fetch");
+    lands("claude/three", "three.txt");
+    unmark("slow-fetch");
+
+    // LAND-81 S4: a push that takes longer than 10 seconds finishes, and the answer is on the remote.
+    mark("slow-push");
+    lands("claude/four", "four.txt");
+    unmark("slow-push");
+
+    // LAND-81 S5, S6: one landing's push connects and never answers while another lands; the server ends the push at the longer limit, not 5 minutes, and both land on a later round.
+    mark("stall-push");
+    let five = remote.agent("claude/five");
+    change(&five, "five.txt", "mine\n");
+    let five_in = hand_in(&five, "claude/five", vec![]);
+    polled(&log, "stalled a push", || {
+        fs::read_to_string(remote.place.join("stalled-push")).ok()
+    });
+    unmark("stall-push");
+    let six = remote.agent("claude/six");
+    change(&six, "six.txt", "mine\n");
+    let six_in = hand_in(&six, "claude/six", vec![]);
+    let answered = |branch: &str, hand_in: &str| {
+        let answers = format!("refs/landfall/answers/{branch}");
+        let started = Instant::now();
+        loop {
+            let shown = remote
+                .at(&answers)
+                .map(|_| git(&remote.github, &["log", "-1", "--format=%P%n%s", &answers]));
+            if shown.as_deref() == Some(format!("{hand_in}\nlandfall: answer").as_str()) {
+                return;
+            }
+            // The longer limit is 2 minutes, and a stall that is never ended lasts 10.
+            assert!(
+                started.elapsed() < Duration::from_secs(240),
+                "no answer to {branch}: {}",
+                fs::read_to_string(&log).unwrap_or_default()
+            );
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    };
+    answered("claude/five", &five_in);
+    answered("claude/six", &six_in);
+    for (branch, hand_in) in [("claude/five", &five_in), ("claude/six", &six_in)] {
+        let commit = landed(remote.answer(branch, hand_in));
+        // Git fails the test when main does not hold the landing.
+        git(
+            &remote.github,
+            &["merge-base", "--is-ancestor", &commit, "main"],
+        );
+    }
+}
+
+#[test]
+fn a_stalled_call_to_the_remote_is_ended_and_tried_again_sha1() {
+    a_stalled_call_to_the_remote_is_ended_and_tried_again("sha1");
+}
+
+#[test]
+fn a_stalled_call_to_the_remote_is_ended_and_tried_again_sha256() {
+    a_stalled_call_to_the_remote_is_ended_and_tried_again("sha256");
 }
 
 /// Stops the background server the stand-in launchctl started, even when the test fails.

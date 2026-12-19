@@ -1991,25 +1991,31 @@ fn a_stalled_call_to_the_remote_is_ended_and_tried_again(format: &str) {
     lands("claude/one", "one.txt");
     unmark("slow-look");
 
-    // LAND-81 S1: a look connects and never answers; the server ends it, and a later round picks the waiting hand-in up.
+    // LAND-81 S1, S7: a look connects and never answers; the server ends it within about 10 seconds, with nothing it started left running, and a later round picks the waiting hand-in up.
     mark("stall");
     let stalled = polled(&log, "stalled a look", || {
-        fs::read_to_string(remote.place.join("stalled")).ok()
+        fs::read_to_string(remote.place.join("stalled"))
+            .ok()
+            .filter(|pid| pid.ends_with('\n'))
     });
+    let since = Instant::now();
     unmark("stall");
-    lands("claude/two", "two.txt");
-
-    // LAND-81 S7: nothing the ended call started is left running.
     let pid = stalled.trim();
-    polled(&log, "ended the stalled call's programs", || {
-        let alive = Command::new("kill")
-            .args(["-0", pid])
-            .stderr(Stdio::null())
-            .status()
-            .unwrap()
-            .success();
-        (!alive).then_some(())
-    });
+    while Command::new("kill")
+        .args(["-0", pid])
+        .stderr(Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+    {
+        // A look left to curl's own limit would run 300 seconds.
+        assert!(
+            since.elapsed() < Duration::from_secs(20),
+            "the stalled look was not ended"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    lands("claude/two", "two.txt");
 
     // LAND-81 S3: a fetch that takes longer than 10 seconds finishes, and the hand-in lands.
     mark("slow-fetch");

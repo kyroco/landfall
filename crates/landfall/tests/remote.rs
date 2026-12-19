@@ -1915,7 +1915,10 @@ fn says_once_why_the_remote_cannot_be_reached(format: &str) {
     fs::remove_file(remote.place.join("push-down")).unwrap();
     let commit = landed(remote.answer("claude/four", &handed));
     let told = remote.answer("owner/release", &release);
-    assert!(matches!(&told, Told::Released { reds, .. } if reds.is_empty()), "{told:?}");
+    assert!(
+        matches!(&told, Told::Released { reds, with_fix, .. } if reds.is_empty() && *with_fix == [1]),
+        "{told:?}"
+    );
     let reds = polled(&log, "red 1 showed fixed", || {
         let reds = remote.reds();
         reds[0].fixed.is_some().then_some(reds)

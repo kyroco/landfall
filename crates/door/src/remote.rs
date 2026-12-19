@@ -14,11 +14,11 @@
 //! agent reports are kept for other agents' own checks (ADR-0029).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use landfall_core::{
     AgentFiles, AgentName, Answer, CheckName, CheckRun, CheckRunner, CommitId, Fault, Flow, Folder,
@@ -59,8 +59,8 @@ const TAKEN_AFTER: Duration = Duration::from_secs(5);
 
 /// How long a look at the remote's refs may take before it is ended and tried again next round: a healthy look takes under a second (LAND-81).
 const LOOK_LIMIT: Duration = Duration::from_secs(10);
-/// How long a fetch or a push may take before it is ended and tried again: a first fetch of a 361 MB repository took 25 seconds (LAND-81).
-const MOVE_LIMIT: Duration = Duration::from_secs(120);
+/// How long a fetch or a push may go with no news of its progress before it is ended and tried again: one that moves sends news every second (LAND-81, Robert: "2 minutes is fine").
+const QUIET_LIMIT: Duration = Duration::from_secs(120);
 /// How long git is given to clean up after it is asked to stop.
 const GRACE: Duration = Duration::from_secs(2);
 
@@ -101,6 +101,24 @@ pub fn plain(printed: &str) -> String {
     }
     out.push_str(rest);
     out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// What git printed on its standard error, with its progress lines taken out,
+/// so the log keeps only why it failed.
+fn without_progress(printed: &str) -> String {
+    printed
+        .split(['\r', '\n'])
+        .filter(|line| {
+            let line = line.trim();
+            let line = line.strip_prefix("remote: ").unwrap_or(line);
+            let counted = line.split_once(':').is_some_and(|(what, rest)| {
+                what.chars().all(|c| c.is_ascii_alphabetic() || c == ' ')
+                    && rest.trim_start().starts_with(|c: char| c.is_ascii_digit())
+            });
+            !counted && !line.starts_with("Total ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Whether the log last said the remote could not be reached, or pushed to,
@@ -293,59 +311,84 @@ impl Remote {
     }
 
     /// The same, also handing back what git printed on its standard output when it failed.
-    /// A call still running at its limit is asked to stop, which also stops the ssh or https helper it started, and fails.
+    /// A look still running after `LOOK_LIMIT`, or a fetch or push that sends no
+    /// news of its progress for `QUIET_LIMIT`, is asked to stop, which also stops
+    /// the ssh or https helper it started, and fails.
     fn reach_printed(&self, args: &[&str]) -> (Result<String, Fault>, String) {
-        let limit = if args[0] == "ls-remote" {
-            LOOK_LIMIT
-        } else {
-            MOVE_LIMIT
-        };
+        let ran = |e: std::io::Error| Fault(format!("could not run git {}: {e}", args[0]));
+        let look = args[0] == "ls-remote";
         let mut git = Command::new("git");
-        git.arg("--git-dir")
-            .arg(&self.folder)
-            .args(args)
+        git.arg("--git-dir").arg(&self.folder).arg(args[0]);
+        if !look {
+            // Git's progress is how a fetch or push that is still moving shows it.
+            git.arg("--progress");
+        }
+        git.args(&args[1..])
             .envs(self.ssh.iter().map(|ssh| ("GIT_SSH_COMMAND", ssh)))
             // A sign-in git cannot make on its own must fail, not wait for a person.
             .env("GIT_TERMINAL_PROMPT", "0")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let child = match git.spawn() {
+        let mut child = match git.spawn() {
             Ok(child) => child,
-            Err(e) => {
-                let fault = Fault(format!("could not run git {}: {e}", args[0]));
-                return (Err(fault), String::new());
-            }
+            Err(e) => return (Err(ran(e)), String::new()),
         };
         let pid = child.id();
         let (sent, heard) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = sent.send(child.wait_with_output());
+        let news = sent.clone();
+        let stderr = child.stderr.take().map(|mut stderr| {
+            std::thread::spawn(move || {
+                let (mut all, mut chunk) = (vec![], [0; 4096]);
+                while let Ok(read @ 1..) = stderr.read(&mut chunk) {
+                    all.extend_from_slice(&chunk[..read]);
+                    let _ = news.send(None);
+                }
+                all
+            })
         });
-        let out = match heard.recv_timeout(limit) {
-            Ok(out) => out,
-            Err(_) => {
-                end(pid, &heard);
-                let fault = Fault(format!(
-                    "git {} did not finish within {} seconds, so Landfall ended it",
-                    args[0],
-                    limit.as_secs()
-                ));
-                return (Err(fault), String::new());
+        std::thread::spawn(move || {
+            let _ = sent.send(Some(child.wait_with_output()));
+        });
+        let limit = if look { LOOK_LIMIT } else { QUIET_LIMIT };
+        let mut until = Instant::now() + limit;
+        let out = loop {
+            match heard.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                Ok(Some(out)) => break out,
+                // A look has 10 seconds in all, since it sends no news until it is done.
+                Ok(None) if look => {}
+                Ok(None) => until = Instant::now() + limit,
+                Err(_) => {
+                    end(pid, &heard);
+                    let fault = Fault(if look {
+                        format!(
+                            "git {} did not finish within {} seconds, so Landfall ended it",
+                            args[0],
+                            limit.as_secs()
+                        )
+                    } else {
+                        format!(
+                            "git {} sent nothing for {} seconds, so Landfall ended it",
+                            args[0],
+                            limit.as_secs()
+                        )
+                    });
+                    return (Err(fault), String::new());
+                }
             }
         };
         let out = match out {
             Ok(out) => out,
-            Err(e) => {
-                let fault = Fault(format!("could not run git {}: {e}", args[0]));
-                return (Err(fault), String::new());
-            }
+            Err(e) => return (Err(ran(e)), String::new()),
         };
         let printed = String::from_utf8_lossy(&out.stdout).trim().to_string();
         if out.status.success() {
             return (Ok(printed), String::new());
         }
-        let words = plain(&String::from_utf8_lossy(&out.stderr));
+        let said = stderr
+            .and_then(|reading| reading.join().ok())
+            .unwrap_or_default();
+        let words = plain(&without_progress(&String::from_utf8_lossy(&said)));
         let fault = Fault(if words.is_empty() {
             format!("git {} failed ({})", args[0], out.status)
         } else {

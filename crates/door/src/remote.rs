@@ -732,22 +732,51 @@ fn red_numbers(numbers: &[u64]) -> String {
         .join(", ")
 }
 
-/// Asks git at `pid` to stop, so it takes away its lock and part-written files
-/// and the helper it started, and ends it if it still runs after `GRACE`.
+/// Asks git at `pid` and every program under it to stop, so git takes away its
+/// lock and part-written files, and ends any still running after `GRACE`.
 /// Returns once git has ended and `ended` has heard it.
-fn end<T>(pid: u32, ended: &mpsc::Receiver<T>) {
-    let signal = |name: &str| {
+fn end<T>(pid: u32, ended: &mpsc::Receiver<Option<T>>) {
+    // Not every git stops the ssh or https helper it started, so each is asked by name.
+    let mut programs = under(pid);
+    programs.push(pid.to_string());
+    let signal = |name: &str, programs: &[String]| {
         let _ = Command::new("kill")
-            .args([name, &pid.to_string()])
+            .arg(name)
+            .args(programs)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
     };
-    signal("-TERM");
-    if ended.recv_timeout(GRACE).is_err() {
-        signal("-KILL");
-        let _ = ended.recv();
+    signal("-TERM", &programs);
+    let since = Instant::now();
+    loop {
+        match ended.recv_timeout(GRACE.saturating_sub(since.elapsed())) {
+            Ok(Some(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            // News that came while git stopped is not its end.
+            Ok(None) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => break,
+        }
     }
+    signal("-KILL", &programs);
+    while let Ok(None) = ended.recv() {}
+}
+
+/// Every program running under the program `pid`, however deep, by process id.
+fn under(pid: u32) -> Vec<String> {
+    let listed = Command::new("pgrep")
+        .args(["-P", &pid.to_string()])
+        .stderr(Stdio::null())
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+        .unwrap_or_default();
+    let mut found = vec![];
+    for child in listed.split_whitespace() {
+        if let Ok(child_pid) = child.parse::<u32>() {
+            found.extend(under(child_pid));
+            found.push(child.to_string());
+        }
+    }
+    found
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

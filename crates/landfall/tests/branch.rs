@@ -1897,3 +1897,96 @@ fn land66_s4_a_mac_agent_runs_no_check_sha1() {
 fn land66_s4_a_mac_agent_runs_no_check_sha256() {
     land66_s4_a_mac_agent_runs_no_check("sha256");
 }
+
+/// Waits until the server has answered the hand-in on `branch`, as a server that was down does once it runs again.
+fn answered(remote: &Remote, branch: &str) {
+    let answers = format!("refs/landfall/answers/{branch}");
+    let started = Instant::now();
+    while Command::new("git")
+        .arg("-C")
+        .arg(&remote.origin)
+        .args(["rev-parse", "-q", "--verify", &answers])
+        .output()
+        .map_or(true, |out| !out.status.success())
+    {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "no answer came on {branch}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+// LAND-82: an answer that comes after done stopped waiting is read when the agent next asks state or stop, so the folder is settled.
+fn land82_a_late_answer_settles_the_folder(format: &str) {
+    let mut remote = Remote::new(format);
+    remote.serve();
+    // Each helper waits 2 seconds, since the server is down when they hand in.
+    let ada = remote.agent("claude/ada", 2);
+    let cy = remote.agent("claude/cy", 2);
+    let ada_folder = ada.start();
+    commit(&ada_folder, "ada.txt", "from ada\n");
+    let cy_folder = cy.start();
+    commit(&cy_folder, "cy.txt", "from cy\n");
+    remote.stop_server();
+    for agent in [&ada, &cy] {
+        let said = agent.ask("done");
+        assert_eq!(said.code, 2, "{}", said.text);
+        assert!(
+            said.text
+                .contains("No Landfall server answered within 2 seconds"),
+            "{}",
+            said.text
+        );
+    }
+
+    // LAND-82 S3: with no answer, the work stays open, state says the hand-in has no answer, and stop refuses.
+    let said = ada.ask("state");
+    assert!(
+        said.text.contains("Your hand-in is in flight")
+            && said.text.contains("Your work started from commit"),
+        "{}",
+        said.text
+    );
+    let said = ada.ask("stop");
+    assert_eq!(said.code, 1, "{}", said.text);
+    assert!(
+        said.text.contains("holds commits not handed in"),
+        "{}",
+        said.text
+    );
+
+    remote.restart_server();
+    answered(&remote, "claude/ada");
+    answered(&remote, "claude/cy");
+    let landed = git(&remote.origin, &["rev-parse", "main"]);
+
+    // LAND-82 S1: stop reads the late answer, so the landed work is not open and stop takes the folder away.
+    let said = ada.ask("stop");
+    assert_eq!(said.code, 0, "{}", said.text);
+    assert!(!ada_folder.exists(), "{}", said.text);
+
+    // LAND-82 S2: state reads the late answer and shows no open work on the landing, and the next start begins from the landing.
+    let said = cy.ask("state");
+    assert!(
+        said.text
+            .contains(&format!("The shared branch is at commit {landed}."))
+            && said.text.contains("You have no open work.")
+            && !said.text.contains("in flight"),
+        "{}",
+        said.text
+    );
+    let folder = cy.start();
+    assert_eq!(git(&folder, &["rev-parse", "HEAD"]), landed);
+    assert_eq!(git(&folder, &["show", "HEAD:cy.txt"]), "from cy");
+}
+
+#[test]
+fn land82_a_late_answer_settles_the_folder_sha1() {
+    land82_a_late_answer_settles_the_folder("sha1");
+}
+
+#[test]
+fn land82_a_late_answer_settles_the_folder_sha256() {
+    land82_a_late_answer_settles_the_folder("sha256");
+}

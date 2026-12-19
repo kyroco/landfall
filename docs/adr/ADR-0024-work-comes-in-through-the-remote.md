@@ -12,6 +12,8 @@ Revised December 13, 2026 by ADR-0029 (LAND-49): the server looks up no check at
 
 Revised December 13, 2026 by ADR-0032 (LAND-59): for a text clash the server starts one merge agent on the Mac, which runs the repository's tests around the clash, so "the server never runs a command or any code from the repository" no longer holds for that agent. Robert, December 13, 2026, about 6:20 PM Eastern: "Yes of course".
 
+Revised December 19, 2026 (LAND-81): every git call the server makes to the remote has a time limit, since a stalled secure handshake held the server for curl's 300 seconds and git's own speed limits do not cover the handshake. A look at the remote's refs is ended after 10 seconds, and a fetch or push after 120 seconds on the whole call, since a first fetch of a 361 MB repository took 25 seconds from GitHub. The call is asked to stop, then ended with every program it started, and the next round, 2 seconds later, tries again. A stalled push holds the other pushes for up to the 120 seconds. Robert, December 18, 2026: "Ok let's do that".
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core gains one answer (run these checks first) and two calls on points; it names no part.

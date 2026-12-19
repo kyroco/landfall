@@ -12,8 +12,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use landfall_core::{CheckName, Known, ResultStore};
-use landfall_door::remote::{HAND_IN, HandIn, Reported};
-use landfall_door::wire::{Ran, Said, Told};
+use landfall_door::remote::{CLAIM, HAND_IN, HandIn, RED, Reported};
+use landfall_door::wire::{Ran, RedTold, Said, Told};
 
 const SERVER: &str = env!("CARGO_BIN_EXE_landfall-server");
 
@@ -368,20 +368,7 @@ fn change(folder: &Path, file: &str, text: &str) {
 
 /// Hands the agent's work in with `reported`, as LAND-34's agent does, and gives the hand-in commit.
 fn hand_in(folder: &Path, branch: &str, reported: Vec<Reported>) -> String {
-    let body = serde_json::to_string(&HandIn { results: reported }).unwrap();
-    let commit = git(
-        folder,
-        &[
-            "commit-tree",
-            "HEAD^{tree}",
-            "-p",
-            "HEAD",
-            "-m",
-            HAND_IN,
-            "-m",
-            &body,
-        ],
-    );
+    let commit = hand_in_commit(folder, "HEAD", reported);
     git(
         folder,
         &[
@@ -392,6 +379,24 @@ fn hand_in(folder: &Path, branch: &str, reported: Vec<Reported>) -> String {
         ],
     );
     commit
+}
+
+/// The hand-in commit for the work at `work` in `folder`, with `reported`, not yet pushed.
+fn hand_in_commit(folder: &Path, work: &str, reported: Vec<Reported>) -> String {
+    let body = serde_json::to_string(&HandIn { results: reported }).unwrap();
+    git(
+        folder,
+        &[
+            "commit-tree",
+            &format!("{work}^{{tree}}"),
+            "-p",
+            work,
+            "-m",
+            HAND_IN,
+            "-m",
+            &body,
+        ],
+    )
 }
 
 /// How many times the server looked at the remote for hand-ins, from the point
@@ -1063,7 +1068,7 @@ fn every_clean_landing_gets_one_check_agent(format: &str) {
     let ten = remote.agent("claude/ten");
     let eight = remote.agent("claude/eight");
 
-    // LAND-77 S1 and S3: eight's base is the newest shared commit, so it lands alone; its landing is answered while its one check agent still runs, the agent's record is a note on the landing, and the test it found failing is kept as a red that every agent hears of on refs/landfall/reds.
+    // LAND-80 S6, with no rule at the remote and no key: LAND-77 S1 and S3: eight's base is the newest shared commit, so it lands alone; its landing is answered while its one check agent still runs, the agent's record is a note on the landing, and the test it found failing is kept as a red that every agent hears of on refs/landfall/reds.
     answer(
         "claude/eight",
         "{\"command\":\"sh lone.sh\",\"passed\":false,\"printed\":\"lone.sh broke\"}",
@@ -1755,6 +1760,8 @@ impl Remote {
     /// Points the owner's clone at the remote over ssh, through a stand-in ssh
     /// that lets git in only while SSH_AUTH_SOCK is `SSH_AGENT` and no file
     /// `down` sits beside the remote, and notes each refusal in `refused`.
+    /// While a file `push-down` sits there too, it lets no push through, as a
+    /// network that drops, and notes each one in `push-failed`.
     /// Hands back the folder of stand-in tools, first on the PATH it also gives.
     fn over_ssh(&self) -> (PathBuf, std::ffi::OsString) {
         let tools = self.place.join("tools");
@@ -1771,9 +1778,16 @@ impl Remote {
                  \x20 echo 'git@landfall-test: {REFUSED}' >&2\n\
                  \x20 exit 255\n\
                  fi\n\
+                 case \"$last\" in *receive-pack*) if [ -e '{push_down}' ]; then\n\
+                 \x20 echo pushed >> '{push_failed}'\n\
+                 \x20 echo 'ssh: connect to host landfall-test port 22: Connection refused' >&2\n\
+                 \x20 exit 255\n\
+                 fi ;; esac\n\
                  exec sh -c \"git ${{last#git-}}\"\n",
                 down.display(),
-                refused.display()
+                refused.display(),
+                push_down = self.place.join("push-down").display(),
+                push_failed = self.place.join("push-failed").display(),
             ),
         );
         let url = format!("ssh://landfall-test{}", self.github.display());
@@ -1848,6 +1862,10 @@ fn note_on(github: &Path, commit: &str) -> Option<String> {
 
 fn says_once_why_the_remote_cannot_be_reached(format: &str) {
     let mut remote = Remote::new(format);
+    // LAND-80: the stand-in claude is signed in, so a check agent starts after each clean landing, and runs no test.
+    remote.merge_agent(
+        "echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{\"tests_run\":[],\"tests_in_repository\":3},\"usage\":{\"input_tokens\":10,\"output_tokens\":5,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}'",
+    );
     let (_, path) = remote.over_ssh();
     remote.start_with(&[
         ("PATH", Path::new(&path)),
@@ -1869,6 +1887,40 @@ fn says_once_why_the_remote_cannot_be_reached(format: &str) {
         1,
         "{said}"
     );
+
+    // LAND-80 S4: a push that cannot reach the remote marks no red fixed and starts no check agent; once a later round's push gets the landing there, its red shows fixed by it and one check agent starts on it.
+    fs::remove_file(remote.place.join("down")).unwrap();
+    let main = remote.at("main").unwrap();
+    let told = remote.said(
+        "owner/report",
+        RED,
+        &format!(r#"{{"check":"first","printed":"broken","landings":["{main}"]}}"#),
+    );
+    assert!(matches!(told, Told::Reported { .. }), "{told:?}");
+    let told = remote.said("claude/four", CLAIM, r#"{"red":1}"#);
+    assert!(matches!(told, Told::Claimed { .. }), "{told:?}");
+    let four = remote.agent("claude/four");
+    change(&four, "b.txt", "from four\n");
+    let push_failed = remote.place.join("push-failed");
+    fs::write(remote.place.join("push-down"), "").unwrap();
+    let handed = hand_in(&four, "claude/four", vec![]);
+    // The landing's own push and the next round's both failed.
+    polled(&log, "two pushes failed", || {
+        let failed = fs::read_to_string(&push_failed).unwrap_or_default();
+        (failed.lines().count() >= 2).then_some(())
+    });
+    assert!(remote.agents_started().is_empty());
+    fs::remove_file(remote.place.join("push-down")).unwrap();
+    let commit = landed(remote.answer("claude/four", &handed));
+    let reds = polled(&log, "red 1 showed fixed", || {
+        let reds = remote.reds();
+        reds[0].fixed.is_some().then_some(reds)
+    });
+    assert_eq!(reds[0].fixed.as_deref(), Some(commit.as_str()), "{reds:?}");
+    polled(&log, "the landing got its note", || {
+        note_on(&remote.github, &commit)
+    });
+    assert_eq!(remote.agents_started(), ["claude/four"]);
 }
 
 #[test]
@@ -1991,6 +2043,7 @@ impl Remote {
     /// Makes the remote take pushes to main only from the key at `key`, as a
     /// host's rule does, and points the owner's clone at it over ssh, through a
     /// stand-in ssh that tells the remote which key it was given with -i.
+    /// While the file `hold` is in place, every push over that ssh waits at the remote.
     /// Hands back the PATH that finds that ssh first.
     fn held_to(&self, key: &Path) -> std::ffi::OsString {
         let tools = self.place.join("tools");
@@ -2013,13 +2066,15 @@ impl Remote {
             &self.github.join("hooks/pre-receive"),
             &format!(
                 "#!/bin/sh\n\
+                 while [ -n \"${{SIGNED_IN+x}}\" ] && [ -e '{hold}' ]; do sleep 0.1; done\n\
                  while read old new name; do\n\
-                 \x20 if [ \"$name\" = refs/heads/main ] && [ \"$SIGNED_IN\" != \"$(cat '{}')\" ]; then\n\
+                 \x20 if [ \"$name\" = refs/heads/main ] && [ \"$SIGNED_IN\" != \"$(cat '{key}')\" ]; then\n\
                  \x20   echo 'only Landfall may push to main' >&2\n\
                  \x20   exit 1\n\
                  \x20 fi\n\
                  done\n",
-                key.display()
+                hold = self.place.join("hold").display(),
+                key = key.display()
             ),
         );
         let url = format!("ssh://landfall-test{}", self.github.display());
@@ -2028,6 +2083,53 @@ impl Remote {
             &std::env::var_os("PATH").unwrap_or_default(),
         )))
         .unwrap()
+    }
+
+    /// Pushes a commit on the remote's main with `subject` and the JSON `body`
+    /// as `branch`, as the owner reports a red or an agent claims one with plain
+    /// git, and waits for its answer.
+    fn said(&self, branch: &str, subject: &str, body: &str) -> Told {
+        let owner = self.place.join("owner");
+        if !owner.exists() {
+            git(&self.place, &["clone", "-q", "github", "owner"]);
+        }
+        git(&owner, &["fetch", "-q", "origin"]);
+        let commit = git(
+            &owner,
+            &[
+                "commit-tree",
+                "origin/main^{tree}",
+                "-p",
+                "origin/main",
+                "-m",
+                subject,
+                "-m",
+                body,
+            ],
+        );
+        git(
+            &owner,
+            &["push", "-q", "origin", &format!("+{commit}:refs/heads/{branch}")],
+        );
+        self.answer(branch, &commit)
+    }
+
+    /// Every red the remote's reds file lists.
+    fn reds(&self) -> Vec<RedTold> {
+        serde_json::from_str(&git(
+            &self.github,
+            &["cat-file", "blob", "refs/landfall/reds:reds.json"],
+        ))
+        .unwrap()
+    }
+
+    /// The branches each merge or check agent was started for, one line each, in the order they started.
+    fn agents_started(&self) -> Vec<String> {
+        fs::read_to_string(self.place.join("agent-starts"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
     }
 }
 
@@ -2074,15 +2176,98 @@ fn the_server_pushes_with_a_key_of_its_own(format: &str) {
         assert!(said.contains(given.last().unwrap()), "{said}");
     }
 
+    // LAND-80: the stand-in claude is signed in, so a check agent starts after each clean landing and a merge agent combines a clash in a.txt; each runs no test.
+    remote.merge_agent(
+        "printf 'one\\nTWO and 2\\nthree\\n' > a.txt\n\
+         echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{\"tests_run\":[],\"tests_in_repository\":3},\"usage\":{\"input_tokens\":10,\"output_tokens\":5,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}'",
+    );
+
     // LAND-78 S2: the remote takes main only from Landfall's key and the server has none, so nothing lands and the agent is refused.
     remote.launch(&[("PATH", Path::new(&path))], &[]);
     waited_for(&log, "Landfall is taking work in");
+    let red = |check: &str| {
+        let told = remote.said(
+            "owner/report",
+            RED,
+            &format!(r#"{{"check":"{check}","printed":"broken","landings":["{before}"]}}"#),
+        );
+        assert!(matches!(told, Told::Reported { .. }), "{told:?}");
+    };
+    red("first");
+    red("second");
+    let claim = |branch: &str, number: u64| {
+        let told = remote.said(branch, CLAIM, &format!(r#"{{"red":{number}}}"#));
+        assert!(matches!(told, Told::Claimed { .. }), "{told:?}");
+    };
+    claim("claude/one", 1);
+    claim("claude/three", 2);
+    // Each red is still open and still held by the agent that claimed it.
+    let held = |remote: &Remote| {
+        let reds = remote.reds();
+        assert_eq!(
+            reds.iter()
+                .map(|red| (red.claimed_by.clone(), red.fixed.clone()))
+                .collect::<Vec<_>>(),
+            [
+                (Some("claude/one".to_string()), None),
+                (Some("claude/three".to_string()), None)
+            ],
+            "{reds:?}"
+        );
+    };
     let one = remote.agent("claude/one");
     change(&one, "b.txt", "from one\n");
     let refused = git(&one, &["rev-parse", "HEAD"]);
     let told = remote.answer("claude/one", &hand_in(&one, "claude/one", vec![]));
     assert!(matches!(told, Told::Refused { .. }), "{told:?}");
     assert_eq!(remote.at("main").unwrap(), before);
+    // LAND-80 S2: the refused landing marked no red fixed.
+    held(&remote);
+
+    // LAND-80 S3: two hand-ins come in one push and both move the server's branch while the remote holds the first push, which it then refuses, so both are refused and neither marks its red fixed.
+    let three = remote.agent("claude/three");
+    change(&one, "d.txt", "again from one\n");
+    change(&three, "e.txt", "from three\n");
+    let one_work = git(&one, &["rev-parse", "HEAD"]);
+    let three_work = git(&three, &["rev-parse", "HEAD"]);
+    git(&one, &["fetch", "-q", three.to_str().unwrap(), &three_work]);
+    let (one_hand_in, three_hand_in) = (
+        hand_in_commit(&one, "HEAD", vec![]),
+        hand_in_commit(&one, &three_work, vec![]),
+    );
+    fs::write(remote.place.join("hold"), "").unwrap();
+    git(
+        &one,
+        &[
+            "push",
+            "-q",
+            "origin",
+            &format!("+{one_hand_in}:refs/heads/claude/one"),
+            &format!("+{three_hand_in}:refs/heads/claude/three"),
+        ],
+    );
+    let copy = remote.server.join(".git/landfall/repo.git");
+    polled(&log, "both landings moved the server's branch", || {
+        [&one_work, &three_work]
+            .iter()
+            .all(|work| {
+                Command::new("git")
+                    .arg("--git-dir")
+                    .arg(&copy)
+                    .args(["merge-base", "--is-ancestor", work, "main"])
+                    .status()
+                    .unwrap()
+                    .success()
+            })
+            .then_some(())
+    });
+    fs::remove_file(remote.place.join("hold")).unwrap();
+    for (branch, hand_in) in [("claude/one", &one_hand_in), ("claude/three", &three_hand_in)] {
+        let told = remote.answer(branch, hand_in);
+        assert!(matches!(told, Told::Refused { .. }), "{told:?}");
+    }
+    assert_eq!(remote.at("main").unwrap(), before);
+    held(&remote);
     remote.stop();
 
     // LAND-78 S1: started with the key, the server lands the next hand-in, and the refused work never reaches main.
@@ -2092,6 +2277,7 @@ fn the_server_pushes_with_a_key_of_its_own(format: &str) {
     );
     let two = remote.agent("claude/two");
     change(&two, "c.txt", "from two\n");
+    change(&two, "a.txt", "one\nTWO\nthree\n");
     let commit = landed(remote.answer("claude/two", &hand_in(&two, "claude/two", vec![])));
     assert_eq!(remote.at("main").unwrap(), commit);
     let holds_refused = Command::new("git")
@@ -2101,6 +2287,36 @@ fn the_server_pushes_with_a_key_of_its_own(format: &str) {
         .status()
         .unwrap();
     assert!(!holds_refused.success());
+
+    // LAND-80 S1 and S5: the agent refused before hands in again and it lands, its red shows fixed by that landing, and one check agent starts on it and notes it.
+    change(&one, "f.txt", "once more from one\n");
+    let one_landed = landed(remote.answer("claude/one", &hand_in(&one, "claude/one", vec![])));
+    let fixed = polled(&log, "red 1 showed fixed", || {
+        let reds = remote.reds();
+        reds[0].fixed.is_some().then_some(reds)
+    });
+    assert_eq!(fixed[0].fixed.as_deref(), Some(one_landed.as_str()), "{fixed:?}");
+    assert_eq!(fixed[1].fixed, None, "{fixed:?}");
+    polled(&log, "one's landing got its note", || {
+        note_on(&remote.github, &one_landed)
+    });
+    remote.stop();
+
+    // LAND-80 S7: three clashes with two in a.txt, a merge agent combines the two, and the remote refuses the combined landing, so three is refused and its red is not marked fixed.
+    remote.launch(&[("PATH", Path::new(&path))], &[]);
+    change(&three, "a.txt", "one\n2\nthree\n");
+    let told = remote.answer("claude/three", &hand_in(&three, "claude/three", vec![]));
+    assert!(matches!(told, Told::Refused { .. }), "{told:?}");
+    assert_eq!(remote.at("main").unwrap(), one_landed);
+    let reds = remote.reds();
+    assert_eq!(reds[1].claimed_by.as_deref(), Some("claude/three"), "{reds:?}");
+    assert_eq!(reds[1].fixed, None, "{reds:?}");
+
+    // LAND-80 S2, S3, S5 and S7: a check agent started only for the two landings the remote took, once each, and a merge agent for three's clash; none for a refused landing.
+    assert_eq!(
+        remote.agents_started(),
+        ["claude/two", "claude/one", "claude/three"]
+    );
 
     // LAND-78 S6: the key's secret is never written to the log.
     let said = fs::read_to_string(&log).unwrap();

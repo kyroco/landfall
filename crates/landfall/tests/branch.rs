@@ -1989,7 +1989,10 @@ fn land82_a_late_answer_settles_the_folder(format: &str) {
         said.text
     );
     let folder = cy.start();
-    git(&folder, &["merge-base", "--is-ancestor", &cy_landed, "HEAD"]);
+    git(
+        &folder,
+        &["merge-base", "--is-ancestor", &cy_landed, "HEAD"],
+    );
 
     // A wait reads the late answer too, and tells of the agent's own landing at once.
     let said = di.ask("wait");

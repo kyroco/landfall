@@ -33,12 +33,14 @@ am not much of a fan of timers if you didn't notice".
 ## Decision
 
 1. While a hand-in's answer is unread after done stopped waiting, `state`,
-   `stop`, `start`, `claim`, `red` and `release` each look at the answer ref
+   `wait`, `stop`, `start`, `claim`, `red` and `release` each look at the answer ref
    once, without waiting, before they answer. An answer found there is acted
    on as done acts on it: a landing settles the folder and the work is no
    longer open, a taken hand-in is with a merge agent, and a refusal or a
    clash leaves the work open, and done again gives it.
 2. Until then `state` says the hand-in is in flight, in its existing words.
+   After a landing, `state` names the commit the work landed as, in done's
+   words, until work starts again, and `wait` tells of it at once.
 3. When the folder holds commits made after the hand-in, the late answer
    changes nothing in the folder: those commits are open work, and the next
    done hands them all in.
@@ -66,7 +68,7 @@ Builds: Linux x86_64 and Mac arm64.
 ## Acceptance Criteria
 
 - AC-1: After a late landing, `stop` passes and takes the folder away (LAND-82 S1).
-- AC-2: After a late landing, `state` shows no open work on the landing, and `start` begins from it (LAND-82 S2).
+- AC-2: After a late landing, `state` names the commit the work landed as and shows no open work, `start` begins from the landing, and `wait` tells of it at once (LAND-82 S2).
 - AC-3: With no answer yet, `state` says the hand-in is in flight and `stop` refuses (LAND-82 S3).
 
 ## You Are Done When

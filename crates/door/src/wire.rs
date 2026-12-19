@@ -106,6 +106,9 @@ pub enum Told {
         /// What became of the last hand-in a merge agent took, as the helper last read it.
         #[serde(default)]
         merge: Option<Merge>,
+        /// The commit the asker's last work landed as, until work starts again.
+        #[serde(default)]
+        landed: Option<String>,
     },
     News {
         news: Vec<Heard>,
@@ -326,6 +329,7 @@ impl From<Answer> for Told {
                 handing_in: false,
                 reds: vec![],
                 merge: None,
+                landed: None,
             },
             Answer::News(news) => Told::News {
                 news: news.into_iter().map(Heard::from).collect(),

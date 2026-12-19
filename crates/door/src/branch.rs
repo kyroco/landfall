@@ -1247,13 +1247,14 @@ impl OnBranch {
         let listed = self.remote.ids(&[REDS.to_string()])?;
         let reds = self.open_reds(listed.get(REDS).map(String::as_str))?;
         self.settle()?;
-        let (started, handing_in, merge) = {
+        let (started, handing_in, merge, landed) = {
             let work = lock(&self.work);
             // A hand-in whose answer is not read yet is still in flight, whether or not done still waits.
             (
                 work.started.clone(),
                 work.handing_in || work.awaiting,
                 work.merge.clone(),
+                work.landed.as_ref().map(|commit| commit.0.clone()),
             )
         };
         let open_work = match started {
@@ -1270,6 +1271,7 @@ impl OnBranch {
             handing_in,
             reds,
             merge,
+            landed,
         })
     }
 
@@ -1277,6 +1279,7 @@ impl OnBranch {
     /// one of this agent's checks read, or a red is open that this helper has
     /// not told yet, or the wait reaches its limit.
     fn wait(&self) -> Result<Told, String> {
+        self.settle()?;
         let deadline = Instant::now() + WAIT_LIMIT;
         let shared_ref = self.remote.shared_ref();
         loop {

@@ -116,8 +116,18 @@ fn render_said(said: &Said) -> (String, i32) {
             handing_in,
             reds,
             merge,
+            landed,
         } => (
-            render_state(shared, open_work, others, *handing_in, reds, merge, now),
+            render_state(
+                shared,
+                open_work,
+                others,
+                *handing_in,
+                reds,
+                merge,
+                landed,
+                now,
+            ),
             0,
         ),
         Told::Stopped => (
@@ -212,6 +222,7 @@ fn render_state(
     handing_in: bool,
     reds: &[RedTold],
     merge: &Option<Merge>,
+    landed: &Option<String>,
     now: u64,
 ) -> String {
     let mut out = format!("The shared branch is at commit {shared}.\n");
@@ -231,7 +242,14 @@ fn render_state(
         Some(Merge::NotLanded { why }) => {
             out.push_str(&format!("Your last hand-in was not landed: {why}.\n"))
         }
-        None => {}
+        // The merge line already names the landing of work a merge agent took.
+        None => {
+            if let Some(commit) = landed {
+                out.push_str(&format!(
+                    "Landed: your work is on the shared branch as commit {commit}.\n"
+                ));
+            }
+        }
     }
     out.push_str(&match open_work {
         Some((started, 0)) => {

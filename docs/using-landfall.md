@@ -31,7 +31,9 @@ The README gets you from nothing to a first landing. This page has the rest.
 6. The helper reads the answer and tells the agent: landed, with the commit,
    or a clash, with the files, when no merge agent can start. When a merge
    agent takes the work, the helper says so and the agent is finished;
-   `landfall state` later says whether it landed.
+   `landfall state` later says whether it landed. When no answer comes
+   within 2 minutes, the helper says so, and the agent's next `landfall
+   state`, `wait` or `stop` reads the answer once it comes.
 7. When the work landed by a clean merge, the server then starts one check
    agent, `claude` on Haiku at high effort, in a folder of its own. Nobody
    waits for it. It runs tests only, never lint or format: when the work

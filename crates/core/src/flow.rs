@@ -159,8 +159,9 @@ impl Flow {
         let Some(held) = &self.held else {
             return Ok(());
         };
-        let (mut ready, mut taken_back) = (vec![], vec![]);
+        let mut taken_back = vec![];
         {
+            let mut ready = vec![];
             let mut held = held.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             // The tip is read under the lock a landing takes to be held, so a landing made meanwhile is not taken for one taken back.
             let tip = self.parts.git.tip()?;
@@ -175,10 +176,10 @@ impl Flow {
                     _ => held.push(landing),
                 }
             }
-        }
-        // The published landings are told of first, so a work book that cannot be written loses none of them.
-        for landing in ready {
-            self.tell_landed(landing);
+            // The published landings are told of under the lock, before a release can look again, and before the work book, so a write that fails loses none of them.
+            for landing in ready {
+                self.tell_landed(landing);
+            }
         }
         if !taken_back.is_empty() {
             let mut open = self.open_work();
@@ -229,14 +230,13 @@ impl Flow {
 
     /// Lets go of every red `holder` holds that is not fixed, for whatever started that worker once it ends, so the next claim wins; no timer does this.
     pub fn release_reds(&self, holder: &AgentName) -> Result<Vec<KeptRed>, Fault> {
+        let Some(held) = &self.held else {
+            return self.parts.news.release_reds(holder);
+        };
+        // The release is made under the lock a held landing is told of under, so a fix is never told of between the look and the release.
+        let held = held.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         // A landing not yet published may be the fix, so its agent's claims stay with it until it is told of.
-        if let Some(held) = &self.held
-            && held
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .iter()
-                .any(|landing| landing.agent == *holder)
-        {
+        if held.iter().any(|landing| landing.agent == *holder) {
             return Ok(vec![]);
         }
         self.parts.news.release_reds(holder)

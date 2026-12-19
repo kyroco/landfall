@@ -1037,8 +1037,16 @@ impl RemoteDoor {
                 news: vec![],
             });
         }
-        let reds = flow.release_reds(&AgentName(asked.holder.clone()))?;
+        let holder_name = AgentName(asked.holder.clone());
+        let reds = flow.release_reds(&holder_name)?;
         let numbers: Vec<u64> = reds.iter().map(|red| red.number).collect();
+        // A red the flow kept claimed stays with a fix that landed but is not yet on the remote.
+        let with_fix: Vec<u64> = flow
+            .reds()?
+            .into_iter()
+            .filter(|red| red.claimed.as_ref() == Some(&holder_name) && red.fixed.is_none())
+            .map(|red| red.number)
+            .collect();
         let listed = red_numbers(&numbers);
         say(&format!(
             "{branch} released the claims of {}: reds {listed}.",
@@ -1048,7 +1056,7 @@ impl RemoteDoor {
             answer: Told::Released {
                 holder: asked.holder,
                 reds: numbers,
-                with_fix: vec![],
+                with_fix,
             },
             news: vec![],
         })

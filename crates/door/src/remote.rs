@@ -318,9 +318,14 @@ impl Remote {
         let ran = |e: std::io::Error| Fault(format!("could not run git {}: {e}", args[0]));
         let look = args[0] == "ls-remote";
         let mut git = Command::new("git");
-        git.arg("--git-dir").arg(&self.folder).arg(args[0]);
+        git.arg("--git-dir").arg(&self.folder);
         if !look {
-            // Git's progress is how a fetch or push that is still moving shows it.
+            // A fetch kept as one pack reports its bytes as they arrive, where one unpacked object by object says nothing until each object is whole.
+            git.args(["-c", "fetch.unpackLimit=1"]);
+        }
+        git.arg(args[0]);
+        if !look {
+            // Git's progress is how a fetch or push that is still moving shows it, and a quiet one never shows its own side's.
             git.arg("--progress");
         }
         git.args(&args[1..])
@@ -517,7 +522,7 @@ impl Remote {
     fn push_all(&self, pushing: &mut Reach) -> Result<(), Fault> {
         let tip = self.git.tip()?;
         let (specs, notes) = self.sent(&tip)?;
-        let mut args = vec!["push", "-q", "--atomic", "--porcelain", self.url.as_str()];
+        let mut args = vec!["push", "--atomic", "--porcelain", self.url.as_str()];
         args.extend(specs.iter().map(String::as_str));
         let (pushed, printed) = self.reach_printed(&args);
         let Err(fault) = pushed else {
@@ -843,7 +848,6 @@ impl RemoteDoor {
         if heads != *seen {
             remote.reach(&[
                 "fetch",
-                "-q",
                 "--prune",
                 &remote.url,
                 &format!("+refs/heads/*:{IN}*"),

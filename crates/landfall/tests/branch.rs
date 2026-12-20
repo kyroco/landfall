@@ -119,7 +119,7 @@ impl Remote {
         let clone = self.place.join(&name);
         git(&clone, &["switch", "-q", "-c", branch]);
         let agent = Agent {
-            socket: self.place.join(format!("{name}.sock")),
+            socket: self.sockets().join(format!("{name}.sock")),
             mcp: false,
             clone,
             answer_wait,
@@ -128,6 +128,16 @@ impl Remote {
         let helper = self.helper(&agent);
         self.helpers.push(helper);
         agent
+    }
+
+    /// A short folder of this remote's own for its helpers' sockets, since a socket's path may hold about 100 characters on a Mac and the build folder's path can be longer than that.
+    fn sockets(&self) -> PathBuf {
+        let short = Path::new("/tmp").join(format!(
+            "lf-{}",
+            self.place.file_name().unwrap().to_string_lossy()
+        ));
+        fs::create_dir_all(&short).unwrap();
+        short
     }
 
     /// Starts a helper for `agent` in its clone.
@@ -437,6 +447,7 @@ impl Drop for Remote {
             let _ = helper.kill();
             let _ = helper.wait();
         }
+        let _ = fs::remove_dir_all(self.sockets());
         // A helper stopped this way leaves its folders mounted, so they are let go here.
         let mounts = fs::read_to_string("/proc/mounts").unwrap_or_default();
         for point in mounts.lines().filter_map(|line| line.split(' ').nth(1)) {

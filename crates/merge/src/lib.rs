@@ -2,7 +2,7 @@
 //! the shared branch, one merge agent combines them all in a folder of its own,
 //! taking in each clash that arrives while it runs, and the commit it makes goes
 //! back to the server to land. After every clean
-//! landing, one check agent runs the tests the change could break, or the tests
+//! landing, one check agent runs the tests the change could break, and the tests
 //! it and work that landed since its base could break together, and its record
 //! becomes a git note on the landing. Each failed test is reported to the server as a red.
 //! The part keeps a bare git folder of its own, and brings commits into it only
@@ -731,7 +731,7 @@ impl AgentMerge {
                     work = work.0,
                     onto = onto.0
                 ),
-                "Read both changes, then run only the tests that the two changes could break together: not the whole suite, and not a test that only one of the changes touches.",
+                "Read both changes, then run the tests that the work's own change could break, and the tests that the two changes could break together: not the whole suite, and not a test that only what landed since its base could break, since that work had a check of its own. When the work's own change can break no test, as a change to a document cannot, run only the tests the two could break together, or none.",
                 format!("What the work that landed since its base says it did and why:\n{landed_history}\n\n"),
                 format!("Landed since its base: {}..{}", base.0, onto.0),
             )

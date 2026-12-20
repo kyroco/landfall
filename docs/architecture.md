@@ -36,9 +36,9 @@ Decisions are in `docs/adr`. Written December 7, 2026 for LAND-1.
 6. After a clean merge, on a thread of its own so nothing waits, the flow
    hands the landing to the landing check (`LandingCheck`), which starts one
    check agent for every such landing, one at a time (ADR-0045). It runs only the tests the change
-   could break, or, when work landed since the hand-in's base, the tests the
-   two changes could break together, and its record becomes a git note on
-   the landing commit, on `refs/notes/landfall` (ADR-0034, ADR-0042). An
+   could break, and, when work landed since the hand-in's base, the tests the
+   two changes could break together too, and its record becomes a git note on
+   the landing commit, on `refs/notes/landfall` (ADR-0034, ADR-0042, ADR-0046). An
    agent stopped at its time limit still gets a note saying what it ran and
    what it picked and did not run, and each test it saw fail is a red. Each test
    it found failing is kept as a red through the call the flow hands it, the

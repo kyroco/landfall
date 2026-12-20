@@ -69,3 +69,4 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0048](ADR-0048-an-agent-s-folder-has-the-remote-s-tags.md) | An agent's folder has the remote's tags, and an open red takes each later failure of its check | Accepted |
 | [ADR-0049](ADR-0049-a-red-can-be-closed-as-false.md) | Anyone who can push a branch can close a red as false, with the reason | Accepted |
 | [ADR-0050](ADR-0050-the-server-owns-what-the-tests-need-running.md) | The server owns what a repository's tests need running, in one folder of its own, and takes it down only on stop | Accepted |
+| [ADR-0051](ADR-0051-a-server-takes-away-the-locks-a-dead-one-left.md) | A server takes away the lock files a dead one left in its copy of the repository | Accepted |

@@ -99,12 +99,20 @@ each team's own harness listens and decides who does.
   printed this time, so it says where the check fails now (ADR-0048).
 - The server writes every red to `refs/landfall/reds`, one file,
   `reds.json`, listing each red's number, check, what it printed, its landings,
-  when it was reported, who holds it and the landing that fixed it.
+  when it was reported, who holds it, the landing that fixed it, and who
+  closed it as false and why.
   `landfall wait` tells each red the helper has not told yet, with who holds
   it, even with no open work, and tells it again when someone claims it and
   when it is fixed. `landfall state` shows every red: open ones as unclaimed
   or held, with how long they have been open, and fixed ones with their
   landing commit.
+- A red that was never a real failure is closed as false, by anyone who can
+  push a branch, with one sentence saying why: a commit on their own branch
+  whose subject is `landfall: close` and whose body, after one blank line, is
+  `{"red": number, "why": text}`. The answer comes on
+  `refs/landfall/answers/<branch>`. A closed red is open no more, nobody
+  holds it, and a claim on it is told who closed it and why. The same check
+  failing again opens a new red (ADR-0049).
 - A listener that will fix a red claims it first with `landfall claim <red>`.
   The first claim to reach the server wins; a later one is told who holds it,
   or, when the red is already fixed, the landing that fixed it (ADR-0033).

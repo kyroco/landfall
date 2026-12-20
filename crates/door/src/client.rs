@@ -167,6 +167,12 @@ fn render_said(said: &Said) -> (String, i32) {
             ),
             1,
         ),
+        Told::Closed { red, check, by, why } => (
+            format!(
+                "Closed: red {red} (check {check}) was closed as false by {by}: {why}. It needs no fix, so leave it.\n"
+            ),
+            1,
+        ),
         Told::Released {
             holder,
             reds,
@@ -282,10 +288,19 @@ fn render_state(
 /// One line for each red, and a line saying the shared branch has no open red when none is open.
 fn render_reds(reds: &[RedTold], now: u64) -> String {
     let mut out = String::new();
-    if reds.iter().all(|red| red.fixed.is_some()) {
+    if reds.iter().all(|red| red.fixed.is_some() || red.closed_by.is_some()) {
         out.push_str("The shared branch has no open red.\n");
     }
     for red in reds {
+        if let Some(by) = &red.closed_by {
+            out.push_str(&format!(
+                "Red {}: check {} was closed as false by {by}: {}.\n",
+                red.red,
+                red.check,
+                red.closed_why.as_deref().unwrap_or("no reason was kept")
+            ));
+            continue;
+        }
         let line = match (&red.fixed, &red.claimed_by) {
             (Some(commit), _) => format!(
                 "Red {}: check {} was fixed by landing {commit}.\n",
@@ -377,6 +392,9 @@ fn render_news(heard: &Heard) -> String {
         }
         Heard::RedFixed { red, check, commit } => {
             format!("News: red {red} (check {check}) is fixed by landing {commit}.\n")
+        }
+        Heard::RedClosed { red, check, by, why } => {
+            format!("News: red {red} (check {check}) was closed as false by {by}: {why}. It needs no fix.\n")
         }
         Heard::RedReleased { red, check } => format!(
             "News: red {red} (check {check}) is open and unclaimed again; landfall claim {red} takes it.\n"

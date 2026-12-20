@@ -135,6 +135,13 @@ pub enum Told {
         check: String,
         commit: String,
     },
+    /// Red `red` is closed as false by `by`, for the reason `why`.
+    Closed {
+        red: u64,
+        check: String,
+        by: String,
+        why: String,
+    },
     /// The reds `holder` held are open and unclaimed again in `reds`, and `with_fix` lists the reds kept with the fix `holder` handed in.
     Released {
         holder: String,
@@ -186,6 +193,12 @@ pub struct RedTold {
     /// The landing that fixed it, once one has.
     #[serde(default)]
     pub fixed: Option<String>,
+    /// The branch that closed it as false, once one has.
+    #[serde(default)]
+    pub closed_by: Option<String>,
+    /// Why it was closed as false.
+    #[serde(default)]
+    pub closed_why: Option<String>,
 }
 
 impl From<KeptRed> for RedTold {
@@ -203,7 +216,31 @@ impl From<KeptRed> for RedTold {
             since: kept.since,
             claimed_by: kept.claimed.map(|agent| agent.0),
             fixed: kept.fixed.map(|commit| commit.0),
+            closed_by: kept.closed.as_ref().map(|(by, _)| by.0.clone()),
+            closed_why: kept.closed.map(|(_, why)| why),
         }
+    }
+}
+
+/// The answer to a close, read from the red as it stands after it: closed, or fixed before the close came.
+pub fn close_told(kept: KeptRed) -> Told {
+    let red = kept.number;
+    let check = kept.red.check.0;
+    match (kept.fixed, kept.closed) {
+        (Some(commit), _) => Told::AlreadyFixed {
+            red,
+            check,
+            commit: commit.0,
+        },
+        (None, Some((by, why))) => Told::Closed {
+            red,
+            check,
+            by: by.0,
+            why,
+        },
+        (None, None) => Told::Refused {
+            why: "the server did not take the close".to_string(),
+        },
     }
 }
 
@@ -211,6 +248,15 @@ impl From<KeptRed> for RedTold {
 pub fn claim_told(kept: KeptRed, asker: &str) -> Told {
     let red = kept.number;
     let check = kept.red.check.0;
+    // A red closed as false is not there to be claimed, and the asker is told who closed it and why.
+    if let Some((by, why)) = kept.closed {
+        return Told::Closed {
+            red,
+            check,
+            by: by.0,
+            why,
+        };
+    }
     match (kept.fixed, kept.claimed) {
         (Some(commit), _) => Told::AlreadyFixed {
             red,
@@ -268,6 +314,13 @@ pub enum Heard {
     RedReleased {
         red: u64,
         check: String,
+    },
+    /// A red told before is closed as false by `by`, for the reason `why`.
+    RedClosed {
+        red: u64,
+        check: String,
+        by: String,
+        why: String,
     },
 }
 

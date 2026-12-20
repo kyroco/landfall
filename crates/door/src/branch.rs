@@ -1120,13 +1120,24 @@ impl OnBranch {
         let mut work = lock(&self.work);
         let mut news = vec![];
         for red in open {
-            let now = (red.claimed_by.clone(), red.fixed.clone());
+            // A closed red is kept in the place of its fix, under a mark no commit id can be, so it is told once like a fix.
+            let closed = red.closed_by.as_ref().map(|by| format!("closed by {by}"));
+            let now = (red.claimed_by.clone(), red.fixed.clone().or(closed.clone()));
             match work.told_reds.insert(red.red, now) {
-                // A red fixed before this helper first saw it is not news.
-                None if red.fixed.is_none() => news.push(Heard::Red(red)),
+                // A red fixed or closed before this helper first saw it is not news.
+                None if red.fixed.is_none() && closed.is_none() => news.push(Heard::Red(red)),
                 None => {}
                 Some((told_by, told_fixed)) => {
-                    if let Some(commit) = &red.fixed
+                    if let Some(by) = &red.closed_by {
+                        if told_fixed != closed {
+                            news.push(Heard::RedClosed {
+                                red: red.red,
+                                check: red.check,
+                                by: by.clone(),
+                                why: red.closed_why.clone().unwrap_or_default(),
+                            });
+                        }
+                    } else if let Some(commit) = &red.fixed
                         && told_fixed.as_ref() != Some(commit)
                     {
                         news.push(Heard::RedFixed {

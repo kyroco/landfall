@@ -26,7 +26,7 @@ use landfall_core::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::wire::{Ran, RedTold, Said, Told, claim_told};
+use crate::wire::{Ran, RedTold, Said, Told, claim_told, close_told};
 
 /// The subject of the commit on top of an agent's work that hands it in.
 pub const HAND_IN: &str = "landfall: hand in";
@@ -50,6 +50,8 @@ pub const REDS_FILE: &str = "reds.json";
 pub const CLAIM: &str = "landfall: claim";
 /// The subject of the commit on top of a branch that lets go of every red its holder holds on the shared branch.
 pub const RELEASE: &str = "landfall: release";
+/// The subject of the commit on top of a branch that closes a red as false, with the reason in its body.
+pub const CLOSE: &str = "landfall: close";
 /// Where the notes are: one record per landing commit, written only by the server, so the door may force-push it.
 pub const NOTES: &str = "refs/notes/landfall";
 /// How often the remote is asked for its refs.
@@ -190,6 +192,13 @@ pub struct RedReport {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ClaimReport {
     pub red: u64,
+}
+
+/// The body of a close commit: the number of the red to close as false, and why it is false.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CloseReport {
+    pub red: u64,
+    pub why: String,
 }
 
 /// The body of a release commit: the branch whose claims the agent lets go of.
@@ -955,6 +964,17 @@ impl RemoteDoor {
                 reported = true;
                 continue;
             }
+            // A close is answered in the same round too, so the reds file goes out with it.
+            if subject == CLOSE {
+                let answered = (branch.clone(), tip.to_string());
+                if lock(&self.told).contains(&answered) {
+                    continue;
+                }
+                self.take_close(flow, &branch, tip);
+                lock(&self.told).insert(answered);
+                reported = true;
+                continue;
+            }
             // A release is answered in the same round too, so the reds file goes out with it.
             if subject == RELEASE {
                 let answered = (branch.clone(), tip.to_string());
@@ -1112,6 +1132,44 @@ impl RemoteDoor {
             _ => format!("{branch} did not win red {number}."),
         };
         say(&line);
+        Ok(Said {
+            answer,
+            news: vec![],
+        })
+    }
+
+    /// Takes the close commit `close` on `branch` into the flow, and answers it on that branch.
+    fn take_close(&self, flow: &Flow, branch: &str, close: &str) {
+        let said = match self.close_said(flow, branch, close) {
+            Ok(said) => said,
+            Err(fault) => Said {
+                answer: Told::Refused {
+                    why: format!("the server could not close the red: {fault}"),
+                },
+                news: vec![],
+            },
+        };
+        told(branch, &said);
+        let _ = self.remote.answer(branch, close, &said);
+    }
+
+    /// Reads the close in the commit `close`, closes the red as false for `branch` through the flow, and says what became of it.
+    fn close_said(&self, flow: &Flow, branch: &str, close: &str) -> Result<Said, Fault> {
+        let body = self.remote.text(&["log", "-1", "--format=%b", close])?;
+        let asked: CloseReport = serde_json::from_str(&body)
+            .map_err(|_| Fault("the close is not written as ADR-0049 says".to_string()))?;
+        let why = asked.why.trim();
+        if why.is_empty() {
+            return Err(Fault(
+                "a close must say in one sentence why the red is false".to_string(),
+            ));
+        }
+        let kept = flow.close_red(&AgentName(branch.to_string()), asked.red, why)?;
+        let number = kept.number;
+        let answer = close_told(kept);
+        if matches!(answer, Told::Closed { .. }) {
+            say(&format!("{branch} closed red {number} as false: {why}"));
+        }
         Ok(Said {
             answer,
             news: vec![],

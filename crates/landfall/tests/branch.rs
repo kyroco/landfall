@@ -1194,10 +1194,17 @@ fn land62_s1_a_reported_red_is_announced_to_every_listener_sha256() {
 /// no helper: pushes a `landfall: red` commit with `body` to `branch` on top of
 /// main, waits for the server's answer to it, and hands back that answer's JSON.
 fn owner_reports(remote: &Remote, branch: &str, body: &str) -> serde_json::Value {
+    owner_says(remote, branch, "landfall: red", body)
+}
+
+/// Plays the owner, who pushes a commit with `subject` and `body` to `branch` with git alone, and hands back the server's answer.
+fn owner_says(remote: &Remote, branch: &str, subject: &str, body: &str) -> serde_json::Value {
     let owner = remote.place.join("owner");
     if !owner.exists() {
         git(&remote.place, &["clone", "-q", "origin", "owner"]);
     }
+    // The owner's clone may be older than the shared branch, so it takes the newest commits first.
+    git(&owner, &["fetch", "-q", "origin"]);
     let main = git(&remote.origin, &["rev-parse", "main"]);
     let report = git(
         &owner,
@@ -1207,7 +1214,7 @@ fn owner_reports(remote: &Remote, branch: &str, body: &str) -> serde_json::Value
             "-p",
             &main,
             "-m",
-            "landfall: red",
+            subject,
             "-m",
             body,
         ],
@@ -1618,6 +1625,85 @@ fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed_sha1() {
 #[test]
 fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed_sha256() {
     land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed("sha256");
+}
+
+// LAND-90: anyone who can push a branch closes a red as false with a reason, and a closed red is open no more.
+fn land90_a_red_closed_as_false_is_open_no_more(format: &str) {
+    let mut remote = Remote::with_checks(format, LAND63_CHECKS);
+    remote.serve();
+    let answer = land63_report(&remote, "broken");
+    assert_eq!(answer["answer"]["answer"], "reported", "{answer}");
+    let ada = remote.agent("claude/ada", 60);
+    let bo = remote.agent("claude/bo", 60);
+    let close = |red: u64, why: &str| {
+        owner_says(
+            &remote,
+            "owner/close",
+            "landfall: close",
+            &serde_json::json!({ "red": red, "why": why }).to_string(),
+        )
+    };
+
+    // S6: a close with no reason, or of a number the server never gave, is refused, and the red stays open.
+    for answer in [close(1, ""), close(9, "there is no such red")] {
+        assert_eq!(answer["answer"]["answer"], "refused", "{answer}");
+    }
+    let kept = kept_reds(&remote);
+    assert!(kept[0]["closed_by"].is_null(), "{kept}");
+
+    // S1 and S2: Ada holds red 1, and the owner closes it as false with a reason, so it is closed, Ada holds it no more, and the reds file keeps who closed it and why.
+    let claimed = ada.ask_with("claim", "1");
+    assert_eq!(claimed.code, 0, "{}", claimed.text);
+    let why = "the test ran before its database was up";
+    let answer = close(1, why);
+    assert_eq!(answer["answer"]["answer"], "closed", "{answer}");
+    assert_eq!(answer["answer"]["red"], 1, "{answer}");
+    let kept = kept_reds(&remote);
+    let reds = kept.as_array().unwrap();
+    assert_eq!(reds.len(), 1, "{kept}");
+    assert_eq!(reds[0]["closed_by"], "owner/close", "{kept}");
+    assert_eq!(reds[0]["closed_why"], why, "{kept}");
+    assert!(reds[0]["claimed_by"].is_null(), "{kept}");
+    assert!(reds[0]["fixed"].is_null(), "{kept}");
+
+    // S3: a claim on the closed red is not taken, and the answer gives the reason it was closed.
+    let late = bo.ask_with("claim", "1");
+    assert_eq!(late.code, 1, "{}", late.text);
+    assert!(late.text.contains(why), "{}", late.text);
+    // An agent's state no longer shows it as an open red.
+    let state = bo.ask("state");
+    assert_eq!(state.code, 0, "{}", state.text);
+    assert!(line_starting(&state.text, "Red 1: check broken").contains(why), "{}", state.text);
+
+    // S4: the same check reported failing again opens a new red.
+    let answer = land63_report(&remote, "broken");
+    assert_eq!(answer["answer"]["answer"], "reported", "{answer}");
+    assert_eq!(answer["answer"]["red"], 2, "{answer}");
+
+    // S5: Ada claims red 2 and lands its fix, and a close of the fixed red changes nothing and names the landing.
+    let claimed = ada.ask_with("claim", "2");
+    assert_eq!(claimed.code, 0, "{}", claimed.text);
+    let folder = ada.start();
+    commit(&folder, "a.txt", "fixed\n");
+    let done = ada.ask("done");
+    assert_eq!(done.code, 0, "{}", done.text);
+    let landing = git(&remote.origin, &["rev-parse", "main"]);
+    let answer = close(2, "it was never real");
+    assert_eq!(answer["answer"]["answer"], "already_fixed", "{answer}");
+    assert_eq!(answer["answer"]["commit"], landing, "{answer}");
+    let kept = kept_reds(&remote);
+    assert_eq!(kept[1]["fixed"], landing, "{kept}");
+    assert!(kept[1]["closed_by"].is_null(), "{kept}");
+}
+
+#[test]
+fn land90_a_red_closed_as_false_is_open_no_more_sha1() {
+    land90_a_red_closed_as_false_is_open_no_more("sha1");
+}
+
+#[test]
+fn land90_a_red_closed_as_false_is_open_no_more_sha256() {
+    land90_a_red_closed_as_false_is_open_no_more("sha256");
 }
 
 // LAND-63 S5: a red whose claimer ends without a fix is open and unclaimed again, and the next claim wins.

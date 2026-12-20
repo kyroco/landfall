@@ -27,6 +27,8 @@ impl AgentMerge {
 
     /// Makes one copy ready at the shared branch's newest commit, so the first agent after a start finds it built.
     pub fn ready_ahead(&self) {
+        // The copy is made ready in the check agents' turn, so a check that comes meanwhile waits for it and builds no second copy.
+        let _turn = self.turn(None);
         let Ok(tip) = self.git.tip() else {
             return;
         };

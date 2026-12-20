@@ -35,7 +35,8 @@ CLI with no window (`claude -p --model haiku`), on your Mac:
 - A **check agent**, after every clean landing. It runs only the tests the
   change could break, or, when other work landed first, the tests the two
   could break together. If one fails, it reports a "red", and every agent
-  hears about it.
+  hears about it. One check agent runs at a time, so each finds the
+  database or cache the tests need still running.
 
 You approve nothing along the way. You see the landed work on the shared
 branch, as you see any commit.

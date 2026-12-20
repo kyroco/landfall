@@ -4,6 +4,8 @@
 
 Accepted, December 18, 2026 (LAND-77). Revises ADR-0034, Decision 2.
 
+Revised December 19, 2026 by ADR-0045: one check agent runs at a time, and a run that could not start is not reported as a failed test.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core is not touched; it already hands every clean landing to `LandingCheck`.

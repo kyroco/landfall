@@ -4,6 +4,8 @@
 
 Accepted, December 18, 2026 (LAND-56). Revises ADR-0039: the setup line is now learned or checked when the server starts, not at the first agent.
 
+Revised December 19, 2026 by ADR-0045: a check agent waits its turn for the kept copy, and one more copy is made only for a merge agent.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core is not touched.

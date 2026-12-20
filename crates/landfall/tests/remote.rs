@@ -1928,6 +1928,23 @@ fn says_when_a_newer_landfall_is_out(format: &str) {
     change(&one, "b.txt", "new\n");
     landed(remote.answer("claude/told", &hand_in(&one, "claude/told", vec![])));
 
+    // LAND-92 S1: a newer release whose version has a suffix, as a release candidate has, is named the same way.
+    let candidate = release_page(&remote, "99.0.0-rc1", &["v99.0.0-rc1"]);
+    let said = said_at_start(&mut remote, &candidate);
+    assert!(
+        said.contains("99.0.0-rc1") && said.contains(version) && said.contains(install),
+        "{said}"
+    );
+    // LAND-92 S2: an older release with a suffix is not newer, so nothing is said.
+    let older = release_page(&remote, "0.0.1-rc1", &["v0.0.1-rc1"]);
+    assert_eq!(said_at_start(&mut remote, &older), "");
+    // LAND-92 S3: while this Landfall is itself a release candidate, the same version with no suffix is newer than it.
+    if let Some((plain, _)) = version.split_once('-') {
+        let full = release_page(&remote, plain, &[&format!("v{plain}")]);
+        let said = said_at_start(&mut remote, &full);
+        assert!(said.contains(&format!("Landfall {plain} is out")), "{said}");
+    }
+
     // LAND-41 S3: the newest release is the one running, so nothing is said about it, whatever tags are pushed ahead of a release.
     let same = release_page(&remote, version, &[&format!("v{version}"), "v99.0.0"]);
     let said = said_at_start(&mut remote, &same);

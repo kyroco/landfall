@@ -26,6 +26,8 @@ use serde_json::Value;
 mod copies;
 mod setup;
 
+pub use setup::take_down;
+
 /// How long one merge or check agent may run before it is asked to stop, unless the owner sets another limit.
 const LIMIT: Duration = Duration::from_secs(600);
 /// How long an agent asked to stop is given to end, so what it started can clean up while its folder is still there.
@@ -117,6 +119,8 @@ pub struct AgentMerge {
     copies: Mutex<Vec<PathBuf>>,
     /// Held by the one check agent running now, so each check uses the kept copy, and what its setup brought up, again.
     checking: Mutex<()>,
+    /// Held while what the tests need is brought up, so two agents never run that line in the server's own folder at once.
+    bringing_up: Mutex<()>,
     /// How many times a check had started on a landing whose check never finished, read from its note when the server starts.
     started: Mutex<HashMap<String, u32>>,
 }
@@ -187,6 +191,7 @@ impl AgentMerge {
             setup: Mutex::default(),
             copies: Mutex::new(Self::kept_copies(&store)),
             checking: Mutex::default(),
+            bringing_up: Mutex::default(),
             started: Mutex::default(),
             store,
         }
@@ -332,7 +337,8 @@ impl AgentMerge {
             None,
         )
         .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))?;
-        let env = setup::run_setup(folder, line, self.limit)?;
+        let services = self.bring_up(&lead.onto)?;
+        let env = setup::run_setup(folder, line, self.limit, services.as_ref())?;
         // What the setup wrote is kept out of the merge's commit, since only the agent's combining lands.
         let made = git_run(
             folder_git(folder),
@@ -737,7 +743,8 @@ impl AgentMerge {
     ) -> Result<Option<(String, Vec<Red>)>, Attempt> {
         // The line is known by now, since the folder was chosen by it.
         let line = self.setup_line(landed);
-        let env = setup::run_setup(folder, &line, self.limit)?;
+        let services = self.bring_up(landed)?;
+        let env = setup::run_setup(folder, &line, self.limit, services.as_ref())?;
         // The agent is told how its folder was made ready, so it runs tests the same way and builds nothing again.
         let ready = if line.is_empty() {
             String::new()

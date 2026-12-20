@@ -1356,12 +1356,12 @@ fn a_repository_is_set_up_once_and_every_agent_starts_set_up(format: &str) {
     assert_eq!(learned(), 1, "{log}");
     assert_eq!(fs::read_to_string(&seen).unwrap(), "ready setup\n".repeat(4), "{log}");
 
-    // LAND-84 S3: a setup saved by a Landfall from before LAND-84 was learned without what the tests need running, so after a restart a setup agent is asked again.
+    // LAND-84 S3, LAND-91: a setup saved by an earlier Landfall has no line of its own for what the tests need running, so after a restart a setup agent is asked again.
     remote.stop();
     let saved = remote.server.join(".git/landfall/merge.git/landfall-setup.json");
     let before = fs::read_to_string(&saved).unwrap();
-    assert!(before.contains("with_what_tests_need"), "{before}");
-    fs::write(&saved, before.replace("with_what_tests_need", "runs_again")).unwrap();
+    assert!(before.contains("with_services_apart"), "{before}");
+    fs::write(&saved, before.replace("with_services_apart", "with_what_tests_need")).unwrap();
     remote.start();
     let log = checked(&remote, ["claude/old-one", "claude/old-two"], "the check agent ran good (passed)", 6);
     assert_eq!(learned(), 2, "{log}");
@@ -1404,21 +1404,32 @@ fn a_merge_or_check_agent_starts_in_a_copy_already_built(format: &str) {
         "while [ -e '{}' ]; do sleep 0.1; done\n\
          if grep -q '^<<<<<<<' a.txt; then printf 'one\\nTWELVE\\nthree\\n' > a.txt; fi\n\
          tagged() {{ git rev-parse -q --verify \"refs/tags/$1^{{commit}}\" || echo none; }}\n\
-         echo \"$(pwd) $(git rev-parse HEAD) $(tagged old-tag) $(tagged new-tag) $SET_UP_BY\" >> '{}'\n\
+         echo \"$(pwd) $(git rev-parse HEAD) $(tagged old-tag) $(tagged new-tag) ${{SERVICE:-none}} $SET_UP_BY\" >> '{}'\n\
          echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"tests_run\":[{{\"command\":\"good\",\"passed\":true}}],\"tests_in_repository\":1}},\"usage\":{{\"input_tokens\":10,\"output_tokens\":5,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}}}'",
         hold.display(),
         seen.display()
     ));
-    // The setup line builds only in a copy not built yet, into a folder git ignores, and counts each build; once landfall.toml changes, the repository needs no setup.
+    // The setup line builds only in a copy not built yet, into a folder git ignores, and counts each build; the line that brings up what the tests need, and the one that takes it down, each note the folder they ran in; once landfall.toml changes, the repository needs no setup.
+    let services = remote.place.join("services");
     fs::write(
         remote.place.join("setup-answers"),
         format!(
-            "{{\"setup\":\"mkdir built 2>/dev/null && echo built >> '{}'; export SET_UP_BY=setup\",\"read\":[\"landfall.toml\"]}}\n\
+            "{{\"setup\":\"mkdir built 2>/dev/null && echo built >> '{}'; export SET_UP_BY=setup\",\"up\":\"echo up $(pwd) >> '{s}'; export SERVICE=there\",\"down\":\"echo down $(pwd) >> '{s}'\",\"read\":[\"landfall.toml\"]}}\n\
              {{\"setup\":\"\",\"read\":[\"landfall.toml\"]}}\n",
-            builds.display()
+            builds.display(),
+            s = services.display()
         ),
     )
     .unwrap();
+    // Each line the services lines noted: up or down, and the folder.
+    let service_runs = || -> Vec<(String, String)> {
+        fs::read_to_string(&services)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .map(|(what, folder)| (what.to_string(), folder.to_string()))
+            .collect()
+    };
     let server_log = remote.place.join("server.log");
     let built = || {
         fs::read_to_string(&builds)
@@ -1458,7 +1469,14 @@ fn a_merge_or_check_agent_starts_in_a_copy_already_built(format: &str) {
     let one_landed = land(&remote, "claude/one", ".gitignore", "built/\n");
     let rows = noted(1);
     assert_eq!(rows[0][1], one_landed);
-    assert_eq!(rows[0][4], "setup");
+    assert_eq!(rows[0][5], "setup");
+    // LAND-91 S1 and S2: what the tests need was brought up in the server's own folder, never in an agent's, and the agent has the environment that left.
+    assert_eq!(rows[0][4], "there", "{rows:?}");
+    let runs = service_runs();
+    assert!(!runs.is_empty(), "nothing was brought up");
+    let own = runs[0].1.clone();
+    assert!(own.ends_with("merge.services"), "{runs:?}");
+    assert!(runs.iter().all(|(what, folder)| what == "up" && *folder == own), "{runs:?}");
     // LAND-88 S1: the check agent's folder has the remote's tag, as a person's clone has after a fetch, and no tag the remote lacks.
     assert_eq!(rows[0][2], first, "{rows:?}");
     assert_eq!(rows[0][3], "none", "{rows:?}");
@@ -1508,8 +1526,29 @@ fn a_merge_or_check_agent_starts_in_a_copy_already_built(format: &str) {
     let rows = noted(6);
     assert!(rows[..5].iter().any(|row| row[0] == rows[5][0]), "{rows:?}");
     assert_eq!(rows[5][1], eleven_landed);
-    assert_eq!(rows[5][4], "setup");
+    assert_eq!(rows[5][5], "setup");
     assert_eq!(built(), 1, "{rows:?}");
+
+    // LAND-91 S3 and S4: through a second check, a merge agent and a restart, it was only ever brought up in that one folder, and never taken down.
+    remote.stop();
+    remote.start();
+    polled(&server_log, "it was brought up again after the restart", || {
+        let log = fs::read_to_string(&server_log).ok()?;
+        (log.matches("made ready ahead of need").count() == 2).then_some(())
+    });
+    let runs = service_runs();
+    assert!(runs.iter().all(|(what, folder)| what == "up" && *folder == own), "{runs:?}");
+    // LAND-91 S5: the owner's stop takes it down, in that same folder.
+    remote.stop();
+    let stopped = Command::new(SERVER)
+        .arg("stop")
+        .current_dir(&remote.server)
+        .env("HOME", remote.place.join("home"))
+        .output()
+        .unwrap();
+    assert!(stopped.status.success(), "{}", String::from_utf8_lossy(&stopped.stderr));
+    assert_eq!(service_runs().last(), Some(&("down".to_string(), own.clone())));
+    remote.start();
 
     // LAND-56 S4: the repository now needs no setup, so after a restart the check agent starts in a plain folder, as before, and no built copy is left on the disk.
     land(&remote, "claude/eight", "landfall.toml", "[checks]\ngood = \"cat a.txt\"\n");
@@ -1522,7 +1561,9 @@ fn a_merge_or_check_agent_starts_in_a_copy_already_built(format: &str) {
     land(&remote, "claude/nine", "nine.txt", "nine\n");
     let rows = noted(8);
     assert!(rows[7][0].contains("landfall-check-"), "{rows:?}");
-    assert_eq!(rows[7].len(), 4, "{rows:?}");
+    assert_eq!(rows[7].len(), 5, "{rows:?}");
+    // LAND-91 S7: a repository that needs nothing running hands its agent nothing.
+    assert_eq!(rows[7][4], "none", "{rows:?}");
     assert_eq!(rows[7][2], first, "{rows:?}");
     assert_eq!(rows[7][3], later, "{rows:?}");
     assert_eq!(built(), 1, "{rows:?}");

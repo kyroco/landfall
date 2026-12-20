@@ -1,0 +1,7 @@
+Checked by Landfall's check agent after land-86 landed.
+Work: 043cbeeae2615c1436babc125fcee7d979beea0744d720510278a6f5eec74ffb
+Landed alone on: bc64c5e51ef7635cf24c8fe53b026bf6df940ebcff8186a4d773dcc05728a327
+Ran 3 of the 106 tests the agent counted in the repository (its own count, not checked by Landfall):
+cargo test -p landfall --locked --test remote a_repository_is_set_up_once_and_ev (passed)
+cargo test -p landfall --locked --test remote says_when_a_newer_landfall_is_out (passed)
+cargo test -p landfall --locked --test install (passed)

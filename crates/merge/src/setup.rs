@@ -15,8 +15,8 @@ use landfall_core::CommitId;
 use serde_json::{Map, Value};
 
 use super::{
-    AgentMerge, Attempt, FOLDERS, POLL, git_raw, git_run, git_text, lock, ran_past, run_agent,
-    stop, store_git,
+    AgentMerge, Attempt, FOLDERS, POLL, folder_git, git_raw, git_run, git_text, lock, ran_past,
+    run_agent, stop, store_git,
 };
 
 /// The environment a setup line left, handed to the agent that starts after it.
@@ -25,8 +25,8 @@ pub(crate) type Env = Vec<(OsString, OsString)>;
 /// The file in the store that keeps the setup line and the files it was learned from, so a restart need not ask again.
 const SAVED: &str = "landfall-setup.json";
 
-/// Marks a saved line as learned for kept folders with what the tests need running, so a line learned without either is learned again.
-const AGAIN: &str = "with_what_tests_need";
+/// Marks a saved setup as learned with lines of their own for what the tests need running, so one learned without them is learned again.
+const AGAIN: &str = "with_services_apart";
 
 /// How many of the last lines a failed setup printed are told to the owner.
 const TAIL_LINES: usize = 5;
@@ -52,13 +52,17 @@ const SETUP_ARGS: &[&str] = &[
     "--disallowedTools",
     "Bash(git push:*)",
     "--json-schema",
-    r#"{"type":"object","properties":{"setup":{"type":"string"},"read":{"type":"array","items":{"type":"string"}}},"required":["setup","read"]}"#,
+    r#"{"type":"object","properties":{"setup":{"type":"string"},"up":{"type":"string"},"down":{"type":"string"},"read":{"type":"array","items":{"type":"string"}}},"required":["setup","up","down","read"]}"#,
 ];
 
-const SETUP_PROMPT: &str = "You are Landfall's setup agent. Landfall starts its merge and check agents in folders like this one, a copy of the repository, and each must build and run tests the way this repository expects. A folder starts with nothing built. After an agent, Landfall keeps the folder, brings it to a newer commit with git reset and git clean, which keep every file git ignores, and runs the line again there before the next agent.\n\n\
-Find out from the repository itself how a fresh folder is made ready: read its instructions (such as README, CLAUDE.md, AGENTS.md and CONTRIBUTING), its tool version files, its settings and the scripts they name, for the tool versions it requires and where they are on this machine, the environment it sets, and what it fetches before a build. Find out too what its tests need running while they run, such as a database or a cache, and the repository's own way to bring that up when it is down and leave it running.\n\n\
-Then write one shell line that Landfall runs with sh in each folder before an agent starts, in a fresh folder and again in a folder it already set up, where it must succeed too and should redo only what changed. It may export environment variables, which the agent inherits, and fetch what the build needs. It also brings up what the tests need running, only when that is down, in the way that leaves it running for the next agent, and never takes it down or empties it. One agent at a time checks in a folder, so the next finds it still up. It must not run the tests, change or commit a tracked file, or push, and it should write only files git ignores. Join its commands with && so it stops at the first failure. Try the line twice in this folder, to see that it also succeeds the second time. If the repository needs no setup, the line is empty.\n\n\
-Report the line as `setup`, and as `read` the path, from the top of the repository, of each file in the repository you read to decide, since Landfall asks you again when one of them changes.\n";
+const SETUP_PROMPT: &str = "You are Landfall's setup agent. Landfall starts its merge and check agents in folders like this one, a copy of the repository, and each must build and run tests the way this repository expects. A folder starts with nothing built. After an agent, Landfall keeps the folder, brings it to a newer commit with git reset and git clean, which keep every file git ignores, and runs the setup line again there before the next agent.\n\n\
+Find out from the repository itself how a fresh folder is made ready: read its instructions (such as README, CLAUDE.md, AGENTS.md and CONTRIBUTING), its tool version files, its settings and the scripts they name, for the tool versions it requires and where they are on this machine, the environment it sets, and what it fetches before a build. Find out too what its tests need running while they run, such as a database or a cache, and the repository's own way to bring that up and to take it down.\n\n\
+Then write up to three shell lines, each run with sh, with its commands joined with && so it stops at the first failure.\n\n\
+`setup` makes a folder ready. Landfall runs it in each agent's folder before the agent starts, in a fresh folder and again in a folder it already set up, where it must succeed too and should redo only what changed. It may export environment variables, which the agent inherits, and fetch what the build needs. It must not start, stop or empty anything the tests need running, since that is not this folder's to own. If the repository needs no setup, it is empty.\n\n\
+`up` brings up what the tests need running, only when it is down, and leaves it running. Landfall runs it in one folder of its own, a copy of the repository whose path never changes, when the server starts and again before each agent, and never in an agent's folder. Whatever it exports, such as an address or a port, is handed to `setup` and to every agent, in every folder, so write it so that tests run from another folder reach what it brought up through that environment. If the tests need nothing running, it is empty.\n\n\
+`down` takes down what `up` brought up, and nothing else. Landfall runs it in that same folder of its own, only when the owner stops Landfall for this repository. If `up` is empty, it is empty.\n\n\
+None of the three may run the tests, change or commit a tracked file, or push, and each should write only files git ignores. Try `setup` twice in this folder, to see that it also succeeds the second time. Try `up` and then `down` here too, so that you know both work and nothing you started is left running when you end.\n\n\
+Report the lines as `setup`, `up` and `down`, and as `read` the path, from the top of the repository, of each file in the repository you read to decide, since Landfall asks you again when one of them changes.\n";
 
 impl AgentMerge {
     /// The setup line for agents at `at`, learned at the first need since the server started: kept from before when no file it was learned from changed at `at`, otherwise asked of a setup agent.
@@ -148,6 +152,14 @@ impl AgentMerge {
             .unwrap_or("")
             .trim()
             .to_string();
+        let line_of = |name: &str| {
+            out.and_then(|out| out.get(name))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        };
+        let (up, down) = (line_of("up"), line_of("down"));
         let read: Vec<String> = out
             .and_then(|out| out.get("read"))
             .and_then(Value::as_array)
@@ -162,7 +174,7 @@ impl AgentMerge {
             .iter()
             .map(|file| (file.clone(), Value::String(self.blob(at, file))))
             .collect();
-        let saved = serde_json::json!({ "setup": line, "read": blobs, AGAIN: true });
+        let saved = serde_json::json!({ "setup": line, "up": up, "down": down, "read": blobs, AGAIN: true });
         if std::fs::write(self.store.join(SAVED), saved.to_string()).is_err() {
             (self.say)(
                 "The setup could not be saved, so the server asks for it again when it starts again.",
@@ -184,7 +196,40 @@ impl AgentMerge {
                 "Landfall learned how a folder of this repository is made ready, `{line}`, from {from}."
             ));
         }
+        if !up.is_empty() {
+            (self.say)(&format!(
+                "Landfall learned how what this repository's tests need is brought up, `{up}`, and taken down, `{down}`."
+            ));
+        }
         line
+    }
+
+    /// Brings up, in the server's own folder, what the repository's tests need running, and hands back the environment that left, or nothing when the tests need nothing; called once the setup is known.
+    pub(crate) fn bring_up(&self, at: &CommitId) -> Result<Option<Env>, Attempt> {
+        let (up, _) = services(&self.store);
+        if up.is_empty() {
+            return Ok(None);
+        }
+        // One at a time, so a merge agent and a check agent never run the line in the folder at once.
+        let _one = lock(&self.bringing_up);
+        let folder = services_folder(&self.store);
+        let path = folder.to_string_lossy().into_owned();
+        // The folder never moves, so what the line names after its folder keeps one name; it is brought to the commit the agent works at, since the line runs the repository's own scripts.
+        let placed = if folder.join(".git").is_file() {
+            git_run(folder_git(&folder), &["reset", "-q", "--hard", &at.0], None)
+        } else {
+            let _ = std::fs::remove_dir_all(&folder);
+            let _ = git_raw(store_git(&self.store), &["worktree", "prune"], None);
+            git_run(
+                store_git(&self.store),
+                &["worktree", "add", "-q", "--detach", &path, &at.0],
+                None,
+            )
+        };
+        placed.map_err(|_| {
+            Attempt::Failed("the folder for what the tests need could not be made".to_string())
+        })?;
+        run_setup(&folder, &up, self.limit, None)
     }
 
     /// The id of `file` at `at`, or nothing when it is not there, so a file added later counts as a change.
@@ -197,14 +242,59 @@ impl AgentMerge {
     }
 }
 
-/// Runs `line` in `folder`, and hands back the environment it left, or why it failed with the end of what it printed.
+/// The folder of the server's own where what the tests need is brought up and taken down, beside the store.
+fn services_folder(store: &Path) -> std::path::PathBuf {
+    store.with_extension("services")
+}
+
+/// The saved lines that bring up and take down what the tests need, each empty when there is none.
+fn services(store: &Path) -> (String, String) {
+    let saved: Option<Value> = std::fs::read(store.join(SAVED))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    let line = |name: &str| {
+        saved
+            .as_ref()
+            .and_then(|saved| saved.get(name))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    (line("up"), line("down"))
+}
+
+/// Takes down what the tests of the repository whose store is `store` need running, with the line a setup agent learned, in the server's own folder: nothing when there is nothing to take down, or whether it worked.
+pub fn take_down(store: &Path) -> Option<Result<(), String>> {
+    let (_, down) = services(store);
+    let folder = services_folder(store);
+    if down.is_empty() || !folder.is_dir() {
+        return None;
+    }
+    Some(
+        run_setup(&folder, &down, TAKE_DOWN, None)
+            .map(|_| ())
+            .map_err(|attempt| match attempt {
+                Attempt::Failed(reason) => format!(
+                    "{reason}; take it down yourself with `{down}` in {}",
+                    folder.display()
+                ),
+                Attempt::Stop(fault) => fault.0,
+            }),
+    )
+}
+
+/// How long the line that takes things down may run when the owner stops Landfall.
+const TAKE_DOWN: Duration = Duration::from_secs(300);
+
+/// Runs `line` in `folder`, starting from the environment `base` when there is one, and hands back the environment it left, or why it failed with the end of what it printed.
 pub(crate) fn run_setup(
     folder: &Path,
     line: &str,
     limit: Duration,
+    base: Option<&Env>,
 ) -> Result<Option<Env>, Attempt> {
     if line.is_empty() {
-        return Ok(None);
+        return Ok(base.cloned());
     }
     let env_file = folder.with_extension("env");
     // The environment is written only when the line's last command succeeded, so a failed line leaves none.
@@ -212,7 +302,8 @@ pub(crate) fn run_setup(
         "landfall_env=$1\nexec 2>&1\n{line}\nlandfall_status=$?\n[ \"$landfall_status\" = 0 ] || exit \"$landfall_status\"\nenv -0 > \"$landfall_env\"\n"
     );
     let started = Instant::now();
-    let mut child = Command::new("sh")
+    let mut command = Command::new("sh");
+    command
         .arg("-c")
         .arg(&script)
         .arg("sh")
@@ -220,7 +311,9 @@ pub(crate) fn run_setup(
         .current_dir(folder)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    with_env(&mut command, base);
+    let mut child = command
         .spawn()
         .map_err(|_| Attempt::Failed(format!("its setup `{line}` could not start")))?;
     // What the line prints is read on its own thread, so a full pipe never holds it still.

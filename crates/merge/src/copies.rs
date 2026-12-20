@@ -39,6 +39,22 @@ impl AgentMerge {
             return;
         }
         let line = self.setup_line(&tip);
+        // What the tests need is brought up as the server starts, whether or not a folder needs any setup of its own.
+        let services = match self.bring_up(&tip) {
+            Ok(services) => services,
+            Err(Attempt::Failed(reason)) => {
+                (self.say)(&format!(
+                    "What this repository's tests need could not be brought up, since {reason}."
+                ));
+                None
+            }
+            Err(Attempt::Stop(_)) => None,
+        };
+        if services.is_some() {
+            (self.say)(
+                "What this repository's tests need is up, in the server's own folder, and stays up until landfall-server stop.",
+            );
+        }
         if line.is_empty() {
             return;
         }
@@ -52,7 +68,7 @@ impl AgentMerge {
                 return;
             }
         };
-        let ran = setup::run_setup(&folder, &line, self.limit);
+        let ran = setup::run_setup(&folder, &line, self.limit, services.as_ref());
         match &ran {
             Ok(_) => (self.say)(&format!(
                 "A copy of the repository was made ready ahead of need, in {} seconds.",

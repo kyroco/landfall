@@ -35,8 +35,9 @@ CLI with no window (`claude -p --model haiku`), on your Mac:
 - A **check agent**, after every clean landing. It runs only the tests the
   change could break, and, when other work landed first, the tests the two
   could break together too. If one fails, it reports a "red", and every agent
-  hears about it. One check agent runs at a time, so each finds the
-  database or cache the tests need still running.
+  hears about it. One check agent runs at a time, and the server keeps
+  one database or cache up for the tests, through restarts, until you
+  stop it.
 
 You approve nothing along the way. You see the landed work on the shared
 branch, as you see any commit.
@@ -59,7 +60,8 @@ branch, as you see any commit.
        landfall-server start --stay-up
 
    It keeps running, and starts again after the Mac restarts.
-   `landfall-server stop` stops it. Work lands on the branch `landing` if
+   `landfall-server stop` stops it, and takes down any database or cache it
+   brought up for the repository's tests. Work lands on the branch `landing` if
    your repository has one, or else on its default branch, such as `main`.
 
    To make the hand-in the only way onto that branch, give the server a

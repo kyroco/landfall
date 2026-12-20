@@ -92,7 +92,18 @@ fn main() -> ExitCode {
     let ended = match args.first().map(String::as_str) {
         // serve is the old name, kept so a launch agent written before 0.2.3 still starts.
         Some("start" | "serve") => serve(&args[1..]),
-        Some("stop") => place(&args[1..]).and_then(|place| stay_up::stop(&place)),
+        Some("stop") => place(&args[1..]).and_then(|place| {
+            let stopped = stay_up::stop(&place);
+            // Stop is the owner saying Landfall is done here, so what the tests needed running is taken down too, which a restart never does.
+            match landfall_merge::take_down(&place.data.join("merge.git")) {
+                Some(Ok(())) => println!("What this repository's tests needed running is taken down."),
+                Some(Err(why)) => println!(
+                    "What this repository's tests needed running could not be taken down: {why}."
+                ),
+                None => {}
+            }
+            stopped
+        }),
         Some("init") => init(&args[1..]),
         Some("--version" | "version") => {
             println!("landfall-server {}", env!("CARGO_PKG_VERSION"));

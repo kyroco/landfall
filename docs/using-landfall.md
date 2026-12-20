@@ -174,6 +174,11 @@ that prints the check names and a command that runs one. With no
 - `--stay-up` (Mac only) starts it in the background now and again after each
   restart, and writes what it says to `.git/landfall/server.log`.
   `landfall-server stop`, in the same clone, stops it for good.
+- When the repository's tests need something running, such as a database,
+  the server brings it up once, in a folder of its own
+  (`.git/landfall/merge.services`), and every merge or check agent uses
+  that one. A restart or an update leaves it running. `landfall-server stop`
+  takes it down, and says so (ADR-0050).
 - It works on SHA-1 and SHA-256 repositories alike, and needs git.
 
 Anyone who can push a branch to the repository can hand work in, and the

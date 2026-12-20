@@ -1,5 +1,7 @@
-Landfall's check of this landing has not finished.
-Agent: land-90
-Onto: bf04658241150cd2449cccffea44464f8297ca7ca5571ab1ad550a4be57237b3
+Checked by Landfall's check agent after land-90 landed.
 Work: b37b760b955b9d494c6c4cf28390c8cd6565b7060b1051f5806f610e87bacb86
-Started: 1
+Landed alone on: bf04658241150cd2449cccffea44464f8297ca7ca5571ab1ad550a4be57237b3
+Ran 3 of the 108 tests the agent counted in the repository (its own count, not checked by Landfall):
+cargo test -p landfall-core --locked (passed)
+cargo test -p landfall-news --locked (passed)
+cargo test -p landfall --locked (passed)

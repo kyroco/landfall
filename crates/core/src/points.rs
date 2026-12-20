@@ -185,6 +185,10 @@ pub trait GitWork: Send + Sync {
     fn notes(&self) -> Result<Option<CommitId>, Fault> {
         Ok(None)
     }
+    /// Every note Landfall keeps, as the commit it is on and its text.
+    fn noted(&self) -> Result<Vec<(CommitId, String)>, Fault> {
+        Ok(Vec::new())
+    }
 }
 
 /// Keeping the results of checks. The only part that touches where results are kept.
@@ -288,6 +292,12 @@ pub trait LandingCheck: Send + Sync {
         landed: &CommitId,
         report: &dyn Fn(Red) -> Result<KeptRed, Fault>,
     ) -> Result<(), Fault>;
+    /// Notes on `landed` that a merge agent combined `agent`'s work, so it is not checked again.
+    fn combined(&self, _agent: &AgentName, _landed: &CommitId) {}
+    /// The landings whose check was started or waiting and never finished, each as its agent, the shared commit it landed on, its work and its landing, for the flow to hand back to `check`.
+    fn unfinished(&self) -> Vec<(AgentName, CommitId, CommitId, CommitId)> {
+        Vec::new()
+    }
 }
 
 /// Keeping each agent's news until the agent next asks for anything.

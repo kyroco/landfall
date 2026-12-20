@@ -28,7 +28,7 @@ impl AgentMerge {
     /// Makes one copy ready at the shared branch's newest commit, so the first agent after a start finds it built.
     pub fn ready_ahead(&self) {
         // The copy is made ready in the check agents' turn, so a check that comes meanwhile waits for it and builds no second copy.
-        let _turn = self.turn(None);
+        let _turn = self.turn(None, || {});
         let Ok(tip) = self.git.tip() else {
             return;
         };
@@ -78,7 +78,13 @@ impl AgentMerge {
         let number = FOLDERS.fetch_add(1, Ordering::Relaxed);
         let pid = std::process::id();
         if line.is_empty() {
-            let folder = std::env::temp_dir().join(format!("landfall-{kind}-{pid}-{number}"));
+            // A server that was stopped during a check leaves its folder behind, and a later one can get the same process id, so a name in use is passed over.
+            let mut number = number;
+            let named = |number: usize| std::env::temp_dir().join(format!("landfall-{kind}-{pid}-{number}"));
+            while named(number).exists() {
+                number = FOLDERS.fetch_add(1, Ordering::Relaxed);
+            }
+            let folder = named(number);
             return self.add(&folder, at).map(|_| folder);
         }
         let kept = lock(&self.copies).pop();

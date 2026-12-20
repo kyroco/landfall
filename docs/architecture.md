@@ -38,7 +38,10 @@ Decisions are in `docs/adr`. Written December 7, 2026 for LAND-1.
    check agent for every such landing, one at a time (ADR-0045). It runs only the tests the change
    could break, and, when work landed since the hand-in's base, the tests the
    two changes could break together too, and its record becomes a git note on
-   the landing commit, on `refs/notes/landfall` (ADR-0034, ADR-0042, ADR-0046). An
+   the landing commit, on `refs/notes/landfall` (ADR-0034, ADR-0042, ADR-0046). A
+   landing that is not checked gets a note saying so and why, and a check the
+   server stopped before it finished is found by its landing's note when the
+   server starts and run again, at most twice (ADR-0047). An
    agent stopped at its time limit still gets a note saying what it ran and
    what it picked and did not run, and each test it saw fail is a red. Each test
    it found failing is kept as a red through the call the flow hands it, the

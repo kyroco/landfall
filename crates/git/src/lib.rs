@@ -399,6 +399,32 @@ impl GitWork for Git {
         let repo = self.repo();
         Ok(notes_tip(&repo)?.map(|tip| CommitId(tip.to_string())))
     }
+
+    fn noted(&self) -> Result<Vec<(CommitId, String)>, Fault> {
+        let repo = self.repo();
+        let Some(tip) = notes_tip(&repo)? else {
+            return Ok(Vec::new());
+        };
+        let tree = repo
+            .find_commit(tip)
+            .map_err(fault("read the notes"))?
+            .tree()
+            .map_err(fault("read the notes"))?;
+        let mut noted = Vec::new();
+        for entry in tree.iter() {
+            let entry = entry.map_err(fault("read the notes"))?;
+            // Each note is a file named by the commit it is on.
+            if !entry.mode().is_blob() {
+                continue;
+            }
+            let text = entry.object().map_err(fault("read a note"))?;
+            noted.push((
+                CommitId(entry.filename().to_string()),
+                String::from_utf8_lossy(&text.data).into_owned(),
+            ));
+        }
+        Ok(noted)
+    }
 }
 
 /// The commit Landfall's notes ref points to, read by one name so every call finds the same newest notes.

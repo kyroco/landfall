@@ -451,15 +451,29 @@ impl Flow {
         // The landing stands even when the news desk cannot mark the red it fixed.
         let _ = self.parts.news.fix_reds(&agent, &landed);
         self.tell_if_waiting(&agent, News::Landed(landed.clone()));
-        if !by_agent {
-            let checker = self.parts.checker.clone();
-            let news = self.parts.news.clone();
-            // The check runs on a thread of its own, so no landing waits for it.
-            std::thread::spawn(move || {
-                let report = |red: Red| keep_red(&*news, red);
-                // The check part logs its own failures, since the core keeps no log.
-                let _ = checker.check(&agent, &onto, &work, &landed, &report);
-            });
+        if by_agent {
+            // A combined landing is not checked again, and its note says so.
+            self.parts.checker.combined(&agent, &landed);
+        } else {
+            self.start_check(agent, onto, work, landed);
+        }
+    }
+
+    /// Hands a landing to the landing check on a thread of its own, so no landing waits for it.
+    fn start_check(&self, agent: AgentName, onto: CommitId, work: CommitId, landed: CommitId) {
+        let checker = self.parts.checker.clone();
+        let news = self.parts.news.clone();
+        std::thread::spawn(move || {
+            let report = |red: Red| keep_red(&*news, red);
+            // The check part logs its own failures, since the core keeps no log.
+            let _ = checker.check(&agent, &onto, &work, &landed, &report);
+        });
+    }
+
+    /// Hands back to the landing check every landing whose check never finished, for the server to call once when it starts.
+    pub fn check_unfinished(&self) {
+        for (agent, onto, work, landed) in self.parts.checker.unfinished() {
+            self.start_check(agent, onto, work, landed);
         }
     }
 

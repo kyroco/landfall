@@ -8,6 +8,8 @@ Revised December 13, 2026 by ADR-0035 (LAND-58): Decision 8 now reports each fai
 
 Revised December 18, 2026 by ADR-0042 (LAND-77): Decision 2 no longer holds. Every clean landing gets one check agent, and one that landed alone is told about its one change.
 
+Revised December 19, 2026 by ADR-0046 (LAND-85): the agent on new work also runs the tests the work's own change could break.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core gains one point, `LandingCheck`, and two calls on `GitWork`, `note` and `notes`; it names no part and uses Rust's standard library alone.

@@ -36,9 +36,9 @@ The README gets you from nothing to a first landing. This page has the rest.
    state`, `wait` or `stop` reads the answer once it comes.
 7. When the work landed by a clean merge, the server then starts one check
    agent, `claude` on Haiku at high effort, in a folder of its own. Nobody
-   waits for it. It runs tests only, never lint or format: when the work
-   landed alone, the tests the change could break, and when other work
-   landed since its base, the tests the two changes could break together. A
+   waits for it. It runs tests only, never lint or format: the tests the
+   change could break, and when other work landed since its base, the tests
+   the two changes could break together too. A
    change no test can be affected by, such as a document, runs none. Its
    record (each test it ran, passed or failed, out of the tests it counted
    in the repository) becomes a note on the landing commit, on

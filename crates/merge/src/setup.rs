@@ -100,9 +100,15 @@ impl AgentMerge {
 
     /// Runs a setup agent at `at`, saves the line it wrote with the files it read, and hands back the line, or no line when it failed.
     fn learn_setup(&self, at: &CommitId) -> String {
-        let number = FOLDERS.fetch_add(1, Ordering::Relaxed);
-        let folder =
-            std::env::temp_dir().join(format!("landfall-setup-{}-{number}", std::process::id()));
+        // A server ended while its setup agent ran leaves that folder behind, and a later one can get the same process id, so a name in use is passed over.
+        let named = || {
+            let number = FOLDERS.fetch_add(1, Ordering::Relaxed);
+            std::env::temp_dir().join(format!("landfall-setup-{}-{number}", std::process::id()))
+        };
+        let mut folder = named();
+        while folder.exists() {
+            folder = named();
+        }
         let path = folder.to_string_lossy().into_owned();
         (self.say)(
             "A setup agent started, to learn how a folder of this repository is made ready.",

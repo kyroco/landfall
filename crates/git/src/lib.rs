@@ -400,6 +400,24 @@ impl GitWork for Git {
         Ok(notes_tip(&repo)?.map(|tip| CommitId(tip.to_string())))
     }
 
+    fn tags(&self) -> Result<Vec<(String, CommitId)>, Fault> {
+        let repo = self.repo();
+        let refs = repo.references().map_err(fault("read the tags"))?;
+        let mut tags = Vec::new();
+        for tag in refs.tags().map_err(fault("read the tags"))? {
+            let Ok(mut tag) = tag else {
+                continue;
+            };
+            let name = tag.name().shorten().to_string();
+            // A tag of something that is not a commit names nothing a folder can be at.
+            let Ok(commit) = tag.peel_to_commit() else {
+                continue;
+            };
+            tags.push((name, CommitId(commit.id.to_string())));
+        }
+        Ok(tags)
+    }
+
     fn noted(&self) -> Result<Vec<(CommitId, String)>, Fault> {
         let repo = self.repo();
         let Some(tip) = notes_tip(&repo)? else {

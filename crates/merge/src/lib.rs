@@ -238,7 +238,33 @@ impl AgentMerge {
             let pack = self.git.pack(work, Some(onto))?;
             index_pack(&self.store, &pack)?;
         }
+        self.bring_tags();
         Ok(())
+    }
+
+    /// Gives the store each tag of the repository whose commit it holds, so a test that reads a tag finds it as in a person's clone.
+    fn bring_tags(&self) {
+        let Ok(tags) = self.git.tags() else {
+            return;
+        };
+        let have = git_text(
+            store_git(&self.store),
+            &["for-each-ref", "--format=%(refname:short) %(objectname)", "refs/tags"],
+        )
+        .unwrap_or_default();
+        for (name, commit) in tags {
+            if have.lines().any(|line| line == format!("{name} {}", commit.0)) {
+                continue;
+            }
+            // A tag outside the shared branch's history names a commit the store was never given.
+            if holds(&self.store, &commit).unwrap_or(false) {
+                let _ = git_run(
+                    store_git(&self.store),
+                    &["update-ref", &format!("refs/tags/{name}"), &commit.0],
+                    None,
+                );
+            }
+        }
     }
 
     /// Runs the merge agent at most twice, and hands back the combined commit, or the fault that says why it did not land.

@@ -189,6 +189,10 @@ pub trait GitWork: Send + Sync {
     fn noted(&self) -> Result<Vec<(CommitId, String)>, Fault> {
         Ok(Vec::new())
     }
+    /// Every tag the repository has that names a commit, as the tag's name and that commit.
+    fn tags(&self) -> Result<Vec<(String, CommitId)>, Fault> {
+        Ok(Vec::new())
+    }
 }
 
 /// Keeping the results of checks. The only part that touches where results are kept.

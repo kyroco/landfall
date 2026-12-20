@@ -376,6 +376,12 @@ fn serve(args: &[String]) -> Result<(), String> {
         .map_err(|f| f.0)
 }
 
+/// Every tag of the remote, taken as the remote has it, so the server's copy and each agent's folder have the tags a person's clone has.
+const TAGS: &str = "+refs/tags/*:refs/tags/*";
+
+/// Has git finish its own upkeep before a fetch returns, since upkeep left running in the background can hold the lock on packed refs just as the server moves the shared branch (LAND-87).
+const UPKEEP: [&str; 4] = ["-c", "maintenance.autoDetach=false", "-c", "gc.autoDetach=false"];
+
 /// The server's own bare copy of the repository in the data folder. It takes
 /// its files from the clone the first time, but its shared branch only from
 /// the remote, so the only commits it holds that the remote lacks are its own
@@ -423,7 +429,7 @@ fn copy(
         // The clone's own shared branch may hold commits nobody handed in, so the remote's replaces it.
         git(
             &new,
-            &["fetch", "--quiet", url, &format!("+{shared}:{shared}")],
+            &[UPKEEP[0], UPKEEP[1], UPKEEP[2], UPKEEP[3], "fetch", "--quiet", url, &format!("+{shared}:{shared}"), TAGS],
             ssh,
         )
         .map_err(unreached)?;
@@ -440,13 +446,13 @@ fn copy(
         // A branch the copy has never had is made as a clone would have made it.
         git(
             &copy,
-            &["fetch", "--quiet", url, &format!("{shared}:{shared}")],
+            &[UPKEEP[0], UPKEEP[1], UPKEEP[2], UPKEEP[3], "fetch", "--quiet", url, &format!("{shared}:{shared}"), TAGS],
             ssh,
         )
         .map_err(unreached)?;
         return open(&copy);
     };
-    git(&copy, &["fetch", "--quiet", url, &shared], ssh).map_err(unreached)?;
+    git(&copy, &[UPKEEP[0], UPKEEP[1], UPKEEP[2], UPKEEP[3], "fetch", "--quiet", url, &shared, TAGS], ssh).map_err(unreached)?;
     let faulted =
         |f: landfall_core::Fault| format!("Could not read Landfall's copy ({f}); {again}.");
     if repo.holds(&tip, &theirs).map_err(faulted)? {

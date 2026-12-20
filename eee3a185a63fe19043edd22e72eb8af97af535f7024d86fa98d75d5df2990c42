@@ -1,0 +1,6 @@
+Checked by Landfall's check agent after land-84 landed.
+Work: 52517954148157c200249db7c33a98ead1ee7e172dcdb6034c2564130678ed31
+Landed alone on: 7cf2e1771e18a5747937c4184450f095f3b0932d7292d0fae4f246f6fa42b42d
+Ran 2 of the 102 tests the agent counted in the repository (its own count, not checked by Landfall):
+cargo test -p landfall --test remote --locked (passed)
+cargo test -p landfall --test branch --locked (failed)

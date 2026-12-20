@@ -393,6 +393,30 @@ const TAGS: &str = "+refs/tags/*:refs/tags/*";
 /// Has git finish its own upkeep before a fetch returns, since upkeep left running in the background can hold the lock on packed refs just as the server moves the shared branch (LAND-87).
 const UPKEEP: [&str; 4] = ["-c", "maintenance.autoDetach=false", "-c", "gc.autoDetach=false"];
 
+/// Takes away every lock file under `folder`, and says how many there were.
+fn unlock(folder: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|entry| {
+            let path = entry.path();
+            if path.is_dir() {
+                unlock(&path)
+            } else {
+                unlock_file(&path)
+            }
+        })
+        .sum()
+}
+
+/// Takes `file` away when it is a lock file, and says whether one was taken.
+fn unlock_file(file: &Path) -> usize {
+    let lock = file.extension().is_some_and(|ending| ending == "lock");
+    usize::from(lock && std::fs::remove_file(file).is_ok())
+}
+
 /// The server's own bare copy of the repository in the data folder. It takes
 /// its files from the clone the first time, but its shared branch only from
 /// the remote, so the only commits it holds that the remote lacks are its own
@@ -418,6 +442,13 @@ fn copy(
             "Could not read the branch {branch} from {name} ({e}); check this machine's network and git sign-in, and that {name} has {branch}, {again}."
         )
     };
+    // Only this server writes in its copy, so a lock file found there as it starts was left by one ended in the middle of a write, and would refuse every landing and note from now on.
+    let left = unlock(&copy.join("refs")) + unlock_file(&copy.join("packed-refs.lock"));
+    if left > 0 {
+        landfall_door::remote::say(&format!(
+            "Landfall took away {left} lock files that a server ended in the middle of a write had left in its copy of the repository."
+        ));
+    }
     let listed = git(place.folder(), &["ls-remote", url, &shared], ssh).map_err(unreached)?;
     let theirs = listed
         .lines()

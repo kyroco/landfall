@@ -23,10 +23,25 @@ pub fn at_start(program: &str, say: fn(&str)) {
     }
 }
 
-fn version(text: &str) -> Option<(u64, u64, u64)> {
-    let mut parts = text.split('.').map(|part| part.parse::<u64>().ok());
-    let found = (parts.next()??, parts.next()??, parts.next()??);
-    parts.next().is_none().then_some(found)
+/// A version in the order releases come out: its three numbers, then a release candidate before the release with no suffix, then candidates by the number their suffix ends with.
+fn version(text: &str) -> Option<(u64, u64, u64, bool, u64)> {
+    let (numbers, suffix) = match text.split_once('-') {
+        Some((numbers, suffix)) => (numbers, Some(suffix)),
+        None => (text, None),
+    };
+    let mut parts = numbers.split('.').map(|part| part.parse::<u64>().ok());
+    let (major, minor, patch) = (parts.next()??, parts.next()??, parts.next()??);
+    if parts.next().is_some() {
+        return None;
+    }
+    let (finished, nth) = match suffix {
+        None => (true, 0),
+        Some(suffix) => {
+            let digits = suffix.trim_start_matches(|letter: char| !letter.is_ascii_digit());
+            (false, digits.parse().unwrap_or(0))
+        }
+    };
+    Some((major, minor, patch, finished, nth))
 }
 
 fn newer(program: &str) -> Option<String> {

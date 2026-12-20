@@ -589,9 +589,13 @@ fn lands_and_answers_on_the_remote(format: &str) {
     let after = remote.agent("claude/after");
     change(&after, "c.txt", "after\n");
     let after_landed = landed(remote.answer("claude/after", &hand_in(&after, "claude/after", vec![])));
-    // LAND-77 S5: the stand-in claude is not signed in, so every landing stands and none is checked or noted.
+    // LAND-77 S5, LAND-86 S4: the stand-in claude is not signed in, so every landing stands, none is checked, and each one's note says it was not checked.
+    let server_log = remote.place.join("server.log");
     for landing in [&commit, &bad_landed, &after_landed] {
-        assert!(note_on(&remote.github, landing).is_none());
+        let note = polled(&server_log, "the landing's note said it was not checked", || {
+            note_on(&remote.github, landing)
+        });
+        assert!(note.starts_with(NOT_CHECKED), "{note}");
     }
 }
 
@@ -811,7 +815,9 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
     polled(&server_log, "six's landing got its note", || {
         note_on(&remote.github, &six_landed)
     });
-    assert!(note_on(&remote.github, &commit).is_none());
+    // LAND-86 S2: the combined landing's note says a merge agent combined it, so it was not checked again.
+    let note = note_on(&remote.github, &commit).expect("the combined landing has no note");
+    assert!(note.starts_with(NOT_CHECKED) && note.contains("merge agent"), "{note}");
     // One merge agent started for the clash, and it was the only one: the landing that came while it worked did not start another.
     let starts = fs::read_to_string(remote.place.join("agent-starts")).unwrap_or_default();
     let mut started: Vec<&str> = starts.lines().collect();
@@ -854,12 +860,17 @@ fn a_merge_agent_that_fails_twice_needs_a_person(format: &str) {
     let three = remote.agent("claude/three");
     let five = remote.agent("claude/five");
     change(&two, "a.txt", "one\nTWO\nthree\n");
-    landed(remote.answer("claude/two", &hand_in(&two, "claude/two", vec![])));
+    let two_landed = landed(remote.answer("claude/two", &hand_in(&two, "claude/two", vec![])));
     // Two landed alone, so its check agent runs first, and fails as every start of this stand-in does.
     waited_for(
         &remote.place.join("server.log"),
         "claude/two: the check agent failed",
     );
+    // LAND-86 S1: a landing whose check agent failed gets a note saying it was not checked.
+    let note = polled(&remote.place.join("server.log"), "two's note said it was not checked", || {
+        note_on(&remote.github, &two_landed)
+    });
+    assert!(note.starts_with(NOT_CHECKED) && note.contains("failed"), "{note}");
     change(&three, "a.txt", "one\n2\nthree\n");
     let handed_three = hand_in(&three, "claude/three", vec![]);
     waited_for(&starts, "claude/two\nclaude/three\nclaude/three");
@@ -1078,6 +1089,11 @@ fn every_clean_landing_gets_one_check_agent(format: &str) {
     let shared = landed(remote.answer("claude/eight", &handed));
     started("claude/eight");
     assert!(note_on(&remote.github, &shared).is_none());
+    // LAND-86: while its check runs, the landing's note says the check has not finished.
+    let unfinished = polled(&server_log, "the landing's note said its check has not finished", || {
+        any_note_on(&remote.github, &shared)
+    });
+    assert!(unfinished.starts_with(UNFINISHED), "{unfinished}");
     go("claude/eight");
     let note = polled(&server_log, "the landing got its note", || {
         note_on(&remote.github, &shared)
@@ -1490,6 +1506,89 @@ fn a_merge_or_check_agent_starts_in_a_copy_already_built_sha1() {
 #[test]
 fn a_merge_or_check_agent_starts_in_a_copy_already_built_sha256() {
     a_merge_or_check_agent_starts_in_a_copy_already_built("sha256");
+}
+
+fn a_check_the_server_stopped_before_it_finished_is_run_again(format: &str) {
+    let mut remote = Remote::new(format);
+    // Each stand-in check agent waits for its own go file, then answers that it ran no test.
+    let place = remote.place.clone();
+    remote.merge_agent(&format!(
+        "who=$(printf '%s\\n' \"$asked\" | grep -o 'claude/[a-z-]*' | head -n 1 | tr / -)\n\
+         while [ ! -e '{p}/go-'$who ]; do sleep 0.1; done\n\
+         echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"tests_run\":[],\"tests_in_repository\":3}},\"usage\":{{\"input_tokens\":10,\"output_tokens\":5,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}}}'",
+        p = place.display()
+    ));
+    let go = |branch: &str| fs::write(place.join(format!("go-{}", branch.replace('/', "-"))), "").unwrap();
+    let server_log = remote.place.join("server.log");
+    let github = remote.github.clone();
+    let starts = remote.place.join("agent-starts");
+    let started = |branch: &str, times: usize| {
+        polled(&server_log, "the check agent started", || {
+            let said = fs::read_to_string(&starts).ok()?;
+            (said.lines().filter(|line| *line == branch).count() == times).then_some(())
+        })
+    };
+    let land = |remote: &Remote, name: &str| {
+        let folder = remote.agent(name);
+        change(&folder, &format!("{}.txt", name.replace('/', "-")), "new\n");
+        landed(remote.answer(name, &hand_in(&folder, name, vec![])))
+    };
+    let unfinished = |commit: &str| {
+        polled(&server_log, "the note said the check has not finished", || {
+            any_note_on(&github, commit).filter(|note| note.starts_with(UNFINISHED))
+        })
+    };
+
+    // LAND-86 S3: one's check agent is running and two's waits its turn when the server stops, so neither landing has a finished note.
+    remote.start();
+    let one_landed = land(&remote, "claude/one");
+    started("claude/one", 1);
+    let two_landed = land(&remote, "claude/two");
+    unfinished(&one_landed);
+    unfinished(&two_landed);
+    remote.stop();
+    assert!(note_on(&github, &one_landed).is_none());
+    assert!(note_on(&github, &two_landed).is_none());
+
+    // When it starts again, both checks are run again with no new hand-in, and each landing gets its finished note.
+    remote.start();
+    go("claude/one");
+    go("claude/two");
+    started("claude/one", 2);
+    started("claude/two", 1);
+    for landing in [&one_landed, &two_landed] {
+        let note = polled(&server_log, "the landing got its finished note", || {
+            note_on(&github, landing)
+        });
+        assert!(note.starts_with("Checked by Landfall's check agent"), "{note}");
+    }
+
+    // A check the server stopped during twice is not started a third time, and its landing's note says it was not checked.
+    let three_landed = land(&remote, "claude/three");
+    started("claude/three", 1);
+    unfinished(&three_landed);
+    remote.stop();
+    remote.start();
+    started("claude/three", 2);
+    remote.stop();
+    remote.start();
+    let note = polled(&server_log, "three's note said it was not checked", || {
+        note_on(&github, &three_landed)
+    });
+    assert!(note.starts_with(NOT_CHECKED) && note.contains("stopped"), "{note}");
+    started("claude/three", 2);
+    // The stand-in agents the stopped servers left behind are let go, so none outlives the test.
+    go("claude/three");
+}
+
+#[test]
+fn a_check_the_server_stopped_before_it_finished_is_run_again_sha1() {
+    a_check_the_server_stopped_before_it_finished_is_run_again("sha1");
+}
+
+#[test]
+fn a_check_the_server_stopped_before_it_finished_is_run_again_sha256() {
+    a_check_the_server_stopped_before_it_finished_is_run_again("sha256");
 }
 
 fn an_agent_past_its_limit_is_asked_to_stop_and_cleans_up_first(format: &str) {
@@ -1914,8 +2013,19 @@ fn polled<T>(server_log: &Path, what: &str, mut look: impl FnMut() -> Option<T>)
     }
 }
 
-/// The note on the remote's landing commit `commit`, if the remote has one.
+/// The note a finished check, or a landing that was not checked, left on the remote's landing commit `commit`: none while the remote has no note there or only the one that says its check has not finished.
 fn note_on(github: &Path, commit: &str) -> Option<String> {
+    any_note_on(github, commit).filter(|note| !note.starts_with(UNFINISHED))
+}
+
+/// How the note of a landing whose check has not finished starts.
+const UNFINISHED: &str = "Landfall's check of this landing has not finished.";
+
+/// How the note of a landing that was not checked starts.
+const NOT_CHECKED: &str = "Not checked by Landfall after ";
+
+/// The note on the remote's landing commit `commit`, whatever it says, if the remote has one.
+fn any_note_on(github: &Path, commit: &str) -> Option<String> {
     let out = Command::new("git")
         .arg("-C")
         .arg(github)

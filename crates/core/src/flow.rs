@@ -220,6 +220,14 @@ impl Flow {
         keep_red(&*self.parts.news, red)
     }
 
+    /// Closes red `number` as false for `by`, with the reason `why`, and hands the red back as it is after, so the asker sees whether it was open.
+    pub fn close_red(&self, by: &AgentName, number: u64, why: &str) -> Result<KeptRed, Fault> {
+        self.parts
+            .news
+            .close_red(number, by, why)?
+            .ok_or_else(|| Fault(format!("there is no red {number}")))
+    }
+
     /// Gives red `number` to `agent` when nobody holds it and it is not fixed, and hands the red back as it is after, so the asker sees whether it won.
     pub fn claim_red(&self, agent: &AgentName, number: u64) -> Result<KeptRed, Fault> {
         self.parts

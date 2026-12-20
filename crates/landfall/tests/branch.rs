@@ -1203,6 +1203,8 @@ fn owner_says(remote: &Remote, branch: &str, subject: &str, body: &str) -> serde
     if !owner.exists() {
         git(&remote.place, &["clone", "-q", "origin", "owner"]);
     }
+    // The owner's clone may be older than the shared branch, so it takes the newest commits first.
+    git(&owner, &["fetch", "-q", "origin"]);
     let main = git(&remote.origin, &["rev-parse", "main"]);
     let report = git(
         &owner,

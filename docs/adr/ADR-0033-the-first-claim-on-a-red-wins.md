@@ -4,6 +4,8 @@
 
 Accepted, December 13, 2026 (LAND-63). Builds on ADR-0031. Decision 7, the release, added the same evening on Robert's answer, and decision 8, the claim travels with the fix, on his answer about 9:00 PM Eastern.
 
+Built on December 20, 2026 by ADR-0049 (LAND-90): a red can also be closed as false, and a claim on a closed red is answered with who closed it and why.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core gains `Flow::claim_red`, and `KeptRed` gains who holds it and the landing that fixed it; it names no part and uses Rust's standard library alone.

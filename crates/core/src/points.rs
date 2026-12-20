@@ -140,6 +140,8 @@ pub struct KeptRed {
     pub claimed: Option<AgentName>,
     /// The landing that fixed this red, once one has.
     pub fixed: Option<CommitId>,
+    /// Who closed this red as false and why, once someone has.
+    pub closed: Option<(AgentName, String)>,
 }
 
 /// A part could not do its job. The words say why, and never hold a token or
@@ -324,6 +326,12 @@ pub trait NewsDesk: Send + Sync {
     /// hands back the red as it is after that; `None` when no red has that number.
     fn claim_red(&self, _number: u64, _agent: &AgentName) -> Result<Option<KeptRed>, Fault> {
         // Only a news desk that keeps reds can hand one out.
+        Err(Fault("this news desk keeps no reds".to_string()))
+    }
+    /// Closes red `number` as false for `by` with the reason `why`, when it is open, so nobody holds it and it is open no more, and
+    /// hands back the red as it is after that; `None` when no red has that number.
+    fn close_red(&self, _number: u64, _by: &AgentName, _why: &str) -> Result<Option<KeptRed>, Fault> {
+        // Only a news desk that keeps reds can close one.
         Err(Fault("this news desk keeps no reds".to_string()))
     }
     /// Marks every red `agent` holds that is not fixed yet as fixed by the landing `commit`.

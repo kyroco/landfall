@@ -553,7 +553,7 @@ impl NewsDesk for StandInNews {
         let mut reds = lock(&self.reds);
         if let Some(open) = reds
             .iter_mut()
-            .find(|kept| kept.red.check == red.check && kept.fixed.is_none())
+            .find(|kept| kept.red.check == red.check && kept.fixed.is_none() && kept.closed.is_none())
         {
             // A later failure of the same check adds its landings and what it printed to the open red.
             for landing in red.landings {
@@ -572,6 +572,7 @@ impl NewsDesk for StandInNews {
             red,
             claimed: None,
             fixed: None,
+            closed: None,
         };
         reds.push(kept.clone());
         Ok(kept)
@@ -586,8 +587,20 @@ impl NewsDesk for StandInNews {
         let Some(kept) = reds.iter_mut().find(|kept| kept.number == number) else {
             return Ok(None);
         };
-        if kept.claimed.is_none() && kept.fixed.is_none() {
+        if kept.claimed.is_none() && kept.fixed.is_none() && kept.closed.is_none() {
             kept.claimed = Some(agent.clone());
+        }
+        Ok(Some(kept.clone()))
+    }
+
+    fn close_red(&self, number: u64, by: &AgentName, why: &str) -> Result<Option<KeptRed>, Fault> {
+        let mut reds = lock(&self.reds);
+        let Some(kept) = reds.iter_mut().find(|kept| kept.number == number) else {
+            return Ok(None);
+        };
+        if kept.fixed.is_none() && kept.closed.is_none() {
+            kept.claimed = None;
+            kept.closed = Some((by.clone(), why.to_string()));
         }
         Ok(Some(kept.clone()))
     }

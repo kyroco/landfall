@@ -1316,9 +1316,10 @@ fn a_repository_is_set_up_once_and_every_agent_starts_set_up(format: &str) {
         // Each of the two landings starts a check agent, one landing alone and one on new work.
         change(&two, &format!("{}.txt", names[1].replace('/', "-")), "two\n");
         landed(remote.answer(names[1], &hand_in(&two, names[1], vec![])));
+        // The second landing's check can end before this first look, so the count is at least `times`, never exactly it.
         polled(&server_log, said, || {
             let log = fs::read_to_string(&server_log).ok()?;
-            (log.matches(said).count() == times).then_some(log)
+            (log.matches(said).count() >= times).then_some(log)
         })
     };
 

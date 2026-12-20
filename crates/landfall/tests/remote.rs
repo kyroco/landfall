@@ -1624,7 +1624,13 @@ fn a_check_the_server_stopped_before_it_finished_is_run_again(format: &str) {
     assert!(note_on(&github, &one_landed).is_none());
     assert!(note_on(&github, &two_landed).is_none());
 
-    // When it starts again, both checks are run again with no new hand-in, and each landing gets its finished note.
+    // LAND-87: a server ended in the middle of writing a branch or a note leaves its lock files behind, in its own copy of the repository.
+    let copy = remote.server.join(".git/landfall/repo.git");
+    for lock in ["packed-refs.lock", "refs/notes/landfall.lock", "refs/heads/main.lock"] {
+        fs::write(copy.join(lock), "").unwrap();
+    }
+
+    // When it starts again, both checks are run again with no new hand-in, and each landing gets its finished note, since the locks a dead server left hold nothing back.
     remote.start();
     go("claude/one");
     go("claude/two");

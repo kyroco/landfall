@@ -52,7 +52,7 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0031](ADR-0031-a-red-is-announced-through-the-remote.md) | A red reported to the server is announced to every listener through the remote | Accepted, built on by ADR-0033 |
 | [ADR-0032](ADR-0032-one-merge-agent-for-a-text-clash.md) | A text clash starts one merge agent on the Mac, which combines the work, and the server lands it | Accepted, revised by ADR-0036 and ADR-0037 |
 | [ADR-0033](ADR-0033-the-first-claim-on-a-red-wins.md) | The first claim on a red wins, and the fix that lands marks it fixed | Accepted |
-| [ADR-0034](ADR-0034-one-check-agent-after-a-clean-merge-on-new-work.md) | After a clean merge on top of new work, one check agent runs the tests the two changes share, and notes what it found on the landing | Accepted, revised by ADR-0035, ADR-0042 and ADR-0046 |
+| [ADR-0034](ADR-0034-one-check-agent-after-a-clean-merge-on-new-work.md) | After a clean merge on top of new work, one check agent runs the tests the two changes share, and notes what it found on the landing | Accepted, revised by ADR-0035, ADR-0042, ADR-0046 and ADR-0047 |
 | [ADR-0035](ADR-0035-the-check-agent-reports-each-failed-test-as-a-red.md) | The check agent reports each test it found failing to the server as a red | Accepted |
 | [ADR-0036](ADR-0036-one-merge-agent-for-every-clash-on-the-same-files.md) | Hand-ins that clash on the same files are combined by one merge agent, which takes in each later clash as one more message | Accepted |
 | [ADR-0037](ADR-0037-a-taken-hand-in-ends-done.md) | An agent whose work is taken by a merge agent is done at once, and state says when it lands | Accepted |
@@ -60,8 +60,9 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0039](ADR-0039-a-setup-agent-learns-once-how-a-folder-is-made-ready.md) | A setup agent learns once how a folder is made ready, and each merge or check agent starts in a folder set up that way | Accepted, revised by ADR-0040 |
 | [ADR-0040](ADR-0040-agents-start-in-copies-kept-built.md) | Merge and check agents start in copies of the repository that are kept built and used again | Accepted, revised by ADR-0045 |
 | [ADR-0041](ADR-0041-the-server-pushes-with-a-key-of-its-own.md) | The server can push with an SSH key of its own, and a landing the remote refuses is taken back | Accepted, revised by ADR-0043 |
-| [ADR-0042](ADR-0042-every-clean-landing-gets-one-check-agent.md) | Every clean landing gets one check agent, which runs only the tests it picks | Accepted, revised by ADR-0045 and ADR-0046 |
+| [ADR-0042](ADR-0042-every-clean-landing-gets-one-check-agent.md) | Every clean landing gets one check agent, which runs only the tests it picks | Accepted, revised by ADR-0045, ADR-0046 and ADR-0047 |
 | [ADR-0043](ADR-0043-a-landing-is-told-of-only-once-the-remote-has-it.md) | A landing is told of only once the remote has it | Accepted |
 | [ADR-0044](ADR-0044-a-late-answer-is-read-at-the-next-ask.md) | An answer that comes after done stops waiting is read at the agent's next ask | Accepted |
 | [ADR-0045](ADR-0045-one-check-agent-at-a-time.md) | One check agent runs at a time, in a copy whose setup brings up what the tests need | Accepted |
 | [ADR-0046](ADR-0046-a-check-on-new-work-runs-the-change-s-own-tests-too.md) | A check on new work also runs the tests the change alone could break | Accepted |
+| [ADR-0047](ADR-0047-every-clean-landing-ends-with-a-note.md) | Every clean landing ends with a note, and a check the server stopped is found by its note and run again | Accepted |

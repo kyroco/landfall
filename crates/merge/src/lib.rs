@@ -8,7 +8,7 @@
 //! The part keeps a bare git folder of its own, and brings commits into it only
 //! through the git part.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
@@ -117,6 +117,8 @@ pub struct AgentMerge {
     copies: Mutex<Vec<PathBuf>>,
     /// Held by the one check agent running now, so each check uses the kept copy, and what its setup brought up, again.
     checking: Mutex<()>,
+    /// How many times a check had started on a landing whose check never finished, read from its note when the server starts.
+    started: Mutex<HashMap<String, u32>>,
 }
 
 /// One try at a merge agent: a reason to try again, or a fault that stops at once.
@@ -185,6 +187,7 @@ impl AgentMerge {
             setup: Mutex::default(),
             copies: Mutex::new(Self::kept_copies(&store)),
             checking: Mutex::default(),
+            started: Mutex::default(),
             store,
         }
     }
@@ -656,10 +659,11 @@ impl MergeStep for AgentMerge {
 
 impl AgentMerge {
     /// The turn of the one check agent, or of the copy made ready at start, waited for when another holds it, which the log says for `agent`.
-    pub(crate) fn turn(&self, agent: Option<&AgentName>) -> MutexGuard<'_, ()> {
+    pub(crate) fn turn(&self, agent: Option<&AgentName>, waits: impl FnOnce()) -> MutexGuard<'_, ()> {
         if let Ok(turn) = self.checking.try_lock() {
             return turn;
         }
+        waits();
         if let Some(agent) = agent {
             (self.say)(&format!(
                 "{}: its check agent waits its turn, since one check agent runs at a time.",
@@ -677,8 +681,14 @@ impl AgentMerge {
         work: &CommitId,
         landed: &CommitId,
         base: &CommitId,
+        started: u32,
     ) -> Result<Option<(String, Vec<Red>)>, Attempt> {
-        let _turn = self.turn(Some(agent));
+        // The landing's note says its check has not finished from the moment it waits or starts, so a server that stops meanwhile finds it again.
+        let unfinished = |times: u32| {
+            let _ = self.git.note(landed, &unfinished_note(agent, onto, work, times));
+        };
+        let _turn = self.turn(Some(agent), || unfinished(started));
+        unfinished(started + 1);
         let line = self.setup_line(landed);
         let folder = self.folder_at("check", landed, &line)?;
         let started = Instant::now();
@@ -847,6 +857,7 @@ impl AgentMerge {
         onto: &CommitId,
         work: &CommitId,
         landed: &CommitId,
+        started: u32,
     ) -> Result<Option<(String, Vec<Red>)>, Attempt> {
         let filled = |_: Fault| Attempt::Failed("its copy could not be filled".to_string());
         self.ensure_store(onto).map_err(filled)?;
@@ -860,7 +871,17 @@ impl AgentMerge {
         }
         let text = git_text(store_git(&self.store), &["merge-base", &onto.0, &work.0]);
         let base = CommitId(text.map_err(filled)?);
-        self.check_attempt(agent, onto, work, landed, &base)
+        self.check_attempt(agent, onto, work, landed, &base, started)
+    }
+
+    /// Writes on `landed` that it was not checked, and why, so no reader waits for a check that will not come.
+    fn not_checked(&self, agent: &AgentName, landed: &CommitId, why: &str) {
+        if self.git.note(landed, &not_checked_note(agent, why)).is_err() {
+            (self.say)(&format!(
+                "{}: the note that says {} was not checked could not be written.",
+                agent.0, landed.0
+            ));
+        }
     }
 }
 
@@ -874,7 +895,17 @@ impl LandingCheck for AgentMerge {
         landed: &CommitId,
         report: &dyn Fn(Red) -> Result<KeptRed, Fault>,
     ) -> Result<(), Fault> {
-        match self.checked(agent, onto, work, landed) {
+        let started = lock(&self.started).remove(&landed.0).unwrap_or(0);
+        // A check the server stopped during twice is not started a third time, so a check that takes the server down cannot do it at every start.
+        if started >= TRIES {
+            self.not_checked(agent, landed, "the server stopped twice while its check ran");
+            (self.say)(&format!(
+                "{}: the server stopped twice while {} was checked, so its note says it was not checked.",
+                agent.0, landed.0
+            ));
+            return Ok(());
+        }
+        match self.checked(agent, onto, work, landed, started) {
             Ok(None) => Ok(()),
             Ok(Some((record, reds))) => {
                 if self.git.note(landed, &record).is_err() {
@@ -899,21 +930,118 @@ impl LandingCheck for AgentMerge {
                 Ok(())
             }
             Err(Attempt::Failed(reason)) => {
+                self.not_checked(agent, landed, &format!("the check agent failed ({reason})"));
                 (self.say)(&format!(
-                    "{}: the check agent failed ({reason}), so nothing was noted on {}.",
+                    "{}: the check agent failed ({reason}), so the note on {} says it was not checked.",
                     agent.0, landed.0
                 ));
                 Ok(())
             }
             Err(Attempt::Stop(_)) => {
+                self.not_checked(
+                    agent,
+                    landed,
+                    "the check agent failed (its folder could not be read)",
+                );
                 (self.say)(&format!(
-                    "{}: the check agent failed (its folder could not be read), so nothing was noted on {}.",
+                    "{}: the check agent failed (its folder could not be read), so the note on {} says it was not checked.",
                     agent.0, landed.0
                 ));
                 Ok(())
             }
         }
     }
+
+    fn combined(&self, agent: &AgentName, landed: &CommitId) {
+        self.not_checked(
+            agent,
+            landed,
+            "a merge agent combined this work with work already landed, and ran the tests around the clash",
+        );
+    }
+
+    fn unfinished(&self) -> Vec<(AgentName, CommitId, CommitId, CommitId)> {
+        let noted = self.git.noted().unwrap_or_default();
+        let mut started = lock(&self.started);
+        noted
+            .into_iter()
+            .filter_map(|(landed, note)| {
+                let (agent, onto, work, times) = unfinished_of(&note)?;
+                started.insert(landed.0.clone(), times);
+                (self.say)(&format!(
+                    "{}: the check of {} had not finished when the server stopped, so it is run again.",
+                    agent.0, landed.0
+                ));
+                Some((agent, onto, work, landed))
+            })
+            .collect()
+    }
+}
+
+/// The landing check for a server where no agent can start: it checks nothing, and each landing's note says so.
+pub struct NoAgent {
+    git: Arc<dyn GitWork>,
+    say: fn(&str),
+}
+
+impl NoAgent {
+    /// The check that notes through `git` and says with `say` when a note could not be written.
+    pub fn new(git: Arc<dyn GitWork>, say: fn(&str)) -> Self {
+        NoAgent { git, say }
+    }
+}
+
+impl LandingCheck for NoAgent {
+    fn check(
+        &self,
+        agent: &AgentName,
+        _onto: &CommitId,
+        _work: &CommitId,
+        landed: &CommitId,
+        _report: &dyn Fn(Red) -> Result<KeptRed, Fault>,
+    ) -> Result<(), Fault> {
+        let why = "no check agent can start on the server's machine, where claude is not installed or not signed in";
+        if self.git.note(landed, &not_checked_note(agent, why)).is_err() {
+            (self.say)(&format!(
+                "{}: the note that says {} was not checked could not be written.",
+                agent.0, landed.0
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// How many times a check may have started on a landing before the server stops running it again.
+const TRIES: u32 = 2;
+
+/// The first line of the note on a landing whose check is waiting or running.
+const UNFINISHED: &str = "Landfall's check of this landing has not finished.";
+
+/// The note on a landing whose check is waiting or running, with what the server needs to run it again after a stop.
+fn unfinished_note(agent: &AgentName, onto: &CommitId, work: &CommitId, started: u32) -> String {
+    format!(
+        "{UNFINISHED}\nAgent: {}\nOnto: {}\nWork: {}\nStarted: {started}\n",
+        agent.0, onto.0, work.0
+    )
+}
+
+/// The agent, shared commit, work and times started that an unfinished note holds, or nothing for any other note.
+fn unfinished_of(note: &str) -> Option<(AgentName, CommitId, CommitId, u32)> {
+    let mut lines = note.lines();
+    if lines.next()? != UNFINISHED {
+        return None;
+    }
+    let mut field = |name: &str| lines.next()?.strip_prefix(name).map(str::to_string);
+    let agent = field("Agent: ")?;
+    let onto = field("Onto: ")?;
+    let work = field("Work: ")?;
+    let started = field("Started: ")?.parse().ok()?;
+    Some((AgentName(agent), CommitId(onto), CommitId(work), started))
+}
+
+/// The note on a landing that was not checked, saying why in one sentence.
+fn not_checked_note(agent: &AgentName, why: &str) -> String {
+    format!("Not checked by Landfall after {} landed: {why}.\n", agent.0)
 }
 
 /// Starts the agent program with `args` in `folder` and `prompt` on its standard input, and hands back its answer and the seconds it ran, or why it failed.

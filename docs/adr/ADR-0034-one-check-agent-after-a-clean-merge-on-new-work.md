@@ -10,6 +10,8 @@ Revised December 18, 2026 by ADR-0042 (LAND-77): Decision 2 no longer holds. Eve
 
 Revised December 19, 2026 by ADR-0046 (LAND-85): the agent on new work also runs the tests the work's own change could break.
 
+Revised December 19, 2026 by ADR-0047 (LAND-86): a landing the merge agent combined gets a note saying it was not checked again, and a check is no longer one try when the server stops during it.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core gains one point, `LandingCheck`, and two calls on `GitWork`, `note` and `notes`; it names no part and uses Rust's standard library alone.

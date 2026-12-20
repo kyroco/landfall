@@ -53,6 +53,19 @@ The README gets you from nothing to a first landing. This page has the rest.
    tests it ran and the ones it picked and did not run; a test it saw fail
    is still a red.
 
+   Every clean landing ends with a note, so read its first line, not only
+   whether one is there (ADR-0047):
+
+   - `Checked by Landfall's check agent after <branch> landed.`: the check
+     ran, and each test below it ends `(passed)` or `(failed)`.
+   - `Landfall's check of this landing has not finished.`: the check is
+     waiting its turn or running. If the server stops now, it runs the
+     check again when it starts, at most twice.
+   - `Not checked by Landfall after <branch> landed: ` and the reason: the
+     check agent failed, a merge agent combined the work, no check agent
+     can start on the server's machine, or the server stopped twice while
+     the check ran.
+
 The merge agent needs `claude` installed and signed in on the Mac that runs
 the server. If it is not, `landfall-server start` says so in one sentence, and
 a clash goes back to its agent, and no check agent starts. The merge and

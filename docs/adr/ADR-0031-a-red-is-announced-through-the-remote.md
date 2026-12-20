@@ -4,6 +4,8 @@
 
 Accepted, December 13, 2026 (LAND-62).
 
+Revised December 20, 2026 by ADR-0048 (LAND-88): a report of a check that already has an open red adds its landings and what it printed to that red.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core gains two calls, `report_red` and `reds`, and the plain values `Red` and `KeptRed`; it names no part and uses Rust's standard library alone.

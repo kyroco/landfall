@@ -95,7 +95,8 @@ each team's own harness listens and decides who does.
 - Landfall's own check agent reports each test it found failing inside the
   server, through the same call as `Flow::report_red` (ADR-0035).
 - A report of a check that already has an open red gives that red, and
-  announces nothing new.
+  opens no new one. The red takes the new landing and what the check
+  printed this time, so it says where the check fails now (ADR-0048).
 - The server writes every red to `refs/landfall/reds`, one file,
   `reds.json`, listing each red's number, check, what it printed, its landings,
   when it was reported, who holds it and the landing that fixed it.

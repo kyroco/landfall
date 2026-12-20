@@ -552,9 +552,18 @@ impl NewsDesk for StandInNews {
     fn keep_red(&self, red: Red, since: u64) -> Result<KeptRed, Fault> {
         let mut reds = lock(&self.reds);
         if let Some(open) = reds
-            .iter()
+            .iter_mut()
             .find(|kept| kept.red.check == red.check && kept.fixed.is_none())
         {
+            // A later failure of the same check adds its landings and what it printed to the open red.
+            for landing in red.landings {
+                if !open.red.landings.contains(&landing) {
+                    open.red.landings.push(landing);
+                }
+            }
+            if !red.printed.is_empty() {
+                open.red.printed = red.printed;
+            }
             return Ok(open.clone());
         }
         let kept = KeptRed {

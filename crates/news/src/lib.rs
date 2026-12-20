@@ -131,7 +131,24 @@ impl NewsDesk for SqliteNews {
             .optional()
             .map_err(|e| fault("keep a red", e))?;
         let row = match open {
-            Some(row) => row,
+            // A later failure of the same check adds its landings and what it printed to the open red, so the red says where the check fails now.
+            Some((number, check, printed, landings, since, claimed, fixed)) => {
+                let mut all = split(&landings)?;
+                for landing in &red.landings {
+                    if !all.contains(&landing.0) {
+                        all.push(landing.0.clone());
+                    }
+                }
+                let landings = join(all);
+                // A failure seen with nothing printed, as from an agent out of time, keeps the words the red had.
+                let printed = if red.printed.is_empty() { printed } else { red.printed };
+                tx.execute(
+                    "UPDATE reds SET printed = ?2, landings = ?3 WHERE number = ?1",
+                    params![number, printed, landings],
+                )
+                .map_err(|e| fault("keep a red", e))?;
+                (number, check, printed, landings, since, claimed, fixed)
+            }
             None => {
                 let landings = join(red.landings.iter().map(|commit| commit.0.clone()).collect());
                 tx.execute(

@@ -1264,6 +1264,11 @@ fn every_clean_landing_gets_one_check_agent(format: &str) {
             hand_in(folder, branch, vec![])
         })
         .collect();
+    // LAND-88 S3: one of the ten finds lone.sh failing again, a check that still has an open red.
+    answer(
+        "claude/many-a",
+        "{\"command\":\"sh lone.sh\",\"passed\":false,\"printed\":\"lone.sh broke again\"}",
+    );
     let commits: Vec<String> = many
         .iter()
         .zip(&handed)
@@ -1281,6 +1286,20 @@ fn every_clean_landing_gets_one_check_agent(format: &str) {
             note_on(&remote.github, commit)
         });
     }
+    // No new red is opened for it, and the open red takes the new landing and what the test printed this time.
+    let again = polled(&server_log, "the open red took the new landing", || {
+        let red = red_for(&reds(3), "sh lone.sh");
+        red["landings"]
+            .as_array()?
+            .iter()
+            .any(|landing| *landing == commits[0])
+            .then_some(red)
+    });
+    assert_eq!(again["printed"], "lone.sh broke again", "{again}");
+    assert!(
+        again["landings"].as_array().unwrap().iter().any(|landing| *landing == shared),
+        "{again}"
+    );
 }
 
 fn a_repository_is_set_up_once_and_every_agent_starts_set_up(format: &str) {
@@ -1380,11 +1399,12 @@ fn a_merge_or_check_agent_starts_in_a_copy_already_built(format: &str) {
     let seen = remote.place.join("seen");
     let hold = remote.place.join("hold");
     let builds = remote.place.join("builds");
-    // The stand-in agent waits while the hold file is there, settles a clash in a.txt when it is a merge agent, notes its folder, its commit and the environment the setup left, and passes.
+    // The stand-in agent waits while the hold file is there, settles a clash in a.txt when it is a merge agent, notes its folder, its commit, the commit each of two tags names there and the environment the setup left, and passes.
     remote.merge_agent(&format!(
         "while [ -e '{}' ]; do sleep 0.1; done\n\
          if grep -q '^<<<<<<<' a.txt; then printf 'one\\nTWELVE\\nthree\\n' > a.txt; fi\n\
-         echo \"$(pwd) $(git rev-parse HEAD) $SET_UP_BY\" >> '{}'\n\
+         tagged() {{ git rev-parse -q --verify \"refs/tags/$1^{{commit}}\" || echo none; }}\n\
+         echo \"$(pwd) $(git rev-parse HEAD) $(tagged old-tag) $(tagged new-tag) $SET_UP_BY\" >> '{}'\n\
          echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"tests_run\":[{{\"command\":\"good\",\"passed\":true}}],\"tests_in_repository\":1}},\"usage\":{{\"input_tokens\":10,\"output_tokens\":5,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}}}'",
         hold.display(),
         seen.display()
@@ -1423,6 +1443,10 @@ fn a_merge_or_check_agent_starts_in_a_copy_already_built(format: &str) {
         landed(remote.answer(name, &hand_in(&folder, name, vec![])))
     };
 
+    // LAND-88: the remote has a tag the owner's clone never fetched.
+    let first = git(&remote.github, &["rev-parse", "main"]);
+    git(&remote.github, &["tag", "old-tag", "main"]);
+
     // LAND-56 S1: the server makes a copy ready when it starts, and the check agent on the first landing starts in it without building first.
     remote.start();
     polled(&server_log, "a copy was made ready at start", || {
@@ -1434,7 +1458,10 @@ fn a_merge_or_check_agent_starts_in_a_copy_already_built(format: &str) {
     let one_landed = land(&remote, "claude/one", ".gitignore", "built/\n");
     let rows = noted(1);
     assert_eq!(rows[0][1], one_landed);
-    assert_eq!(rows[0][2], "setup");
+    assert_eq!(rows[0][4], "setup");
+    // LAND-88 S1: the check agent's folder has the remote's tag, as a person's clone has after a fetch, and no tag the remote lacks.
+    assert_eq!(rows[0][2], first, "{rows:?}");
+    assert_eq!(rows[0][3], "none", "{rows:?}");
     assert_eq!(built(), 1, "{rows:?}");
 
     // LAND-84 S1: while a check agent runs, a second landing is answered at once, but its check agent waits its turn, and no second copy is built.
@@ -1481,18 +1508,23 @@ fn a_merge_or_check_agent_starts_in_a_copy_already_built(format: &str) {
     let rows = noted(6);
     assert!(rows[..5].iter().any(|row| row[0] == rows[5][0]), "{rows:?}");
     assert_eq!(rows[5][1], eleven_landed);
-    assert_eq!(rows[5][2], "setup");
+    assert_eq!(rows[5][4], "setup");
     assert_eq!(built(), 1, "{rows:?}");
 
     // LAND-56 S4: the repository now needs no setup, so after a restart the check agent starts in a plain folder, as before, and no built copy is left on the disk.
     land(&remote, "claude/eight", "landfall.toml", "[checks]\ngood = \"cat a.txt\"\n");
     noted(7);
     remote.stop();
+    // LAND-88 S2: a tag pushed to the remote while the server was stopped is in the check agent's folder once it starts again.
+    let later = git(&remote.github, &["rev-parse", "main"]);
+    git(&remote.github, &["tag", "new-tag", "main"]);
     remote.start();
     land(&remote, "claude/nine", "nine.txt", "nine\n");
     let rows = noted(8);
     assert!(rows[7][0].contains("landfall-check-"), "{rows:?}");
-    assert_eq!(rows[7].len(), 2, "{rows:?}");
+    assert_eq!(rows[7].len(), 4, "{rows:?}");
+    assert_eq!(rows[7][2], first, "{rows:?}");
+    assert_eq!(rows[7][3], later, "{rows:?}");
     assert_eq!(built(), 1, "{rows:?}");
     let copies = remote.server.join(".git/landfall/merge.copies");
     let left = fs::read_dir(&copies).map(|dir| dir.count()).unwrap_or(0);

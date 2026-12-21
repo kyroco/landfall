@@ -1,5 +1,4 @@
-Landfall's check of this landing has not finished.
-Agent: robert/readme-masthead
-Onto: ff287a73192eae715c7adf907bdc8801405ee5e3f7782614051848811fa8209e
+Checked by Landfall's check agent after robert/readme-masthead landed.
 Work: c76d9d373daa6416fe3311e524484036a42c555949e3c79fa1550464c70d7599
-Started: 1
+Landed alone on: ff287a73192eae715c7adf907bdc8801405ee5e3f7782614051848811fa8209e
+Ran 0 of the 106 tests the agent counted in the repository (its own count, not checked by Landfall):

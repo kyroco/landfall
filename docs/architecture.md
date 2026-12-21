@@ -43,9 +43,12 @@ Decisions are in `docs/adr`. Written December 7, 2026 for LAND-1.
    server stopped before it finished is found by its landing's note when the
    server starts and run again, at most twice (ADR-0047). An
    agent stopped at its time limit still gets a note saying what it ran and
-   what it picked and did not run, and each test it saw fail is a red. Each test
-   it found failing is kept as a red through the call the flow hands it, the
-   same one `Flow::report_red` uses (ADR-0035). On the server started on a
+   what it picked and did not run. The merge part then runs each test an
+   agent saw fail again, on the landing and before it
+   (`crates/merge/src/proof.rs`), and reports a new break, or an open red
+   whose test now passes, through `Reds`, which the flow hands it. A landing a
+   merge agent combined is not checked, but that agent's failed tests are
+   proved and reported the same way (ADR-0053). On the server started on a
    remote, a landing marks its reds fixed and starts its check only once the
    remote has it, and never when the remote refused it (ADR-0043).
 

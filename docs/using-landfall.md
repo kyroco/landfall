@@ -45,26 +45,32 @@ The README gets you from nothing to a first landing. This page has the rest.
    `refs/notes/landfall`. Read it with
    `git fetch origin refs/notes/landfall:refs/notes/landfall` and
    `git log --notes=landfall`. The server's log says the same, and that the
-   total is the agent's own count (ADR-0034, ADR-0042). Each test it found
-   failing, whether the change broke it or it was red already, is also
-   reported as a red on the shared branch, with what it printed and the
-   landings it compared (ADR-0035). An agent stopped at the owner's time
+   total is the agent's own count (ADR-0034, ADR-0042). The server runs
+   each test the agent saw fail again itself, on the landing and on the
+   shared commit before it. A test the landing broke is reported as a red on
+   the shared branch, with what it printed and the two landings. One that
+   passes when run again, or that failed the same way before, opens no red.
+   When the server cannot tell, it opens one (ADR-0035, ADR-0053). An agent stopped at the owner's time
    limit still gets a note, which says it ran out of time and lists the
    tests it ran and the ones it picked and did not run; a test it saw fail
-   is still a red.
+   is run again the same way.
 
    Every clean landing ends with a note, so read its first line, not only
    whether one is there (ADR-0047):
 
    - `Checked by Landfall's check agent after <branch> landed.`: the check
-     ran, and each test below it ends `(passed)` or `(failed)`.
+     ran, and each test below it ends `(passed)`, `(failed)` for one the
+     landing broke, `(failing before this landing)`, or
+     `(failed, then passed when run again)`.
    - `Landfall's check of this landing has not finished.`: the check is
      waiting its turn or running. If the server stops now, it runs the
      check again when it starts, at most twice.
    - `Not checked by Landfall after <branch> landed: ` and the reason: the
      check agent failed, a merge agent combined the work, no check agent
      can start on the server's machine, or the server stopped twice while
-     the check ran.
+     the check ran. After a merge agent, the note lists each test that agent
+     ran, with the same endings, and a test the combined work broke is a red
+     too, though the work has landed.
 
 The merge agent needs `claude` installed and signed in on the Mac that runs
 the server. If it is not, `landfall-server start` says so in one sentence, and
@@ -92,8 +98,8 @@ each team's own harness listens and decides who does.
   pushed to a branch of their own. The answer comes on
   `refs/landfall/answers/<branch>`. A report that names no landing is
   refused.
-- Landfall's own check agent reports each test it found failing inside the
-  server, through the same call as `Flow::report_red` (ADR-0035).
+- Landfall itself reports each test a landing broke, once it has run the
+  test again (ADR-0053).
 - A report of a check that already has an open red gives that red, and
   opens no new one. The red takes the new landing and what the check
   printed this time, so it says where the check fails now (ADR-0048).
@@ -117,7 +123,9 @@ each team's own harness listens and decides who does.
   The first claim to reach the server wins; a later one is told who holds it,
   or, when the red is already fixed, the landing that fixed it (ADR-0033).
   The holder hands its fix in with `landfall done`, and when that lands the
-  red is fixed. Anyone can claim with git too: a commit whose subject is
+  red is fixed. A red nobody claimed is fixed too, once a later landing's
+  check agent runs its command and it passes when the server runs it as well
+  (ADR-0053). Anyone can claim with git too: a commit whose subject is
   `landfall: claim` and whose body is `{"red": number}`, pushed to a branch
   of their own. A report of a check whose red is fixed opens a new red.
 - A claim has no timer. When a worker ends without fixing the red it holds,

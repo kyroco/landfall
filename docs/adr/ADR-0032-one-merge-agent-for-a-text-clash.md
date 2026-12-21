@@ -6,6 +6,8 @@ Accepted, December 13, 2026 (LAND-59, split from LAND-51).
 
 Revised December 13, 2026 by ADR-0037 (LAND-61): the agent's side no longer waits up to 21 minutes once it reads the taken commit; done ends there as a success, and state gives the final answer.
 
+Revised December 21, 2026 by ADR-0053 (LAND-94): a merge agent's failed test is run again by the server, listed in the landing's note, and opens a red when the combined work broke it.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The merge part fills the `MergeStep` point that ADR-0029 declared. The core's flow changes in one place, Decision 9, and still names no part.

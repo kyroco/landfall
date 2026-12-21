@@ -267,23 +267,47 @@ pub trait MergeStep: Send + Sync {
     ) -> Result<Merge, Fault>;
 }
 
+/// The reds on the shared branch, as the check of a landing sees and changes
+/// them. The core fills this one itself, and hands it to `LandingCheck`.
+pub trait Reds {
+    /// Every open red, oldest first.
+    fn open(&self) -> Result<Vec<KeptRed>, Fault>;
+    /// Keeps `red`, and hands it back with its number.
+    fn report(&self, red: Red) -> Result<KeptRed, Fault>;
+    /// Says the test of the open red `number` passes on the landing `landed`, and
+    /// hands back whether that fixed the red: a landing that lacks one the red was
+    /// seen on, or is one of them, fixes nothing.
+    fn passed(&self, number: u64, landed: &CommitId) -> Result<bool, Fault>;
+}
+
 /// Checking, after a landing, what the work does together with the work that
 /// landed on the shared branch since its base.
 pub trait LandingCheck: Send + Sync {
     /// Checks `agent`'s `work`, landed as `landed` by a clean merge onto the
     /// shared commit `onto`, and notes its record on `landed`, doing nothing when
-    /// nothing landed since the work's base. Each test it finds failing is handed
-    /// to `report` as a red, so the server can announce it.
+    /// nothing landed since the work's base. Each test the landing broke is
+    /// reported to `reds`, so the server can announce it, and so is each open
+    /// red whose test passes on the landing.
     fn check(
         &self,
         agent: &AgentName,
         onto: &CommitId,
         work: &CommitId,
         landed: &CommitId,
-        report: &dyn Fn(Red) -> Result<KeptRed, Fault>,
+        reds: &dyn Reds,
     ) -> Result<(), Fault>;
-    /// Notes on `landed` that a merge agent combined `agent`'s work, so it is not checked again.
-    fn combined(&self, _agent: &AgentName, _landed: &CommitId) {}
+    /// Notes on `landed` that a merge agent combined `agent`'s work into `work`,
+    /// so it is not checked again, and reports to `reds` what that agent's own
+    /// tests found, as `check` does.
+    fn combined(
+        &self,
+        _agent: &AgentName,
+        _onto: &CommitId,
+        _work: &CommitId,
+        _landed: &CommitId,
+        _reds: &dyn Reds,
+    ) {
+    }
     /// The landings whose check was started or waiting and never finished, each as its agent, the shared commit it landed on, its work and its landing, for the flow to hand back to `check`.
     fn unfinished(&self) -> Vec<(AgentName, CommitId, CommitId, CommitId)> {
         Vec::new()
@@ -314,13 +338,23 @@ pub trait NewsDesk: Send + Sync {
     }
     /// Closes red `number` as false for `by` with the reason `why`, when it is open, so nobody holds it and it is open no more, and
     /// hands back the red as it is after that; `None` when no red has that number.
-    fn close_red(&self, _number: u64, _by: &AgentName, _why: &str) -> Result<Option<KeptRed>, Fault> {
+    fn close_red(
+        &self,
+        _number: u64,
+        _by: &AgentName,
+        _why: &str,
+    ) -> Result<Option<KeptRed>, Fault> {
         // Only a news desk that keeps reds can close one.
         Err(Fault("this news desk keeps no reds".to_string()))
     }
     /// Marks every red `agent` holds that is not fixed yet as fixed by the landing `commit`.
     fn fix_reds(&self, _agent: &AgentName, _commit: &CommitId) -> Result<(), Fault> {
         Ok(())
+    }
+    /// Marks red `number`, when it is open, as fixed by the landing `commit`, whoever holds it.
+    fn fix_red(&self, _number: u64, _commit: &CommitId) -> Result<(), Fault> {
+        // Only a news desk that keeps reds can mark one.
+        Err(Fault("this news desk keeps no reds".to_string()))
     }
     /// Lets go of every red `holder` holds that is not fixed, so each is open and unclaimed again, and hands those reds back as they are after.
     fn release_reds(&self, _holder: &AgentName) -> Result<Vec<KeptRed>, Fault> {

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use landfall_core::stand_in::{StandInFrontDoor, StandIns};
 use landfall_core::{
-    AgentName, Answer, CommitId, Fault, Flow, FrontDoor, GitWork, KeptRed, LandingCheck, Parts, Red,
+    AgentName, Answer, CommitId, Fault, Flow, FrontDoor, GitWork, LandingCheck, Parts, Reds,
     Request,
 };
 
@@ -21,7 +21,7 @@ impl LandingCheck for CountingChecks {
         _onto: &CommitId,
         _work: &CommitId,
         _landed: &CommitId,
-        _report: &dyn Fn(Red) -> Result<KeptRed, Fault>,
+        _reds: &dyn Reds,
     ) -> Result<(), Fault> {
         self.0.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -88,7 +88,10 @@ fn two_agents_work_is_taken_in_merged_and_landed() {
     // Each landing is handed to the check on a thread of its own, so its count may come a moment later.
     let started = std::time::Instant::now();
     while checks.0.load(Ordering::SeqCst) < 2 {
-        assert!(started.elapsed().as_secs() < 10, "a landing was not checked");
+        assert!(
+            started.elapsed().as_secs() < 10,
+            "a landing was not checked"
+        );
         std::thread::yield_now();
     }
 }

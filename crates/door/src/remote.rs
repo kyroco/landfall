@@ -20,8 +20,8 @@ use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
 use landfall_core::{
-    AgentFiles, AgentName, Answer, CheckName, CheckRun, CommitId, Fault, Flow, Folder,
-    FrontDoor, GitWork, Red, Request, ResultStore,
+    AgentFiles, AgentName, Answer, CheckName, CheckRun, CommitId, Fault, Flow, Folder, FrontDoor,
+    GitWork, Red, Request, ResultStore,
 };
 use serde::{Deserialize, Serialize};
 

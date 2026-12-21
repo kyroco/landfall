@@ -71,10 +71,17 @@ fn a_passed_check_is_found_again_from_any_commit_and_any_agent() {
     let bob_work = git.commit(&tip, "src/lib.rs", "two").unwrap();
     assert_ne!(ada_work, bob_work);
 
-    let read = input("src/lib.rs", git.content(&ada_work, "src/lib.rs").unwrap().as_deref());
+    let read = input(
+        "src/lib.rs",
+        git.content(&ada_work, "src/lib.rs").unwrap().as_deref(),
+    );
     store.keep(&unit(), &run(true, vec![read], "")).unwrap();
 
-    let known_at = |at| store.lookup(&unit(), &mut |path| git.content(at, path)).unwrap();
+    let known_at = |at| {
+        store
+            .lookup(&unit(), &mut |path| git.content(at, path))
+            .unwrap()
+    };
     assert!(matches!(known_at(&bob_work), Known::Passed { .. }));
     assert_eq!(known_at(&tip), Known::Unknown);
 }

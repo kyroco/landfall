@@ -111,14 +111,12 @@ struct Setup {
 
 /// Files `a.txt`, `b.txt`, `c.txt` and `x.txt` on the shared branch.
 fn setup() -> Setup {
-    let stand_ins = StandIns::new(
-        &[
-            ("a.txt", "a"),
-            ("b.txt", "b"),
-            ("c.txt", "c"),
-            ("x.txt", "x"),
-        ],
-    );
+    let stand_ins = StandIns::new(&[
+        ("a.txt", "a"),
+        ("b.txt", "b"),
+        ("c.txt", "c"),
+        ("x.txt", "x"),
+    ]);
     let git = Arc::new(HeldGit {
         inner: stand_ins.git.clone(),
         holds: Mutex::default(),
@@ -168,7 +166,6 @@ impl Setup {
             other => panic!("the work did not land: {other:?}"),
         }
     }
-
 }
 
 fn done() -> Request {
@@ -236,7 +233,10 @@ fn scenarios_4_and_7_a_clash_stops_both_and_the_fix_lands() {
             with: vec![bob.clone()],
         }]
     );
-    assert_eq!(s.flow.handle(&ada, Request::StartWork).unwrap().news, vec![]);
+    assert_eq!(
+        s.flow.handle(&ada, Request::StartWork).unwrap().news,
+        vec![]
+    );
 
     // Scenario 7: Bob merges the shared branch into his folder, settles x.txt, and lands.
     s.stand_ins.files.merge_shared(&bob, "both x").unwrap();

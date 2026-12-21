@@ -138,7 +138,17 @@ impl NewsDesk for SqliteNews {
             .map_err(|e| fault("keep a red", e))?;
         let row = match open {
             // A later failure of the same check adds its landings and what it printed to the open red, so the red says where the check fails now.
-            Some((number, check, printed, landings, since, claimed, fixed, closed_by, closed_why)) => {
+            Some((
+                number,
+                check,
+                printed,
+                landings,
+                since,
+                claimed,
+                fixed,
+                closed_by,
+                closed_why,
+            )) => {
                 let mut all = split(&landings)?;
                 for landing in &red.landings {
                     if !all.contains(&landing.0) {
@@ -147,13 +157,19 @@ impl NewsDesk for SqliteNews {
                 }
                 let landings = join(all);
                 // A failure seen with nothing printed, as from an agent out of time, keeps the words the red had.
-                let printed = if red.printed.is_empty() { printed } else { red.printed };
+                let printed = if red.printed.is_empty() {
+                    printed
+                } else {
+                    red.printed
+                };
                 tx.execute(
                     "UPDATE reds SET printed = ?2, landings = ?3 WHERE number = ?1",
                     params![number, printed, landings],
                 )
                 .map_err(|e| fault("keep a red", e))?;
-                (number, check, printed, landings, since, claimed, fixed, closed_by, closed_why)
+                (
+                    number, check, printed, landings, since, claimed, fixed, closed_by, closed_why,
+                )
             }
             None => {
                 let landings = join(red.landings.iter().map(|commit| commit.0.clone()).collect());
@@ -249,6 +265,16 @@ impl NewsDesk for SqliteNews {
             .execute(
                 "UPDATE reds SET fixed = ?2 WHERE claimed_by = ?1 AND fixed IS NULL",
                 params![agent.0, commit.0],
+            )
+            .map_err(|e| fault("mark a red fixed", e))?;
+        Ok(())
+    }
+
+    fn fix_red(&self, number: u64, commit: &CommitId) -> Result<(), Fault> {
+        self.db()
+            .execute(
+                "UPDATE reds SET fixed = ?2 WHERE number = ?1 AND fixed IS NULL AND closed_by IS NULL",
+                params![number as i64, commit.0],
             )
             .map_err(|e| fault("mark a red fixed", e))?;
         Ok(())

@@ -957,8 +957,14 @@ fn ten_agents_at_once(format: &str) {
             .collect();
         // Each branch is pushed once, by its hand-in, and is looked for as a file: on a Mac a git started here could share its output pipe with a done starting at the same moment, and wait for it to end.
         let started = Instant::now();
-        while !agents.iter().all(|(_, _, _, branch)| remote.origin.join("refs/heads").join(branch).exists()) {
-            assert!(started.elapsed() < Duration::from_secs(20), "no hand-in came");
+        while !agents
+            .iter()
+            .all(|(_, _, _, branch)| remote.origin.join("refs/heads").join(branch).exists())
+        {
+            assert!(
+                started.elapsed() < Duration::from_secs(20),
+                "no hand-in came"
+            );
             std::thread::sleep(Duration::from_millis(100));
         }
         remote.serve();
@@ -1673,7 +1679,11 @@ fn land90_a_red_closed_as_false_is_open_no_more(format: &str) {
     // An agent's state no longer shows it as an open red.
     let state = bo.ask("state");
     assert_eq!(state.code, 0, "{}", state.text);
-    assert!(line_starting(&state.text, "Red 1: check broken").contains(why), "{}", state.text);
+    assert!(
+        line_starting(&state.text, "Red 1: check broken").contains(why),
+        "{}",
+        state.text
+    );
 
     // S4: the same check reported failing again opens a new red.
     let answer = land63_report(&remote, "broken");
@@ -1858,8 +1868,14 @@ fn land61_s1_a_clashing_agent_is_told_taken_and_state_says_landed(format: &str) 
     let folder_one = one.start();
     let folder_two = two.start();
     // LAND-75: the folder is on the agent's own branch and names no default branch for its remote, so a tool that names its copy after the branch never takes the agent's work for the shared branch.
-    assert_eq!(git(&folder_one, &["branch", "--show-current"]), "claude/one");
-    assert_eq!(git(&folder_one, &["for-each-ref", "refs/remotes/origin/HEAD"]), "");
+    assert_eq!(
+        git(&folder_one, &["branch", "--show-current"]),
+        "claude/one"
+    );
+    assert_eq!(
+        git(&folder_one, &["for-each-ref", "refs/remotes/origin/HEAD"]),
+        ""
+    );
 
     commit(&folder_one, "a.txt", "from one\n");
     let said = one.ask("done");
@@ -1954,7 +1970,11 @@ fn land66_s4_a_mac_agent_runs_no_check(format: &str) {
     assert!(!folder.join("listed.txt").exists(), "{}", said.text);
     // A program sitting in the folder keeps it, edits not yet committed included, as ADR-0018 says.
     fs::write(folder.join("draft.txt"), "not committed\n").unwrap();
-    let mut sitting = Command::new("sleep").arg("60").current_dir(&folder).spawn().unwrap();
+    let mut sitting = Command::new("sleep")
+        .arg("60")
+        .current_dir(&folder)
+        .spawn()
+        .unwrap();
     let again = agent.ask("start");
     sitting.kill().unwrap();
     sitting.wait().unwrap();
@@ -1964,7 +1984,11 @@ fn land66_s4_a_mac_agent_runs_no_check(format: &str) {
     // LAND-69: once the work landed, the folder is taken away, unless a program still sits in it.
     git(&folder, &["add", "draft.txt"]);
     git(&folder, &["commit", "-q", "-m", "draft"]);
-    let mut sitting = Command::new("sleep").arg("60").current_dir(&folder).spawn().unwrap();
+    let mut sitting = Command::new("sleep")
+        .arg("60")
+        .current_dir(&folder)
+        .spawn()
+        .unwrap();
     let landed = agent.ask("done");
     sitting.kill().unwrap();
     sitting.wait().unwrap();
@@ -1985,7 +2009,11 @@ fn land66_s4_a_mac_agent_runs_no_check(format: &str) {
     let root = folder.parent().unwrap().to_path_buf();
     let stopped = agent.ask("stop");
     assert_eq!(stopped.code, 0, "{}", stopped.text);
-    let left: Vec<_> = fs::read_dir(&root).unwrap().flatten().map(|entry| entry.file_name()).collect();
+    let left: Vec<_> = fs::read_dir(&root)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name())
+        .collect();
     assert!(left.is_empty(), "{left:?}");
     assert!(!agent.socket.exists(), "{}", stopped.text);
     assert_eq!(agent.ask("state").code, 2, "the helper still answers");

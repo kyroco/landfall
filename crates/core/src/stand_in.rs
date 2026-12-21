@@ -6,8 +6,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::flow::{Flow, Reply, Request};
 use crate::points::{
-    AgentFiles, AgentName, CheckName, CheckRun, CommitId, Fault, Folder, FrontDoor, GitWork, KeptRed, Known, LandingCheck, Merge, MergeStep, Move, News, NewsDesk, OpenWork,
-    Parts, Red, ResultStore, WorkBook, counted,
+    AgentFiles, AgentName, CheckName, CheckRun, CommitId, Fault, Folder, FrontDoor, GitWork,
+    KeptRed, Known, LandingCheck, Merge, MergeStep, Move, News, NewsDesk, OpenWork, Parts, Red,
+    Reds, ResultStore, WorkBook, counted,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -385,7 +386,7 @@ impl LandingCheck for StandInLandingCheck {
         _onto: &CommitId,
         _work: &CommitId,
         _landed: &CommitId,
-        _report: &dyn Fn(Red) -> Result<KeptRed, Fault>,
+        _reds: &dyn Reds,
     ) -> Result<(), Fault> {
         Ok(())
     }
@@ -413,10 +414,9 @@ impl NewsDesk for StandInNews {
 
     fn keep_red(&self, red: Red, since: u64) -> Result<KeptRed, Fault> {
         let mut reds = lock(&self.reds);
-        if let Some(open) = reds
-            .iter_mut()
-            .find(|kept| kept.red.check == red.check && kept.fixed.is_none() && kept.closed.is_none())
-        {
+        if let Some(open) = reds.iter_mut().find(|kept| {
+            kept.red.check == red.check && kept.fixed.is_none() && kept.closed.is_none()
+        }) {
             // A later failure of the same check adds its landings and what it printed to the open red.
             for landing in red.landings {
                 if !open.red.landings.contains(&landing) {
@@ -470,6 +470,15 @@ impl NewsDesk for StandInNews {
     fn fix_reds(&self, agent: &AgentName, commit: &CommitId) -> Result<(), Fault> {
         for kept in lock(&self.reds).iter_mut() {
             if kept.claimed.as_ref() == Some(agent) && kept.fixed.is_none() {
+                kept.fixed = Some(commit.clone());
+            }
+        }
+        Ok(())
+    }
+
+    fn fix_red(&self, number: u64, commit: &CommitId) -> Result<(), Fault> {
+        for kept in lock(&self.reds).iter_mut() {
+            if kept.number == number && kept.fixed.is_none() && kept.closed.is_none() {
                 kept.fixed = Some(commit.clone());
             }
         }

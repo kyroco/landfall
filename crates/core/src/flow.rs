@@ -3,11 +3,11 @@
 //! It knows each part only by the point it fills.
 
 use std::collections::BTreeMap;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::points::{
-    AgentName, CommitId, Fault, Folder, Input, KeptRed, Landing, Merge, Move, News, NewsDesk,
-    OpenWork, Parts, Red, counted,
+    AgentName, CommitId, Fault, Folder, GitWork, Input, KeptRed, Landing, Merge, Move, News,
+    NewsDesk, OpenWork, Parts, Red, Reds, counted,
 };
 
 /// What the front door asks of the flow for an agent. An agent's checks, its
@@ -252,8 +252,7 @@ impl Flow {
         Ok(Answer::Landed { commit: landed })
     }
 
-    /// Marks the agent's claimed reds fixed by the landing, and starts its check
-    /// unless a merge agent combined it.
+    /// Marks the agent's claimed reds fixed by the landing, and starts its check.
     fn tell_landed(&self, landing: Landed) {
         let Landed {
             agent,
@@ -264,29 +263,42 @@ impl Flow {
         } = landing;
         // The landing stands even when the news desk cannot mark the red it fixed.
         let _ = self.parts.news.fix_reds(&agent, &landed);
-        if by_agent {
-            // A combined landing is not checked again, and its note says so.
-            self.parts.checker.combined(&agent, &landed);
-        } else {
-            self.start_check(agent, onto, work, landed);
-        }
+        self.start_check(agent, onto, work, landed, by_agent);
     }
 
     /// Hands a landing to the landing check on a thread of its own, so no landing waits for it.
-    fn start_check(&self, agent: AgentName, onto: CommitId, work: CommitId, landed: CommitId) {
+    fn start_check(
+        &self,
+        agent: AgentName,
+        onto: CommitId,
+        work: CommitId,
+        landed: CommitId,
+        by_agent: bool,
+    ) {
+        // A hand-in that joined another's merge is on the shared branch through that landing, which has its own note.
+        if by_agent && onto == landed {
+            return;
+        }
         let checker = self.parts.checker.clone();
-        let news = self.parts.news.clone();
+        let reds = LandingReds {
+            news: self.parts.news.clone(),
+            git: self.parts.git.clone(),
+        };
         std::thread::spawn(move || {
-            let report = |red: Red| keep_red(&*news, red);
-            // The check part logs its own failures, since the core keeps no log.
-            let _ = checker.check(&agent, &onto, &work, &landed, &report);
+            if by_agent {
+                // A combined landing is not checked again, and its note says so.
+                checker.combined(&agent, &onto, &work, &landed, &reds);
+            } else {
+                // The check part logs its own failures, since the core keeps no log.
+                let _ = checker.check(&agent, &onto, &work, &landed, &reds);
+            }
         });
     }
 
     /// Hands back to the landing check every landing whose check never finished, for the server to call once when it starts.
     pub fn check_unfinished(&self) {
         for (agent, onto, work, landed) in self.parts.checker.unfinished() {
-            self.start_check(agent, onto, work, landed);
+            self.start_check(agent, onto, work, landed, false);
         }
     }
 
@@ -398,6 +410,39 @@ impl Flow {
 
 fn refused_without_work() -> Answer {
     Answer::Refused("there is no open work to hand in; start work first".to_string())
+}
+
+/// The reds as the check of a landing reaches them.
+struct LandingReds {
+    news: Arc<dyn NewsDesk>,
+    git: Arc<dyn GitWork>,
+}
+
+impl Reds for LandingReds {
+    fn open(&self) -> Result<Vec<KeptRed>, Fault> {
+        let mut reds = self.news.reds()?;
+        reds.retain(|kept| kept.fixed.is_none() && kept.closed.is_none());
+        Ok(reds)
+    }
+
+    fn report(&self, red: Red) -> Result<KeptRed, Fault> {
+        keep_red(&*self.news, red)
+    }
+
+    fn passed(&self, number: u64, landed: &CommitId) -> Result<bool, Fault> {
+        let open = self.open()?;
+        let Some(kept) = open.iter().find(|kept| kept.number == number) else {
+            return Ok(false);
+        };
+        for seen in &kept.red.landings {
+            // A pass on an older landing says nothing of a failure that came after it, and a landing cannot mend what fails on it.
+            if seen == landed || !self.git.holds(landed, seen)? {
+                return Ok(false);
+            }
+        }
+        self.news.fix_red(number, landed)?;
+        Ok(true)
+    }
 }
 
 /// This is the one way a red is kept, whether it came through the remote or from the check agent.

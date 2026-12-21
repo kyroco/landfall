@@ -1,5 +1,15 @@
-Landfall's check of this landing has not finished.
-Agent: land-94
-Onto: 84bfe5ab7cc09f5598623c13371bb9dac48bd1691c22ddacc9d75a070de7e80c
+Checked by Landfall's check agent after land-94 landed.
 Work: d09a06ed2bfa0745201371be379a95dda7732557fc8d54b349d24b1025b9bf2a
-Started: 1
+Landed alone on: 84bfe5ab7cc09f5598623c13371bb9dac48bd1691c22ddacc9d75a070de7e80c
+Ran 11 of the 97 tests the agent counted in the repository (its own count, not checked by Landfall):
+cargo test -p landfall-core --test core_names_no_part --locked (passed)
+cargo test -p landfall-core --test flow_with_stand_ins --locked (passed)
+cargo test -p landfall-core --test landing --locked (passed)
+cargo test -p landfall-git --test git_work --locked (passed)
+cargo test -p landfall-news --test news_kept --locked (passed)
+cargo test -p landfall-results --test results_by_inputs --locked (passed)
+cargo test -p landfall --test branch --locked (passed)
+cargo test -p landfall --test remote --locked (failed)
+cargo test -p landfall --test remote --locked hand_ins_that_clash (passed)
+cargo test -p landfall --test remote --locked a_stalled_call (passed)
+cargo test -p landfall --test install --locked (passed)

@@ -4,30 +4,27 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use landfall_core::stand_in::{StandInFrontDoor, StandInResults, StandIns};
+use landfall_core::stand_in::{StandInFrontDoor, StandIns};
 use landfall_core::{
-    AgentName, Answer, CheckName, CheckRun, Checks, Fault, Flow, FrontDoor, GitWork, Known, Parts,
-    Request, ResultStore,
+    AgentName, Answer, CommitId, Fault, Flow, FrontDoor, GitWork, KeptRed, LandingCheck, Parts, Red,
+    Request,
 };
 
-/// A results part the core has never seen: it counts lookups and hands the rest to the stand-in.
-struct CountingResults {
-    kept: StandInResults,
-    lookups: AtomicUsize,
-}
+/// A landing check the core has never seen: it only counts the landings it is given.
+#[derive(Default)]
+struct CountingChecks(AtomicUsize);
 
-impl ResultStore for CountingResults {
-    fn lookup(
+impl LandingCheck for CountingChecks {
+    fn check(
         &self,
-        check: &CheckName,
-        read: &mut dyn FnMut(&str) -> Result<Option<String>, Fault>,
-    ) -> Result<Known, Fault> {
-        self.lookups.fetch_add(1, Ordering::SeqCst);
-        self.kept.lookup(check, read)
-    }
-
-    fn keep(&self, check: &CheckName, run: &CheckRun) -> Result<(), Fault> {
-        self.kept.keep(check, run)
+        _agent: &AgentName,
+        _onto: &CommitId,
+        _work: &CommitId,
+        _landed: &CommitId,
+        _report: &dyn Fn(Red) -> Result<KeptRed, Fault>,
+    ) -> Result<(), Fault> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(())
     }
 }
 
@@ -47,93 +44,51 @@ fn ask(flow: &Flow, agent: &AgentName, requests: Vec<Request>) -> Vec<Answer> {
 
 #[test]
 fn two_agents_work_is_taken_in_merged_and_landed() {
-    let stand_ins = StandIns::new(&[("src/lib.rs", "one"), ("README.md", "hello")], &["unit"]);
-    let results = Arc::new(CountingResults {
-        kept: StandInResults::default(),
-        lookups: AtomicUsize::new(0),
-    });
+    let stand_ins = StandIns::new(&[("src/lib.rs", "one"), ("README.md", "hello")]);
+    let checks = Arc::new(CountingChecks::default());
     let flow = Flow::new(Parts {
-        results: results.clone(),
+        checker: checks.clone(),
         ..stand_ins.parts.clone()
     })
     .unwrap();
     let (ada, bob) = (AgentName("ada".to_string()), AgentName("bob".to_string()));
-    let unit = CheckName("unit".to_string());
     let first = stand_ins.git.tip().unwrap();
-
-    assert!(matches!(
-        ask(&flow, &ada, vec![Request::StartWork])[0],
-        Answer::Started { .. }
-    ));
-    assert!(matches!(
-        ask(&flow, &bob, vec![Request::StartWork])[0],
-        Answer::Started { .. }
-    ));
-
-    // Ada adds a file, runs the check, and lands: at landing nothing is looked up or run (LAND-49).
-    let ada_work = stand_ins
-        .files
-        .edit_and_commit(&ada, "src/new.rs", "two")
-        .unwrap();
-    let answers = ask(
-        &flow,
-        &ada,
-        vec![
-            Request::RunCheck(Checks::One(unit.clone())),
-            Request::Done(vec![]),
-        ],
-    );
-    assert!(matches!(&answers[0], Answer::Checks(ran) if ran.len() == 1 && ran[0].passed));
-    let Answer::Landed { commit: ada_landed } = answers[1].clone() else {
-        panic!("ada's work did not land: {:?}", answers[1]);
+    for who in [&ada, &bob] {
+        assert!(matches!(
+            ask(&flow, who, vec![Request::StartWork])[0],
+            Answer::Started { .. }
+        ));
+    }
+    let land = |who: &AgentName, path: &str, content: &str| {
+        let work = stand_ins.files.edit_and_commit(who, path, content).unwrap();
+        match &ask(&flow, who, vec![Request::Done(vec![])])[0] {
+            Answer::Landed { commit } => (work, commit.clone()),
+            other => panic!("the work of {} did not land: {other:?}", who.0),
+        }
     };
+
+    let (ada_work, ada_landed) = land(&ada, "src/new.rs", "two");
     assert_eq!(
         stand_ins.git.parents(&ada_landed).unwrap(),
         vec![first, ada_work]
     );
-    assert_eq!(
-        (
-            stand_ins.runner.runs().len(),
-            results.lookups.load(Ordering::SeqCst)
-        ),
-        (1, 1)
-    );
 
-    // Bob's check ran before Ada's new file existed, and his work still lands with nothing run on the merged files.
-    let bob_work = stand_ins
-        .files
-        .edit_and_commit(&bob, "README.md", "hi")
-        .unwrap();
-    let answers = ask(
-        &flow,
-        &bob,
-        vec![
-            Request::RunCheck(Checks::One(unit.clone())),
-            Request::Done(vec![]),
-            Request::State,
-        ],
-    );
-    assert!(matches!(&answers[0], Answer::Checks(ran) if ran.len() == 1 && ran[0].passed));
-    let Answer::Landed { commit: bob_landed } = answers[1].clone() else {
-        panic!("bob's work did not land: {:?}", answers[1]);
-    };
-    assert_eq!(
-        answers[2],
-        Answer::State {
-            shared: bob_landed.clone(),
-            open_work: None,
-            others: vec![],
-        }
-    );
+    // Bob started before Ada landed, so his work is merged onto hers.
+    let (bob_work, bob_landed) = land(&bob, "README.md", "hi");
     assert_eq!(
         stand_ins.git.parents(&bob_landed).unwrap(),
-        vec![ada_landed.clone(), bob_work]
+        vec![ada_landed, bob_work]
     );
     assert_eq!(
         stand_ins.git.content(&bob_landed, "src/new.rs").unwrap(),
         Some("file:two".to_string())
     );
-    assert_eq!(stand_ins.runner.runs().len(), 2);
-    assert_eq!(results.lookups.load(Ordering::SeqCst), 2);
     assert_eq!(stand_ins.git.tip().unwrap(), bob_landed);
+
+    // Each landing is handed to the check on a thread of its own, so its count may come a moment later.
+    let started = std::time::Instant::now();
+    while checks.0.load(Ordering::SeqCst) < 2 {
+        assert!(started.elapsed().as_secs() < 10, "a landing was not checked");
+        std::thread::yield_now();
+    }
 }

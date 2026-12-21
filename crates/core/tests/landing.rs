@@ -1,4 +1,4 @@
-// Work lands by a merge alone, with no line and no check (LAND-6, LAND-49),
+// Work lands by a merge alone, with no line and no check (LAND-6, LAND-49, LAND-94),
 // on the stand-in parts.
 
 use std::sync::{Arc, Mutex};
@@ -109,8 +109,7 @@ struct Setup {
     flow: Flow,
 }
 
-/// Files `a.txt`, `b.txt`, `c.txt` and `x.txt`, and the checks `a`, `b` and `c`,
-/// each reading its own file, and `both`, reading `a.txt` and `b.txt`.
+/// Files `a.txt`, `b.txt`, `c.txt` and `x.txt` on the shared branch.
 fn setup() -> Setup {
     let stand_ins = StandIns::new(
         &[
@@ -119,25 +118,18 @@ fn setup() -> Setup {
             ("c.txt", "c"),
             ("x.txt", "x"),
         ],
-        &["a", "b", "c", "both"],
     );
-    for check in ["a", "b", "c"] {
-        stand_ins.runner.reads(check, &[&format!("{check}.txt")]);
-    }
-    stand_ins.runner.reads("both", &["a.txt", "b.txt"]);
     let git = Arc::new(HeldGit {
         inner: stand_ins.git.clone(),
         holds: Mutex::default(),
         merges: Arc::default(),
         landings: Arc::default(),
     });
-    // A wait for news with nothing kept ends at once, so a test reads what is kept without waiting.
     let flow = Flow::new(Parts {
         git: git.clone(),
         ..stand_ins.parts.clone()
     })
-    .unwrap()
-    .with_wait_limit(Duration::ZERO);
+    .unwrap();
     Setup {
         stand_ins,
         git,
@@ -166,10 +158,6 @@ impl Setup {
             .unwrap()
     }
 
-    fn runs(&self) -> usize {
-        self.stand_ins.runner.runs().len()
-    }
-
     fn tip(&self) -> CommitId {
         self.stand_ins.git.tip().unwrap()
     }
@@ -181,13 +169,6 @@ impl Setup {
         }
     }
 
-    /// Every piece of news kept for `agent`, oldest first.
-    fn news(&self, agent: &AgentName) -> Vec<News> {
-        match self.ask(agent, Request::WaitForNews) {
-            Answer::News(news) => news,
-            other => panic!("a wait for news was answered with {other:?}"),
-        }
-    }
 }
 
 fn done() -> Request {
@@ -217,11 +198,6 @@ fn scenario_1_work_that_meets_nothing_lands_at_once_with_no_check_and_no_wait() 
     for answer in answers {
         s.landed(answer);
     }
-    assert_eq!(
-        s.runs(),
-        0,
-        "no check runs at landing, though none has a kept result"
-    );
     let files = s.stand_ins.git.files(&s.tip()).unwrap();
     assert_eq!(
         (
@@ -252,13 +228,15 @@ fn scenarios_4_and_7_a_clash_stops_both_and_the_fix_lands() {
         }
     );
     assert_eq!(s.tip(), ada_landed);
+    // Ada, whose landed work Bob's met, is told of it with her next request, once.
     assert_eq!(
-        s.news(&ada),
+        s.flow.handle(&ada, Request::StartWork).unwrap().news,
         vec![News::Clash {
             files: vec!["x.txt".to_string()],
             with: vec![bob.clone()],
         }]
     );
+    assert_eq!(s.flow.handle(&ada, Request::StartWork).unwrap().news, vec![]);
 
     // Scenario 7: Bob merges the shared branch into his folder, settles x.txt, and lands.
     s.stand_ins.files.merge_shared(&bob, "both x").unwrap();
@@ -302,5 +280,4 @@ fn scenario_6_work_merged_on_a_branch_that_moved_is_merged_again_by_landfall() {
         vec![bob_landed, ada_work]
     );
     assert_eq!(s.tip(), ada_landed);
-    assert_eq!(s.runs(), 0, "nothing was asked of Ada's machine");
 }

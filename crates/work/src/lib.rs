@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-use landfall_core::{AgentName, CheckName, CommitId, Fault, Landing, OpenWork, WorkBook};
+use landfall_core::{AgentName, CommitId, Fault, Landing, OpenWork, WorkBook};
 use rusqlite::{Connection, params};
 
 /// Every agent's open work, kept in one SQLite file.
@@ -28,12 +28,6 @@ const SCHEMA: &str = "
         before_commit TEXT NOT NULL,
         after_commit TEXT NOT NULL,
         PRIMARY KEY (agent, position)
-    );
-    CREATE TABLE IF NOT EXISTS told_near (
-        agent TEXT NOT NULL,
-        check_name TEXT NOT NULL,
-        near TEXT NOT NULL,
-        PRIMARY KEY (agent, check_name, near)
     );
 ";
 
@@ -70,7 +64,6 @@ impl WorkBook for SqliteWork {
             let work = OpenWork {
                 started: CommitId(started),
                 landed_since: vec![],
-                told_near: Default::default(),
             };
             open.insert(AgentName(agent), work);
         }
@@ -95,18 +88,6 @@ impl WorkBook for SqliteWork {
                 });
             }
         }
-        let mut query = db
-            .prepare("SELECT agent, check_name, near FROM told_near")
-            .map_err(reading)?;
-        let rows = query
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
-            .and_then(|rows| rows.collect::<Result<Vec<(String, String, String)>, _>>())
-            .map_err(reading)?;
-        for (agent, check, near) in rows {
-            if let Some(work) = open.get_mut(&AgentName(agent)) {
-                work.told_near.insert((CheckName(check), AgentName(near)));
-            }
-        }
         Ok(open)
     }
 
@@ -115,7 +96,7 @@ impl WorkBook for SqliteWork {
         let mut db = self.db();
         // The whole of the open work is written at once, so a restart never finds half of a change.
         let tx = db.transaction().map_err(keeping)?;
-        tx.execute_batch("DELETE FROM open_work; DELETE FROM landed_since; DELETE FROM told_near;")
+        tx.execute_batch("DELETE FROM open_work; DELETE FROM landed_since;")
             .map_err(keeping)?;
         for (agent, work) in open {
             tx.execute(
@@ -134,13 +115,6 @@ impl WorkBook for SqliteWork {
                         landing.before.0,
                         landing.after.0
                     ],
-                )
-                .map_err(keeping)?;
-            }
-            for (check, near) in &work.told_near {
-                tx.execute(
-                    "INSERT INTO told_near (agent, check_name, near) VALUES (?1, ?2, ?3)",
-                    params![agent.0, check.0, near.0],
                 )
                 .map_err(keeping)?;
             }

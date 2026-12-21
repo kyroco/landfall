@@ -6,8 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::flow::{Flow, Reply, Request};
 use crate::points::{
-    AgentFiles, AgentName, CheckName, CheckRun, CheckRunner, CommitId, Fault, Folder, FrontDoor,
-    GitWork, Input, KeptRed, Known, LandingCheck, Merge, MergeStep, Move, News, NewsDesk, OpenWork,
+    AgentFiles, AgentName, CheckName, CheckRun, CommitId, Fault, Folder, FrontDoor, GitWork, KeptRed, Known, LandingCheck, Merge, MergeStep, Move, News, NewsDesk, OpenWork,
     Parts, Red, ResultStore, WorkBook, counted,
 };
 
@@ -22,31 +21,19 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct StandIns {
     pub parts: Parts,
     pub git: Arc<StandInGit>,
-    pub results: Arc<StandInResults>,
     pub files: Arc<StandInFiles>,
-    pub runner: Arc<StandInRunner>,
     pub news: Arc<StandInNews>,
 }
 
 impl StandIns {
-    /// A shared branch whose first commit holds `files`, and a repository that lists `checks`.
-    pub fn new(files: &[(&str, &str)], checks: &[&str]) -> Self {
+    /// A shared branch whose first commit holds `files`.
+    pub fn new(files: &[(&str, &str)]) -> Self {
         let git = Arc::new(StandInGit::new(files));
-        let results = Arc::new(StandInResults::default());
         let agent_files = Arc::new(StandInFiles::new(git.clone()));
-        let paths: Vec<&str> = files.iter().map(|(path, _)| *path).collect();
-        let runner = Arc::new(StandInRunner::new(
-            git.clone(),
-            agent_files.clone(),
-            checks,
-            &paths,
-        ));
         let news = Arc::new(StandInNews::default());
         let parts = Parts {
             git: git.clone(),
-            results: results.clone(),
             files: agent_files.clone(),
-            runner: runner.clone(),
             merger: Arc::new(StandInMergeStep),
             checker: Arc::new(StandInLandingCheck),
             news: news.clone(),
@@ -55,9 +42,7 @@ impl StandIns {
         StandIns {
             parts,
             git,
-            results,
             files: agent_files,
-            runner,
             news,
         }
     }
@@ -372,129 +357,6 @@ impl AgentFiles for StandInFiles {
 
     fn content(&self, agent: &AgentName, path: &str) -> Result<Option<String>, Fault> {
         self.git.content(&self.handed_in(agent)?, path)
-    }
-}
-
-/// Runs a check by reading a set list of files and listing every folder they
-/// sit in, through the git and agent's files points only, and passes unless
-/// told to fail it.
-pub struct StandInRunner {
-    git: Arc<dyn GitWork>,
-    files: Arc<dyn AgentFiles>,
-    checks: Vec<CheckName>,
-    reads: BTreeSet<String>,
-    reads_of: Mutex<HashMap<CheckName, BTreeSet<String>>>,
-    looks_at: Mutex<HashMap<CheckName, BTreeSet<String>>>,
-    failing: Mutex<HashSet<CheckName>>,
-    runs: Mutex<Vec<(CheckName, CommitId)>>,
-}
-
-impl StandInRunner {
-    /// A runner whose every check reads the files at `paths` and lists each folder they sit in.
-    pub fn new(
-        git: Arc<dyn GitWork>,
-        files: Arc<dyn AgentFiles>,
-        checks: &[&str],
-        paths: &[&str],
-    ) -> Self {
-        let checks = checks
-            .iter()
-            .map(|name| CheckName(name.to_string()))
-            .collect();
-        StandInRunner {
-            git,
-            files,
-            checks,
-            reads: with_folders(paths),
-            reads_of: Mutex::default(),
-            looks_at: Mutex::default(),
-            failing: Mutex::default(),
-            runs: Mutex::default(),
-        }
-    }
-
-    /// Makes `check` read only the files at `paths`, and the folders they sit in, from now on.
-    pub fn reads(&self, check: &str, paths: &[&str]) {
-        lock(&self.reads_of).insert(CheckName(check.to_string()), with_folders(paths));
-    }
-
-    /// Makes `check` also look at the names `paths` without opening them, from now on.
-    pub fn looks_at(&self, check: &str, paths: &[&str]) {
-        let paths = paths.iter().map(|path| path.to_string()).collect();
-        lock(&self.looks_at).insert(CheckName(check.to_string()), paths);
-    }
-
-    /// Makes `check` pass again from now on.
-    pub fn pass(&self, check: &str) {
-        lock(&self.failing).remove(&CheckName(check.to_string()));
-    }
-
-    /// Makes `check` fail from now on.
-    pub fn fail(&self, check: &str) {
-        lock(&self.failing).insert(CheckName(check.to_string()));
-    }
-
-    /// Every run so far: which check, on which commit.
-    pub fn runs(&self) -> Vec<(CheckName, CommitId)> {
-        lock(&self.runs).clone()
-    }
-
-    fn run(&self, check: &CheckName, at: &CommitId) -> Result<CheckRun, Fault> {
-        lock(&self.runs).push((check.clone(), at.clone()));
-        // Only ids are asked for, so this runs beside any git part, whatever its ids look like.
-        let reads = lock(&self.reads_of)
-            .get(check)
-            .cloned()
-            .unwrap_or_else(|| self.reads.clone());
-        let looked = lock(&self.looks_at).get(check).cloned().unwrap_or_default();
-        let mut inputs = vec![];
-        for (path, looked) in reads
-            .iter()
-            .map(|p| (p, false))
-            .chain(looked.iter().map(|p| (p, true)))
-        {
-            let content = self.git.content(at, path)?;
-            inputs.push(Input {
-                path: path.clone(),
-                content,
-                looked,
-            });
-        }
-        let passed = !lock(&self.failing).contains(check);
-        let printed_last = if passed {
-            String::new()
-        } else {
-            format!("{} failed", check.0)
-        };
-        Ok(CheckRun {
-            passed,
-            inputs,
-            printed_last,
-        })
-    }
-}
-
-/// The paths, every folder they sit in, and the top folder.
-fn with_folders(paths: &[&str]) -> BTreeSet<String> {
-    let mut reads = BTreeSet::from([String::new()]);
-    for path in paths {
-        reads.insert(path.to_string());
-        let mut folder = *path;
-        while let Some((up, _)) = folder.rsplit_once('/') {
-            reads.insert(up.to_string());
-            folder = up;
-        }
-    }
-    reads
-}
-
-impl CheckRunner for StandInRunner {
-    fn checks(&self, _agent: &AgentName) -> Result<Vec<CheckName>, Fault> {
-        Ok(self.checks.clone())
-    }
-
-    fn run_in_folder(&self, agent: &AgentName, check: &CheckName) -> Result<CheckRun, Fault> {
-        self.run(check, &self.files.handed_in(agent)?)
     }
 }
 

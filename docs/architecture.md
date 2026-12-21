@@ -50,8 +50,10 @@ Decisions are in `docs/adr`. Written December 7, 2026 for LAND-1.
    remote has it, and never when the remote refused it (ADR-0043).
 
 The agent can also ask **what is the state** and **wait for news**. The five
-requests are `Request` in `crates/core/src/flow.rs`, and `Flow::handle`
-answers each one.
+requests are `Ask` in `crates/door/src/wire.rs`. The helper beside the agent
+answers a check, the state and the wait by itself (`crates/door/src/branch.rs`),
+and only a hand-in reaches the server, where `Flow::handle` in
+`crates/core/src/flow.rs` starts the work and lands it (ADR-0052).
 
 ## Two programs, one code base
 
@@ -78,7 +80,9 @@ The core is `crates/core`. It knows only the flow and names no part (R1). Each
 job it hands out is a point, a trait in `crates/core/src/points.rs`, and each
 point has a stand-in in `crates/core/src/stand_in.rs` that keeps everything in
 memory (R2). The flow takes its parts as one `Parts` value, so whatever builds
-the program chooses each part, and the core never does.
+the program chooses each part, and the core never does. `ResultStore` and
+`CheckRunner` are the two points the flow does not call: only the helper asks
+them, so `Parts` leaves them out (ADR-0052).
 
 | Job | Point | First real part | Its issue |
 |---|---|---|---|
@@ -88,7 +92,7 @@ the program chooses each part, and the core never does.
 | Running a check | `CheckRunner` | On the agent's own machine, through the helper: `crates/checks` (ADR-0007) | LAND-5 |
 | Combining work that clashes as text | `MergeStep` | One merge agent, the `claude` program on Haiku at high effort, in a folder of its own, for every clash on the same files: `crates/merge` (ADR-0032, ADR-0036) | LAND-59, LAND-60 |
 | Checking what a clean landing breaks, alone or with work landed since its base | `LandingCheck` | One check agent, the same program on Haiku at high effort, in a folder of its own: `crates/merge` (ADR-0034, ADR-0042) | LAND-57, LAND-77 |
-| Keeping an agent's news | `NewsDesk` | One SQLite file on the server; the core answers open waits | LAND-8 |
+| Keeping an agent's news | `NewsDesk` | One SQLite file on the server | LAND-8 |
 | Keeping each agent's open work | `WorkBook` | One SQLite file on the server: `crates/work` (ADR-0015) | LAND-20 |
 | Taking requests from agents | `FrontDoor` | Hand-ins on agents' branches of the repository's remote, answered there: `RemoteDoor` in `crates/door/src/remote.rs` (ADR-0024, ADR-0026) | LAND-33, LAND-35 |
 
@@ -103,7 +107,7 @@ core.
 | The repository's files, commits and branches | `GitWork` | Commit ids, content ids, the bytes of a file at a commit, a merge or a clash, a move or "someone moved it", a git pack of commits, a count of landings, the newest commit of Landfall's notes; it takes an agent's commits in as a git pack, and writes a note on a commit (ADR-0034) |
 | The results of checks | `ResultStore` | Passed or failed with the paths that run read (and for a failure what it printed last), or unknown, for a check and its inputs; every kept result as the bytes of one file (`export`) |
 | The news kept for each agent, and the open reds on the shared branch | `NewsDesk` | The agent's news, oldest first, taken once; a red kept with its number and time, who claimed it, the claims a release lets go of, and the landing that fixed it, and every red (ADR-0031, ADR-0033) |
-| Each agent's open work | `WorkBook` (`crates/work`) | Every agent's open work as last kept: where it started, the landings since, the checks it shares |
+| Each agent's open work | `WorkBook` (`crates/work`) | Every agent's open work as last kept: where it started and the landings since |
 | An agent's folder and the checkout behind it | `AgentFiles` (`crates/folder`) | The folder's path, the commit handed in, the content id and bytes of a path in it now, and what a run read. The folder is a git repository, so the pack of an agent's new commits comes from the git part (`GitWork`) opened on it, not from here |
 | The door's copy of the remote (`remote.git` and the landing checkouts under `landing/` in the server's data folder) | `crates/door/src/remote.rs` | The work each agent handed in; it fetches hand-ins, writes answers and the results commit, and pushes them and Landfall's notes with the shared branch (ADR-0024, ADR-0034) |
 | The merge and check agents' copy (`merge.git` in the server's data folder) the copies kept built for agents beside it (`merge.copies`), the one folder where what the tests need is brought up and taken down (`merge.services`, ADR-0050), and, for a repository with no setup line, the folder of each try in the system's temporary folder | `crates/merge` | A combined commit, handed to the git part as a git pack, or why the agent failed; a check agent's record, as text; it takes the shared commit, the work and the landing in as packs from the git part, and keeps the setup line a setup agent learned in `merge.git` (ADR-0032, ADR-0034, ADR-0039, ADR-0040) |
@@ -163,8 +167,7 @@ content of a path in the merged commit.
   results to `refs/landfall/results`. A red reported on a branch, or inside
   the server with `Flow::report_red`, is kept by the news part and every open
   red is written to `refs/landfall/reds` (ADR-0031). It signs in as the machine's git does.
-  On the server, `HandIns` fills `AgentFiles` and `ReportedChecks` fills
-  `CheckRunner`, which runs nothing. It lands each hand-in git can merge with
+  On the server, `HandIns` fills `AgentFiles`, and no check runs. It lands each hand-in git can merge with
   no check looked up, and keeps the results the agent reported only for other
   agents' own checks (ADR-0029). `MergeStep` is filled by `crates/merge`,
   whose merge agent runs the repository's tests around a text clash

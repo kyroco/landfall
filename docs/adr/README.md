@@ -27,13 +27,13 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0006](ADR-0006-copy-out-to-github.md) | Each landing is copied out by pushing the newest landed commit to GitHub, forward only | Replaced by ADR-0026 |
 | [ADR-0007](ADR-0007-checks-run-through-the-helper.md) | Checks are listed in landfall.toml and run with sh in a folder, and at landing in a second folder made from a pack | Accepted, revised by ADR-0029 |
 | [ADR-0008](ADR-0008-names-looked-at.md) | A name a check only looked at is an input: a file by its content, anything else by its kind | Accepted |
-| [ADR-0009](ADR-0009-news-at-once.md) | News reaches an agent at once, with its open wait or its next request, and is kept in one SQLite file | Accepted |
+| [ADR-0009](ADR-0009-news-at-once.md) | News reaches an agent at once, with its open wait or its next request, and is kept in one SQLite file | Accepted, revised by ADR-0052 |
 | [ADR-0010](ADR-0010-inputs-as-the-run-found-them.md) | A check's inputs are named as the run found them, noted just before its first change to each path | Accepted |
 | [ADR-0011](ADR-0011-ignored-files-are-not-inputs.md) | A path git ignores is not an input of a check | Accepted |
 | [ADR-0012](ADR-0012-front-door-and-helper.md) | The server takes the five requests over HTTP with a name and token per agent, and reaches each agent's folder through its helper, which asks for calls | Replaced by ADR-0026 |
 | [ADR-0013](ADR-0013-five-requests-as-mcp-tools.md) | The five requests are MCP tools through `landfall mcp`, which talks to the helper as the command line does | Accepted |
 | [ADR-0014](ADR-0014-owner-commands-and-settings.md) | The owner starts Landfall in a repository with one command, adds and takes away agents with one more, and settings live in two files | Replaced by ADR-0026 |
-| [ADR-0015](ADR-0015-open-work-kept-across-a-restart.md) | Each agent's open work is kept in one SQLite file, and a start keeps commits not handed in as the open work | Accepted, revised by LAND-46 |
+| [ADR-0015](ADR-0015-open-work-kept-across-a-restart.md) | Each agent's open work is kept in one SQLite file, and a start keeps commits not handed in as the open work | Accepted, revised by LAND-46 and ADR-0052 |
 | [ADR-0016](ADR-0016-install-from-a-release.md) | Landfall installs from a released download with one command, and an agent's machine connects with one more | Accepted, revised by ADR-0026 |
 | [ADR-0017](ADR-0017-every-request-answered-within-a-minute.md) | The server answers every request within 20 seconds, the helper asks again until the answer comes, and a lookup reads its paths in one call | Replaced by ADR-0026 |
 | [ADR-0018](ADR-0018-start-refused-while-a-program-is-inside-the-folder.md) | "Start work" is refused while a program sits inside the agent's folder, and the answer says to leave it | Accepted |
@@ -70,3 +70,4 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0049](ADR-0049-a-red-can-be-closed-as-false.md) | Anyone who can push a branch can close a red as false, with the reason | Accepted |
 | [ADR-0050](ADR-0050-the-server-owns-what-the-tests-need-running.md) | The server owns what a repository's tests need running, in one folder of its own, and takes it down only on stop | Accepted |
 | [ADR-0051](ADR-0051-a-server-takes-away-the-locks-a-dead-one-left.md) | A server takes away the lock files a dead one left in its copy of the repository | Accepted |
+| [ADR-0052](ADR-0052-the-helper-answers-checks-state-and-news.md) | The helper alone answers checks, the state and the wait for news, and the core only starts work and lands it | Accepted |

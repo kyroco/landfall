@@ -405,10 +405,6 @@ fn render_news(heard: &Heard) -> String {
             files.join(", "),
             not_landed(with)
         ),
-        Heard::Nearby { check, with } => format!(
-            "News: you and {} are each changing files that check {check} reads.\n",
-            with.join(", ")
-        ),
         Heard::LandedNear {
             commit,
             checks,

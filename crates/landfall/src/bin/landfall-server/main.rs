@@ -326,7 +326,6 @@ fn serve(args: &[String]) -> Result<(), String> {
         landfall_door::remote::open(data, &url, &branch, git.clone(), ssh.map(str::to_string))
             .map_err(|f| f.0)?;
     let files = Arc::new(landfall_door::remote::HandIns(remote.clone()));
-    let runner = Arc::new(landfall_door::remote::ReportedChecks(remote.clone()));
     // The merge agent and the check agent both start only when claude can start here, since otherwise a text clash is answered as a clash and new work is not checked after landing.
     let (merger, checker): (
         Arc<dyn landfall_core::MergeStep>,
@@ -359,9 +358,7 @@ fn serve(args: &[String]) -> Result<(), String> {
     };
     let parts = Parts {
         git,
-        results: results.clone(),
         files,
-        runner,
         merger,
         checker,
         news: Arc::new(

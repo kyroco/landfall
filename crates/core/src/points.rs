@@ -1,7 +1,7 @@
 //! The points the core declares. Each job the core hands out is one trait here, and
 //! every part plugs in by filling one of them. Nothing in this file names a part.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::flow::Flow;
@@ -107,15 +107,9 @@ pub enum Move {
 /// agents whose landed work this work met, so each side knows whom to look to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum News {
-    Landed(CommitId),
     /// The two pieces of work changed the same lines of these files.
     Clash {
         files: Vec<String>,
-        with: Vec<AgentName>,
-    },
-    /// This agent and the agents in `with` are each changing files that this check reads.
-    Nearby {
-        check: CheckName,
         with: Vec<AgentName>,
     },
 }
@@ -208,11 +202,6 @@ pub trait ResultStore: Send + Sync {
     ) -> Result<Known, Fault>;
     /// Keeps the result of one run of `check`.
     fn keep(&self, check: &CheckName, run: &CheckRun) -> Result<(), Fault>;
-    /// Every path a lookup of `check` would read, so they can be read together
-    /// first; a store that cannot say hands back none, and each is read alone.
-    fn paths(&self, _check: &CheckName) -> Result<Vec<String>, Fault> {
-        Ok(vec![])
-    }
     /// Every kept result as the bytes of one file that the same part can open
     /// again, so agents far away can look up with it.
     fn export(&self) -> Result<Vec<u8>, Fault> {
@@ -232,11 +221,6 @@ pub trait AgentFiles: Send + Sync {
     /// The id of the content at `path` in the agent's folder as it is now, named
     /// as `GitWork::content` names it, or `None` when nothing is there.
     fn content(&self, agent: &AgentName, path: &str) -> Result<Option<String>, Fault>;
-    /// The content of each of `paths`, in order, as `content` names it.
-    fn contents(&self, agent: &AgentName, paths: &[String]) -> Result<Vec<Option<String>>, Fault> {
-        // A folder far from the server answers many paths in one call instead.
-        paths.iter().map(|path| self.content(agent, path)).collect()
-    }
     /// The bytes at `path` in the agent's folder as it is now, or `None` when no
     /// file is there.
     fn read(&self, agent: &AgentName, _path: &str) -> Result<Option<Vec<u8>>, Fault> {
@@ -353,13 +337,12 @@ pub struct Landing {
     pub after: CommitId,
 }
 
-/// An agent's open work: the shared commit it started from, every landing
-/// since then, and each check and other agent it was told it is near.
+/// An agent's open work: the shared commit it started from, and every landing
+/// since then.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenWork {
     pub started: CommitId,
     pub landed_since: Vec<Landing>,
-    pub told_near: BTreeSet<(CheckName, AgentName)>,
 }
 
 /// Keeping every agent's open work, so it outlives a restart of the server.
@@ -377,13 +360,12 @@ pub trait FrontDoor: Send + Sync {
 }
 
 /// The parts the flow runs with, one for each job it hands out. The front door
-/// is not here because it calls the flow, not the other way round.
+/// is not here because it calls the flow, not the other way round, and the
+/// results and the check runner are not, because only the helper asks them.
 #[derive(Clone)]
 pub struct Parts {
     pub git: Arc<dyn GitWork>,
-    pub results: Arc<dyn ResultStore>,
     pub files: Arc<dyn AgentFiles>,
-    pub runner: Arc<dyn CheckRunner>,
     pub merger: Arc<dyn MergeStep>,
     pub checker: Arc<dyn LandingCheck>,
     pub news: Arc<dyn NewsDesk>,

@@ -1,7 +1,7 @@
 //! The shapes requests and answers take as JSON between the command line,
 //! the helper and the remote, and how each turns into the core's values.
 
-use landfall_core::{AgentName, Answer, CheckRun, Input, KeptRed, News, OtherWork, OwnWork, Reply};
+use landfall_core::{AgentName, Answer, CheckRun, Input, KeptRed, News, Reply};
 use serde::{Deserialize, Serialize};
 
 /// One of the five requests, as the command line hands it to the helper.
@@ -286,10 +286,6 @@ pub enum Heard {
         files: Vec<String>,
         with: Vec<String>,
     },
-    Nearby {
-        check: String,
-        with: Vec<String>,
-    },
     /// The shared branch moved to `commit` with a change to `files`, which `checks` read.
     LandedNear {
         commit: String,
@@ -331,61 +327,15 @@ fn names(agents: Vec<AgentName>) -> Vec<String> {
 impl From<Answer> for Told {
     fn from(answer: Answer) -> Self {
         match answer {
-            Answer::Started { folder, checks } => Told::Started {
+            Answer::Started { folder } => Told::Started {
                 folder: folder.0,
-                checks: checks.into_iter().map(|check| check.0).collect(),
+                checks: vec![],
                 kept: false,
-            },
-            Answer::Checks(checks) => Told::Checks {
-                checks: checks
-                    .into_iter()
-                    .map(|answer| CheckTold {
-                        check: answer.check.0,
-                        passed: answer.passed,
-                        already_known: answer.already_known,
-                        printed: answer.printed,
-                    })
-                    .collect(),
-                seconds: None,
             },
             Answer::Landed { commit } => Told::Landed { commit: commit.0 },
             Answer::Clash { files, with } => Told::Clash {
                 files,
                 with: names(with),
-            },
-            Answer::State {
-                shared,
-                open_work,
-                others,
-            } => Told::State {
-                shared: shared.0,
-                open_work: open_work.map(
-                    |OwnWork {
-                         started,
-                         landings_since,
-                     }| (started.0, landings_since),
-                ),
-                others: others
-                    .into_iter()
-                    .map(
-                        |OtherWork {
-                             agent,
-                             shared_checks,
-                         }| {
-                            (
-                                agent.0,
-                                shared_checks.into_iter().map(|check| check.0).collect(),
-                            )
-                        },
-                    )
-                    .collect(),
-                handing_in: false,
-                reds: vec![],
-                merge: None,
-                landed: None,
-            },
-            Answer::News(news) => Told::News {
-                news: news.into_iter().map(Heard::from).collect(),
             },
             Answer::Refused(why) => Told::Refused { why },
         }
@@ -395,13 +345,8 @@ impl From<Answer> for Told {
 impl From<News> for Heard {
     fn from(news: News) -> Self {
         match news {
-            News::Landed(commit) => Heard::Landed { commit: commit.0 },
             News::Clash { files, with } => Heard::Clash {
                 files,
-                with: names(with),
-            },
-            News::Nearby { check, with } => Heard::Nearby {
-                check: check.0,
                 with: names(with),
             },
         }

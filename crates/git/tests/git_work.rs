@@ -8,9 +8,7 @@ use std::sync::{Arc, Mutex};
 use gix::hash::{Kind, ObjectId};
 use gix::objs::tree::EntryKind;
 use gix::refs::transaction::PreviousValue;
-use landfall_core::stand_in::{
-    StandInLandingCheck, StandInMergeStep, StandInNews, StandInResults, StandInRunner, StandInWork,
-};
+use landfall_core::stand_in::{StandInLandingCheck, StandInMergeStep, StandInNews, StandInWork};
 use landfall_core::{
     AgentFiles, AgentName, Answer, CommitId, Fault, Flow, Folder, GitWork, Merge, MergeStep, Move,
     Parts, Request,
@@ -371,17 +369,9 @@ fn lands_work_handed_in_as_a_pack(folder: &Path, kind: Kind) {
     });
     let merger = Arc::new(NotedMergeStep::default());
     let files = Arc::new(AgentRepos::default());
-    let runner = Arc::new(StandInRunner::new(
-        git.clone(),
-        files.clone(),
-        &["unit"],
-        &["a.txt", "b.txt"],
-    ));
     let flow = Flow::new(Parts {
         git: git.clone(),
-        results: Arc::new(StandInResults::default()),
         files: files.clone(),
-        runner: runner.clone(),
         merger: merger.clone(),
         checker: Arc::new(StandInLandingCheck),
         news: Arc::new(StandInNews::default()),
@@ -422,7 +412,6 @@ fn lands_work_handed_in_as_a_pack(folder: &Path, kind: Kind) {
         parents(&server, &landed),
         vec![someone.0.clone(), ada_work.0]
     );
-    assert_eq!(runner.runs().len(), 0);
     assert!(merger.clashes.lock().unwrap().is_empty());
 
     let (_, pack) = hand_in(&bob, "1\nbob\n3\n4\n5\n6\n7\n8\n9\n");

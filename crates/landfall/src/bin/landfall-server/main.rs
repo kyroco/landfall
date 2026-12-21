@@ -96,7 +96,9 @@ fn main() -> ExitCode {
             let stopped = stay_up::stop(&place);
             // Stop is the owner saying Landfall is done here, so what the tests needed running is taken down too, which a restart never does.
             match landfall_merge::take_down(&place.data.join("merge.git")) {
-                Some(Ok(())) => println!("What this repository's tests needed running is taken down."),
+                Some(Ok(())) => {
+                    println!("What this repository's tests needed running is taken down.")
+                }
                 Some(Err(why)) => println!(
                     "What this repository's tests needed running could not be taken down: {why}."
                 ),
@@ -326,7 +328,6 @@ fn serve(args: &[String]) -> Result<(), String> {
         landfall_door::remote::open(data, &url, &branch, git.clone(), ssh.map(str::to_string))
             .map_err(|f| f.0)?;
     let files = Arc::new(landfall_door::remote::HandIns(remote.clone()));
-    let runner = Arc::new(landfall_door::remote::ReportedChecks(remote.clone()));
     // The merge agent and the check agent both start only when claude can start here, since otherwise a text clash is answered as a clash and new work is not checked after landing.
     let (merger, checker): (
         Arc<dyn landfall_core::MergeStep>,
@@ -352,16 +353,15 @@ fn serve(args: &[String]) -> Result<(), String> {
         let merger: Arc<dyn landfall_core::MergeStep> =
             Arc::new(landfall_core::stand_in::StandInMergeStep);
         // With no agent to start, each landing's note still says it was not checked, so no reader waits for a check.
-        let checker: Arc<dyn landfall_core::LandingCheck> = Arc::new(
-            landfall_merge::NoAgent::new(git.clone(), landfall_door::remote::say),
-        );
+        let checker: Arc<dyn landfall_core::LandingCheck> = Arc::new(landfall_merge::NoAgent::new(
+            git.clone(),
+            landfall_door::remote::say,
+        ));
         (merger, checker)
     };
     let parts = Parts {
         git,
-        results: results.clone(),
         files,
-        runner,
         merger,
         checker,
         news: Arc::new(
@@ -391,7 +391,12 @@ fn serve(args: &[String]) -> Result<(), String> {
 const TAGS: &str = "+refs/tags/*:refs/tags/*";
 
 /// Has git finish its own upkeep before a fetch returns, since upkeep left running in the background can hold the lock on packed refs just as the server moves the shared branch (LAND-87).
-const UPKEEP: [&str; 4] = ["-c", "maintenance.autoDetach=false", "-c", "gc.autoDetach=false"];
+const UPKEEP: [&str; 4] = [
+    "-c",
+    "maintenance.autoDetach=false",
+    "-c",
+    "gc.autoDetach=false",
+];
 
 /// Takes away every lock file under `folder`, and says how many there were.
 fn unlock(folder: &Path) -> usize {
@@ -471,7 +476,17 @@ fn copy(
         // The clone's own shared branch may hold commits nobody handed in, so the remote's replaces it.
         git(
             &new,
-            &[UPKEEP[0], UPKEEP[1], UPKEEP[2], UPKEEP[3], "fetch", "--quiet", url, &format!("+{shared}:{shared}"), TAGS],
+            &[
+                UPKEEP[0],
+                UPKEEP[1],
+                UPKEEP[2],
+                UPKEEP[3],
+                "fetch",
+                "--quiet",
+                url,
+                &format!("+{shared}:{shared}"),
+                TAGS,
+            ],
             ssh,
         )
         .map_err(unreached)?;
@@ -488,13 +503,30 @@ fn copy(
         // A branch the copy has never had is made as a clone would have made it.
         git(
             &copy,
-            &[UPKEEP[0], UPKEEP[1], UPKEEP[2], UPKEEP[3], "fetch", "--quiet", url, &format!("{shared}:{shared}"), TAGS],
+            &[
+                UPKEEP[0],
+                UPKEEP[1],
+                UPKEEP[2],
+                UPKEEP[3],
+                "fetch",
+                "--quiet",
+                url,
+                &format!("{shared}:{shared}"),
+                TAGS,
+            ],
             ssh,
         )
         .map_err(unreached)?;
         return open(&copy);
     };
-    git(&copy, &[UPKEEP[0], UPKEEP[1], UPKEEP[2], UPKEEP[3], "fetch", "--quiet", url, &shared, TAGS], ssh).map_err(unreached)?;
+    git(
+        &copy,
+        &[
+            UPKEEP[0], UPKEEP[1], UPKEEP[2], UPKEEP[3], "fetch", "--quiet", url, &shared, TAGS,
+        ],
+        ssh,
+    )
+    .map_err(unreached)?;
     let faulted =
         |f: landfall_core::Fault| format!("Could not read Landfall's copy ({f}); {again}.");
     if repo.holds(&tip, &theirs).map_err(faulted)? {

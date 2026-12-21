@@ -8,8 +8,7 @@
 //! through `GitWork`, by git packs.
 //!
 //! On the server, `HandIns` fills `AgentFiles` with the work each agent handed
-//! in, and `ReportedChecks` fills `CheckRunner` with the checks it reported. The
-//! door runs no command and no code of the repository (only the merge part's
+//! in. The door runs no command and no code of the repository (only the merge part's
 //! agent does, ADR-0032), and looks up no check to land work: the results an
 //! agent reports are kept for other agents' own checks (ADR-0029).
 
@@ -21,8 +20,8 @@ use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
 use landfall_core::{
-    AgentFiles, AgentName, Answer, CheckName, CheckRun, CheckRunner, CommitId, Fault, Flow, Folder,
-    FrontDoor, GitWork, Red, Request, ResultStore,
+    AgentFiles, AgentName, Answer, CheckName, CheckRun, CommitId, Fault, Flow, Folder, FrontDoor,
+    GitWork, Red, Request, ResultStore,
 };
 use serde::{Deserialize, Serialize};
 
@@ -215,9 +214,8 @@ pub struct Remote {
     git: Arc<dyn GitWork>,
     /// How git signs in to the remote when the owner gave the server a key of its own.
     ssh: Option<String>,
-    /// The work each agent handed in, as the first parent of its hand-in
-    /// commit, and the checks it reported with it.
-    handed: Mutex<HashMap<AgentName, (CommitId, Vec<CheckName>)>>,
+    /// The work each agent handed in, as the first parent of its hand-in commit.
+    handed: Mutex<HashMap<AgentName, CommitId>>,
     /// Held while pushing, so two pushes never race each other, with what the log last said of a push.
     pushing: Mutex<Reach>,
 }
@@ -724,7 +722,7 @@ impl Remote {
         Ok(on.then_some(tip))
     }
 
-    fn handed(&self) -> MutexGuard<'_, HashMap<AgentName, (CommitId, Vec<CheckName>)>> {
+    fn handed(&self) -> MutexGuard<'_, HashMap<AgentName, CommitId>> {
         lock(&self.handed)
     }
 }
@@ -1061,12 +1059,7 @@ impl RemoteDoor {
             )));
         }
         let agent = AgentName(branch.to_string());
-        let checks = reported
-            .results
-            .iter()
-            .map(|one| CheckName(one.check.clone()))
-            .collect();
-        remote.handed().insert(agent.clone(), (work, checks));
+        remote.handed().insert(agent.clone(), work);
         flow.handle(&agent, Request::StartWork)?;
         Ok(())
     }
@@ -1325,7 +1318,7 @@ impl RemoteDoor {
         let work = remote
             .handed()
             .get(agent)
-            .map(|(work, _)| work.clone())
+            .cloned()
             .ok_or_else(|| Fault("the hand-in was not opened".to_string()))?;
         let wanted = format!("{}\n^{}\n", work.0, remote.remote_shared()?.0);
         let pack = remote.run(
@@ -1390,7 +1383,7 @@ impl AgentFiles for HandIns {
         self.0
             .handed()
             .get(agent)
-            .map(|(work, _)| work.clone())
+            .cloned()
             .ok_or_else(|| Fault(format!("{} has handed nothing in", agent.0)))
     }
 
@@ -1399,33 +1392,5 @@ impl AgentFiles for HandIns {
             "{}'s files are not seen from the server",
             agent.0
         )))
-    }
-}
-
-/// On the server, the checks of each hand-in: those the agent reported, since
-/// listing them can take running a command, and the server runs none.
-pub struct ReportedChecks(pub Arc<Remote>);
-
-impl ReportedChecks {
-    fn checks_of(&self, agent: &AgentName) -> Vec<CheckName> {
-        self.0
-            .handed()
-            .get(agent)
-            .map(|(_, checks)| checks.clone())
-            .unwrap_or_default()
-    }
-
-    fn not_here() -> Fault {
-        Fault("the server runs no check; the agent runs its checks on its own machine".to_string())
-    }
-}
-
-impl CheckRunner for ReportedChecks {
-    fn checks(&self, agent: &AgentName) -> Result<Vec<CheckName>, Fault> {
-        Ok(self.checks_of(agent))
-    }
-
-    fn run_in_folder(&self, _agent: &AgentName, _check: &CheckName) -> Result<CheckRun, Fault> {
-        Err(ReportedChecks::not_here())
     }
 }

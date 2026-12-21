@@ -4,6 +4,8 @@
 
 Accepted, December 13, 2026 (LAND-58, split from LAND-52).
 
+Revised December 21, 2026 by ADR-0053 (LAND-94): a failed test opens a red only when it fails again and did not fail the same way before the landing.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. `LandingCheck::check` gains one argument, a call that keeps a red; the core still names no part and uses Rust's standard library alone.

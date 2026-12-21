@@ -10,6 +10,8 @@ takes those commits up as the open work, because a helper started again
 after a restart had no other way to hand them in, and the old way out
 (`git reset --keep`) lost them.
 
+Revised December 21, 2026 by ADR-0052 (LAND-94): the open work no longer keeps which checks an agent shares with others.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core still depends on nothing but Rust's standard library. It declares one new point and hands its open work to it as plain values.

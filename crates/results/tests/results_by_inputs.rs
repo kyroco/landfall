@@ -2,14 +2,10 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use landfall_core::stand_in::StandIns;
-use landfall_core::{
-    AgentName, Answer, CheckAnswer, CheckName, CheckRun, Checks, Fault, Flow, GitWork, Input,
-    Known, Parts, Request, ResultStore,
-};
+use landfall_core::{CheckName, CheckRun, Fault, GitWork, Input, Known, ResultStore};
 use landfall_results::SqliteResults;
 
 /// A results file of its own for each test, made fresh.
@@ -67,65 +63,27 @@ fn as_first_ran() -> HashMap<&'static str, &'static str> {
 
 #[test]
 fn a_passed_check_is_found_again_from_any_commit_and_any_agent() {
-    let stand_ins = StandIns::new(&[("src/lib.rs", "one"), ("README.md", "hello")], &["unit"]);
-    let results = Arc::new(SqliteResults::open(&results_file("any_commit_any_agent")).unwrap());
-    let flow = Flow::new(Parts {
-        results: results.clone(),
-        ..stand_ins.parts.clone()
-    })
-    .unwrap();
-    let (ada, bob) = (AgentName("ada".to_string()), AgentName("bob".to_string()));
-
-    // Ada and Bob each make the same change in commits of their own.
-    flow.handle(&ada, Request::StartWork).unwrap();
-    flow.handle(&bob, Request::StartWork).unwrap();
-    let ada_work = stand_ins
-        .files
-        .edit_and_commit(&ada, "src/lib.rs", "two")
-        .unwrap();
-    let bob_work = stand_ins
-        .files
-        .edit_and_commit(&bob, "src/lib.rs", "two")
-        .unwrap();
+    let git = StandIns::new(&[("src/lib.rs", "one"), ("README.md", "hello")]).git;
+    let store = SqliteResults::open(&results_file("any_commit_any_agent")).unwrap();
+    // Two agents each make the same change in commits of their own.
+    let tip = git.tip().unwrap();
+    let ada_work = git.commit(&tip, "src/lib.rs", "two").unwrap();
+    let bob_work = git.commit(&tip, "src/lib.rs", "two").unwrap();
     assert_ne!(ada_work, bob_work);
 
-    // Ada runs the check; Bob asks for it and then lands, and both times it is answered from the store with nothing run.
-    assert_eq!(
-        flow.handle(&ada, Request::RunCheck(Checks::One(unit())))
-            .unwrap()
-            .answer,
-        Answer::Checks(vec![CheckAnswer {
-            check: unit(),
-            passed: true,
-            already_known: false,
-            printed: String::new(),
-        }])
+    let read = input(
+        "src/lib.rs",
+        git.content(&ada_work, "src/lib.rs").unwrap().as_deref(),
     );
-    let runs_before = stand_ins.runner.runs().len();
-    assert_eq!(
-        flow.handle(&bob, Request::RunCheck(Checks::One(unit())))
-            .unwrap()
-            .answer,
-        Answer::Checks(vec![CheckAnswer {
-            check: unit(),
-            passed: true,
-            already_known: true,
-            printed: String::new(),
-        }])
-    );
-    assert_eq!(stand_ins.runner.runs().len(), runs_before);
-    assert!(matches!(
-        flow.handle(&bob, Request::Done(vec![])).unwrap().answer,
-        Answer::Landed { .. }
-    ));
-    assert_eq!(stand_ins.runner.runs().len(), runs_before);
+    store.keep(&unit(), &run(true, vec![read], "")).unwrap();
 
-    // Asked straight, on the commit Bob landed, the store says passed.
-    let landed = stand_ins.git.tip().unwrap();
-    let known = results
-        .lookup(&unit(), &mut |path| stand_ins.git.content(&landed, path))
-        .unwrap();
-    assert!(matches!(known, Known::Passed { .. }));
+    let known_at = |at| {
+        store
+            .lookup(&unit(), &mut |path| git.content(at, path))
+            .unwrap()
+    };
+    assert!(matches!(known_at(&bob_work), Known::Passed { .. }));
+    assert_eq!(known_at(&tip), Known::Unknown);
 }
 
 #[test]

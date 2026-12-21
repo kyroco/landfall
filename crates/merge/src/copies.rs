@@ -96,7 +96,9 @@ impl AgentMerge {
         if line.is_empty() {
             // A server that was stopped during a check leaves its folder behind, and a later one can get the same process id, so a name in use is passed over.
             let mut number = number;
-            let named = |number: usize| std::env::temp_dir().join(format!("landfall-{kind}-{pid}-{number}"));
+            let named = |number: usize| {
+                std::env::temp_dir().join(format!("landfall-{kind}-{pid}-{number}"))
+            };
             while named(number).exists() {
                 number = FOLDERS.fetch_add(1, Ordering::Relaxed);
             }

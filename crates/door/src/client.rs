@@ -288,7 +288,10 @@ fn render_state(
 /// One line for each red, and a line saying the shared branch has no open red when none is open.
 fn render_reds(reds: &[RedTold], now: u64) -> String {
     let mut out = String::new();
-    if reds.iter().all(|red| red.fixed.is_some() || red.closed_by.is_some()) {
+    if reds
+        .iter()
+        .all(|red| red.fixed.is_some() || red.closed_by.is_some())
+    {
         out.push_str("The shared branch has no open red.\n");
     }
     for red in reds {
@@ -393,8 +396,15 @@ fn render_news(heard: &Heard) -> String {
         Heard::RedFixed { red, check, commit } => {
             format!("News: red {red} (check {check}) is fixed by landing {commit}.\n")
         }
-        Heard::RedClosed { red, check, by, why } => {
-            format!("News: red {red} (check {check}) was closed as false by {by}: {why}. It needs no fix.\n")
+        Heard::RedClosed {
+            red,
+            check,
+            by,
+            why,
+        } => {
+            format!(
+                "News: red {red} (check {check}) was closed as false by {by}: {why}. It needs no fix.\n"
+            )
         }
         Heard::RedReleased { red, check } => format!(
             "News: red {red} (check {check}) is open and unclaimed again; landfall claim {red} takes it.\n"
@@ -404,10 +414,6 @@ fn render_news(heard: &Heard) -> String {
             met(with),
             files.join(", "),
             not_landed(with)
-        ),
-        Heard::Nearby { check, with } => format!(
-            "News: you and {} are each changing files that check {check} reads.\n",
-            with.join(", ")
         ),
         Heard::LandedNear {
             commit,

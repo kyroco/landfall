@@ -117,8 +117,8 @@ impl NewsDesk for SqliteNews {
             .map_err(|e| fault("take news", e))?;
         tx.commit().map_err(|e| fault("take news", e))?;
         rows.into_iter()
-            // A server before 0.3.0 checked work at landing and kept news of a failed check, which no agent now acts on.
-            .filter(|(kind, ..)| kind != "check_failed")
+            // An earlier server also kept news of failed checks and of agents near each other, which no agent now acts on.
+            .filter(|(kind, ..)| !["check_failed", "nearby"].contains(&kind.as_str()))
             .map(from_row)
             .collect()
     }
@@ -138,7 +138,17 @@ impl NewsDesk for SqliteNews {
             .map_err(|e| fault("keep a red", e))?;
         let row = match open {
             // A later failure of the same check adds its landings and what it printed to the open red, so the red says where the check fails now.
-            Some((number, check, printed, landings, since, claimed, fixed, closed_by, closed_why)) => {
+            Some((
+                number,
+                check,
+                printed,
+                landings,
+                since,
+                claimed,
+                fixed,
+                closed_by,
+                closed_why,
+            )) => {
                 let mut all = split(&landings)?;
                 for landing in &red.landings {
                     if !all.contains(&landing.0) {
@@ -147,13 +157,19 @@ impl NewsDesk for SqliteNews {
                 }
                 let landings = join(all);
                 // A failure seen with nothing printed, as from an agent out of time, keeps the words the red had.
-                let printed = if red.printed.is_empty() { printed } else { red.printed };
+                let printed = if red.printed.is_empty() {
+                    printed
+                } else {
+                    red.printed
+                };
                 tx.execute(
                     "UPDATE reds SET printed = ?2, landings = ?3 WHERE number = ?1",
                     params![number, printed, landings],
                 )
                 .map_err(|e| fault("keep a red", e))?;
-                (number, check, printed, landings, since, claimed, fixed, closed_by, closed_why)
+                (
+                    number, check, printed, landings, since, claimed, fixed, closed_by, closed_why,
+                )
             }
             None => {
                 let landings = join(red.landings.iter().map(|commit| commit.0.clone()).collect());
@@ -254,6 +270,16 @@ impl NewsDesk for SqliteNews {
         Ok(())
     }
 
+    fn fix_red(&self, number: u64, commit: &CommitId) -> Result<(), Fault> {
+        self.db()
+            .execute(
+                "UPDATE reds SET fixed = ?2 WHERE number = ?1 AND fixed IS NULL AND closed_by IS NULL",
+                params![number as i64, commit.0],
+            )
+            .map_err(|e| fault("mark a red fixed", e))?;
+        Ok(())
+    }
+
     fn release_reds(&self, holder: &AgentName) -> Result<Vec<KeptRed>, Fault> {
         // One transaction, so a red cannot be claimed between the list and the release.
         let mut db = self.db();
@@ -328,7 +354,6 @@ fn red_from_row(
 fn to_row(news: News) -> Row {
     let none = String::new;
     match news {
-        News::Landed(commit) => ("landed".into(), commit.0, none(), none(), vec![], vec![]),
         News::Clash { files, with } => (
             "clash".into(),
             none(),
@@ -337,27 +362,14 @@ fn to_row(news: News) -> Row {
             join(files),
             join(names(with)),
         ),
-        News::Nearby { check, with } => (
-            "nearby".into(),
-            none(),
-            check.0,
-            none(),
-            vec![],
-            join(names(with)),
-        ),
     }
 }
 
-fn from_row((kind, commit, check, _printed, files, with): Row) -> Result<News, Fault> {
+fn from_row((kind, _commit, _check, _printed, files, with): Row) -> Result<News, Fault> {
     let with = split(&with)?.into_iter().map(AgentName).collect();
     Ok(match kind.as_str() {
-        "landed" => News::Landed(CommitId(commit)),
         "clash" => News::Clash {
             files: split(&files)?,
-            with,
-        },
-        "nearby" => News::Nearby {
-            check: CheckName(check),
             with,
         },
         other => {

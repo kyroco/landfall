@@ -4,6 +4,8 @@
 
 Accepted, December 7, 2026 (LAND-8).
 
+Revised December 21, 2026 by ADR-0052 (LAND-94): the helper answers the wait and the news of the agent's own checks, and the news of agents near each other is gone. The core keeps only the news of a clash.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core waits for news with Rust's standard library alone, and names no part.

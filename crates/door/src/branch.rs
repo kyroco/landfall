@@ -25,8 +25,7 @@ use crate::remote::{
 use crate::wire::{Ask, Back, CheckTold, Heard, Merge, RedTold, Said, Step, Told};
 
 /// What check says where the folder cannot see what a check reads (ADR-0038).
-const NO_CHECK_HERE: &str =
-    "Landfall runs no check on this machine: run the tests your change can affect yourself, then landfall done";
+const NO_CHECK_HERE: &str = "Landfall runs no check on this machine: run the tests your change can affect yourself, then landfall done";
 
 /// How often the remote is asked for an answer or a landing.
 const ASK_EVERY: Duration = Duration::from_secs(1);
@@ -625,7 +624,13 @@ impl OnBranch {
         out.push(b'\n');
         // A command line that hung up gets no answer, and nothing else is lost.
         let _ = (&stream).write_all(&out);
-        if matches!(back, Back::Reply(Said { answer: Told::Stopped, .. })) {
+        if matches!(
+            back,
+            Back::Reply(Said {
+                answer: Told::Stopped,
+                ..
+            })
+        ) {
             if let Some(socket) = lock(&self.socket).as_ref() {
                 let _ = std::fs::remove_file(socket);
             }

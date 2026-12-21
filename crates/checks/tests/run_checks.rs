@@ -9,12 +9,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use landfall_checks::FolderChecks;
-use landfall_core::stand_in::{
-    StandInLandingCheck, StandInMergeStep, StandInNews, StandInResults, StandInWork,
-};
+use landfall_core::stand_in::StandInResults;
 use landfall_core::{
-    AgentName, Answer, CheckAnswer, CheckName, Checks, CommitId, Flow, Folder, GitWork, Parts,
-    Request,
+    AgentFiles, AgentName, CheckName, CheckRunner, CommitId, Folder, GitWork, Known, Move,
+    ResultStore,
 };
 use landfall_folder::LinuxFolders;
 use landfall_git::Git;
@@ -54,9 +52,12 @@ fn scratch() -> PathBuf {
 
 /// A server holding a repository in `format` that lists two checks one by one
 /// and two more through a list command, each noting its run in a file outside
-/// every folder, and a flow over it with real folders and the helper's runner.
+/// every folder, with real folders, the helper's runner and a store of results.
 struct Setup {
-    flow: Flow,
+    git: Git,
+    files: Arc<LinuxFolders>,
+    runner: FolderChecks,
+    results: StandInResults,
     runs: PathBuf,
     root: PathBuf,
 }
@@ -109,42 +110,33 @@ impl Setup {
         git(&place, &["clone", "-q", "--bare", "source", "server"]);
         let root = place.join("agents");
         let files = Arc::new(LinuxFolders::new(server.to_string_lossy(), &root));
-        let parts = Parts {
-            git: Arc::new(Git::open(&server, "main").unwrap()),
-            results: Arc::new(StandInResults::default()),
-            files: files.clone(),
-            runner: Arc::new(FolderChecks::new(files)),
-            merger: Arc::new(StandInMergeStep),
-            checker: Arc::new(StandInLandingCheck),
-            news: Arc::new(StandInNews::default()),
-            work: Arc::new(StandInWork::default()),
-        };
         Setup {
-            flow: Flow::new(parts).unwrap(),
+            git: Git::open(&server, "main").unwrap(),
+            runner: FolderChecks::new(files.clone()),
+            files,
+            results: StandInResults::default(),
             runs,
             root,
         }
     }
 
-    fn ask(&self, agent: &AgentName, request: Request) -> Answer {
-        self.flow.handle(agent, request).unwrap().answer
-    }
-
     fn start(&self, agent: &AgentName) -> (PathBuf, Vec<CheckName>) {
-        match self.ask(agent, Request::StartWork) {
-            Answer::Started {
-                folder: Folder(folder),
-                checks,
-            } => (PathBuf::from(folder), checks),
-            other => panic!("start work answered {other:?}"),
-        }
+        let Folder(folder) = self.files.give(agent, &self.git.tip().unwrap()).unwrap();
+        (PathBuf::from(folder), self.runner.checks(agent).unwrap())
     }
 
+    /// Looks `name` up with the folder as it is now, and runs it only when no pass is kept, as the helper does.
     fn run(&self, agent: &AgentName, name: &str) -> CheckAnswer {
-        match self.ask(agent, Request::RunCheck(Checks::One(check(name)))) {
-            Answer::Checks(mut answers) if answers.len() == 1 => answers.remove(0),
-            other => panic!("run check answered {other:?}"),
+        let known = self
+            .results
+            .lookup(&check(name), &mut |path| self.files.content(agent, path))
+            .unwrap();
+        if let Known::Passed { .. } = known {
+            return answer(name, true, true, "");
         }
+        let run = self.runner.run_in_folder(agent, &check(name)).unwrap();
+        self.results.keep(&check(name), &run).unwrap();
+        answer(name, run.passed, false, &run.printed_last)
     }
 
     /// Every check run so far, in order, by any agent.
@@ -175,6 +167,15 @@ fn broken() -> String {
         named("LANG"),
         named("LC_ALL")
     )
+}
+
+/// How one check went, and whether a kept pass answered it with nothing run.
+#[derive(Debug, PartialEq, Eq)]
+struct CheckAnswer {
+    check: CheckName,
+    passed: bool,
+    already_known: bool,
+    printed: String,
 }
 
 fn answer(name: &str, passed: bool, already_known: bool, printed: &str) -> CheckAnswer {
@@ -236,20 +237,11 @@ fn runs_listed_checks_and_answers_from_what_is_kept(setup: &Setup) {
         setup.run(&ada, "good"),
         answer("good", true, false, "second\nchanged\n")
     );
-
-    // Scenario 5: every check gets one answer, and only those not known run; good is known since its last run.
-    let before = setup.runs().len();
-    assert_eq!(
-        setup.ask(&ada, Request::RunCheck(Checks::Every)),
-        Answer::Checks(vec![
-            answer("bad", false, false, &broken()),
-            answer("good", true, true, ""),
-            answer("one.sh", true, false, "one\n"),
-            answer("two.sh", true, false, "two\n"),
-        ])
-    );
     // The settings file changed since two.sh ran, so two.sh runs again too.
-    assert_eq!(setup.runs()[before..], ["bad", "one.sh", "two.sh"]);
+    assert_eq!(
+        setup.run(&ada, "two.sh"),
+        answer("two.sh", true, false, "two\n")
+    );
 }
 
 #[test]
@@ -283,16 +275,18 @@ fn a_check_that_rewrites_what_it_read_runs_again_on_the_rewritten_files() {
     }
 }
 
-/// Commits everything in the agent's folder and makes the git pack it hands in with "I am done".
-fn hand_in(setup: &Setup, agent: &AgentName, folder: &Path) -> Vec<u8> {
+/// Commits everything in the agent's folder and puts it on the shared branch.
+fn land(setup: &Setup, agent: &AgentName, folder: &Path) {
     let start = CommitId(git(folder, &["rev-parse", "HEAD"]));
     git(folder, &["add", "-A"]);
     git(folder, &["commit", "-q", "-m", "the agent's work"]);
     let work = CommitId(git(folder, &["rev-parse", "HEAD"]));
-    Git::open(&setup.root.join(".landfall").join(&agent.0), "main")
+    let pack = Git::open(&setup.root.join(".landfall").join(&agent.0), "main")
         .unwrap()
         .pack(&work, Some(&start))
-        .unwrap()
+        .unwrap();
+    setup.git.take_in(&pack).unwrap();
+    assert_eq!(setup.git.move_shared(&start, &work).unwrap(), Move::Moved);
 }
 
 #[test]
@@ -341,17 +335,8 @@ fn a_rust_project_built_by_one_agent_is_known_to_another_on_sha1_and_sha256() {
         assert!(folder.join("target").is_dir());
         assert_eq!(setup.runs(), ["test", "test", "test"]);
 
-        // The work lands with nothing run (LAND-49), and the warm result stays kept under the sources alone.
-        assert!(matches!(
-            setup.ask(&ada, Request::Done(hand_in(&setup, &ada, &folder))),
-            Answer::Landed { .. }
-        ));
-        assert_eq!(
-            setup.runs(),
-            ["test", "test", "test"],
-            "the check ran again at landing"
-        );
-
+        // The warm result is kept under the sources alone.
+        land(&setup, &ada, &folder);
         // Scenario 5: another agent on a fresh folder at Ada's commit finds it known, and nothing runs.
         let (fresh, _) = setup.start(&bob);
         assert!(!fresh.join("target").exists());

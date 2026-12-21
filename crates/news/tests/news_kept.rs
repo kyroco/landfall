@@ -1,4 +1,4 @@
-// News for an agent with no wait open reaches it with its next request, once,
+// News for an agent reaches it with its next request, once,
 // even when the server was restarted in between (LAND-8, scenario 4).
 
 use std::path::{Path, PathBuf};
@@ -31,9 +31,9 @@ fn flow(stand_ins: &StandIns, path: &Path) -> Flow {
 }
 
 #[test]
-fn scenario_4_news_kept_while_no_wait_is_open_reaches_the_agent_once_after_a_restart() {
+fn scenario_4_news_reaches_the_agent_once_after_a_restart() {
     let path = news_file("scenario_4");
-    let stand_ins = StandIns::new(&[("a.txt", "a"), ("x.txt", "x")], &[]);
+    let stand_ins = StandIns::new(&[("a.txt", "a"), ("x.txt", "x")]);
     let (ada, bob, cy) = (agent("ada"), agent("bob"), agent("cy"));
     let before = flow(&stand_ins, &path);
     for (who, path, content) in [
@@ -60,7 +60,7 @@ fn scenario_4_news_kept_while_no_wait_is_open_reaches_the_agent_once_after_a_res
     let after = flow(&stand_ins, &path);
 
     assert_eq!(
-        after.handle(&ada, Request::State).unwrap().news,
+        after.handle(&ada, Request::StartWork).unwrap().news,
         vec![
             News::Clash {
                 files: vec!["x.txt".to_string()],
@@ -73,7 +73,7 @@ fn scenario_4_news_kept_while_no_wait_is_open_reaches_the_agent_once_after_a_res
         ]
     );
     assert_eq!(
-        after.handle(&ada, Request::State).unwrap().news,
+        after.handle(&ada, Request::StartWork).unwrap().news,
         vec![],
         "told once"
     );

@@ -77,7 +77,7 @@ Robert's item 1 asks ("announces only new breaks"). And where the tests share
 one database that stays up (ADR-0050), a landing that changes the database
 itself leaves it changed for the run before the landing, which can then fail
 in the same way. Emptying it between the two runs would cost each repository
-a second setup line, so this is written down and not built.
+a second setup line, so it is left to LAND-96.
 
 ## Architecture Alignment
 

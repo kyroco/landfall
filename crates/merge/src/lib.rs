@@ -881,10 +881,7 @@ impl AgentMerge {
                 record.push_str(&lines(&proved.lines));
                 record.push_str("Picked and not run:\n");
                 // The note cuts each command as `Ran::short` does.
-                let left: Vec<String> = left
-                    .iter()
-                    .map(|test| test.chars().take(80).collect())
-                    .collect();
+                let left: Vec<String> = left.iter().map(|test| proof::cut(test)).collect();
                 record.push_str(&lines(&left));
                 return Ok((Checked { record, proved }, false));
             }
@@ -989,7 +986,7 @@ impl AgentMerge {
             ));
         }
         for red in checked.proved.reds {
-            let cut: String = red.check.0.chars().take(80).collect();
+            let cut = proof::cut(&red.check.0);
             match reds.report(red) {
                 Ok(kept) => (self.say)(&format!(
                     "{agent}: the {kind} agent's failed test {cut} was reported as red {} on {}.",

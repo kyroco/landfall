@@ -10,7 +10,7 @@ use landfall_core::{
     NewsDesk, Parts, Red, Reds, Request,
 };
 
-/// A landing check the core has never seen: a landing by Bob opens a red, and any other says that red's test passes, once it is open.
+/// A landing check the core has never seen: a landing by Bob opens a red, Ada's say that red's test passes, once it is open, and any other runs nothing.
 #[derive(Default)]
 struct OneRed {
     opened: Mutex<Option<u64>>,
@@ -33,6 +33,9 @@ impl LandingCheck for OneRed {
                 landings: vec![onto.clone(), landed.clone()],
             })?;
             *self.opened.lock().unwrap() = Some(kept.number);
+            return Ok(());
+        }
+        if agent.0 != "ada" {
             return Ok(());
         }
         let number = soon("the red was opened", || *self.opened.lock().unwrap());
@@ -77,9 +80,9 @@ fn two_agents_work_is_taken_in_merged_and_landed() {
         ..stand_ins.parts.clone()
     })
     .unwrap();
-    let (ada, bob) = (AgentName("ada".to_string()), AgentName("bob".to_string()));
+    let [ada, bob, eve] = ["ada", "bob", "eve"].map(|name| AgentName(name.to_string()));
     let first = stand_ins.git.tip().unwrap();
-    for who in [&ada, &bob] {
+    for who in [&ada, &bob, &eve] {
         assert!(matches!(
             ask(&flow, who, vec![Request::StartWork])[0],
             Answer::Started { .. }
@@ -99,11 +102,13 @@ fn two_agents_work_is_taken_in_merged_and_landed() {
         vec![first, ada_work]
     );
 
-    // Bob started before Ada landed, so his work is merged onto hers.
+    let (_, eve_landed) = land(&eve, "src/eve.rs", "eve");
+
+    // Bob started before Ada and Eve landed, so his work is merged onto theirs.
     let (bob_work, bob_landed) = land(&bob, "README.md", "hi");
     assert_eq!(
         stand_ins.git.parents(&bob_landed).unwrap(),
-        vec![ada_landed.clone(), bob_work]
+        vec![eve_landed, bob_work]
     );
     assert_eq!(
         stand_ins.git.content(&bob_landed, "src/new.rs").unwrap(),

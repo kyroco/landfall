@@ -43,7 +43,8 @@ and do 1,2,3".
    printed something on the landing that it did not print before, ran past the
    limit or could not start, or when the folder could not be set up at the
    commit before. A word that starts with a digit, such as a time or a count,
-   is left out when the two are compared. A name that holds one is kept.
+   is left out when the two are compared, and so is a line number after a
+   file's name. A name that holds a digit is kept.
 4. **A passing test ends its red.** The check agent is given the command of
    each open red. When it says one passed, the server runs it too, and if it
    passes the red is fixed by that landing, whoever holds it. A landing that

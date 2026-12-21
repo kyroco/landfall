@@ -1119,7 +1119,7 @@ fn every_clean_landing_gets_one_check_agent(format: &str) {
             "count.sh",
             "tests=sha256; if grep -q ONE a.txt && grep -q four a.txt; then tests=sha1; fi\necho expected 2 tools, found 3\necho count_$tests failed; exit 1\n",
         ),
-        ("old.sh", "echo old.sh was red before both; echo took $$ ms; exit 1\n"),
+        ("old.sh", "echo old.sh was red before both; echo took $$ ms at old.sh:$$:5; exit 1\n"),
         ("flaky.sh", "exit 0\n"),
     ]);
     // Each stand-in check agent waits for its own go file, so the test can see a landing answered while its agent still runs, then answers what the test wrote for it, or that it ran no test.

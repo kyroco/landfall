@@ -23,21 +23,21 @@ pub(crate) struct Ran {
 }
 
 impl Ran {
-    /// The name a red of this test has: the whole command on one line, so running the name runs the test and not only its first step.
-    pub fn name(&self) -> String {
-        let steps: Vec<&str> = self
-            .command
-            .lines()
-            .map(str::trim)
-            .filter(|step| !step.is_empty())
-            .collect();
-        steps.join("; ")
+    /// The name a red of this test has: the whole command as it ran, so running the name runs the test and not only its first step.
+    pub fn name(&self) -> &str {
+        self.command.trim()
     }
 
     /// The command as the log and the note show it, cut at 80 characters, so the agent's own words stay out of both.
     pub fn short(&self) -> String {
-        self.name().chars().take(80).collect()
+        cut(self.name())
     }
+}
+
+/// The first line of a command, at most 80 characters of it.
+pub(crate) fn cut(command: &str) -> String {
+    let first = command.lines().next().unwrap_or("");
+    first.chars().take(80).collect()
 }
 
 /// What Landfall found out about one test an agent ran.
@@ -50,6 +50,8 @@ enum Verdict {
     Flaky,
     /// It failed in the same way before the landing.
     Before,
+    /// The agent said it failed, and the shell could not start it for Landfall.
+    NotStarted,
     /// The landing broke it, or Landfall could not tell.
     New,
 }
@@ -130,7 +132,7 @@ fn sum_up(
                 Verdict::Refuted => "passed, then failed when run again",
                 Verdict::Flaky => "failed, then passed when run again",
                 Verdict::Before => "failing before this landing",
-                Verdict::New => "failed",
+                Verdict::NotStarted | Verdict::New => "failed",
             };
             format!("{} ({word})", test.short())
         })
@@ -142,10 +144,12 @@ fn sum_up(
             Verdict::New => true,
             // An open red takes each later failure of its test (ADR-0048).
             Verdict::Before | Verdict::Refuted => red_of(test, open).is_some(),
+            // The name of a check is no command, so what the shell says of it must not take the place of its red's own words.
+            Verdict::NotStarted => red_of(test, open).is_none(),
             Verdict::Passed | Verdict::Flaky => false,
         })
         .map(|(test, _)| Red {
-            check: CheckName(test.name()),
+            check: CheckName(test.name().to_string()),
             printed: test.printed.clone(),
             landings: vec![onto.clone(), landed.clone()],
         })
@@ -158,7 +162,7 @@ fn sum_up(
     }
 }
 
-/// The lines of `printed` that can be held against another run: a time or a count differs each run, so each word that starts with a digit is left out, and a name that holds one, such as `reads_sha256`, is kept.
+/// The lines of `printed` that can be held against another run: a time or a count differs each run, so each word that starts with a digit is left out, and so is the place in a file, since a line added above moves it. A name that holds a digit, such as `reads_sha256`, is kept.
 fn lines_of(printed: &str) -> BTreeSet<String> {
     printed
         .lines()
@@ -167,6 +171,12 @@ fn lines_of(printed: &str) -> BTreeSet<String> {
                 .filter(|word| {
                     let first = word.chars().find(|c| c.is_alphanumeric());
                     !first.is_some_and(|c| c.is_ascii_digit())
+                })
+                .map(|word| {
+                    let place = word
+                        .match_indices(':')
+                        .find(|(at, _)| word[at + 1..].starts_with(|c: char| c.is_ascii_digit()));
+                    place.map_or(word, |(at, _)| &word[..at])
                 })
                 .collect::<Vec<_>>()
                 .join(" ")
@@ -220,7 +230,7 @@ impl AgentMerge {
             match self.again(place.folder, place.env, &test.command) {
                 Again::Passed => verdicts[at] = Verdict::Flaky,
                 Again::Failed(printed) => failing.push((at, printed)),
-                Again::NotStarted => {}
+                Again::NotStarted => verdicts[at] = Verdict::NotStarted,
                 Again::RanOut => ended_well = false,
             }
         }

@@ -5,13 +5,14 @@
 
 use std::collections::BTreeSet;
 use std::fs::File;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::Instant;
 
 use landfall_core::{AgentName, CheckName, CommitId, KeptRed, Red, Reds};
 
-use super::{AgentMerge, POLL, folder_git, git_run, last_bytes, setup, stop};
+use super::{AgentMerge, GRACE, POLL, folder_git, git_run, last_bytes, setup};
 
 /// One test an agent ran: its whole command, whether it passed there, and the end of what it printed.
 #[derive(Clone)]
@@ -22,9 +23,15 @@ pub(crate) struct Ran {
 }
 
 impl Ran {
-    /// The name a red of this test has: the command's first line.
-    pub fn name(&self) -> &str {
-        self.command.lines().next().unwrap_or("").trim()
+    /// The name a red of this test has: the whole command on one line, so running the name runs the test and not only its first step.
+    pub fn name(&self) -> String {
+        let steps: Vec<&str> = self
+            .command
+            .lines()
+            .map(str::trim)
+            .filter(|step| !step.is_empty())
+            .collect();
+        steps.join("; ")
     }
 
     /// The command as the log and the note show it, cut at 80 characters, so the agent's own words stay out of both.
@@ -37,6 +44,8 @@ impl Ran {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Verdict {
     Passed,
+    /// The agent said it passed, and it failed when Landfall ran it again.
+    Refuted,
     /// It passed when Landfall ran it again.
     Flaky,
     /// It failed in the same way before the landing.
@@ -61,8 +70,10 @@ pub(crate) struct Proved {
 enum Again {
     Passed,
     Failed(String),
-    /// It ran past the limit or could not start, so it says nothing.
-    Unknown,
+    /// The shell could not start it, which says nothing of the test.
+    NotStarted,
+    /// It ran past the limit, so what it started may still be in the folder.
+    RanOut,
 }
 
 /// The folder a proof runs in: where it is, its setup line, and the environment the setup left and started from.
@@ -116,6 +127,7 @@ fn sum_up(
         .map(|(test, verdict)| {
             let word = match verdict {
                 Verdict::Passed => "passed",
+                Verdict::Refuted => "passed, then failed when run again",
                 Verdict::Flaky => "failed, then passed when run again",
                 Verdict::Before => "failing before this landing",
                 Verdict::New => "failed",
@@ -129,11 +141,11 @@ fn sum_up(
         .filter(|(test, verdict)| match verdict {
             Verdict::New => true,
             // An open red takes each later failure of its test (ADR-0048).
-            Verdict::Before => red_of(test, open).is_some(),
+            Verdict::Before | Verdict::Refuted => red_of(test, open).is_some(),
             Verdict::Passed | Verdict::Flaky => false,
         })
         .map(|(test, _)| Red {
-            check: CheckName(test.name().to_string()),
+            check: CheckName(test.name()),
             printed: test.printed.clone(),
             landings: vec![onto.clone(), landed.clone()],
         })
@@ -146,13 +158,16 @@ fn sum_up(
     }
 }
 
-/// The lines of `printed` that can be held against another run: what a run numbers or times differs each time, so each word with a digit is left out.
+/// The lines of `printed` that can be held against another run: a time or a count differs each run, so each word that starts with a digit is left out, and a name that holds one, such as `reads_sha256`, is kept.
 fn lines_of(printed: &str) -> BTreeSet<String> {
     printed
         .lines()
         .map(|line| {
             line.split_whitespace()
-                .filter(|word| !word.contains(|c: char| c.is_ascii_digit()))
+                .filter(|word| {
+                    let first = word.chars().find(|c| c.is_alphanumeric());
+                    !first.is_some_and(|c| c.is_ascii_digit())
+                })
                 .collect::<Vec<_>>()
                 .join(" ")
         })
@@ -176,31 +191,37 @@ impl AgentMerge {
         agent: &AgentName,
         place: &Place,
         ran: &mut [Ran],
-        open: &[KeptRed],
+        reds: &dyn Reds,
         onto: &CommitId,
         landed: &CommitId,
     ) -> Proved {
+        let open = open_reds(reds);
         let mut verdicts = vec![Verdict::New; ran.len()];
         let mut passed = vec![];
         let mut ended_well = true;
         // The tests that fail on the landing too, with what each printed there.
         let mut failing: Vec<(usize, String)> = vec![];
         for (at, test) in ran.iter_mut().enumerate() {
-            let red = red_of(test, open);
+            let red = red_of(test, &open);
             if test.passed {
                 verdicts[at] = Verdict::Passed;
                 let Some(red) = red else { continue };
                 match self.again(place.folder, place.env, &test.command) {
                     Again::Passed => passed.push(red.number),
-                    Again::Failed(_) => {}
-                    Again::Unknown => ended_well = false,
+                    Again::Failed(printed) => {
+                        verdicts[at] = Verdict::Refuted;
+                        test.printed = last_bytes(&printed).to_string();
+                    }
+                    Again::NotStarted => {}
+                    Again::RanOut => ended_well = false,
                 }
                 continue;
             }
             match self.again(place.folder, place.env, &test.command) {
                 Again::Passed => verdicts[at] = Verdict::Flaky,
                 Again::Failed(printed) => failing.push((at, printed)),
-                Again::Unknown => ended_well = false,
+                Again::NotStarted => {}
+                Again::RanOut => ended_well = false,
             }
         }
         if !failing.is_empty() {
@@ -212,7 +233,7 @@ impl AgentMerge {
                         Again::Failed(before) if same_failure(&test.printed, &printed, &before) => {
                             verdicts[at] = Verdict::Before;
                         }
-                        Again::Unknown => ended_well = false,
+                        Again::RanOut => ended_well = false,
                         _ => {}
                     }
                 }
@@ -228,7 +249,8 @@ impl AgentMerge {
                 ));
             }
         }
-        let mut proved = sum_up(ran, &verdicts, open, onto, landed);
+        // Read again, since a red may have been mended or closed while the agent worked, and an old failure must not open it anew.
+        let mut proved = sum_up(ran, &verdicts, &open_reds(reds), onto, landed);
         proved.passed = passed;
         proved.ended_well = ended_well;
         proved
@@ -236,6 +258,10 @@ impl AgentMerge {
 
     /// Brings the folder to `at` and sets it up there, and hands back the environment that left, or nothing when it could not be made ready.
     fn move_to(&self, place: &Place, at: &CommitId) -> Option<Option<setup::Env>> {
+        // A folder that lost its .git file is not reset, since git run in it could reach a repository around it.
+        if !place.folder.join(".git").is_file() {
+            return None;
+        }
         git_run(
             folder_git(place.folder),
             &["reset", "-q", "--hard", &at.0],
@@ -253,46 +279,80 @@ impl AgentMerge {
         let ran = self.run_to(&file, folder, env, command);
         let printed = std::fs::read(&file).unwrap_or_default();
         let _ = std::fs::remove_file(&file);
-        match ran {
-            Some(true) => Again::Passed,
-            Some(false) => Again::Failed(String::from_utf8_lossy(&printed).into_owned()),
-            None => Again::Unknown,
+        match ran.map(|status| (status.success(), status.code())) {
+            Ok((true, _)) => Again::Passed,
+            // The shell's own answers for a command it cannot run or cannot find.
+            Ok((false, Some(126 | 127))) => Again::NotStarted,
+            Ok(_) => Again::Failed(String::from_utf8_lossy(&printed).into_owned()),
+            Err(unended) => unended,
         }
     }
 
-    /// Whether `command` passed, printing into `file`, or nothing when it did not end by itself.
+    /// How `command` ended, printing into `file`, or why it did not end by itself.
     fn run_to(
         &self,
         file: &Path,
         folder: &Path,
         env: Option<&setup::Env>,
         command: &str,
-    ) -> Option<bool> {
-        let out = File::create(file).ok()?;
+    ) -> Result<ExitStatus, Again> {
+        let not_started = |_| Again::NotStarted;
+        let out = File::create(file).map_err(not_started)?;
         let mut shell = Command::new("sh");
         setup::with_env(&mut shell, env);
         let mut child = shell
             .args(["-c", command])
             .current_dir(folder)
             .stdin(Stdio::null())
-            .stdout(out.try_clone().ok()?)
+            .stdout(out.try_clone().map_err(not_started)?)
             .stderr(out)
+            // A group of its own, so a test that hangs is stopped with everything it started.
+            .process_group(0)
             .spawn()
-            .ok()?;
+            .map_err(not_started)?;
         let started = Instant::now();
         loop {
             match child.try_wait() {
-                Ok(Some(status)) => return Some(status.success()),
+                Ok(Some(status)) => return Ok(status),
                 Ok(None) if started.elapsed() < self.limit => std::thread::sleep(POLL),
                 _ => {
-                    // The shell does not pass a stop on, so the test it runs is asked to stop first.
-                    let _ = Command::new("pkill")
-                        .args(["-TERM", "-P", &child.id().to_string()])
-                        .status();
-                    stop(&mut child);
-                    return None;
+                    stop_group(&mut child);
+                    return Err(Again::RanOut);
                 }
             }
         }
     }
+}
+
+/// Asks `child` and every program in its group to stop, so a test can clean up, and ends any still running after `GRACE`.
+fn stop_group(child: &mut Child) {
+    let signal = |name: &str| {
+        let _ = Command::new("kill")
+            .args([name, "--", &format!("-{}", child.id())])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    };
+    signal("-TERM");
+    let since = Instant::now();
+    // The group is there while any program in it is, so this waits for the test and not only for its shell.
+    let running = |child: &mut Child| {
+        let _ = child.try_wait();
+        Command::new("kill")
+            .args(["-0", "--", &format!("-{}", child.id())])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    while since.elapsed() < GRACE {
+        if !running(child) {
+            return;
+        }
+        std::thread::sleep(POLL);
+    }
+    let _ = Command::new("kill")
+        .args(["-KILL", "--", &format!("-{}", child.id())])
+        .status();
+    let _ = child.wait();
 }

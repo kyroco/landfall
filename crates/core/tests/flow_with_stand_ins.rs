@@ -1,30 +1,56 @@
 // The whole flow runs with every part a stand-in, and with one point filled by a
 // type from outside the core (LAND-1, scenarios 2 and 3).
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use landfall_core::stand_in::{StandInFrontDoor, StandIns};
 use landfall_core::{
-    AgentName, Answer, CommitId, Fault, Flow, FrontDoor, GitWork, LandingCheck, Parts, Reds,
-    Request,
+    AgentName, Answer, CheckName, CommitId, Fault, Flow, FrontDoor, GitWork, LandingCheck,
+    NewsDesk, Parts, Red, Reds, Request,
 };
 
-/// A landing check the core has never seen: it only counts the landings it is given.
+/// A landing check the core has never seen: a landing by Bob opens a red, and any other says that red's test passes, once it is open.
 #[derive(Default)]
-struct CountingChecks(AtomicUsize);
+struct OneRed {
+    opened: Mutex<Option<u64>>,
+    ended: Mutex<Vec<(CommitId, bool)>>,
+}
 
-impl LandingCheck for CountingChecks {
+impl LandingCheck for OneRed {
     fn check(
         &self,
-        _agent: &AgentName,
-        _onto: &CommitId,
+        agent: &AgentName,
+        onto: &CommitId,
         _work: &CommitId,
-        _landed: &CommitId,
-        _reds: &dyn Reds,
+        landed: &CommitId,
+        reds: &dyn Reds,
     ) -> Result<(), Fault> {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        if agent.0 == "bob" {
+            let kept = reds.report(Red {
+                check: CheckName("sh test.sh".to_string()),
+                printed: "broke".to_string(),
+                landings: vec![onto.clone(), landed.clone()],
+            })?;
+            *self.opened.lock().unwrap() = Some(kept.number);
+            return Ok(());
+        }
+        let number = soon("the red was opened", || *self.opened.lock().unwrap());
+        let ended = reds.passed(number, landed)?;
+        self.ended.lock().unwrap().push((landed.clone(), ended));
         Ok(())
+    }
+}
+
+/// Waits for `look` to find something, since each landing is checked on a thread of its own.
+fn soon<T>(what: &str, look: impl Fn() -> Option<T>) -> T {
+    let started = Instant::now();
+    loop {
+        if let Some(found) = look() {
+            return found;
+        }
+        assert!(started.elapsed().as_secs() < 10, "never seen: {what}");
+        std::thread::yield_now();
     }
 }
 
@@ -45,7 +71,7 @@ fn ask(flow: &Flow, agent: &AgentName, requests: Vec<Request>) -> Vec<Answer> {
 #[test]
 fn two_agents_work_is_taken_in_merged_and_landed() {
     let stand_ins = StandIns::new(&[("src/lib.rs", "one"), ("README.md", "hello")]);
-    let checks = Arc::new(CountingChecks::default());
+    let checks = Arc::new(OneRed::default());
     let flow = Flow::new(Parts {
         checker: checks.clone(),
         ..stand_ins.parts.clone()
@@ -77,7 +103,7 @@ fn two_agents_work_is_taken_in_merged_and_landed() {
     let (bob_work, bob_landed) = land(&bob, "README.md", "hi");
     assert_eq!(
         stand_ins.git.parents(&bob_landed).unwrap(),
-        vec![ada_landed, bob_work]
+        vec![ada_landed.clone(), bob_work]
     );
     assert_eq!(
         stand_ins.git.content(&bob_landed, "src/new.rs").unwrap(),
@@ -85,13 +111,16 @@ fn two_agents_work_is_taken_in_merged_and_landed() {
     );
     assert_eq!(stand_ins.git.tip().unwrap(), bob_landed);
 
-    // Each landing is handed to the check on a thread of its own, so its count may come a moment later.
-    let started = std::time::Instant::now();
-    while checks.0.load(Ordering::SeqCst) < 2 {
-        assert!(
-            started.elapsed().as_secs() < 10,
-            "a landing was not checked"
-        );
-        std::thread::yield_now();
-    }
+    // LAND-94: the check of Ada's landing ends after Bob's opened a red, and its pass says nothing of a break that came later; a landing on top of Bob's ends the red.
+    let ended = |count: usize| {
+        soon("a landing was checked", || {
+            let ended = checks.ended.lock().unwrap();
+            (ended.len() == count).then(|| ended.clone())
+        })
+    };
+    assert_eq!(ended(1), vec![(ada_landed.clone(), false)]);
+    ask(&flow, &ada, vec![Request::StartWork]);
+    let (_, mended) = land(&ada, "src/lib.rs", "mended");
+    assert_eq!(ended(2), vec![(ada_landed, false), (mended.clone(), true)]);
+    assert_eq!(stand_ins.news.reds().unwrap()[0].fixed, Some(mended));
 }

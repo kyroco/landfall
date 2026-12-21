@@ -283,6 +283,7 @@ impl Flow {
         let reds = LandingReds {
             news: self.parts.news.clone(),
             git: self.parts.git.clone(),
+            landed: landed.clone(),
         };
         std::thread::spawn(move || {
             if by_agent {
@@ -412,16 +413,24 @@ fn refused_without_work() -> Answer {
     Answer::Refused("there is no open work to hand in; start work first".to_string())
 }
 
-/// The reds as the check of a landing reaches them.
+/// The reds as the check of the landing `landed` reaches them.
 struct LandingReds {
     news: Arc<dyn NewsDesk>,
     git: Arc<dyn GitWork>,
+    landed: CommitId,
 }
 
 impl Reds for LandingReds {
     fn open(&self) -> Result<Vec<KeptRed>, Fault> {
         let mut reds = self.news.reds()?;
-        reds.retain(|kept| kept.fixed.is_none() && kept.closed.is_none());
+        // A red its holder's landing just marked fixed counts as open to that landing's check, which is what sees whether the fix works.
+        reds.retain(|kept| {
+            kept.closed.is_none()
+                && kept
+                    .fixed
+                    .as_ref()
+                    .is_none_or(|fixed| *fixed == self.landed)
+        });
         Ok(reds)
     }
 
@@ -431,7 +440,10 @@ impl Reds for LandingReds {
 
     fn passed(&self, number: u64, landed: &CommitId) -> Result<bool, Fault> {
         let open = self.open()?;
-        let Some(kept) = open.iter().find(|kept| kept.number == number) else {
+        let Some(kept) = open
+            .iter()
+            .find(|kept| kept.number == number && kept.fixed.is_none())
+        else {
             return Ok(false);
         };
         for seen in &kept.red.landings {

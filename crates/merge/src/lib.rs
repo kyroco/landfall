@@ -19,9 +19,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use landfall_core::{
-    AgentName, CommitId, Fault, GitWork, KeptRed, LandingCheck, Merge, MergeStep, Reds,
-};
+use landfall_core::{AgentName, CommitId, Fault, GitWork, LandingCheck, Merge, MergeStep, Reds};
 use serde_json::Value;
 
 mod copies;
@@ -388,7 +386,7 @@ impl AgentMerge {
         (self.say)(&format!(
             "{agent} clashed with the shared branch in {listed}; a merge agent started on it."
         ));
-        let (tests, tokens, secs) = self.run_stream(folder, lead, prompt, env.as_ref())?;
+        let (mut tests, tokens, secs) = self.run_stream(folder, lead, prompt, env.as_ref())?;
         // Git's list of clashed files is read before the add, since the add clears it.
         let unmerged = git_text(
             folder_git(folder),
@@ -466,7 +464,17 @@ impl AgentMerge {
         )?;
         self.git.take_in(&pack)?;
         let ran = listed_of(&proof::unproved(&tests, &lead.onto, &combined).lines);
-        lock(&self.merged).insert(combined.0.clone(), tests);
+        let mut merged = lock(&self.merged);
+        for work in &lead.works {
+            // Work combined once and clashing again brings what was found on it, so a break seen then is still proved.
+            for before in merged.remove(&work.work.0).unwrap_or_default() {
+                if !tests.iter().any(|test| test.command == before.command) {
+                    tests.push(before);
+                }
+            }
+        }
+        merged.insert(combined.0.clone(), tests);
+        drop(merged);
         (self.say)(&format!(
             "{agent}: the merge agent combined the work in {secs} seconds, ran {ran}, and used {tokens} tokens."
         ));
@@ -787,7 +795,7 @@ impl AgentMerge {
                 .map(|kept| format!("- {}\n", kept.red.check.0))
                 .collect();
             format!(
-                "These tests are known to fail on the shared branch. When this change could mend or break one, run it with exactly this command:\n{}\n",
+                "These tests are known to fail on the shared branch. When this change could mend or break one, run it with exactly this command. Skip one that is not a command:\n{}\n",
                 listed.concat()
             )
         };
@@ -857,7 +865,7 @@ impl AgentMerge {
             // An agent stopped at its limit still leaves its list, so the note says what it ran and what it picked and did not run, and each test it saw fail is proved as any other.
             Err(Attempt::Failed(reason)) if started.elapsed() >= self.limit => {
                 let (mut ran, left) = picked_of(&listed);
-                let proved = self.prove(agent, &place, &mut ran, &open, onto, landed);
+                let proved = self.prove(agent, &place, &mut ran, reds, onto, landed);
                 (self.say)(&format!(
                     "{}: the check agent failed ({reason}), after it ran {} of the {} tests it picked: {}.",
                     agent.0,
@@ -883,7 +891,7 @@ impl AgentMerge {
             Err(other) => return Err(other),
         };
         let mut tests = tests_of(&answer);
-        let proved = self.prove(agent, &place, &mut tests, &open, onto, landed);
+        let proved = self.prove(agent, &place, &mut tests, reds, onto, landed);
         let total = answer
             .get("structured_output")
             .and_then(|out| out.get("tests_in_repository"))
@@ -937,7 +945,7 @@ impl AgentMerge {
         &self,
         landing: &Landed,
         tests: &[Ran],
-        open: &[KeptRed],
+        reds: &dyn Reds,
     ) -> Result<Proved, Attempt> {
         self.bring_landing(landing)?;
         let checked = self.at_landing(landing, 0, |folder| {
@@ -955,7 +963,7 @@ impl AgentMerge {
                 landing.agent,
                 &place,
                 &mut tests,
-                open,
+                reds,
                 landing.onto,
                 landing.landed,
             );
@@ -1100,7 +1108,7 @@ impl LandingCheck for AgentMerge {
         let mut proved = proof::unproved(&tests, onto, landed);
         // A merge whose every test passed needs no folder, so its note is written at once.
         if proof::needs_proof(&tests, &open) {
-            match self.prove_merge(&landing, &tests, &open) {
+            match self.prove_merge(&landing, &tests, reds) {
                 Ok(done) => proved = done,
                 // The agent's word stands when Landfall cannot run its tests again, so no break goes unannounced.
                 Err(_) => (self.say)(&format!(
@@ -1190,7 +1198,7 @@ struct Checked {
 }
 
 /// How an agent reports a test so Landfall can run it again.
-const REPORT: &str = "Write each command so that it runs again with `sh` from the top of this folder, with any `cd` and any variable it needs in it. For each test that failed, give the end of what it printed as `printed`, copied and not retold.";
+const REPORT: &str = "Write each command on one line, so that it runs again with `sh` from the top of this folder, with any `cd` it needs in it. Never write a password, a token or an address that holds one into a command: what the setup line exports is set when it runs again. For each test that failed, give the end of what it printed as `printed`, copied and not retold.";
 
 /// Each of `items` on a line of its own.
 fn lines(items: &[String]) -> String {

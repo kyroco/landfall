@@ -60,8 +60,9 @@ The README gets you from nothing to a first landing. This page has the rest.
 
    - `Checked by Landfall's check agent after <branch> landed.`: the check
      ran, and each test below it ends `(passed)`, `(failed)` for one the
-     landing broke, `(failing before this landing)`, or
-     `(failed, then passed when run again)`.
+     landing broke, `(failing before this landing)`,
+     `(failed, then passed when run again)`, or, for a test with an open red,
+     `(passed, then failed when run again)`.
    - `Landfall's check of this landing has not finished.`: the check is
      waiting its turn or running. If the server stops now, it runs the
      check again when it starts, at most twice.
@@ -75,7 +76,8 @@ The README gets you from nothing to a first landing. This page has the rest.
 The merge agent needs `claude` installed and signed in on the Mac that runs
 the server. If it is not, `landfall-server start` says so in one sentence, and
 a clash goes back to its agent, and no check agent starts. The merge and
-check agents are the only code from the repository the server runs. Checks run only on the agents' machines, and the shared branch may hold work that fails
+check agents, the setup line, and a test the server runs again to prove a red are the
+only code from the repository the server runs. Checks run only on the agents' machines, and the shared branch may hold work that fails
 a check for a while; the full checks run before `main` moves, the
 repository's own way (ADR-0029).
 
@@ -123,9 +125,9 @@ each team's own harness listens and decides who does.
   The first claim to reach the server wins; a later one is told who holds it,
   or, when the red is already fixed, the landing that fixed it (ADR-0033).
   The holder hands its fix in with `landfall done`, and when that lands the
-  red is fixed. A red nobody claimed is fixed too, once a later landing's
-  check agent runs its command and it passes when the server runs it as well
-  (ADR-0053). Anyone can claim with git too: a commit whose subject is
+  red is fixed. Any red whose name is a command is
+  fixed too, claimed or not, once a later landing's check agent runs it and
+  it passes when the server runs it as well (ADR-0053). Anyone can claim with git too: a commit whose subject is
   `landfall: claim` and whose body is `{"red": number}`, pushed to a branch
   of their own. A report of a check whose red is fixed opens a new red.
 - A claim has no timer. When a worker ends without fixing the red it holds,

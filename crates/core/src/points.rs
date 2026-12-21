@@ -270,7 +270,7 @@ pub trait MergeStep: Send + Sync {
 /// The reds on the shared branch, as the check of a landing sees and changes
 /// them. The core fills this one itself, and hands it to `LandingCheck`.
 pub trait Reds {
-    /// Every open red, oldest first.
+    /// Every red open when the landing came, oldest first, with each one the landing itself was taken to fix.
     fn open(&self) -> Result<Vec<KeptRed>, Fault>;
     /// Keeps `red`, and hands it back with its number.
     fn report(&self, red: Red) -> Result<KeptRed, Fault>;

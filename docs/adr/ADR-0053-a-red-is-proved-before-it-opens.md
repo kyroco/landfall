@@ -41,14 +41,19 @@ and do 1,2,3".
    takes the landing, as ADR-0048 says.
 3. **In doubt, it is a new break.** That is so when the test printed nothing,
    printed something on the landing that it did not print before, ran past the
-   limit, or when the folder could not be set up at the commit before. Words
-   with a digit are left out when the two are compared.
+   limit or could not start, or when the folder could not be set up at the
+   commit before. A word that starts with a digit, such as a time or a count,
+   is left out when the two are compared. A name that holds one is kept.
 4. **A passing test ends its red.** The check agent is given the command of
    each open red. When it says one passed, the server runs it too, and if it
    passes the red is fixed by that landing, whoever holds it. A landing that
-   lacks one the red was seen on, or is one of them, ends nothing.
+   lacks one the red was seen on, or is one of them, ends nothing. When the
+   server sees the test fail, the note says so, and the red takes the landing.
+   A landing that was taken to fix a red, since its agent held it, and on which
+   the test still fails, opens a new one.
 5. **A merge agent's failed test is proved the same way.** The work still
    lands. Its note lists each test the agent ran, and a new break is a red.
+   Work combined once more before it lands keeps what was found on it.
 6. **When the server cannot run a merge agent's tests again,** the agent's
    word stands, so no break goes unannounced.
 
@@ -61,7 +66,17 @@ failure and no open red takes no longer.
 
 The server now runs commands an agent wrote. The check and merge agents
 already have a shell in that folder, so this gives them nothing new. Limiting
-that shell is LAND-64, and must cover these runs too.
+that shell is LAND-64, and must cover these runs too. The agents are told to
+write no password into a command, since the command is in the log, the note
+and the red, and what the setup line exports is set when it runs again.
+
+Two breaks can still open no red. A break that the check of its own landing
+missed is old by the next one, so only that landing's note lists it, as
+Robert's item 1 asks ("announces only new breaks"). And where the tests share
+one database that stays up (ADR-0050), a landing that changes the database
+itself leaves it changed for the run before the landing, which can then fail
+in the same way. Emptying it between the two runs would cost each repository
+a second setup line, so this is written down and not built.
 
 ## Architecture Alignment
 

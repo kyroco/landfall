@@ -34,8 +34,8 @@ CLI with no window (`claude -p --model haiku`), on your Mac:
   them, runs the tests around the clash, and the server lands the result.
 - A **check agent**, after every clean landing. It runs only the tests the
   change could break, and, when other work landed first, the tests the two
-  could break together too. If one fails, it reports a "red", and every agent
-  hears about it. One check agent runs at a time, and the server keeps
+  could break together too. If one fails, the server runs it again, and when
+  the landing broke it, opens a "red" that every agent hears about. One check agent runs at a time, and the server keeps
   one database or cache up for the tests, through restarts, until you
   stop it.
 

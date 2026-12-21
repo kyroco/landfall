@@ -178,7 +178,8 @@ content of a path in the merged commit.
   found or not signed in at start, its stand-in answers the clash. The same
   part fills `LandingCheck` and starts a check agent after every clean
   landing (ADR-0034, ADR-0042); without `claude`, its stand-in checks nothing. These
-  two agents are the only code from the repository the server starts.
+  two agents, the setup line and a test run again to prove a red
+  (ADR-0053) are the only code from the repository the server starts.
 - The server keeps its data, and a bare copy of the repository that only the
   git part reads and moves, in `<git folder>/landfall` of the clone it runs
   in, so the person's own branches never move. At each start the copy's

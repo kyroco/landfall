@@ -121,6 +121,21 @@ instructions built in:
 Add `--socket <path>` after `landfall mcp` when the agent's helper has its
 own socket.
 
+## See it in a real workflow
+
+[Masthead](https://github.com/kyroco/masthead) is our open source plugin for
+Claude Code, and it shows a full workflow that can ship through Landfall. You
+give it a list of GitHub or Linear issues. It starts agents that build them
+side by side, two reviewers check each piece, and Landfall lands the work on
+a `landing` branch. When you say go, one test run checks everything together
+and moves `main`. Masthead opens pull requests unless you turn Landfall on,
+by setting `PROJECT_LANDFALL` to `on`.
+
+Start with
+[How work flows from issue to main](https://github.com/kyroco/masthead#how-work-flows-from-issue-to-main).
+Landfall does not need Masthead: it works with any agents that can push to
+git.
+
 ## What each machine needs
 
 - The server runs on a Mac (Apple silicon) or Linux (x86_64).

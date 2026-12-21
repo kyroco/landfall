@@ -98,6 +98,18 @@ impl Remote {
         }
     }
 
+    /// Puts the test scripts `tests`, each a name and its text, on the shared branch, before the server starts.
+    fn with_tests(&self, tests: &[(&str, &str)]) {
+        let folder = self.place.join("tests");
+        git(&self.place, &["clone", "-q", "github", "tests"]);
+        for (name, text) in tests {
+            fs::write(folder.join(name), text).unwrap();
+        }
+        git(&folder, &["add", "-A"]);
+        git(&folder, &["commit", "-q", "-m", "tests"]);
+        git(&folder, &["push", "-q", "origin", "HEAD:main"]);
+    }
+
     fn start(&mut self) {
         self.start_with(&[]);
     }
@@ -712,12 +724,17 @@ fn hand_ins_that_clash_sha256() {
 
 fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
     let mut remote = Remote::new(format);
-    // The stand-in agent waits for the go file, then writes the combined text into a.txt in its folder and answers that its one check passed, once for each turn it takes.
+    // The combined text breaks clash.sh, which passes on each side alone.
+    remote.with_tests(&[(
+        "clash.sh",
+        "if grep -q 'TWO and 2' a.txt; then echo clash.sh broke; exit 1; fi\n",
+    )]);
+    // The stand-in agent waits for the go file, then writes the combined text into a.txt in its folder and answers that one test passed and one failed, once for each turn it takes.
     let go = remote.place.join("go");
     remote.merge_agent(&format!(
         "while [ ! -e '{}' ]; do sleep 0.1; done\n\
          printf 'one\\nTWO and 2 and II\\nthree\\n' > a.txt\n\
-         echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"tests_run\":[{{\"command\":\"good\",\"passed\":true}}]}},\"usage\":{{\"input_tokens\":10,\"output_tokens\":5,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}}}'",
+         echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"tests_run\":[{{\"command\":\"good\",\"passed\":true}},{{\"command\":\"sh clash.sh\",\"passed\":false,\"printed\":\"clash.sh broke\"}}]}},\"usage\":{{\"input_tokens\":10,\"output_tokens\":5,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}}}'",
         go.display()
     ));
     remote.start();
@@ -815,9 +832,22 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
     polled(&server_log, "six's landing got its note", || {
         note_on(&remote.github, &six_landed)
     });
-    // LAND-86 S2: the combined landing's note says a merge agent combined it, so it was not checked again.
-    let note = note_on(&remote.github, &commit).expect("the combined landing has no note");
+    // LAND-86 S2: the combined landing's note says a merge agent combined it, so it was not checked again, and lists the tests that agent ran.
+    let note = polled(&server_log, "the combined landing got its note", || {
+        note_on(&remote.github, &commit)
+    });
     assert!(note.starts_with(NOT_CHECKED) && note.contains("merge agent"), "{note}");
+    assert!(note.contains("good (passed)"), "{note}");
+    // LAND-94 S8: the test the combined work breaks is listed as failed and opens a red, though the work landed.
+    assert!(note.contains("sh clash.sh (failed)"), "{note}");
+    let onto = git(&remote.github, &["rev-parse", &format!("{commit}^1")]);
+    let red = polled(&server_log, "the merge's failed test was announced", || {
+        reds_on(&remote)
+            .into_iter()
+            .find(|red| red["check"] == "sh clash.sh")
+    });
+    assert_eq!(red["landings"], serde_json::json!([onto, commit]), "{red}");
+    assert_eq!(red["printed"], "clash.sh broke", "{red}");
     // One merge agent started for the clash, and it was the only one: the landing that came while it worked did not start another.
     let starts = fs::read_to_string(remote.place.join("agent-starts")).unwrap_or_default();
     let mut started: Vec<&str> = starts.lines().collect();
@@ -1029,6 +1059,19 @@ fn hand_ins_while_stopped_are_answered_once_sha256() {
 
 fn every_clean_landing_gets_one_check_agent(format: &str) {
     let mut remote = Remote::new(format);
+    // lone.sh breaks once a.txt says four, count.sh once it says both ONE and four, old.sh always fails, and flaky.sh passes when run again.
+    remote.with_tests(&[
+        (
+            "lone.sh",
+            "if grep -q four a.txt; then echo lone.sh broke; exit 1; fi\n",
+        ),
+        (
+            "count.sh",
+            "if grep -q ONE a.txt && grep -q four a.txt; then echo expected 2 tools, found 3; exit 1; fi\n",
+        ),
+        ("old.sh", "echo old.sh was red before both; exit 1\n"),
+        ("flaky.sh", "exit 0\n"),
+    ]);
     // Each stand-in check agent waits for its own go file, so the test can see a landing answered while its agent still runs, then answers what the test wrote for it, or that it ran no test.
     let place = remote.place.clone();
     remote.merge_agent(&format!(
@@ -1041,7 +1084,7 @@ fn every_clean_landing_gets_one_check_agent(format: &str) {
     let answer = |branch: &str, tests: &str| {
         fs::write(
             file_of("answer", branch),
-            format!("{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"tests_run\":[{tests}],\"tests_in_repository\":3}},\"usage\":{{\"input_tokens\":10,\"output_tokens\":5,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}}}"),
+            format!("{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"tests_run\":[{tests}],\"tests_in_repository\":9}},\"usage\":{{\"input_tokens\":10,\"output_tokens\":5,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}}}"),
         )
         .unwrap();
     };
@@ -1057,13 +1100,8 @@ fn every_clean_landing_gets_one_check_agent(format: &str) {
     };
     let reds = |count: usize| {
         polled(&server_log, "the reds were announced", || {
-            remote.at("refs/landfall/reds")?;
-            let said = git(
-                &remote.github,
-                &["cat-file", "blob", "refs/landfall/reds:reds.json"],
-            );
-            let list: serde_json::Value = serde_json::from_str(&said).unwrap();
-            (list.as_array()?.len() == count).then_some(list)
+            let list = reds_on(&remote);
+            (list.len() == count).then_some(serde_json::Value::Array(list))
         })
     };
     let red_for = |reds: &serde_json::Value, check: &str| {
@@ -1107,11 +1145,13 @@ fn every_clean_landing_gets_one_check_agent(format: &str) {
 
     // LAND-49 S2 and S5, LAND-33 S6: other work landed in a file this hand-in also changed and its check read; git merges the two as text, so it lands as merged, nothing runs before the landing, and the answer is never to run checks.
     // LAND-77 S2, LAND-57 S1 and S3: a clean merge on new work starts one check agent that checks the two together and notes its record on the landing, and the log says which tests the agent ran out of how many it counted.
-    // LAND-58 S1 and S2, the check agent's failing tests, one the two changes broke together (count.sh) and one red before them (old.sh), are each reported to the server as a red with what it printed and the two landings, announced on refs/landfall/reds, and the agent was given no tool that edits a file.
+    // LAND-58 S1, LAND-94 S1 and S4: the failing test the two changes broke together (count.sh), and the failing test the landing itself added (new.sh), are each reported to the server as a red with what it printed and the two landings, announced on refs/landfall/reds, and the agent was given no tool that edits a file.
+    // LAND-94 S2 and S3: a test that was red before both (old.sh) and one that passes when run again (flaky.sh) open no red, and the note says which each is.
     answer(
         "claude/seven",
-        "{\"command\":\"good\",\"passed\":true},{\"command\":\"sh count.sh\",\"passed\":false,\"printed\":\"expected 2 tools, found 3\"},{\"command\":\"sh old.sh\",\"passed\":false,\"printed\":\"old.sh was red before both\"}",
+        "{\"command\":\"good\",\"passed\":true},{\"command\":\"sh count.sh\",\"passed\":false,\"printed\":\"expected 2 tools, found 3\"},{\"command\":\"sh old.sh\",\"passed\":false,\"printed\":\"old.sh was red before both\"},{\"command\":\"sh new.sh\",\"passed\":false,\"printed\":\"new.sh is wrong\"},{\"command\":\"sh flaky.sh\",\"passed\":false,\"printed\":\"timed out\"}",
     );
+    fs::write(seven.join("new.sh"), "echo new.sh is wrong; exit 1\n").unwrap();
     let ran = remote.place.join("ran-on-the-server");
     fs::write(
         seven.join("check.sh"),
@@ -1160,9 +1200,11 @@ fn every_clean_landing_gets_one_check_agent(format: &str) {
     });
     assert!(note.contains("good (passed)"), "{note}");
     assert!(note.contains("sh count.sh (failed)"), "{note}");
-    assert!(note.contains("sh old.sh (failed)"), "{note}");
+    assert!(note.contains("sh new.sh (failed)"), "{note}");
+    assert!(note.contains("sh old.sh (failing before this landing)"), "{note}");
+    assert!(note.contains("sh flaky.sh (failed, then passed when run again)"), "{note}");
     assert!(
-        note.contains("Ran 3 of the 3 tests the agent counted in the repository"),
+        note.contains("Ran 5 of the 9 tests the agent counted in the repository"),
         "{note}"
     );
     let all = reds(3);
@@ -1173,13 +1215,8 @@ fn every_clean_landing_gets_one_check_agent(format: &str) {
         serde_json::json!([shared, commit]),
         "{all}"
     );
-    let old_red = red_for(&all, "sh old.sh");
-    assert_eq!(old_red["printed"], "old.sh was red before both", "{all}");
-    assert_eq!(
-        old_red["landings"],
-        serde_json::json!([shared, commit]),
-        "{all}"
-    );
+    let new_red = red_for(&all, "sh new.sh");
+    assert_eq!(new_red["printed"], "new.sh is wrong", "{all}");
     // The check agents only report, so the shared branch still ends at the landing it was handed.
     assert_eq!(
         remote.at("refs/heads/main").as_deref(),
@@ -1222,8 +1259,8 @@ fn every_clean_landing_gets_one_check_agent(format: &str) {
     assert_eq!(saying(&["a check agent started"]), 1, "{told:?}");
     assert_eq!(
         saying(&[
-            "ran good (passed), sh count.sh (failed), sh old.sh (failed)",
-            "3 of the 3 tests it counted in the repository",
+            "sh old.sh (failing before this landing)",
+            "5 of the 9 tests it counted in the repository",
         ]),
         1,
         "{told:?}"
@@ -1300,6 +1337,25 @@ fn every_clean_landing_gets_one_check_agent(format: &str) {
         again["landings"].as_array().unwrap().iter().any(|landing| *landing == shared),
         "{again}"
     );
+    assert!(again["fixed"].is_null(), "{again}");
+
+    // LAND-94 S6 and S7: the next landing mends lone.sh, and its check agent says lone.sh and new.sh passed; Landfall runs both itself, so the red of lone.sh is fixed by that landing, and the red of new.sh, which still fails, stays open.
+    answer(
+        "claude/mender",
+        "{\"command\":\"sh lone.sh\",\"passed\":true},{\"command\":\"sh new.sh\",\"passed\":true}",
+    );
+    go("claude/mender");
+    let mender = remote.agent("claude/mender");
+    change(&mender, "a.txt", "ONE\ntwo\nthree\n");
+    let mended = landed(remote.answer("claude/mender", &hand_in(&mender, "claude/mender", vec![])));
+    let after = polled(&server_log, "the mended red was marked fixed", || {
+        let all = reds(3);
+        (red_for(&all, "sh lone.sh")["fixed"] == mended.as_str()).then_some(all)
+    });
+    assert!(red_for(&after, "sh new.sh")["fixed"].is_null(), "{after}");
+    let prompt = fs::read_to_string(remote.place.join("prompt.txt")).unwrap();
+    let asked = prompt.rsplit("You are Landfall's check agent").next().unwrap();
+    assert!(asked.contains("sh lone.sh"), "{asked}");
 }
 
 fn a_repository_is_set_up_once_and_every_agent_starts_set_up(format: &str) {
@@ -1673,6 +1729,8 @@ fn a_check_the_server_stopped_before_it_finished_is_run_again_sha256() {
 
 fn an_agent_past_its_limit_is_asked_to_stop_and_cleans_up_first(format: &str) {
     let mut remote = Remote::new(format);
+    // broke.sh breaks once the first landing adds first.txt.
+    remote.with_tests(&[("broke.sh", "if [ -e first.txt ]; then echo broke; exit 1; fi\n")]);
     // LAND-76 S1: the stand-in check agent runs past the limit and, asked to stop, cleans up in its folder before it ends, as a test script that takes down its database does.
     let cleaned = remote.place.join("cleaned");
     // It first lists the three tests it picked, runs two, one of which fails, and is stopped while it runs the third.
@@ -2113,6 +2171,18 @@ fn polled<T>(server_log: &Path, what: &str, mut look: impl FnMut() -> Option<T>)
 /// The note a finished check, or a landing that was not checked, left on the remote's landing commit `commit`: none while the remote has no note there or only the one that says its check has not finished.
 fn note_on(github: &Path, commit: &str) -> Option<String> {
     any_note_on(github, commit).filter(|note| !note.starts_with(UNFINISHED))
+}
+
+/// Every red the remote announces, open and fixed, or none before the first.
+fn reds_on(remote: &Remote) -> Vec<serde_json::Value> {
+    if remote.at("refs/landfall/reds").is_none() {
+        return vec![];
+    }
+    let said = git(
+        &remote.github,
+        &["cat-file", "blob", "refs/landfall/reds:reds.json"],
+    );
+    serde_json::from_str(&said).unwrap()
 }
 
 /// How the note of a landing whose check has not finished starts.

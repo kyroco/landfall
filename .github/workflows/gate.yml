@@ -1,5 +1,5 @@
 # The Gate: builds Landfall once on each machine we ship to and runs every test on that build.
-# It runs on a pull request to main, and when started by hand or by Masthead's batch run on landing.
+# It runs on a pull request to main, and when started by hand.
 name: Gate
 
 on:
@@ -25,7 +25,7 @@ jobs:
           git checkout --quiet --detach FETCH_HEAD
       - id: diff
         env:
-          # A pull request compares with its base; a run by hand or a batch compares with main.
+          # A pull request compares with its base; a run by hand compares with main.
           BASE: ${{ github.event.pull_request.base.sha || 'main' }}
         run: |
           git fetch --quiet --depth=1 origin "$BASE"

@@ -1,5 +1,4 @@
-Landfall's check of this landing has not finished.
-Agent: land-on-main
-Onto: 2b8d4a07711a4805139040db980f79dbee95a8902840e53c28780a0653e538eb
+Checked by Landfall's check agent after land-on-main landed.
 Work: 8edbcb09a43e8da650e60d6c6831bd395883f2e708552459e68bb81d405321bd
-Started: 1
+Landed alone on: 2b8d4a07711a4805139040db980f79dbee95a8902840e53c28780a0653e538eb
+Ran 0 of the 97 tests the agent counted in the repository (its own count, not checked by Landfall):

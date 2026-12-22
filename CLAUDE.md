@@ -68,7 +68,8 @@ the exact commit before it is pushed. The Gate on GitHub
 
 ## Shipping
 
-Work lands on the `landing` branch, and after every wave one batch run tests
-the pile and moves `main`. The foreman starts that batch without asking.
-Robert, December 7, 2026: "run a batch after every wave. no need to ask."
+Work lands straight on `main` through Landfall: hand in your own branch and
+never push `main`. There is no `landing` branch and no batch run. A release
+runs every test on each machine it builds, before it publishes.
+Robert, December 22, 2026: "Landfall do it now".
 Issues live in Linear, team LAND.

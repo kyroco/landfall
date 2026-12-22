@@ -5,6 +5,7 @@
     "ADR_DIR": "docs/adr",
     "ARCHITECTURE_DOC": "docs/architecture.md",
     "PROJECT_PUSH_CHECK": ".claude/push-check.sh",
-    "PROJECT_LANDFALL": "on"
+    "PROJECT_LANDFALL": "on",
+    "PROJECT_LANDFALL_BRANCH": "main"
   }
 }

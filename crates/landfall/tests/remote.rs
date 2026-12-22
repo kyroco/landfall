@@ -2316,7 +2316,11 @@ impl Remote {
                  fi\n\
                  case \"$last\" in\n\
                  git-upload-pack*)\n\
-                 \x20 if [ -e '{stall}' ]; then echo $$ >> '{stalled}'; exec sleep 600; fi\n\
+                 \x20 # A fetch asks for the same program as a look, and may run far longer before it is ended, so only a look is stalled.\n\
+                 \x20 if [ -e '{stall}' ] && ps -o args= -p $PPID | grep -q ls-remote; then\n\
+                 \x20   echo $$ >> '{stalled}'\n\
+                 \x20   exec sleep 600\n\
+                 \x20 fi\n\
                  \x20 [ -e '{slow_look}' ] && sleep 5\n\
                  \x20 [ -e '{slow_fetch}' ] && exec sh -c \"git -c uploadpack.packObjectsHook='{hook}' ${{last#git-}}\";;\n\
                  git-receive-pack*)\n\

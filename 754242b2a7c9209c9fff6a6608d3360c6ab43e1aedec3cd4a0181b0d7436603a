@@ -1,5 +1,4 @@
-Landfall's check of this landing has not finished.
-Agent: trim-claude-md
-Onto: 998461f3d7fc7cdfd6f3d5549bcc2e8e8ee8dcc1e35fb8a1d07b2b3497d3acb7
+Checked by Landfall's check agent after trim-claude-md landed.
 Work: 5510527eee545eacd77802fb128117e4616766449e978462c69920ebd432e54c
-Started: 1
+Landed alone on: 998461f3d7fc7cdfd6f3d5549bcc2e8e8ee8dcc1e35fb8a1d07b2b3497d3acb7
+Ran 0 of the 97 tests the agent counted in the repository (its own count, not checked by Landfall):

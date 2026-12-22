@@ -541,7 +541,11 @@ impl Remote {
             }
             return Ok(());
         };
-        let Some(why) = self.refused_shared(&printed) else {
+        let Some(why) = self.refused_shared(&printed, "[remote rejected]") else {
+            let moved = self.refused_shared(&printed, "[rejected]").is_some();
+            if moved && self.overtaken(&tip).unwrap_or(false) {
+                return self.push_all(pushing);
+            }
             // Nothing went out, and the next round pushes it all again.
             pushing.failed(&fault.0);
             return Err(fault);
@@ -551,6 +555,17 @@ impl Remote {
         self.refuse_taken_back()?;
         // The shared branch is now where the remote has it, so this push sends only the answers.
         self.push_all(pushing)
+    }
+
+    /// Whether someone else moved the shared branch on the remote past `tip`; the server's branch now holds that move.
+    fn overtaken(&self, tip: &CommitId) -> Result<bool, Fault> {
+        self.reach(&[
+            "fetch",
+            self.url.as_str(),
+            &format!("+refs/heads/{0}:{IN}{0}", self.shared),
+        ])?;
+        self.follow()?;
+        Ok(self.git.tip()? != *tip)
     }
 
     /// Notes in the door's folder that the remote's shared branch is at `at`.
@@ -647,13 +662,14 @@ impl Remote {
         Ok(())
     }
 
-    /// Why the remote refused the shared branch, from what `git push --porcelain` printed, when the remote itself refused it.
-    fn refused_shared(&self, printed: &str) -> Option<String> {
+    /// Why the shared branch was not pushed, from what `git push --porcelain` printed, when the reason starts with `with`:
+    /// "[remote rejected]" when the remote itself refused it, "[rejected]" when git saw the remote's branch had moved.
+    fn refused_shared(&self, printed: &str, with: &str) -> Option<String> {
         let shared = format!(":refs/heads/{}", self.shared);
         printed.lines().find_map(|line| {
             let mut parts = line.split('\t');
             let (flag, refs, summary) = (parts.next()?, parts.next()?, parts.next()?);
-            (flag == "!" && refs.ends_with(&shared) && summary.starts_with("[remote rejected]"))
+            (flag == "!" && refs.ends_with(&shared) && summary.starts_with(with))
                 .then(|| summary.to_string())
         })
     }

@@ -626,7 +626,11 @@ fn a_hand_in_lands_and_is_answered_on_the_remote_sha256() {
 
 fn hand_ins_that_clash(format: &str) {
     let mut remote = Remote::new(format);
-    remote.start();
+    let (_, path) = remote.over_ssh();
+    remote.start_with(&[
+        ("PATH", Path::new(&path)),
+        ("SSH_AUTH_SOCK", Path::new(SSH_AGENT)),
+    ]);
     // LAND-33 S2, LAND-49 S4, LAND-59 S4: two hand-ins change the same line; one lands, the other goes to the merge step, whose stand-in answers with the clash and the file, and a third that clashes with neither lands beside them.
     let two = remote.agent("claude/two");
     let three = remote.agent("claude/three");
@@ -707,12 +711,30 @@ fn hand_ins_that_clash(format: &str) {
         !subjects.lines().any(|subject| subject == HAND_IN),
         "{subjects}"
     );
-    // LAND-71: a person pushes straight to the shared branch, and work started before that push still lands on top of it.
+    // LAND-71: a person's push to the shared branch reaches the remote just before one of the server's, which still goes out, and work started before the person's push lands on top of it.
     let late = remote.agent("claude/late");
     let person = remote.agent("person");
     change(&person, "direct.txt", "direct\n");
-    git(&person, &["push", "-q", "origin", "HEAD:main"]);
     let direct = git(&person, &["rev-parse", "HEAD"]);
+    fs::write(remote.place.join("person-pushes"), "").unwrap();
+    // The answer to a claim gives the server something to push that is no landing.
+    let claim = git(
+        &late,
+        &[
+            "commit-tree",
+            "HEAD^{tree}",
+            "-p",
+            "HEAD",
+            "-m",
+            CLAIM,
+            "-m",
+            "{\"red\":1}",
+        ],
+    );
+    let asks = format!("{claim}:refs/heads/claude/asks");
+    git(&late, &["push", "-q", "origin", &asks]);
+    remote.answer("claude/asks", &claim);
+    assert_eq!(remote.at("main").unwrap(), direct);
     change(&late, "late.txt", "late\n");
     let late_landed =
         self::landed(remote.answer("claude/late", &hand_in(&late, "claude/late", vec![])));
@@ -2294,10 +2316,18 @@ impl Remote {
                  fi\n\
                  case \"$last\" in\n\
                  git-upload-pack*)\n\
-                 \x20 if [ -e '{stall}' ]; then echo $$ >> '{stalled}'; exec sleep 600; fi\n\
+                 \x20 # A fetch asks for the same program as a look, and may run far longer before it is ended, so only a look is stalled.\n\
+                 \x20 if [ -e '{stall}' ] && ps -o args= -p $PPID | grep -q ls-remote; then\n\
+                 \x20   echo $$ >> '{stalled}'\n\
+                 \x20   exec sleep 600\n\
+                 \x20 fi\n\
                  \x20 [ -e '{slow_look}' ] && sleep 5\n\
                  \x20 [ -e '{slow_fetch}' ] && exec sh -c \"git -c uploadpack.packObjectsHook='{hook}' ${{last#git-}}\";;\n\
                  git-receive-pack*)\n\
+                 \x20 if [ -e '{person_pushes}' ]; then\n\
+                 \x20   rm '{person_pushes}'\n\
+                 \x20   git -C '{person}' push -q origin HEAD:main >&2\n\
+                 \x20 fi\n\
                  \x20 if [ -e '{push_down}' ]; then\n\
                  \x20   echo pushed >> '{push_failed}'\n\
                  \x20   echo 'ssh: connect to host landfall-test port 22: Connection refused' >&2\n\
@@ -2317,6 +2347,8 @@ impl Remote {
                 stall_push = at("stall-push"),
                 stalled_push = at("stalled-push"),
                 hook = tools.join("slow-pack").display(),
+                person_pushes = at("person-pushes"),
+                person = at("person"),
                 push_down = self.place.join("push-down").display(),
                 push_failed = self.place.join("push-failed").display(),
             ),

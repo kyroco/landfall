@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, December 18, 2026 (LAND-78). Revised by ADR-0043.
+Accepted, December 18, 2026 (LAND-78). Revised by ADR-0043 and ADR-0054.
 
 ## Principle Alignment
 

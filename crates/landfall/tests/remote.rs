@@ -716,7 +716,7 @@ fn hand_ins_that_clash(format: &str) {
     let person = remote.agent("person");
     change(&person, "direct.txt", "direct\n");
     let direct = git(&person, &["rev-parse", "HEAD"]);
-    fs::write(remote.place.join("person-pushes"), "").unwrap();
+    fs::write(remote.place.join("person-pushes"), "HEAD:main").unwrap();
     // The answer to a claim gives the server something to push that is no landing.
     let claim = git(
         &late,
@@ -754,8 +754,87 @@ fn hand_ins_that_clash(format: &str) {
         ),
         "late"
     );
-    let said = fs::read_to_string(remote.place.join("server.log")).unwrap();
+    // LAND-71 S2: a person's push reaches the remote just before a landing does, and the agent's branch moves on to a claim with it; the work still lands, on top of the person's.
+    let beats = remote.place.join("person-beats-a-landing");
+    let beaten = remote.agent("claude/beaten");
+    let direct = persons(&person, "late.txt", "the person's\n");
+    change(&beaten, "beaten.txt", "beaten\n");
+    git(&person, &["fetch", "-q", "origin", "claude/asks"]);
+    fs::write(
+        &beats,
+        format!("HEAD:main +{claim}:refs/heads/claude/beaten"),
+    )
+    .unwrap();
+    let handed = hand_in(&beaten, "claude/beaten", vec![]);
+    let started = Instant::now();
+    let beaten_landed = self::landed(remote.answer("claude/beaten", &handed));
+    assert_eq!(remote.at("main").unwrap(), beaten_landed);
+    git(
+        &remote.github,
+        &["merge-base", "--is-ancestor", &direct, &beaten_landed],
+    );
+    assert_eq!(
+        git(
+            &remote.github,
+            &["show", &format!("{beaten_landed}:beaten.txt")]
+        ),
+        "beaten"
+    );
+    // A taken commit ends the agent's wait as if a merge agent had the work, so none is sent; only work slower than 5 seconds gets one.
+    if started.elapsed() < Duration::from_secs(5) {
+        let left = git(
+            &remote.github,
+            &["fsck", "--unreachable", "--no-reflogs", "--no-progress"],
+        );
+        for id in left
+            .lines()
+            .filter_map(|line| line.strip_prefix("unreachable commit "))
+        {
+            assert_ne!(
+                git(&remote.github, &["log", "-1", "--format=%P %s", id]),
+                format!("{handed} landfall: taken")
+            );
+        }
+    }
+    // Work that changed the same line as the push that beat it is answered as a clash.
+    let same_line = remote.agent("claude/same-line");
+    let dropped = remote.agent("claude/dropped");
+    let direct = persons(&person, "late.txt", "the person's again\n");
+    change(&same_line, "late.txt", "the agent's\n");
+    fs::write(&beats, "HEAD:main").unwrap();
+    match remote.answer(
+        "claude/same-line",
+        &hand_in(&same_line, "claude/same-line", vec![]),
+    ) {
+        Told::Clash { files, .. } => assert_eq!(files, vec!["late.txt".to_string()]),
+        other => panic!("not a clash: {other:?}"),
+    }
+    assert_eq!(remote.at("main").unwrap(), direct);
+    let log = remote.place.join("server.log");
+    let said = fs::read_to_string(&log).unwrap();
     assert!(!said.contains("could not push"), "{said}");
+    // A person who rewrites the shared branch may have dropped a landing on purpose, so nothing lands again on it.
+    git(&person, &["reset", "-q", "--hard", "HEAD~1"]);
+    change(&person, "rewritten.txt", "rewritten\n");
+    let rewritten = git(&person, &["rev-parse", "HEAD"]);
+    change(&dropped, "dropped.txt", "dropped\n");
+    fs::write(&beats, "+HEAD:main").unwrap();
+    hand_in(&dropped, "claude/dropped", vec![]);
+    polled(&log, "the push onto the rewritten branch", || {
+        fs::read_to_string(&log)
+            .unwrap()
+            .contains("could not push")
+            .then_some(())
+    });
+    assert_eq!(remote.at("main").unwrap(), rewritten);
+}
+
+/// Commits `text` to `file` on top of the remote's shared branch in the person's folder, and gives the commit.
+fn persons(person: &Path, file: &str, text: &str) -> String {
+    git(person, &["fetch", "-q", "origin"]);
+    git(person, &["reset", "-q", "--hard", "origin/main"]);
+    change(person, file, text);
+    git(person, &["rev-parse", "HEAD"])
 }
 
 #[test]
@@ -2324,9 +2403,15 @@ impl Remote {
                  \x20 [ -e '{slow_look}' ] && sleep 5\n\
                  \x20 [ -e '{slow_fetch}' ] && exec sh -c \"git -c uploadpack.packObjectsHook='{hook}' ${{last#git-}}\";;\n\
                  git-receive-pack*)\n\
+                 \x20 # The server's copy and the remote differ here only while a landing is on its way.\n\
+                 \x20 if [ -e '{person_beats}' ] && [ \"$(git --git-dir '{copy}' rev-parse main)\" != \"$(git --git-dir '{github}' rev-parse main)\" ]; then\n\
+                 \x20   mv '{person_beats}' '{person_pushes}'\n\
+                 \x20 fi\n\
                  \x20 if [ -e '{person_pushes}' ]; then\n\
+                 \x20   # The file names what the person pushes.\n\
+                 \x20   pushed=$(cat '{person_pushes}')\n\
                  \x20   rm '{person_pushes}'\n\
-                 \x20   git -C '{person}' push -q origin HEAD:main >&2\n\
+                 \x20   git -C '{person}' push -q origin $pushed >&2\n\
                  \x20 fi\n\
                  \x20 if [ -e '{push_down}' ]; then\n\
                  \x20   echo pushed >> '{push_failed}'\n\
@@ -2347,6 +2432,9 @@ impl Remote {
                 stall_push = at("stall-push"),
                 stalled_push = at("stalled-push"),
                 hook = tools.join("slow-pack").display(),
+                person_beats = at("person-beats-a-landing"),
+                copy = at("server/.git/landfall/repo.git"),
+                github = self.github.display(),
                 person_pushes = at("person-pushes"),
                 person = at("person"),
                 push_down = self.place.join("push-down").display(),

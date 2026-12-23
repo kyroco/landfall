@@ -59,7 +59,7 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0038](ADR-0038-the-helper-runs-on-a-mac-in-a-plain-folder.md) | The helper runs on a Mac in a plain folder, and there the agent picks and runs its own tests | Accepted |
 | [ADR-0039](ADR-0039-a-setup-agent-learns-once-how-a-folder-is-made-ready.md) | A setup agent learns once how a folder is made ready, and each merge or check agent starts in a folder set up that way | Accepted, revised by ADR-0040 and ADR-0050 |
 | [ADR-0040](ADR-0040-agents-start-in-copies-kept-built.md) | Merge and check agents start in copies of the repository that are kept built and used again | Accepted, revised by ADR-0045 and ADR-0050 |
-| [ADR-0041](ADR-0041-the-server-pushes-with-a-key-of-its-own.md) | The server can push with an SSH key of its own, and a landing the remote refuses is taken back | Accepted, revised by ADR-0043 |
+| [ADR-0041](ADR-0041-the-server-pushes-with-a-key-of-its-own.md) | The server can push with an SSH key of its own, and a landing the remote refuses is taken back | Accepted, revised by ADR-0043 and ADR-0054 |
 | [ADR-0042](ADR-0042-every-clean-landing-gets-one-check-agent.md) | Every clean landing gets one check agent, which runs only the tests it picks | Accepted, revised by ADR-0045, ADR-0046 and ADR-0047 |
 | [ADR-0043](ADR-0043-a-landing-is-told-of-only-once-the-remote-has-it.md) | A landing is told of only once the remote has it | Accepted |
 | [ADR-0044](ADR-0044-a-late-answer-is-read-at-the-next-ask.md) | An answer that comes after done stops waiting is read at the agent's next ask | Accepted |
@@ -72,3 +72,4 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0051](ADR-0051-a-server-takes-away-the-locks-a-dead-one-left.md) | A server takes away the lock files a dead one left in its copy of the repository | Accepted |
 | [ADR-0052](ADR-0052-the-helper-answers-checks-state-and-news.md) | The helper alone answers checks, the state and the wait for news, and the core only starts work and lands it | Accepted |
 | [ADR-0053](ADR-0053-a-red-is-proved-before-it-opens.md) | Landfall runs a failed test again before it opens a red, and a passing test ends one | Accepted |
+| [ADR-0054](ADR-0054-a-landing-beaten-to-the-remote-lands-again.md) | A landing that someone else's push beat to the remote is landed again on top of it | Accepted |

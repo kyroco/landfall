@@ -9,7 +9,7 @@ Accepted, December 22, 2026 (LAND-71). Revises ADR-0041, Decision 4.
 - **R1 (the core names no part)**: conforms. The core is not touched.
 - **R2 (every job is a declared point with a stand-in)**: conforms. No point is added; only the remote door changes.
 - **R3 (one way in and out of each body of data)**: conforms. The door reaches the remote through git and the server's repository through `GitWork`.
-- **R4 (the simplest thing that meets the results)**: conforms. The round already lands any hand-in that has no final answer, so the door only puts the answer back.
+- **R4 (the simplest thing that meets the results)**: conforms. The round already lands any hand-in it is given, so the door only gives the beaten ones back to it.
 
 ## Context
 
@@ -36,10 +36,11 @@ fix".
    server fetches it. If the remote's branch still holds the newest commit
    both sides were known to share, someone only added commits, and the
    server's branch moves to the remote's.
-2. The answer of every landing that was not pushed goes back to "taken",
-   before the branch moves. The next round finds those hand-ins without a
-   final answer and lands them on top. Work that now changes the same lines
-   goes the way of any clash.
+2. The answer of every landing that was not pushed is taken away before the
+   branch moves. No agent has seen it, and none is told "taken", which would
+   end its wait. The server remembers those hand-ins by their commits, and
+   the next round lands them on top, even when the agent's branch has moved
+   on. Work that now changes the same lines goes the way of any clash.
 3. If the remote's branch no longer holds that commit, someone rewrote it
    and may have dropped a landing on purpose. Nothing is landed again, and
    no answer goes out, as before.
@@ -65,16 +66,19 @@ Builds: Linux x86_64 and Mac arm64.
 - AC-1: A landing beaten by a person's push lands on top of it and is
   answered landed (LAND-71 S2).
 - AC-2: One that changed the same line as the person is answered as a clash.
+- AC-3: No landing goes onto a shared branch that a person rewrote.
 
 ## You Are Done When
 
-- AC-1 and AC-2: `hand_ins_that_clash` in `crates/landfall/tests/remote.rs`
+- AC-1 to AC-3: `hand_ins_that_clash` in `crates/landfall/tests/remote.rs`
   passes in both formats.
 
 ## Known limits
 
 - A server stopped between the person's push and its own next push still
   refuses to start, because the two branches have moved apart.
+- A server stopped in the seconds between giving a landing up and landing it
+  again finds the hand-in only if it is still the newest commit on its branch.
 - Work a merge agent combined goes to a merge agent again when its landing
   was beaten and it still clashes.
 

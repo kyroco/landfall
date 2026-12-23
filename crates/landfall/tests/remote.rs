@@ -757,8 +757,6 @@ fn hand_ins_that_clash(format: &str) {
     // LAND-71 S2: a person's push reaches the remote just before a landing does, and the agent's branch moves on to a claim with it; the work still lands, on top of the person's.
     let beats = remote.place.join("person-beats-a-landing");
     let beaten = remote.agent("claude/beaten");
-    let same_line = remote.agent("claude/same-line");
-    let dropped = remote.agent("claude/dropped");
     let direct = persons(&person, "late.txt", "the person's\n");
     change(&beaten, "beaten.txt", "beaten\n");
     git(&person, &["fetch", "-q", "origin", "claude/asks"]);
@@ -799,6 +797,8 @@ fn hand_ins_that_clash(format: &str) {
         }
     }
     // Work that changed the same line as the push that beat it is answered as a clash.
+    let same_line = remote.agent("claude/same-line");
+    let dropped = remote.agent("claude/dropped");
     let direct = persons(&person, "late.txt", "the person's again\n");
     change(&same_line, "late.txt", "the agent's\n");
     fs::write(&beats, "HEAD:main").unwrap();

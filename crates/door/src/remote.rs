@@ -222,6 +222,9 @@ pub struct Remote {
     level: Mutex<Option<CommitId>>,
     /// The commits of every landing that made way for someone else's push, whose work is landed again.
     displaced: Mutex<HashSet<String>>,
+    /// The hand-ins whose landings made way, as the branch and the hand-in commit, until a round lands them again.
+    /// Kept here because the agent's branch may hold something else by then.
+    again: Mutex<Vec<(String, String)>>,
 }
 
 /// Opens the door's own folder under `data` for the remote at `url`, whose
@@ -244,6 +247,7 @@ pub fn open(
         pushing: Mutex::new(Reach::pushing()),
         level: Mutex::default(),
         displaced: Mutex::default(),
+        again: Mutex::default(),
     };
     if !remote.folder.join("HEAD").exists() {
         // The folder must hold ids of the same length as the server's repository.
@@ -265,6 +269,12 @@ pub fn open(
                 remote.folder.display()
             )));
         }
+    }
+    // The remote's branch as it was last seen, so a push made while the server was down is known to have only added commits.
+    if let Ok(seen) = remote.remote_shared()
+        && remote.git.holds(&remote.git.tip()?, &seen)?
+    {
+        *lock(&remote.level) = Some(seen);
     }
     Ok(Arc::new(remote))
 }
@@ -586,8 +596,8 @@ impl Remote {
     }
 
     /// Moves the server's branch from `tip` to the remote's when someone else added commits there before the
-    /// landings on `tip` were pushed. Each of those landings has its answer put back to taken, so the next round
-    /// lands its work again on top of the new commits (ADR-0054). Says whether it did.
+    /// landings on `tip` were pushed. The answer of each of those landings, which no agent has seen, is taken away,
+    /// and the next round lands its work again on top of the new commits (ADR-0054). Says whether it did.
     fn make_way(&self, tip: &CommitId) -> Result<bool, Fault> {
         let theirs = self.remote_shared()?;
         // A branch rewritten on the remote may have dropped a landing on purpose, so nothing is landed again onto it.
@@ -606,7 +616,8 @@ impl Remote {
         // The answers change before the branch does, so none ever says landed for a landing the branch lost.
         for (branch, hand_in, landed) in self.answered_landed()? {
             if unpushed.contains(&landed.0) {
-                self.taken(&branch, &hand_in)?;
+                self.run(&["update-ref", "-d", &format!("{ANSWERS}{branch}")], None)?;
+                self.land_again(&branch, &hand_in);
             }
         }
         lock(&self.displaced).extend(unpushed);
@@ -621,6 +632,15 @@ impl Remote {
             self.shared
         ));
         Ok(true)
+    }
+
+    /// Has the next round land the hand-in commit `hand_in` of `branch` again.
+    fn land_again(&self, branch: &str, hand_in: &str) {
+        let mut again = lock(&self.again);
+        let one = (branch.to_string(), hand_in.to_string());
+        if !again.contains(&one) {
+            again.push(one);
+        }
     }
 
     /// Notes in the door's folder that the remote's shared branch is at `at`.
@@ -652,6 +672,7 @@ impl Remote {
             }
         }
         if lock(&self.displaced).contains(&landed.0) {
+            self.land_again(branch, hand_in);
             return Err(Fault(
                 "the work is landed again in the next round".to_string(),
             ));
@@ -1015,7 +1036,16 @@ impl RemoteDoor {
             (subject == HAND_IN && answered.get(branch).map(String::as_str) != Some(tip))
                 .then(|| branch.clone())
         }));
+        waiting.extend(lock(&remote.again).iter().map(|(branch, _)| branch.clone()));
         let mut new = vec![];
+        // A landing that made way is taken up from its own commit, whatever its branch holds now.
+        lock(&remote.again).retain(|(branch, hand_in)| {
+            let free = lock(landing).insert(branch.clone());
+            if free {
+                new.push((branch.clone(), hand_in.clone()));
+            }
+            !free
+        });
         let mut reported = false;
         for (branch, line) in listed_in {
             let Some((tip, subject)) = line.split_once('\0') else {
@@ -1071,6 +1101,8 @@ impl RemoteDoor {
             if subject != HAND_IN || !lock(landing).insert(branch.clone()) {
                 continue;
             }
+            lock(&remote.again)
+                .retain(|(other, hand_in)| (other, hand_in.as_str()) != (&branch, tip));
             say(&format!("A hand-in arrived from {branch} ({tip})."));
             new.push((branch, tip.to_string()));
         }

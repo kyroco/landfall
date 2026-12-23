@@ -1,5 +1,6 @@
-Landfall's check of this landing has not finished.
-Agent: land-71-stuck-landing
-Onto: 252d489d33f50a62025c32cc941748f28551ed1d9853d73b88581d05fd21b356
+Checked by Landfall's check agent after land-71-stuck-landing landed.
 Work: 31d03d8a6a62b2079f1818f224938cf16c488e704c19748b4d9010e9dc667f93
-Started: 1
+Landed alone on: 252d489d33f50a62025c32cc941748f28551ed1d9853d73b88581d05fd21b356
+Ran 2 of the 77 tests the agent counted in the repository (its own count, not checked by Landfall):
+export PATH="$HOME/.cargo/bin:$PATH" && cargo test -p landfall --test remote --l (passed)
+export PATH="$HOME/.cargo/bin:$PATH" && cargo test -p landfall --test branch --l (passed)

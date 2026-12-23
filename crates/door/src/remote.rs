@@ -218,6 +218,10 @@ pub struct Remote {
     handed: Mutex<HashMap<AgentName, CommitId>>,
     /// Held while pushing, so two pushes never race each other, with what the log last said of a push.
     pushing: Mutex<Reach>,
+    /// The newest commit the remote's shared branch and the server's were both known to hold.
+    level: Mutex<Option<CommitId>>,
+    /// The commits of every landing that made way for someone else's push, whose work is landed again.
+    displaced: Mutex<HashSet<String>>,
 }
 
 /// Opens the door's own folder under `data` for the remote at `url`, whose
@@ -238,6 +242,8 @@ pub fn open(
         ssh,
         handed: Mutex::default(),
         pushing: Mutex::new(Reach::pushing()),
+        level: Mutex::default(),
+        displaced: Mutex::default(),
     };
     if !remote.folder.join("HEAD").exists() {
         // The folder must hold ids of the same length as the server's repository.
@@ -445,25 +451,34 @@ impl Remote {
     /// so the server neither pushes an older copy nor lands work on one.
     fn follow(&self) -> Result<(), Fault> {
         let (theirs, ours) = (self.remote_shared()?, self.git.tip()?);
-        if theirs == ours {
-            return Ok(());
+        if theirs != ours {
+            self.bring(&ours)?;
+            if self.within(&ours, &theirs) {
+                self.take_in(&ours, &theirs)?;
+                self.git.move_shared(&ours, &theirs)?;
+            } else if !self.within(&theirs, &ours) {
+                // Each holds a commit the other lacks, which the next push settles.
+                return Ok(());
+            }
         }
-        self.bring(&ours)?;
-        // Only a move that holds the server's branch is taken; a landing not pushed yet goes out as it is.
-        if self
-            .run(&["merge-base", "--is-ancestor", &ours.0, &theirs.0], None)
-            .is_err()
-        {
-            return Ok(());
-        }
+        *lock(&self.level) = Some(theirs);
+        Ok(())
+    }
+
+    /// Whether `newer` holds `older`, both in the door's folder.
+    fn within(&self, older: &CommitId, newer: &CommitId) -> bool {
+        self.run(&["merge-base", "--is-ancestor", &older.0, &newer.0], None)
+            .is_ok()
+    }
+
+    /// Gives the server's repository every commit of `theirs` that `ours` lacks.
+    fn take_in(&self, ours: &CommitId, theirs: &CommitId) -> Result<(), Fault> {
         let wanted = format!("{}\n^{}\n", theirs.0, ours.0);
         let pack = self.run(
             &["pack-objects", "--revs", "--stdout", "-q"],
             Some(wanted.as_bytes()),
         )?;
-        self.git.take_in(&pack)?;
-        self.git.move_shared(&ours, &theirs)?;
-        Ok(())
+        self.git.take_in(&pack)
     }
 
     /// Makes sure the door's folder holds `commit`, taking it from the server's repository when it does not.
@@ -535,6 +550,7 @@ impl Remote {
         let Err(fault) = pushed else {
             pushing.reached();
             self.set_remote_shared(&tip);
+            *lock(&self.level) = Some(tip);
             if let Some(notes) = &notes {
                 // The door's own notes ref moves only once the remote has them, so the next pack holds only new notes.
                 let _ = self.run(&["update-ref", NOTES, &notes.0], None);
@@ -557,7 +573,8 @@ impl Remote {
         self.push_all(pushing)
     }
 
-    /// Whether someone else moved the shared branch on the remote past `tip`; the server's branch now holds that move.
+    /// Whether someone else moved the shared branch on the remote, so that the server's branch now holds
+    /// that move and no longer stands at `tip`. Called while `pushing` is held.
     fn overtaken(&self, tip: &CommitId) -> Result<bool, Fault> {
         self.reach(&[
             "fetch",
@@ -565,7 +582,45 @@ impl Remote {
             &format!("+refs/heads/{0}:{IN}{0}", self.shared),
         ])?;
         self.follow()?;
-        Ok(self.git.tip()? != *tip)
+        Ok(self.git.tip()? != *tip || self.make_way(tip)?)
+    }
+
+    /// Moves the server's branch from `tip` to the remote's when someone else added commits there before the
+    /// landings on `tip` were pushed. Each of those landings has its answer put back to taken, so the next round
+    /// lands its work again on top of the new commits (ADR-0054). Says whether it did.
+    fn make_way(&self, tip: &CommitId) -> Result<bool, Fault> {
+        let theirs = self.remote_shared()?;
+        // A branch rewritten on the remote may have dropped a landing on purpose, so nothing is landed again onto it.
+        let added = lock(&self.level)
+            .as_ref()
+            .is_some_and(|level| self.within(level, &theirs));
+        if !added || self.within(&theirs, tip) {
+            return Ok(false);
+        }
+        self.take_in(tip, &theirs)?;
+        let unpushed: HashSet<String> = self
+            .text(&["rev-list", &tip.0, &format!("^{}", theirs.0)])?
+            .lines()
+            .map(str::to_string)
+            .collect();
+        // The answers change before the branch does, so none ever says landed for a landing the branch lost.
+        for (branch, hand_in, landed) in self.answered_landed()? {
+            if unpushed.contains(&landed.0) {
+                self.taken(&branch, &hand_in)?;
+            }
+        }
+        lock(&self.displaced).extend(unpushed);
+        if self.git.move_shared(tip, &theirs)? == landfall_core::Move::SomeoneMovedIt {
+            return Err(Fault(
+                "a landing was made while the remote's branch was taken in".to_string(),
+            ));
+        }
+        *lock(&self.level) = Some(theirs);
+        say(&format!(
+            "Someone else pushed to {} first, so Landfall lands again what it had not pushed yet.",
+            self.shared
+        ));
+        Ok(true)
     }
 
     /// Notes in the door's folder that the remote's shared branch is at `at`.
@@ -578,7 +633,7 @@ impl Remote {
 
     /// Answers the hand-in commit `hand_in` on `branch` with `said`, which says
     /// its work landed as `landed`, and pushes it with the landing. Hands back
-    /// the answer given, a refusal when the remote refused the landing.
+    /// the answer given, a refusal when the remote refused the landing, or a fault when the work is to be landed again.
     fn publish_landing(
         &self,
         branch: &str,
@@ -595,6 +650,11 @@ impl Remote {
             if self.git.holds(&self.git.tip()?, landed)? {
                 return Ok(said.clone());
             }
+        }
+        if lock(&self.displaced).contains(&landed.0) {
+            return Err(Fault(
+                "the work is landed again in the next round".to_string(),
+            ));
         }
         let refused = self.refused_push();
         self.answer(branch, hand_in, &refused)?;
@@ -640,6 +700,17 @@ impl Remote {
     /// Makes every answer that says its work landed, on a landing the shared branch no longer holds, a refusal.
     fn refuse_taken_back(&self) -> Result<(), Fault> {
         let tip = self.git.tip()?;
+        for (branch, hand_in, landed) in self.answered_landed()? {
+            if !self.git.holds(&tip, &landed)? {
+                self.answer(&branch, &hand_in, &self.refused_push())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Every answer that says its work landed, as the branch, its hand-in commit and the landing.
+    fn answered_landed(&self) -> Result<Vec<(String, String, CommitId)>, Fault> {
+        let mut found = vec![];
         for (branch, line) in self.refs(ANSWERS, "parent)%00%(subject")? {
             let Some((hand_in, subject)) = line.split_once('\0') else {
                 continue;
@@ -648,18 +719,15 @@ impl Remote {
                 continue;
             }
             let body = self.text(&["log", "-1", "--format=%b", &format!("{ANSWERS}{branch}")])?;
-            let Ok(Said {
+            if let Ok(Said {
                 answer: Told::Landed { commit },
                 ..
             }) = serde_json::from_str(&body)
-            else {
-                continue;
-            };
-            if !self.git.holds(&tip, &CommitId(commit))? {
-                self.answer(&branch, hand_in, &self.refused_push())?;
+            {
+                found.push((branch, hand_in.to_string(), CommitId(commit)));
             }
         }
-        Ok(())
+        Ok(found)
     }
 
     /// Why the shared branch was not pushed, from what `git push --porcelain` printed, when the reason starts with `with`:

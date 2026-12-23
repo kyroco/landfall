@@ -754,6 +754,35 @@ fn hand_ins_that_clash(format: &str) {
         ),
         "late"
     );
+    // LAND-71 S2: a person's push reaches the remote just before a landing does; the work lands again on top of it, and work that changed the same line as the person is answered as a clash.
+    let beaten = remote.agent("claude/beaten");
+    let same_line = remote.agent("claude/same-line");
+    git(&person, &["fetch", "-q", "origin"]);
+    git(&person, &["reset", "-q", "--hard", "origin/main"]);
+    change(&person, "late.txt", "the person's\n");
+    let direct = git(&person, &["rev-parse", "HEAD"]);
+    change(&beaten, "beaten.txt", "beaten\n");
+    change(&same_line, "late.txt", "the agent's\n");
+    fs::write(remote.place.join("person-beats-a-landing"), "").unwrap();
+    let handed_beaten = hand_in(&beaten, "claude/beaten", vec![]);
+    let handed_same_line = hand_in(&same_line, "claude/same-line", vec![]);
+    let beaten_landed = self::landed(remote.answer("claude/beaten", &handed_beaten));
+    match remote.answer("claude/same-line", &handed_same_line) {
+        Told::Clash { files, .. } => assert_eq!(files, vec!["late.txt".to_string()]),
+        other => panic!("not a clash: {other:?}"),
+    }
+    assert_eq!(remote.at("main").unwrap(), beaten_landed);
+    git(
+        &remote.github,
+        &["merge-base", "--is-ancestor", &direct, &beaten_landed],
+    );
+    assert_eq!(
+        git(
+            &remote.github,
+            &["show", &format!("{beaten_landed}:beaten.txt")]
+        ),
+        "beaten"
+    );
     let said = fs::read_to_string(remote.place.join("server.log")).unwrap();
     assert!(!said.contains("could not push"), "{said}");
 }
@@ -2324,6 +2353,10 @@ impl Remote {
                  \x20 [ -e '{slow_look}' ] && sleep 5\n\
                  \x20 [ -e '{slow_fetch}' ] && exec sh -c \"git -c uploadpack.packObjectsHook='{hook}' ${{last#git-}}\";;\n\
                  git-receive-pack*)\n\
+                 \x20 # The server's copy and the remote differ here only while a landing is on its way.\n\
+                 \x20 if [ -e '{person_beats}' ] && [ \"$(git --git-dir '{copy}' rev-parse main)\" != \"$(git --git-dir '{github}' rev-parse main)\" ]; then\n\
+                 \x20   mv '{person_beats}' '{person_pushes}'\n\
+                 \x20 fi\n\
                  \x20 if [ -e '{person_pushes}' ]; then\n\
                  \x20   rm '{person_pushes}'\n\
                  \x20   git -C '{person}' push -q origin HEAD:main >&2\n\
@@ -2347,6 +2380,9 @@ impl Remote {
                 stall_push = at("stall-push"),
                 stalled_push = at("stalled-push"),
                 hook = tools.join("slow-pack").display(),
+                person_beats = at("person-beats-a-landing"),
+                copy = at("server/.git/landfall/repo.git"),
+                github = self.github.display(),
                 person_pushes = at("person-pushes"),
                 person = at("person"),
                 push_down = self.place.join("push-down").display(),

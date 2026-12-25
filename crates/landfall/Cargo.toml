@@ -1,6 +1,6 @@
 [package]
 name = "landfall"
-version = "1.0.0-rc3"
+version = "1.0.0-rc4"
 description = "Landfall: a landing service over any git repository, for agents. Two programs: landfall-server keeps the repository, and landfall is the helper beside each agent and the command line for the five requests."
 edition.workspace = true
 license.workspace = true

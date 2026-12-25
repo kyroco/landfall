@@ -1,5 +1,10 @@
-Landfall's check of this landing has not finished.
-Agent: land-99
-Onto: 9f2d99d3a8f6f6e8e30f844a78060c20d96b8670c0007e96055cfe14aa2d1ed8
+Checked by Landfall's check agent after land-99 landed.
 Work: a099d5b39853e2cbbbeedc34b8d9e23eac0c2ed6fc0f3ef9f699b107ea7b9f07
-Started: 1
+Landed alone on: 9f2d99d3a8f6f6e8e30f844a78060c20d96b8670c0007e96055cfe14aa2d1ed8
+Ran 6 of the 97 tests the agent counted in the repository (its own count, not checked by Landfall):
+export PATH="$HOME/.cargo/bin:$PATH" && cargo test -p landfall-core --locked (passed)
+export PATH="$HOME/.cargo/bin:$PATH" && cargo test -p landfall-checks --locked (passed)
+export PATH="$HOME/.cargo/bin:$PATH" && cargo test -p landfall-git --locked (passed)
+export PATH="$HOME/.cargo/bin:$PATH" && cargo test -p landfall-news --locked (passed)
+export PATH="$HOME/.cargo/bin:$PATH" && cargo test -p landfall-results --locked (passed)
+export PATH="$HOME/.cargo/bin:$PATH" && cargo test -p landfall --locked (passed)

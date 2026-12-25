@@ -378,7 +378,7 @@ fn render_news(heard: &Heard) -> String {
             let holder = match &red.claimed_by {
                 Some(by) => format!("{by} has claimed it.\n"),
                 None => format!(
-                    "Nobody has claimed it; landfall claim {} takes it. Landfall starts no agent to fix it; your own harness decides who does.\n",
+                    "Nobody has claimed it; landfall claim {} takes it. Your own harness decides who fixes it, unless Landfall fixes breaks in this repository.\n",
                     red.red
                 ),
             };

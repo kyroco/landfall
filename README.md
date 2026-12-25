@@ -27,7 +27,7 @@ can affect, so nobody reruns the whole test suite to land a small change.
    back to GitHub. Many agents land side by side, each in about a second.
 4. The agent reads the answer: landed.
 
-Two things run beside the landings, on your Mac:
+Three things run beside the landings, on your Mac:
 
 - A **merge agent**, when two changes edit the same lines. It is the Claude
   CLI with no window (`claude -p --model haiku`). It combines them, runs the
@@ -38,6 +38,10 @@ Two things run beside the landings, on your Mac:
   When something fails, they find the landing that broke it and open a "red"
   that every agent hears about. They start no database, so tests that need
   one are left to your own full run.
+- A **supervising agent**, only if you ask for it with `helpers` in
+  `landfall.toml`. When something broke and nobody has claimed it, it fixes it
+  with up to that many helpers, which divide the work among themselves. The
+  runners check the fix like any other work.
 
 You approve nothing along the way. You see the landed work on the shared
 branch, as you see any commit.

@@ -22,6 +22,7 @@ use landfall_core::{AgentName, CommitId, Fault, GitWork, LandingCheck, Merge, Me
 use serde_json::Value;
 
 mod copies;
+mod fixer;
 mod runners;
 mod settings;
 mod setup;
@@ -36,6 +37,13 @@ const LIMIT: Duration = Duration::from_secs(600);
 const GRACE: Duration = Duration::from_secs(30);
 /// How often a running merge agent is looked at to see whether it has ended.
 const POLL: Duration = Duration::from_millis(500);
+/// Who Landfall's own commits are by.
+const IDENTITY: [(&str, &str); 4] = [
+    ("GIT_AUTHOR_NAME", "Landfall"),
+    ("GIT_AUTHOR_EMAIL", "landfall@localhost"),
+    ("GIT_COMMITTER_NAME", "Landfall"),
+    ("GIT_COMMITTER_EMAIL", "landfall@localhost"),
+];
 /// Counts the folders made, so each merge agent gets a folder of its own.
 static FOLDERS: AtomicUsize = AtomicUsize::new(0);
 
@@ -101,6 +109,8 @@ pub struct AgentMerge {
     running: Mutex<()>,
     /// How many times a check had started on a landing whose check never finished, read from its note when the server starts.
     started: Mutex<HashMap<String, u32>>,
+    /// How many times the supervising agent took each broken check on since it last passed.
+    tried: Mutex<HashMap<String, u32>>,
 }
 
 /// One test a merge agent ran, and whether it passed there.
@@ -177,6 +187,7 @@ impl AgentMerge {
             waiting: Mutex::default(),
             running: Mutex::default(),
             started: Mutex::default(),
+            tried: Mutex::default(),
             store,
         }
     }
@@ -864,10 +875,15 @@ fn run_agent(
     args: &[&str],
     folder: &Path,
     prompt: String,
+    env: Option<&setup::Env>,
+    store: &Path,
     limit: Duration,
 ) -> Result<(Value, u64), Attempt> {
     let started = Instant::now();
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    setup::with_env(&mut command, env);
+    // It stays in the server's group, so Ctrl-C in the owner's terminal stops it too.
+    let mut child = command
         .args(args)
         .current_dir(folder)
         .stdin(Stdio::piped())
@@ -875,6 +891,8 @@ fn run_agent(
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| Attempt::Failed("it could not start".to_string()))?;
+    // Said on disk while it runs, so a server that starts after this one was stopped can end it.
+    let marker = runners::mark_running(store, folder, child.id());
     // The prompt goes in on standard input, never in the command line where other programs can read it.
     if let Some(mut stdin) = child.stdin.take() {
         let prompt = prompt.into_bytes();
@@ -896,14 +914,17 @@ fn run_agent(
             Ok(None) if started.elapsed() < limit => std::thread::sleep(POLL),
             Ok(None) => {
                 stop(&mut child);
+                let _ = std::fs::remove_file(&marker);
                 return Err(ran_past(limit));
             }
             Err(_) => {
                 stop(&mut child);
+                let _ = std::fs::remove_file(&marker);
                 return Err(Attempt::Failed("it could not be watched".to_string()));
             }
         }
     };
+    let _ = std::fs::remove_file(&marker);
     let printed = reader
         .and_then(|reader| reader.join().ok())
         .unwrap_or_default();
@@ -1106,10 +1127,7 @@ fn git_raw(
     git.args(args)
         // A sign-in git cannot make on its own must fail, not wait for a person.
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_AUTHOR_NAME", "Landfall")
-        .env("GIT_AUTHOR_EMAIL", "landfall@localhost")
-        .env("GIT_COMMITTER_NAME", "Landfall")
-        .env("GIT_COMMITTER_EMAIL", "landfall@localhost")
+        .envs(IDENTITY)
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {

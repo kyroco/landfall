@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::flow::{Flow, Reply, Request};
 use crate::points::{
-    AgentFiles, AgentName, CheckName, CheckRun, CommitId, Fault, Folder, FrontDoor, GitWork,
+    AgentFiles, AgentName, CheckName, CheckRun, CommitId, Fault, Fixer, Folder, FrontDoor, GitWork,
     KeptRed, Known, LandingCheck, Merge, MergeStep, Move, News, NewsDesk, OpenWork, Parts, Red,
     Reds, ResultStore, WorkBook, counted,
 };
@@ -37,6 +37,7 @@ impl StandIns {
             files: agent_files.clone(),
             merger: Arc::new(StandInMergeStep),
             checker: Arc::new(StandInLandingCheck),
+            fixer: Arc::new(StandInFixer),
             news: news.clone(),
             work: Arc::new(StandInWork::default()),
         };
@@ -389,6 +390,19 @@ impl LandingCheck for StandInLandingCheck {
         _reds: &dyn Reds,
     ) -> Result<(), Fault> {
         Ok(())
+    }
+}
+
+/// A fixer that takes nothing on, so every red waits for a listener.
+pub struct StandInFixer;
+
+impl Fixer for StandInFixer {
+    fn takes(&self, _open: &[KeptRed], _onto: &CommitId) -> Vec<u64> {
+        vec![]
+    }
+
+    fn fix(&self, _reds: &[KeptRed], _onto: &CommitId) -> Result<Option<CommitId>, Fault> {
+        Ok(None)
     }
 }
 

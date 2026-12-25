@@ -1423,6 +1423,9 @@ fn landings_are_cleared_by_runners(format: &str) {
         note.starts_with(NOT_CHECKED) && note.contains("names nothing to run after a landing"),
         "{note}"
     );
+    // LAND-100: with no `helpers`, no agent takes a red on, however many were open.
+    let log = fs::read_to_string(&server_log).unwrap();
+    assert!(!log.contains("supervising agent"), "{log}");
 }
 
 fn a_repository_is_set_up_once_and_every_run_starts_set_up(format: &str) {
@@ -1930,6 +1933,244 @@ fn landings_are_cleared_by_runners_sha1() {
 #[test]
 fn landings_are_cleared_by_runners_sha256() {
     landings_are_cleared_by_runners("sha256");
+}
+
+fn what_nobody_took_on_is_fixed_by_one_supervising_agent(format: &str) {
+    let mut remote = Remote::new(format);
+    let place = remote.place.clone();
+    let [gate, starts, script] = ["gate", "fixes-started", "fix.sh"].map(|name| place.join(name));
+    let looks = |file: &str| format!("grep -q good {file} || {{ echo {file} broke; exit 1; }}\n");
+    remote.with_tests(&[
+        (
+            "landfall.toml",
+            "[after_landing]\nlist = \"ls t-*.sh\"\nrun = 'for test in \"$@\"; do sh \"$test\" || exit 1; done'\nhelpers = 2\n",
+        ),
+        ("one.txt", "good\n"),
+        ("two.txt", "good\n"),
+        ("t-one.sh", &looks("one.txt")),
+        ("t-two.sh", &looks("two.txt")),
+    ]);
+    // The stand-in agent notes that it started, waits while the gate is there, does what the test says next in its folder, commits, and says it fixed everything.
+    let agent_does = |work: &str| {
+        fs::write(
+            &script,
+            format!(
+                "echo started >> '{}'\nwhile [ -e '{}' ]; do sleep 0.1; done\n{work}\ngit add -A && git commit -q -m 'Mend what broke' >&2\n\
+                 echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"fixed\":[1,2],\"left\":[]}},\"usage\":{{\"input_tokens\":10,\"output_tokens\":5,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}}}'\n",
+                starts.display(),
+                gate.display()
+            ),
+        )
+        .unwrap();
+    };
+    let mends = "echo good > one.txt; echo good > two.txt";
+    let group = place.join("group");
+    agent_does(&format!(
+        "ps -o pgid= -p $$ > '{}'; {mends}",
+        group.display()
+    ));
+    // Run in the stand-in's own place, since the real agent is one program too.
+    remote.merge_agent(&format!("exec sh '{}'", script.display()));
+    // The owner of the machine signs every commit, with a key nobody can unlock here.
+    let owner = place.join("owner.gitconfig");
+    fs::write(
+        &owner,
+        "[user]\nname = Owner\nemail = owner@localhost\n[commit]\ngpgSign = true\n[gpg]\nprogram = false\n",
+    )
+    .unwrap();
+    let envs = [("GIT_CONFIG_GLOBAL", owner.as_path())];
+    remote.start_with(&envs);
+    let server_log = place.join("server.log");
+    let github = remote.github.clone();
+    let started = || {
+        fs::read_to_string(&starts)
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    let land = |remote: &Remote, name: &str, files: &[(&str, &str)]| {
+        let folder = remote.agent(name);
+        for (file, text) in files {
+            change(&folder, file, text);
+        }
+        landed(remote.answer(name, &hand_in(&folder, name, vec![])))
+    };
+    let noted = |commit: &str| {
+        polled(&server_log, "the landing got its note", || {
+            note_on(&github, commit)
+        })
+    };
+    let when = |remote: &Remote, what: &str, all: &dyn Fn(&[serde_json::Value]) -> bool| {
+        polled(&server_log, what, || {
+            Some(reds_on(remote)).filter(|reds| all(reds))
+        })
+    };
+    let by = "Landfall's supervising agent";
+
+    noted(&land(&remote, "claude/first", &[("first.txt", "first\n")]));
+    assert_eq!(started(), 0);
+
+    // LAND-100 S1 and S2: two breaks nobody holds are both given to one agent, which holds them from the start.
+    fs::write(&gate, "").unwrap();
+    land(
+        &remote,
+        "claude/breaks",
+        &[("one.txt", "bad\n"), ("two.txt", "bad\n")],
+    );
+    let reds = when(&remote, "both breaks were taken on", &|reds| {
+        reds.len() == 2 && reds.iter().all(|red| red["claimed_by"] == by)
+    });
+    // S3: the first claim wins, so a worker that comes later is told who holds it.
+    let told = remote.said(
+        "claude/late",
+        "landfall: claim",
+        &format!("{{\"red\": {}}}", reds[0]["red"]),
+    );
+    assert!(
+        matches!(&told, Told::Taken { by: holder, .. } if holder == by),
+        "{told:?}"
+    );
+    polled(&server_log, "the agent started", || {
+        (started() == 1).then_some(())
+    });
+    fs::remove_file(&gate).unwrap();
+    // Its commit lands as any other work, and the runners say what it fixed.
+    let reds = when(&remote, "both breaks were fixed", &|reds| {
+        reds.iter().all(|red| !red["fixed"].is_null())
+    });
+    let tip = remote.at("refs/heads/main").unwrap();
+    assert!(
+        reds.iter().all(|red| red["fixed"] == tip.as_str()),
+        "{reds:?}"
+    );
+    let note = noted(&tip);
+    assert!(note.contains("2 tests or checks (passed)"), "{note}");
+    assert_eq!(started(), 1);
+    let out = Command::new("git")
+        .arg("--git-dir")
+        .arg(&github)
+        .args(["log", "--format=%an %s", "-3", "main"])
+        .output()
+        .unwrap();
+    let log = String::from_utf8(out.stdout).unwrap();
+    assert!(log.contains("Landfall Mend what broke"), "{log}");
+    // The agent is in the server's own group, so Ctrl-C in the owner's terminal reaches both.
+    let server = remote.serving.as_ref().unwrap().id().to_string();
+    let servers = Command::new("ps")
+        .args(["-o", "pgid=", "-p", &server])
+        .output()
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(&group).unwrap().trim(),
+        String::from_utf8(servers.stdout).unwrap().trim()
+    );
+    let prompt = fs::read_to_string(place.join("prompt.txt")).unwrap();
+    for said in [
+        "up to 2 helpers",
+        "t-one.sh",
+        "t-two.sh",
+        "one.txt broke",
+        "change two.txt",
+    ] {
+        assert!(prompt.contains(said), "no {said:?} in {prompt}");
+    }
+    let args = fs::read_to_string(place.join("args.txt")).unwrap();
+    assert!(args.contains("Agent Bash"), "{args}");
+    assert!(args.contains("Bash(git push:*)"), "{args}");
+    assert!(
+        args.contains(r#""attribution":{"commit":"","pr":""}"#),
+        "{args}"
+    );
+
+    // S6 and S4: a fix that does not work ends no red, whatever the agent says. The break is tried once more, and is then left, open and unclaimed, for somebody else.
+    agent_does("date >> tried.txt; echo $$ >> tried.txt");
+    land(&remote, "claude/again", &[("one.txt", "bad again\n")]);
+    let left = |reds: &[serde_json::Value]| {
+        started() == 3
+            && reds
+                .iter()
+                .any(|red| red["fixed"].is_null() && red["claimed_by"].is_null())
+    };
+    let reds = when(&remote, "the break was left", &left);
+    let open = reds.iter().find(|red| red["fixed"].is_null()).unwrap()["red"].clone();
+    noted(&land(&remote, "claude/other", &[("other.txt", "other\n")]));
+    assert!(left(&reds_on(&remote)));
+
+    // S5: a worker claims it, so no agent starts on it, and its fix ends it as before.
+    let told = remote.said(
+        "claude/mends",
+        "landfall: claim",
+        &format!("{{\"red\": {open}}}"),
+    );
+    assert!(matches!(told, Told::Claimed { .. }), "{told:?}");
+    // A red for something the runners do not run could never be seen to end, so the agent leaves it alone.
+    remote.said(
+        "claude/by-hand",
+        "landfall: red",
+        &format!("{{\"check\": \"by hand\", \"printed\": \"broke\", \"landings\": [\"{tip}\"]}}"),
+    );
+    let ended = |reds: &[serde_json::Value]| {
+        reds.len() == 4
+            && reds
+                .iter()
+                .all(|red| red["fixed"].is_null() == (red["check"] == "by hand"))
+    };
+    noted(&land(&remote, "claude/more", &[("more.txt", "more\n")]));
+    noted(&land(&remote, "claude/mends", &[("one.txt", "good\n")]));
+    when(&remote, "the worker's fix ended it", &ended);
+    assert_eq!(started(), 3);
+
+    // An agent that fails after it committed a fix loses nothing it committed.
+    agent_does(&format!("{mends}; git commit -q -a -m Mended >&2; exit 1"));
+    land(&remote, "claude/two", &[("two.txt", "bad\n")]);
+    when(&remote, "the failed agent's fix ended it", &|reds| {
+        reds.len() == 5
+            && reds
+                .iter()
+                .all(|red| red["fixed"].is_null() == (red["check"] == "by hand"))
+    });
+    assert_eq!(started(), 4);
+
+    // Having passed, it is taken on again when it next breaks. A server that starts after one that was killed ends the agent it left, lets the claim go and starts another.
+    agent_does(&format!(
+        "echo $$ >> '{}'; {mends}",
+        place.join("late").display()
+    ));
+    fs::write(&gate, "").unwrap();
+    land(&remote, "claude/later", &[("one.txt", "bad once more\n")]);
+    when(&remote, "the break was taken on", &|reds| {
+        reds.iter()
+            .any(|red| red["fixed"].is_null() && red["claimed_by"] == by)
+    });
+    polled(&server_log, "the agent started", || {
+        (started() == 5).then_some(())
+    });
+    remote.stop();
+    remote.start_with(&envs);
+    polled(&server_log, "another agent started", || {
+        (started() == 6).then_some(())
+    });
+    fs::remove_file(&gate).unwrap();
+    when(&remote, "the break was fixed", &|reds| {
+        reds.len() == 6
+            && reds
+                .iter()
+                .all(|red| red["fixed"].is_null() == (red["check"] == "by hand"))
+    });
+    // Only the second agent went on once the gate was gone.
+    let late = fs::read_to_string(place.join("late")).unwrap();
+    assert_eq!(late.lines().count(), 1, "{late}");
+    remote.stop();
+}
+
+#[test]
+fn what_nobody_took_on_is_fixed_by_one_supervising_agent_sha1() {
+    what_nobody_took_on_is_fixed_by_one_supervising_agent("sha1");
+}
+
+#[test]
+fn what_nobody_took_on_is_fixed_by_one_supervising_agent_sha256() {
+    what_nobody_took_on_is_fixed_by_one_supervising_agent("sha256");
 }
 
 fn an_old_setup_is_taken_away(format: &str) {

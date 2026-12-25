@@ -82,12 +82,15 @@ const CHECKS_TEMPLATE: &str = r#"# Landfall's settings for this repository. Land
 # database. list prints one test name a line: every one when $1 is empty, else
 # those that may have changed since the commit $1. run gets test names as $1
 # and on, and ends with exit code 77 when they cannot run without something
-# this machine lacks. Each check is run whole at every run.
+# this machine lacks. Each check is run whole at every run. With helpers set,
+# what broke and nobody took on is fixed by a Claude agent, which may start up
+# to that many helpers. Leave it out and Landfall only says what broke.
 # [after_landing]
 # list = "ls tests/*.sh"
 # run = "for test in \"$@\"; do sh \"$test\" || exit 1; done"
 # runners = 2
 # together = 50
+# helpers = 4
 # [after_landing.checks]
 # lint = "cargo clippy -- -D warnings"
 "#;
@@ -329,9 +332,10 @@ fn serve(args: &[String]) -> Result<(), String> {
             .map_err(|f| f.0)?;
     let files = Arc::new(landfall_door::remote::HandIns(remote.clone()));
     // A merge agent, and the agent that learns how a folder is made ready, start only when claude can start here, since otherwise a text clash is answered as a clash and new work is not checked after landing.
-    let (merger, checker): (
+    let (merger, checker, fixer): (
         Arc<dyn landfall_core::MergeStep>,
         Arc<dyn landfall_core::LandingCheck>,
+        Arc<dyn landfall_core::Fixer>,
     ) = if agents.is_ok() {
         let agent = landfall_merge::AgentMerge::new(
             "claude".to_string(),
@@ -347,8 +351,8 @@ fn serve(args: &[String]) -> Result<(), String> {
         let ahead = agent.clone();
         std::thread::spawn(move || ahead.ready_ahead());
         let merger: Arc<dyn landfall_core::MergeStep> = agent.clone();
-        let checker: Arc<dyn landfall_core::LandingCheck> = agent;
-        (merger, checker)
+        let checker: Arc<dyn landfall_core::LandingCheck> = agent.clone();
+        (merger, checker, agent)
     } else {
         let merger: Arc<dyn landfall_core::MergeStep> =
             Arc::new(landfall_core::stand_in::StandInMergeStep);
@@ -357,13 +361,18 @@ fn serve(args: &[String]) -> Result<(), String> {
             git.clone(),
             landfall_door::remote::say,
         ));
-        (merger, checker)
+        (
+            merger,
+            checker,
+            Arc::new(landfall_core::stand_in::StandInFixer),
+        )
     };
     let parts = Parts {
         git,
         files,
         merger,
         checker,
+        fixer,
         news: Arc::new(
             landfall_news::SqliteNews::open(&data.join("news.sqlite")).map_err(|f| f.0)?,
         ),

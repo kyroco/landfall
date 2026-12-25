@@ -34,9 +34,9 @@ const BACK: &str = "--max-count=500";
 /// How many names one line of a note lists.
 const LISTED: usize = 20;
 /// The name a red has when the repository's folder can no longer be made ready.
-const SETUP: &str = "making a folder ready";
+pub(crate) const SETUP: &str = "making a folder ready";
 /// The name a red has when the repository can no longer name its tests.
-const LIST: &str = "naming the tests in doubt";
+pub(crate) const LIST: &str = "naming the tests in doubt";
 /// How many failures one run traces, so a landing that breaks nearly everything is told at once; the rest are left for the next run.
 const TRACED: usize = 10;
 
@@ -180,6 +180,11 @@ impl Memory {
             || self.apart.contains(name)
             || self.doubt.contains(name)
     }
+}
+
+/// Each test or check that failed when the runners last ran it, by what is remembered in `store`.
+pub(crate) fn failing(store: &Path) -> BTreeSet<String> {
+    Memory::read(store).failing
 }
 
 impl AgentMerge {
@@ -363,6 +368,8 @@ impl AgentMerge {
             reds,
         );
         self.remember(&mut memory, &every, &after, at, &found);
+        // One that passes again may be taken on again when it next breaks.
+        lock(&self.tried).retain(|name, _| memory.failing.contains(name));
         memory.red.extend(reported);
         self.write_notes(landings, at, &found, &origins, every.len());
         if memory.save(&self.store).is_err() {
@@ -638,12 +645,7 @@ impl AgentMerge {
             return Ended::Failed("The shell could not be started.".to_string());
         };
         // Said on disk while it runs, so a server that starts after this one was stopped can end it.
-        let marker = running(&self.store).join(child.id().to_string());
-        let _ = std::fs::create_dir_all(running(&self.store));
-        let _ = std::fs::write(
-            &marker,
-            format!("{}\n{}", runner.folder.display(), began(child.id())),
-        );
+        let marker = mark_running(&self.store, &runner.folder, child.id());
         let started = Instant::now();
         let status = loop {
             match child.try_wait() {
@@ -1150,6 +1152,14 @@ fn running(store: &Path) -> PathBuf {
     store.with_extension("running")
 }
 
+/// Writes down that the program with this process id runs in `folder`, and hands back the file that says so.
+pub(crate) fn mark_running(store: &Path, folder: &Path, id: u32) -> PathBuf {
+    let marker = running(store).join(id.to_string());
+    let _ = std::fs::create_dir_all(running(store));
+    let _ = std::fs::write(&marker, format!("{}\n{}", folder.display(), began(id)));
+    marker
+}
+
 /// When the program with this process id began, as `ps` says it, or nothing when there is none.
 fn began(id: u32) -> String {
     Command::new("env")
@@ -1169,7 +1179,8 @@ pub fn end_left_running(store: &Path) {
             // Another program can have the same id by now, so only one that began at the same moment is ended.
             if !start.is_empty() && began(id) == start {
                 let _ = Command::new("kill")
-                    .args(["-KILL", "--", &format!("-{id}")])
+                    // A command of the runners leads a group, and an agent is in the group of the server that is gone.
+                    .args(["-KILL", "--", &format!("-{id}"), &id.to_string()])
                     .stderr(Stdio::null())
                     .status();
             }
@@ -1209,7 +1220,7 @@ fn listed<'a>(names: impl ExactSizeIterator<Item = &'a String>) -> String {
 }
 
 /// How many there are of `what`, in words.
-fn counted(number: usize, what: &str) -> String {
+pub(crate) fn counted(number: usize, what: &str) -> String {
     match (number, what) {
         (1, _) => format!("1 {what}"),
         (_, "test or check") => format!("{number} tests or checks"),

@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use landfall_core::stand_in::{StandInFrontDoor, StandIns};
+use landfall_core::stand_in::{StandInFixer, StandInFrontDoor, StandIns};
 use landfall_core::{
     AgentName, Answer, CheckName, CommitId, Fault, Flow, FrontDoor, GitWork, LandingCheck,
     NewsDesk, Parts, Red, Reds, Request,
@@ -77,6 +77,7 @@ fn two_agents_work_is_taken_in_merged_and_landed() {
     let checks = Arc::new(OneRed::default());
     let flow = Flow::new(Parts {
         checker: checks.clone(),
+        fixer: Arc::new(StandInFixer),
         ..stand_ins.parts.clone()
     })
     .unwrap();

@@ -20,6 +20,8 @@ pub(crate) struct AfterLanding {
     pub checks: BTreeMap<String, String>,
     pub runners: usize,
     pub together: usize,
+    /// How many helpers the supervising agent may start to fix what broke, or `None` when Landfall fixes nothing here.
+    pub helpers: Option<usize>,
 }
 
 /// What `bytes`, the content of a `landfall.toml`, says to run after a landing: nothing when it does not say, or why it cannot be read, quoting nothing from the file.
@@ -50,6 +52,7 @@ pub(crate) fn after_landing(bytes: &[u8]) -> Result<Option<AfterLanding>, String
         checks: BTreeMap::new(),
         runners: RUNNERS,
         together: TOGETHER,
+        helpers: None,
     };
     for (name, value) in after {
         let at = name.span();
@@ -74,6 +77,15 @@ pub(crate) fn after_landing(bytes: &[u8]) -> Result<Option<AfterLanding>, String
             "run" => run = Some(command()?),
             "runners" => found.runners = count()?,
             "together" => found.together = count()?,
+            "helpers" => {
+                // None at all is a choice too: the supervising agent then works alone.
+                let number = value
+                    .get_ref()
+                    .as_integer()
+                    .and_then(|number| number.as_str().parse::<usize>().ok())
+                    .ok_or_else(|| wrong(name.span(), "should be a whole number, 0 or above"))?;
+                found.helpers = Some(number);
+            }
             "checks" => {
                 let checks = value.get_ref().as_table().ok_or_else(|| {
                     wrong(at, "[after_landing.checks] should be a table of checks, each name = \"a command\"")
@@ -90,7 +102,7 @@ pub(crate) fn after_landing(bytes: &[u8]) -> Result<Option<AfterLanding>, String
             _ => {
                 return Err(wrong(
                     at,
-                    "not a setting of [after_landing], which holds list, run, runners, together and [after_landing.checks]",
+                    "not a setting of [after_landing], which holds list, run, runners, together, helpers and [after_landing.checks]",
                 ));
             }
         }

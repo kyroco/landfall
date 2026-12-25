@@ -52,24 +52,25 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0031](ADR-0031-a-red-is-announced-through-the-remote.md) | A red reported to the server is announced to every listener through the remote | Accepted, built on by ADR-0033, revised by ADR-0048 |
 | [ADR-0032](ADR-0032-one-merge-agent-for-a-text-clash.md) | A text clash starts one merge agent on the Mac, which combines the work, and the server lands it | Accepted, revised by ADR-0036, ADR-0037 and ADR-0053 |
 | [ADR-0033](ADR-0033-the-first-claim-on-a-red-wins.md) | The first claim on a red wins, and the fix that lands marks it fixed | Accepted, built on by ADR-0049, revised by ADR-0053 |
-| [ADR-0034](ADR-0034-one-check-agent-after-a-clean-merge-on-new-work.md) | After a clean merge on top of new work, one check agent runs the tests the two changes share, and notes what it found on the landing | Accepted, revised by ADR-0035, ADR-0042, ADR-0046 and ADR-0047 |
+| [ADR-0034](ADR-0034-one-check-agent-after-a-clean-merge-on-new-work.md) | After a clean merge on top of new work, one check agent runs the tests the two changes share, and notes what it found on the landing | Replaced by ADR-0055 |
 | [ADR-0035](ADR-0035-the-check-agent-reports-each-failed-test-as-a-red.md) | The check agent reports each test it found failing to the server as a red | Accepted, revised by ADR-0053 |
 | [ADR-0036](ADR-0036-one-merge-agent-for-every-clash-on-the-same-files.md) | Hand-ins that clash on the same files are combined by one merge agent, which takes in each later clash as one more message | Accepted |
 | [ADR-0037](ADR-0037-a-taken-hand-in-ends-done.md) | An agent whose work is taken by a merge agent is done at once, and state says when it lands | Accepted |
 | [ADR-0038](ADR-0038-the-helper-runs-on-a-mac-in-a-plain-folder.md) | The helper runs on a Mac in a plain folder, and there the agent picks and runs its own tests | Accepted |
-| [ADR-0039](ADR-0039-a-setup-agent-learns-once-how-a-folder-is-made-ready.md) | A setup agent learns once how a folder is made ready, and each merge or check agent starts in a folder set up that way | Accepted, revised by ADR-0040 and ADR-0050 |
-| [ADR-0040](ADR-0040-agents-start-in-copies-kept-built.md) | Merge and check agents start in copies of the repository that are kept built and used again | Accepted, revised by ADR-0045 and ADR-0050 |
+| [ADR-0039](ADR-0039-a-setup-agent-learns-once-how-a-folder-is-made-ready.md) | A setup agent learns once how a folder is made ready, and each merge or check agent starts in a folder set up that way | Accepted, revised by ADR-0040 and ADR-0050 and ADR-0055 |
+| [ADR-0040](ADR-0040-agents-start-in-copies-kept-built.md) | Merge and check agents start in copies of the repository that are kept built and used again | Accepted, revised by ADR-0045 and ADR-0050 and ADR-0055 |
 | [ADR-0041](ADR-0041-the-server-pushes-with-a-key-of-its-own.md) | The server can push with an SSH key of its own, and a landing the remote refuses is taken back | Accepted, revised by ADR-0043 and ADR-0054 |
-| [ADR-0042](ADR-0042-every-clean-landing-gets-one-check-agent.md) | Every clean landing gets one check agent, which runs only the tests it picks | Accepted, revised by ADR-0045, ADR-0046 and ADR-0047 |
+| [ADR-0042](ADR-0042-every-clean-landing-gets-one-check-agent.md) | Every clean landing gets one check agent, which runs only the tests it picks | Replaced by ADR-0055 |
 | [ADR-0043](ADR-0043-a-landing-is-told-of-only-once-the-remote-has-it.md) | A landing is told of only once the remote has it | Accepted |
 | [ADR-0044](ADR-0044-a-late-answer-is-read-at-the-next-ask.md) | An answer that comes after done stops waiting is read at the agent's next ask | Accepted |
-| [ADR-0045](ADR-0045-one-check-agent-at-a-time.md) | One check agent runs at a time, in a copy whose setup brings up what the tests need | Accepted, Decision 2 replaced by ADR-0050 |
-| [ADR-0046](ADR-0046-a-check-on-new-work-runs-the-change-s-own-tests-too.md) | A check on new work also runs the tests the change alone could break | Accepted |
-| [ADR-0047](ADR-0047-every-clean-landing-ends-with-a-note.md) | Every clean landing ends with a note, and a check the server stopped is found by its note and run again | Accepted, revised by ADR-0053 |
+| [ADR-0045](ADR-0045-one-check-agent-at-a-time.md) | One check agent runs at a time, in a copy whose setup brings up what the tests need | Replaced by ADR-0055 |
+| [ADR-0046](ADR-0046-a-check-on-new-work-runs-the-change-s-own-tests-too.md) | A check on new work also runs the tests the change alone could break | Replaced by ADR-0055 |
+| [ADR-0047](ADR-0047-every-clean-landing-ends-with-a-note.md) | Every clean landing ends with a note, and a check the server stopped is found by its note and run again | Accepted, revised by ADR-0053 and ADR-0055 |
 | [ADR-0048](ADR-0048-an-agent-s-folder-has-the-remote-s-tags.md) | An agent's folder has the remote's tags, and an open red takes each later failure of its check | Accepted |
 | [ADR-0049](ADR-0049-a-red-can-be-closed-as-false.md) | Anyone who can push a branch can close a red as false, with the reason | Accepted |
-| [ADR-0050](ADR-0050-the-server-owns-what-the-tests-need-running.md) | The server owns what a repository's tests need running, in one folder of its own, and takes it down only on stop | Accepted |
+| [ADR-0050](ADR-0050-the-server-owns-what-the-tests-need-running.md) | The server owns what a repository's tests need running, in one folder of its own, and takes it down only on stop | Replaced by ADR-0055 |
 | [ADR-0051](ADR-0051-a-server-takes-away-the-locks-a-dead-one-left.md) | A server takes away the lock files a dead one left in its copy of the repository | Accepted |
 | [ADR-0052](ADR-0052-the-helper-answers-checks-state-and-news.md) | The helper alone answers checks, the state and the wait for news, and the core only starts work and lands it | Accepted |
-| [ADR-0053](ADR-0053-a-red-is-proved-before-it-opens.md) | Landfall runs a failed test again before it opens a red, and a passing test ends one | Accepted |
+| [ADR-0053](ADR-0053-a-red-is-proved-before-it-opens.md) | Landfall runs a failed test again before it opens a red, and a passing test ends one | Replaced by ADR-0055 |
 | [ADR-0054](ADR-0054-a-landing-beaten-to-the-remote-lands-again.md) | A landing that someone else's push beat to the remote is landed again on top of it | Accepted |
+| [ADR-0055](ADR-0055-runners-clear-landings-with-no-database.md) | Several runners clear the landings that wait, with what the repository names and no database | Accepted |

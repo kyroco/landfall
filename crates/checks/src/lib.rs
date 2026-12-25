@@ -137,10 +137,12 @@ fn parse(bytes: &[u8]) -> Result<Settings, Fault> {
                 };
                 settings.from = Some((command("list")?, command("run")?));
             }
+            // What the server runs after a landing is read by the server alone.
+            "after_landing" => {}
             // An unknown name is most often a misspelled one, which would quietly run no check.
             _ => {
                 return Err(Fault(format!(
-                    "{SETTINGS} line {line} is not a setting; the settings are [checks] and [checks_from]"
+                    "{SETTINGS} line {line} is not a setting; the settings are [checks], [checks_from] and [after_landing]"
                 )));
             }
         }

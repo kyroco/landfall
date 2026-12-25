@@ -33,24 +33,20 @@ Decisions are in `docs/adr`. Written December 7, 2026 for LAND-1.
    landed after 5 seconds, as a merge agent's work is, first gets a
    `landfall: taken` commit there, so the agent's `done` ends at once and its
    `state` gives the final answer (ADR-0032, ADR-0037).
-6. After a clean merge, on a thread of its own so nothing waits, the flow
-   hands the landing to the landing check (`LandingCheck`), which starts one
-   check agent for every such landing, one at a time (ADR-0045). It runs only the tests the change
-   could break, and, when work landed since the hand-in's base, the tests the
-   two changes could break together too, and its record becomes a git note on
-   the landing commit, on `refs/notes/landfall` (ADR-0034, ADR-0042, ADR-0046). A
-   landing that is not checked gets a note saying so and why, and a check the
-   server stopped before it finished is found by its landing's note when the
-   server starts and run again, at most twice (ADR-0047). An
-   agent stopped at its time limit still gets a note saying what it ran and
-   what it picked and did not run. The merge part then runs each test an
-   agent saw fail again, on the landing and before it
-   (`crates/merge/src/proof.rs`), and reports a new break, or an open red
-   whose test now passes, through `Reds`, which the flow hands it. A landing a
-   merge agent combined is not checked, but that agent's failed tests are
-   proved and reported the same way (ADR-0053). On the server started on a
-   remote, a landing marks its reds fixed and starts its check only once the
-   remote has it, and never when the remote refused it (ADR-0043).
+6. On a thread of its own, so nothing waits, the flow hands each landing to
+   the landing check (`LandingCheck`). One run at a time clears every landing
+   that waits, on the newest of them (ADR-0055,
+   `crates/merge/src/runners.rs`): the repository names the tests in doubt and
+   the checks to run in `landfall.toml`, several runners share them out, and a
+   test that fails is run on the landings since it last passed, to find the
+   one that broke it. The record becomes a git note on each landing commit, on
+   `refs/notes/landfall`, and a break, or an open red whose test now passes,
+   is reported through `Reds`, which the flow hands it. A landing that is not
+   checked gets a note saying so and why, and one the server stopped before it
+   was checked is found by its note when the server starts and checked then,
+   at most twice (ADR-0047). On the server started on a remote, a landing
+   marks its reds fixed and is checked only once the remote has it, and never
+   when the remote refused it (ADR-0043).
 
 The agent can also ask **what is the state** and **wait for news**. The five
 requests are `Ask` in `crates/door/src/wire.rs`. The helper beside the agent
@@ -94,7 +90,7 @@ them, so `Parts` leaves them out (ADR-0052).
 | Giving an agent its files | `AgentFiles` | A folder on Linux that the helper serves file by file, and a plain clone on a Mac: `crates/folder` (ADR-0004, ADR-0038) | LAND-2, LAND-66 |
 | Running a check | `CheckRunner` | On the agent's own machine, through the helper: `crates/checks` (ADR-0007) | LAND-5 |
 | Combining work that clashes as text | `MergeStep` | One merge agent, the `claude` program on Haiku at high effort, in a folder of its own, for every clash on the same files: `crates/merge` (ADR-0032, ADR-0036) | LAND-59, LAND-60 |
-| Checking what a clean landing breaks, alone or with work landed since its base | `LandingCheck` | One check agent, the same program on Haiku at high effort, in a folder of its own: `crates/merge` (ADR-0034, ADR-0042) | LAND-57, LAND-77 |
+| Checking what the landings that wait broke | `LandingCheck` | Runners that run what the repository names, in built folders of their own: `crates/merge` (ADR-0055) | LAND-57, LAND-99 |
 | Keeping an agent's news | `NewsDesk` | One SQLite file on the server | LAND-8 |
 | Keeping each agent's open work | `WorkBook` | One SQLite file on the server: `crates/work` (ADR-0015) | LAND-20 |
 | Taking requests from agents | `FrontDoor` | Hand-ins on agents' branches of the repository's remote, answered there: `RemoteDoor` in `crates/door/src/remote.rs` (ADR-0024, ADR-0026) | LAND-33, LAND-35 |
@@ -113,7 +109,7 @@ core.
 | Each agent's open work | `WorkBook` (`crates/work`) | Every agent's open work as last kept: where it started and the landings since |
 | An agent's folder and the checkout behind it | `AgentFiles` (`crates/folder`) | The folder's path, the commit handed in, the content id and bytes of a path in it now, and what a run read. The folder is a git repository, so the pack of an agent's new commits comes from the git part (`GitWork`) opened on it, not from here |
 | The door's copy of the remote (`remote.git` and the landing checkouts under `landing/` in the server's data folder) | `crates/door/src/remote.rs` | The work each agent handed in; it fetches hand-ins, writes answers and the results commit, and pushes them and Landfall's notes with the shared branch (ADR-0024, ADR-0034) |
-| The merge and check agents' copy (`merge.git` in the server's data folder) the copies kept built for agents beside it (`merge.copies`), the one folder where what the tests need is brought up and taken down (`merge.services`, ADR-0050), and, for a repository with no setup line, the folder of each try in the system's temporary folder | `crates/merge` | A combined commit, handed to the git part as a git pack, or why the agent failed; a check agent's record, as text; it takes the shared commit, the work and the landing in as packs from the git part, and keeps the setup line a setup agent learned in `merge.git` (ADR-0032, ADR-0034, ADR-0039, ADR-0040) |
+| The merge part's copy (`merge.git` in the server's data folder), the copies kept built beside it (`merge.copies`), where each test last passed, and, for a repository with no setup line, the folder of each try in the system's temporary folder | `crates/merge` | A combined commit, handed to the git part as a git pack, or why the merge agent failed; the record of a run, as text; it takes commits in as packs from the git part, and keeps the setup line a setup agent learned in `merge.git` (ADR-0032, ADR-0039, ADR-0040, ADR-0055) |
 | The helper's copy of the remote (the mirror, `.remote-<agent>.git` beside the agent's folders) | `crates/door/src/branch.rs` | The shared branch, the kept results and the agent's answer; it pushes the agent's hand-in (ADR-0025) |
 
 No other part reads or writes these. The results part never reads a file of
@@ -176,17 +172,17 @@ content of a path in the merged commit.
   whose merge agent runs the repository's tests around a text clash
   (ADR-0032); when `claude` is not
   found or not signed in at start, its stand-in answers the clash. The same
-  part fills `LandingCheck` and starts a check agent after every clean
-  landing (ADR-0034, ADR-0042); without `claude`, its stand-in checks nothing. These
-  two agents, the setup line and a test run again to prove a red
-  (ADR-0053) are the only code from the repository the server starts.
+  part fills `LandingCheck` with the runners (ADR-0055); without `claude`, its
+  stand-in checks nothing. The merge agent, the setup line and what
+  `[after_landing]` names are the only code from the repository the server
+  starts.
 - The server keeps its data, and a bare copy of the repository that only the
   git part reads and moves, in `<git folder>/landfall` of the clone it runs
   in, so the person's own branches never move. At each start the copy's
   shared branch is brought level with the remote's (ADR-0026).
 - `landfall.toml`, at the top of the repository and read from the shared
-  branch by the agents' helpers, holds only the checks, and is an input of
-  every check. The server has no settings file: `--remote` and `--branch`
+  branch by the agents' helpers, holds the checks, and is an input of
+  every check. The server reads its `[after_landing]` table from each landing. The server has no settings file: `--remote` and `--branch`
   name what the clone does not say.
 - The owner's commands are on `landfall-server`: `start`, `start --stay-up`
   and `stop`, which run it from a Mac launch agent at each login, and `init`,

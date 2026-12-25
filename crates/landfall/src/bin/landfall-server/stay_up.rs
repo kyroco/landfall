@@ -207,6 +207,8 @@ pub fn stop(place: &Place) -> Result<(), String> {
         return Ok(());
     }
     bootout(&label);
+    // What the runners had started does not end with the server, so it is ended here.
+    landfall_merge::end_left_running(&place.data().join("merge.git"));
     std::fs::remove_file(&plist).map_err(|e| {
         format!(
             "Landfall is stopped, but {} could not be removed ({e}), so it starts again at the next restart; remove that file.",

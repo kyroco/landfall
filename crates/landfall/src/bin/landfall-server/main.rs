@@ -33,7 +33,7 @@ fn flags_of(command: &str) -> Option<&'static str> {
 landfall-server start [--stay-up] [--remote <name>] [--branch <name>] [--agent-limit <time>] [--ssh-key <file>] [--repo <path>]
   --stay-up  run in the background, now and after each restart (a Mac)
   --ssh-key  the SSH key file Landfall signs in to the remote with, in place of this machine's own sign-in
-  --agent-limit  how long a merge or check agent may run before it is asked to stop, such as 20m or 90s (10m)
+  --agent-limit  how long a merge agent, or one command after a landing, may run before it is asked to stop, such as 20m or 90s (10m)
   --remote   the remote work comes in through (origin)
   --branch   the shared branch (landing when the remote has it, else its default branch)
   --repo     the clone to run in, when it is not this folder
@@ -77,6 +77,19 @@ const CHECKS_TEMPLATE: &str = r#"# Landfall's settings for this repository. Land
 # [checks_from]
 # list = "cd tests && ls *.sh"
 # run = "sh \"tests/$1\""
+
+# What the server runs after each landing, on its own machine, with no
+# database. list prints one test name a line: every one when $1 is empty, else
+# those that may have changed since the commit $1. run gets test names as $1
+# and on, and ends with exit code 77 when they cannot run without something
+# this machine lacks. Each check is run whole at every run.
+# [after_landing]
+# list = "ls tests/*.sh"
+# run = "for test in \"$@\"; do sh \"$test\" || exit 1; done"
+# runners = 2
+# together = 50
+# [after_landing.checks]
+# lint = "cargo clippy -- -D warnings"
 "#;
 
 fn main() -> ExitCode {
@@ -92,20 +105,7 @@ fn main() -> ExitCode {
     let ended = match args.first().map(String::as_str) {
         // serve is the old name, kept so a launch agent written before 0.2.3 still starts.
         Some("start" | "serve") => serve(&args[1..]),
-        Some("stop") => place(&args[1..]).and_then(|place| {
-            let stopped = stay_up::stop(&place);
-            // Stop is the owner saying Landfall is done here, so what the tests needed running is taken down too, which a restart never does.
-            match landfall_merge::take_down(&place.data.join("merge.git")) {
-                Some(Ok(())) => {
-                    println!("What this repository's tests needed running is taken down.")
-                }
-                Some(Err(why)) => println!(
-                    "What this repository's tests needed running could not be taken down: {why}."
-                ),
-                None => {}
-            }
-            stopped
-        }),
+        Some("stop") => place(&args[1..]).and_then(|place| stay_up::stop(&place)),
         Some("init") => init(&args[1..]),
         Some("--version" | "version") => {
             println!("landfall-server {}", env!("CARGO_PKG_VERSION"));
@@ -328,7 +328,7 @@ fn serve(args: &[String]) -> Result<(), String> {
         landfall_door::remote::open(data, &url, &branch, git.clone(), ssh.map(str::to_string))
             .map_err(|f| f.0)?;
     let files = Arc::new(landfall_door::remote::HandIns(remote.clone()));
-    // The merge agent and the check agent both start only when claude can start here, since otherwise a text clash is answered as a clash and new work is not checked after landing.
+    // A merge agent, and the agent that learns how a folder is made ready, start only when claude can start here, since otherwise a text clash is answered as a clash and new work is not checked after landing.
     let (merger, checker): (
         Arc<dyn landfall_core::MergeStep>,
         Arc<dyn landfall_core::LandingCheck>,

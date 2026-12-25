@@ -1,0 +1,4 @@
+# What Landfall runs after each landing on this repository (docs/using-landfall.md).
+# The suite is one command, and Cargo builds only what changed.
+[after_landing.checks]
+tests = "cargo test --workspace --locked"

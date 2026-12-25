@@ -4,6 +4,8 @@
 
 Accepted, December 20, 2026 (LAND-91). Replaces ADR-0045 Decision 2, and revises ADR-0039 and ADR-0040.
 
+Replaced December 25, 2026 by ADR-0055 (LAND-99): runners clear the landings that wait, with no database and no check agent.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core is not touched.

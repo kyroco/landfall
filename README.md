@@ -4,8 +4,8 @@ Landfall lets many AI agents land their work on one shared branch of a git
 repository at the same time, with no waiting line.
 
 ![How Landfall works: agents hand in through GitHub, the Landfall server on
-your Mac lands each piece of work in about a second, and starts headless
-Claude CLI agents only when work clashes or needs a check](docs/how-landfall-works.svg)
+your Mac lands each piece of work in about a second, starts a headless
+Claude CLI agent only when work clashes, and runs your checks after](docs/how-landfall-works.svg)
 
 ## Why it matters
 
@@ -27,17 +27,17 @@ can affect, so nobody reruns the whole test suite to land a small change.
    back to GitHub. Many agents land side by side, each in about a second.
 4. The agent reads the answer: landed.
 
-Two helpers run only when needed. The server starts each one as the Claude
-CLI with no window (`claude -p --model haiku`), on your Mac:
+Two things run beside the landings, on your Mac:
 
-- A **merge agent**, when two changes edit the same lines. It combines
-  them, runs the tests around the clash, and the server lands the result.
-- A **check agent**, after every clean landing. It runs only the tests the
-  change could break, and, when other work landed first, the tests the two
-  could break together too. If one fails, the server runs it again, and when
-  the landing broke it, opens a "red" that every agent hears about. One check agent runs at a time, and the server keeps
-  one database or cache up for the tests, through restarts, until you
-  stop it.
+- A **merge agent**, when two changes edit the same lines. It is the Claude
+  CLI with no window (`claude -p --model haiku`). It combines them, runs the
+  tests around the clash, and the server lands the result.
+- **Runners**, after every landing. They run what your repository names in
+  `landfall.toml`: the tests the new landings put in doubt, and checks such as
+  a type check. One run covers every landing that waits, so no line forms.
+  When something fails, they find the landing that broke it and open a "red"
+  that every agent hears about. They start no database, so tests that need
+  one are left to your own full run.
 
 You approve nothing along the way. You see the landed work on the shared
 branch, as you see any commit.
@@ -48,11 +48,13 @@ branch, as you see any commit.
 
        curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh
 
-   Run the same line again to update.
+   Run the same line again to update. From 1.0.0-rc3 or older, first run
+   `landfall-server stop` in each clone, which takes down the test database
+   those versions kept running.
 
 2. **Sign in to Claude** on that Mac by running `claude` once, if you
-   haven't. The server uses your sign-in to start its merge and check
-   agents. Without it, work still lands, and an agent whose change clashes
+   haven't. The server uses your sign-in to start its merge agents, and
+   to learn once how your repository is built. Without it, work still lands, and an agent whose change clashes
    is told to fix the clash itself.
 
 3. **Start the server** in a clone of your repository on that Mac:
@@ -60,8 +62,7 @@ branch, as you see any commit.
        landfall-server start --stay-up
 
    It keeps running, and starts again after the Mac restarts.
-   `landfall-server stop` stops it, and takes down any database or cache it
-   brought up for the repository's tests. Work lands on the branch `landing` if
+   `landfall-server stop` stops it. Work lands on the branch `landing` if
    your repository has one, or else on its default branch, such as `main`.
 
    To make the hand-in the only way onto that branch, give the server a

@@ -270,8 +270,8 @@ pub trait MergeStep: Send + Sync {
 /// The reds on the shared branch, as the check of a landing sees and changes
 /// them. The core fills this one itself, and hands it to `LandingCheck`.
 pub trait Reds {
-    /// Every red open when the landing came, oldest first, with each one the landing itself was taken to fix.
-    fn open(&self) -> Result<Vec<KeptRed>, Fault>;
+    /// Every red nobody closed as false, oldest first, each with the landing taken to fix it, if any.
+    fn kept(&self) -> Result<Vec<KeptRed>, Fault>;
     /// Keeps `red`, and hands it back with its number.
     fn report(&self, red: Red) -> Result<KeptRed, Fault>;
     /// Says the test of the open red `number` passes on the landing `landed`, and
@@ -280,14 +280,13 @@ pub trait Reds {
     fn passed(&self, number: u64, landed: &CommitId) -> Result<bool, Fault>;
 }
 
-/// Checking, after a landing, what the work does together with the work that
-/// landed on the shared branch since its base.
+/// Checking, after a landing, what the shared branch does with the work on it.
 pub trait LandingCheck: Send + Sync {
-    /// Checks `agent`'s `work`, landed as `landed` by a clean merge onto the
-    /// shared commit `onto`, and notes its record on `landed`, doing nothing when
-    /// nothing landed since the work's base. Each test the landing broke is
-    /// reported to `reds`, so the server can announce it, and so is each open
-    /// red whose test passes on the landing.
+    /// Checks `agent`'s `work`, landed as `landed` on top of the shared commit
+    /// `onto`, and notes its record on `landed`. Landings that wait at the same
+    /// time may be checked together. Each check a landing broke is reported to
+    /// `reds`, so the server can announce it, and so is each open red whose
+    /// check passes.
     fn check(
         &self,
         agent: &AgentName,
@@ -296,18 +295,6 @@ pub trait LandingCheck: Send + Sync {
         landed: &CommitId,
         reds: &dyn Reds,
     ) -> Result<(), Fault>;
-    /// Notes on `landed` that a merge agent combined `agent`'s work into `work`,
-    /// so it is not checked again, and reports to `reds` what that agent's own
-    /// tests found, as `check` does.
-    fn combined(
-        &self,
-        _agent: &AgentName,
-        _onto: &CommitId,
-        _work: &CommitId,
-        _landed: &CommitId,
-        _reds: &dyn Reds,
-    ) {
-    }
     /// The landings whose check was started or waiting and never finished, each as its agent, the shared commit it landed on, its work and its landing, for the flow to hand back to `check`.
     fn unfinished(&self) -> Vec<(AgentName, CommitId, CommitId, CommitId)> {
         Vec::new()

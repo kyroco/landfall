@@ -60,7 +60,8 @@ branch, as you see any commit.
        landfall-server start --stay-up
 
    It keeps running, and starts again after the Mac restarts.
-   `landfall-server stop` stops it.
+   `landfall-server stop` stops it. Work lands on the branch `landing` if
+   your repository has one, or else on its default branch, such as `main`.
 
    To make the hand-in the only way onto that branch, give the server a
    key of its own: make an SSH key, add it to the repository with write

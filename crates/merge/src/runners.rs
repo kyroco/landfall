@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -17,7 +18,7 @@ use serde_json::{Value, json};
 
 use super::settings::{self, AfterLanding};
 use super::{
-    AgentMerge, Attempt, GRACE, POLL, folder_git, git_run, git_text, last_bytes, lock, setup,
+    AgentMerge, Attempt, GRACE, KEPT, POLL, folder_git, git_run, git_text, last_bytes, lock, setup,
     store_git,
 };
 
@@ -708,8 +709,8 @@ impl AgentMerge {
         // Said on disk while it runs, so a server that starts after this one was stopped can end it.
         let marker = mark_running(&self.store, &runner.folder, child.id());
         let printed = || {
-            let printed = std::fs::read(file).unwrap_or_default();
-            last_bytes(&String::from_utf8_lossy(&printed)).to_string()
+            let end = end_of(file).unwrap_or_default();
+            last_bytes(&String::from_utf8_lossy(&end)).to_string()
         };
         let started = Instant::now();
         let status = loop {
@@ -1252,6 +1253,16 @@ pub fn end_left_running(store: &Path) {
         }
         let _ = std::fs::remove_file(entry.path());
     }
+}
+
+/// The last bytes of `file`, and no more of it than is kept, since a test stuck in a loop can print until it is stopped.
+fn end_of(file: &Path) -> std::io::Result<Vec<u8>> {
+    let mut file = File::open(file)?;
+    let from = file.metadata()?.len().saturating_sub(KEPT as u64);
+    file.seek(SeekFrom::Start(from))?;
+    let mut end = vec![];
+    file.take(KEPT as u64).read_to_end(&mut end)?;
+    Ok(end)
 }
 
 /// A file of Landfall's own beside `folder`, so nothing it writes is in the folder.

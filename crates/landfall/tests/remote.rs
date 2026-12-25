@@ -1898,7 +1898,10 @@ fn a_command_past_its_limit_is_asked_to_stop_and_cleans_up_first(format: &str) {
         "claude/second",
         &[
             ("t-hang.sh", &hang),
-            ("t-late.sh", "echo late broke; exit 1\n"),
+            (
+                "t-late.sh",
+                "head -c 100000 /dev/zero | tr '\\0' x; echo; echo late broke; exit 1\n",
+            ),
         ],
     );
     assert!(note.contains("1 test or check (passed)"), "{note}");
@@ -1910,6 +1913,14 @@ fn a_command_past_its_limit_is_asked_to_stop_and_cleans_up_first(format: &str) {
     for red in &reds {
         assert_eq!(red["landings"], serde_json::json!([first, second]), "{red}");
     }
+    // Of a test that prints a lot, only the end is kept.
+    assert!(
+        reds.iter().any(|red| {
+            let printed = red["printed"].as_str().unwrap();
+            printed.ends_with("x\nlate broke\n") && printed.len() == 16 * 1024
+        }),
+        "{reds:?}"
+    );
     // What it printed before it was stopped is kept, with why it was stopped at the end.
     assert!(
         reds.iter().any(|red| {

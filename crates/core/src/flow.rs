@@ -111,6 +111,7 @@ impl Flow {
             return Ok(());
         };
         let mut taken_back = vec![];
+        let mut fix_lost = false;
         {
             let mut ready = vec![];
             let mut held = held.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -123,9 +124,7 @@ impl Flow {
                 ) {
                     (Ok(true), _) => ready.push(landing),
                     (Ok(false), Ok(false)) => {
-                        if landing.agent.0 == FIXER {
-                            self.set_fixing(Fixing::Idle);
-                        }
+                        fix_lost |= landing.agent.0 == FIXER;
                         taken_back.push(landing.landed);
                     }
                     // A landing whose place cannot be read now is kept, so it is not lost.
@@ -136,6 +135,12 @@ impl Flow {
             for landing in ready {
                 self.tell_landed(landing);
             }
+        }
+        if fix_lost {
+            // Nobody waits for the answer of a lost fix, so what it was for is looked at again on the branch as it is now.
+            self.set_fixing(Fixing::Idle);
+            let flow = self.clone();
+            std::thread::spawn(move || flow.fix_what_is_left());
         }
         if !taken_back.is_empty() {
             let mut open = self.open_work();
@@ -411,6 +416,10 @@ impl Flow {
         if unfinished.is_empty() {
             let flow = self.clone();
             std::thread::spawn(move || flow.fix_what_is_left());
+        }
+        // The check of the last fix says what is still broken, so no other fix starts before it ends.
+        if unfinished.iter().any(|(agent, ..)| agent.0 == FIXER) {
+            self.set_fixing(Fixing::Landed);
         }
         for (agent, onto, work, landed) in unfinished {
             self.start_check(agent, onto, work, landed, false);

@@ -64,8 +64,8 @@ The merge agent needs `claude` installed and signed in on the Mac that runs
 the server. If it is not, `landfall-server start` says so in one sentence, and
 a clash goes back to its agent, and nothing runs after a landing, since an
 agent also learns how the repository is built. The merge agent, the setup
-line and what `[after_landing]` names are the only code from the repository
-the server runs. The shared branch may hold work that fails
+line, what `[after_landing]` names and, with `helpers` set, the supervising
+agent and its helpers are all that runs code from the repository. The shared branch may hold work that fails
 a check for a while; the full checks run before `main` moves, the
 repository's own way (ADR-0029).
 
@@ -174,7 +174,7 @@ its own machine, from the landing itself:
 - `runners` is how many work at once, each in a built folder of its own (2).
 - `together` is how many tests one command is given (50).
 - `helpers` turns on fixing (ADR-0056). When a check ends and there are open
-  reds nobody holds, the server claims them as `Landfall's supervising agent`
+  reds nobody holds whose test the runners saw fail, the server claims them as `Landfall's supervising agent`
   and starts one Claude agent on them. It may start up to `helpers` helpers,
   which decide among themselves who takes what, and 0 means it works alone.
   The server lands its commits, and a red ends only when its test passes. It

@@ -47,8 +47,8 @@ Decisions are in `docs/adr`. Written December 7, 2026 for LAND-1.
    at most twice (ADR-0047). On the server started on a remote, a landing
    marks its reds fixed and is checked only once the remote has it, and never
    when the remote refused it (ADR-0043).
-7. When a check ends, the flow claims every open red nobody holds and hands
-   them to the fixer (`Fixer`), and lands the commit it gives back as any
+7. When a check ends, the flow claims the open reds nobody holds that the
+   fixer (`Fixer`) takes on, hands them to it, and lands the commit it gives back as any
    other work. Only the runners say what that fixed (ADR-0056,
    `crates/merge/src/fixer.rs`).
 
@@ -178,9 +178,9 @@ content of a path in the merged commit.
   (ADR-0032); when `claude` is not
   found or not signed in at start, its stand-in answers the clash. The same
   part fills `LandingCheck` with the runners (ADR-0055); without `claude`, its
-  stand-in checks nothing. The merge agent, the setup line and what
-  `[after_landing]` names are the only code from the repository the server
-  starts.
+  stand-in checks nothing. The merge agent, the setup line, what
+  `[after_landing]` names and the supervising agent are all that runs code
+  from the repository.
 - The server keeps its data, and a bare copy of the repository that only the
   git part reads and moves, in `<git folder>/landfall` of the clone it runs
   in, so the person's own branches never move. At each start the copy's

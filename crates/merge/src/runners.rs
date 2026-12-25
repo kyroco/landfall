@@ -182,6 +182,11 @@ impl Memory {
     }
 }
 
+/// Each test or check that failed when the runners last ran it, by what is remembered in `store`.
+pub(crate) fn failing(store: &Path) -> BTreeSet<String> {
+    Memory::read(store).failing
+}
+
 impl AgentMerge {
     /// Clears `landings` with one run on `newest`, which holds them all: writes each its note, opens and ends reds, and remembers what passed. Hands back why when nothing could be run.
     pub(crate) fn clear(
@@ -640,12 +645,7 @@ impl AgentMerge {
             return Ended::Failed("The shell could not be started.".to_string());
         };
         // Said on disk while it runs, so a server that starts after this one was stopped can end it.
-        let marker = running(&self.store).join(child.id().to_string());
-        let _ = std::fs::create_dir_all(running(&self.store));
-        let _ = std::fs::write(
-            &marker,
-            format!("{}\n{}", runner.folder.display(), began(child.id())),
-        );
+        let marker = mark_running(&self.store, &runner.folder, child.id());
         let started = Instant::now();
         let status = loop {
             match child.try_wait() {
@@ -1152,6 +1152,14 @@ fn running(store: &Path) -> PathBuf {
     store.with_extension("running")
 }
 
+/// Writes down that the program with this process id, which leads a group of its own, runs in `folder`, and hands back the file that says so.
+pub(crate) fn mark_running(store: &Path, folder: &Path, id: u32) -> PathBuf {
+    let marker = running(store).join(id.to_string());
+    let _ = std::fs::create_dir_all(running(store));
+    let _ = std::fs::write(&marker, format!("{}\n{}", folder.display(), began(id)));
+    marker
+}
+
 /// When the program with this process id began, as `ps` says it, or nothing when there is none.
 fn began(id: u32) -> String {
     Command::new("env")
@@ -1220,7 +1228,7 @@ pub(crate) fn counted(number: usize, what: &str) -> String {
 }
 
 /// Asks `child` and every program in its group to stop, so a test can clean up, and ends any still running after `GRACE`.
-fn stop_group(child: &mut Child) {
+pub(crate) fn stop_group(child: &mut Child) {
     let signal = |name: &str| {
         Command::new("kill")
             .args([name, "--", &format!("-{}", child.id())])

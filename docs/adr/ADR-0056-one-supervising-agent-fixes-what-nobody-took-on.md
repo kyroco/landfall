@@ -41,13 +41,15 @@ specialized agents?", then "I guess landing can have one supervising agent".
    of `landfall.toml` says how many helpers the agent may start, and 0 means
    it works alone. Without `helpers`, Landfall fixes nothing.
 2. **When it starts.** After a check ends, and when the server starts, the
-   core claims every open red nobody holds, under the name `Landfall's
-   supervising agent`, and hands them all to the fixer. The first claim still
+   core claims every open red nobody holds whose test the runners last saw
+   fail, under the name `Landfall's supervising agent`, and hands them all to
+   the fixer. A red for anything else is left alone, since the runners could
+   never say it is fixed. The first claim still
    wins, so a red a worker holds is left alone, and a worker that comes later
    is told who holds it. Only one fix is made at a time.
 3. **The agent works in one built folder** at the newest landing. It is told
    each break, the command that shows it, what it printed, and what the
-   landings that broke it say they did.
+   landings since say they did, oldest first and at most 4,000 characters.
 4. **The helpers are all alike.** Each gets the whole list. They say who
    takes what in one file beside the folder, and take nothing another has
    named. Landfall assigns nothing, and how many are started is asked of the
@@ -55,8 +57,11 @@ specialized agents?", then "I guess landing can have one supervising agent".
 5. **The supervising agent answers for each fix.** It reads and commits each
    one by itself, may change a test only when a landing meant to change what
    the test expects, and leaves a break rather than weaken a test.
-6. **No agent pushes.** Landfall lands the commits as any other work, and
-   only when they are on top of the landing the agent was given.
+6. **Landfall lands the commits**, as any other work, and only when they are
+   on top of the landing the agent was given. The agent is told not to push,
+   `git push` is refused to it, and its folder has no remote. What it
+   committed before it failed or ran out of time lands too. A fix the shared
+   branch loses to someone else's push is made again, as another try.
 7. **Only the runners say what is fixed.** A landing of the supervising
    agent marks no red fixed, unlike a worker's (ADR-0033, Decision 2). A red
    ends when its test passes, and what is still broken is let go.
@@ -64,7 +69,8 @@ specialized agents?", then "I guess landing can have one supervising agent".
    server starts again. After that it is open to anyone, so a break the agent
    cannot fix spends no more.
 9. **No timer lets a claim go.** The core lets the agent's claims go when it
-   ends, and a server that starts lets go of what the one before it held.
+   ends, and a server that starts ends the agent a killed one left running
+   and lets go of what it held.
 
 ## Rationale
 
@@ -89,6 +95,8 @@ and none was taken twice. No test was changed.
   be found.
 - A break that only the server's own machine causes costs two tries and
   stays open.
+- An agent that looks for another way to push can find one, as a merge agent
+  can: it runs any command, with the sign-in of the machine's owner.
 - A break found while the agent works is taken on after it.
 - A repository that sets `helpers` needs a server that knows the setting: an
   older one says the landing was not checked.
@@ -106,20 +114,27 @@ Builds: Linux x86_64 and Mac arm64.
 
 ## Acceptance Criteria
 
-All in `what_nobody_took_on_is_fixed_by_one_supervising_agent`
+In `what_nobody_took_on_is_fixed_by_one_supervising_agent`
 (`crates/landfall/tests/remote.rs`), against the real server in both git
-formats, with a stand-in for `claude`, unless another test is named:
+formats, with a stand-in for `claude`, and in `crates/core/tests/fixing.rs`,
+on the stand-in parts, where that is named:
 
 - AC-1: two breaks are given to one agent, and both end when its commit has
   passed its check.
 - AC-2: a worker's claim on a red the agent holds is told who holds it.
 - AC-3: a fix that does not work ends no red, is tried once more, and the
-  red is then open and unclaimed.
-- AC-4: a red a worker holds starts no agent.
+  red is then open and unclaimed. The red keeps its number:
+  `a_fix_that_does_not_work_never_marks_the_red_fixed`.
+- AC-4: a red a worker holds starts no agent:
+  `a_red_a_worker_holds_is_left_to_the_worker`.
 - AC-5: a break that has passed is taken on again when it next breaks, and a
   server stopped meanwhile lets its claim go.
 - AC-6: with no `helpers`, no agent starts:
   `landings_are_cleared_by_runners`.
+- AC-7: an agent that fails lets its claims go
+  (`a_fixer_that_fails_lets_the_red_go`), and what it committed still lands.
+- AC-8: a fix lost to someone else's push is made again:
+  `a_fix_the_shared_branch_lost_is_made_again`.
 
 ## Falsifiability
 
@@ -132,7 +147,7 @@ formats, with a stand-in for `claude`, unless another test is named:
 
 ## You Are Done When
 
-- [ ] AC-1 to AC-6 pass in SHA-1 and SHA-256: `cargo test --workspace --locked`.
+- [ ] AC-1 to AC-8 pass in SHA-1 and SHA-256: `cargo test --workspace --locked`.
 - [ ] The core still depends on nothing but Rust's standard library: `crates/core/tests/core_names_no_part.rs`.
 - [ ] Real agents have fixed real breaks on a scratch repository, with no test changed (Rationale).
 - Not done here: turning `helpers` on in any repository, and any limit on tokens.

@@ -10,6 +10,7 @@
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::atomic::AtomicUsize;
@@ -876,21 +877,24 @@ fn run_agent(
     folder: &Path,
     prompt: String,
     env: Option<&setup::Env>,
+    store: &Path,
     limit: Duration,
 ) -> Result<(Value, u64), Attempt> {
     let started = Instant::now();
     let mut command = Command::new(program);
     setup::with_env(&mut command, env);
-    // An agent that commits does it as Landfall, never as the owner of this machine.
-    command.envs(IDENTITY);
     let mut child = command
         .args(args)
         .current_dir(folder)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
+        // A group of its own, so it is stopped with everything it started.
+        .process_group(0)
         .spawn()
         .map_err(|_| Attempt::Failed("it could not start".to_string()))?;
+    // Said on disk while it runs, so a server that starts after this one was stopped can end it.
+    let marker = runners::mark_running(store, folder, child.id());
     // The prompt goes in on standard input, never in the command line where other programs can read it.
     if let Some(mut stdin) = child.stdin.take() {
         let prompt = prompt.into_bytes();
@@ -911,15 +915,18 @@ fn run_agent(
             Ok(Some(status)) => break status,
             Ok(None) if started.elapsed() < limit => std::thread::sleep(POLL),
             Ok(None) => {
-                stop(&mut child);
+                runners::stop_group(&mut child);
+                let _ = std::fs::remove_file(&marker);
                 return Err(ran_past(limit));
             }
             Err(_) => {
-                stop(&mut child);
+                runners::stop_group(&mut child);
+                let _ = std::fs::remove_file(&marker);
                 return Err(Attempt::Failed("it could not be watched".to_string()));
             }
         }
     };
+    let _ = std::fs::remove_file(&marker);
     let printed = reader
         .and_then(|reader| reader.join().ok())
         .unwrap_or_default();

@@ -1423,6 +1423,9 @@ fn landings_are_cleared_by_runners(format: &str) {
         note.starts_with(NOT_CHECKED) && note.contains("names nothing to run after a landing"),
         "{note}"
     );
+    // LAND-100: with no `helpers`, no agent takes a red on, however many were open.
+    let log = fs::read_to_string(&server_log).unwrap();
+    assert!(!log.contains("supervising agent"), "{log}");
 }
 
 fn a_repository_is_set_up_once_and_every_run_starts_set_up(format: &str) {
@@ -1963,7 +1966,15 @@ fn what_nobody_took_on_is_fixed_by_one_supervising_agent(format: &str) {
     let mends = "echo good > one.txt; echo good > two.txt";
     agent_does(mends);
     remote.merge_agent(&format!("sh '{}'", script.display()));
-    remote.start();
+    // The owner of the machine signs every commit, with a key nobody can unlock here.
+    let owner = place.join("owner.gitconfig");
+    fs::write(
+        &owner,
+        "[user]\nname = Owner\nemail = owner@localhost\n[commit]\ngpgSign = true\n[gpg]\nprogram = false\n",
+    )
+    .unwrap();
+    let envs = [("GIT_CONFIG_GLOBAL", owner.as_path())];
+    remote.start_with(&envs);
     let server_log = place.join("server.log");
     let github = remote.github.clone();
     let started = || {
@@ -2077,15 +2088,39 @@ fn what_nobody_took_on_is_fixed_by_one_supervising_agent(format: &str) {
         &format!("{{\"red\": {open}}}"),
     );
     assert!(matches!(told, Told::Claimed { .. }), "{told:?}");
+    // A red for something the runners do not run could never be seen to end, so the agent leaves it alone.
+    remote.said(
+        "claude/by-hand",
+        "landfall: red",
+        &format!("{{\"check\": \"by hand\", \"printed\": \"broke\", \"landings\": [\"{tip}\"]}}"),
+    );
+    let ended = |reds: &[serde_json::Value]| {
+        reds.len() == 4
+            && reds
+                .iter()
+                .all(|red| red["fixed"].is_null() == (red["check"] == "by hand"))
+    };
     noted(&land(&remote, "claude/more", &[("more.txt", "more\n")]));
     noted(&land(&remote, "claude/mends", &[("one.txt", "good\n")]));
-    when(&remote, "the worker's fix ended it", &|reds| {
-        reds.iter().all(|red| !red["fixed"].is_null())
-    });
+    when(&remote, "the worker's fix ended it", &ended);
     assert_eq!(started(), 3);
 
-    // Having passed, it is taken on again when it next breaks. A server stopped meanwhile takes the agent with it, and the next one lets the claim go and starts again.
-    agent_does(mends);
+    // An agent that fails after it committed a fix loses nothing it committed.
+    agent_does(&format!("{mends}; git commit -q -a -m Mended >&2; exit 1"));
+    land(&remote, "claude/two", &[("two.txt", "bad\n")]);
+    when(&remote, "the failed agent's fix ended it", &|reds| {
+        reds.len() == 5
+            && reds
+                .iter()
+                .all(|red| red["fixed"].is_null() == (red["check"] == "by hand"))
+    });
+    assert_eq!(started(), 4);
+
+    // Having passed, it is taken on again when it next breaks. A server that starts after one that was killed ends the agent it left, lets the claim go and starts another.
+    agent_does(&format!(
+        "echo $$ >> '{}'; {mends}",
+        place.join("late").display()
+    ));
     fs::write(&gate, "").unwrap();
     land(&remote, "claude/later", &[("one.txt", "bad once more\n")]);
     when(&remote, "the break was taken on", &|reds| {
@@ -2093,17 +2128,23 @@ fn what_nobody_took_on_is_fixed_by_one_supervising_agent(format: &str) {
             .any(|red| red["fixed"].is_null() && red["claimed_by"] == by)
     });
     polled(&server_log, "the agent started", || {
-        (started() == 4).then_some(())
+        (started() == 5).then_some(())
     });
     remote.stop();
-    remote.start();
+    remote.start_with(&envs);
     polled(&server_log, "another agent started", || {
-        (started() == 5).then_some(())
+        (started() == 6).then_some(())
     });
     fs::remove_file(&gate).unwrap();
     when(&remote, "the break was fixed", &|reds| {
-        reds.iter().all(|red| !red["fixed"].is_null())
+        reds.len() == 6
+            && reds
+                .iter()
+                .all(|red| red["fixed"].is_null() == (red["check"] == "by hand"))
     });
+    // Only the second agent went on once the gate was gone.
+    let late = fs::read_to_string(place.join("late")).unwrap();
+    assert_eq!(late.lines().count(), 1, "{late}");
     remote.stop();
 }
 

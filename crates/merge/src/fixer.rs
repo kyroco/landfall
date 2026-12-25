@@ -5,16 +5,19 @@
 //! runners say what it fixed (docs/adr/ADR-0056).
 
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use landfall_core::{CommitId, Fault, Fixer, KeptRed};
 use serde_json::Value;
 
 use super::settings::AfterLanding;
 use super::{
-    AgentMerge, Attempt, TRIES, folder_git, git_run, git_text, history, lock, run_agent, runners,
-    settings, setup, store_git, tokens_of,
+    AgentMerge, Attempt, TRIES, folder_git, git_run, git_text, lock, run_agent, runners, settings,
+    setup, store_git, tokens_of,
 };
+
+/// How much of what landed since a break the supervising agent is told, in characters, so many old breaks still fit in one prompt.
+const HISTORY: usize = 4000;
 
 /// The arguments of the supervising agent: the merge agent's, and the tool that starts helpers.
 const FIX_ARGS: &[&str] = &[
@@ -60,14 +63,25 @@ impl AgentMerge {
     ) -> Result<Option<CommitId>, Attempt> {
         self.ensure_store(onto)?;
         self.bring(onto, onto)?;
+        // The agent's folder takes these from the store: its commits are Landfall's, never the machine owner's, and wait for no signing key.
+        for (name, value) in [
+            ("user.name", "Landfall"),
+            ("user.email", "landfall@localhost"),
+            ("commit.gpgSign", "false"),
+        ] {
+            git_run(store_git(&self.store), &["config", name, value], None)?;
+        }
         let line = self.setup_line(onto);
         let folder = self.folder_at("fix", onto, &line)?;
-        let tried = self.fix_in(&folder, reds, onto, after, helpers, &line);
+        let mut clean = false;
+        let made = self.fix_in(&folder, reds, onto, after, helpers, &line, &mut clean);
         let _ = std::fs::remove_file(folder.with_extension("taken"));
-        self.hand_back(&folder, &line, tried.is_ok());
-        tried
+        self.hand_back(&folder, &line, clean);
+        made
     }
 
+    /// `clean` becomes true when the agent ended by itself, so its folder can be used again.
+    #[allow(clippy::too_many_arguments)]
     fn fix_in(
         &self,
         folder: &Path,
@@ -76,6 +90,7 @@ impl AgentMerge {
         after: &AfterLanding,
         helpers: usize,
         line: &str,
+        clean: &mut bool,
     ) -> Result<Option<CommitId>, Attempt> {
         let env = match setup::run_setup(folder, line, self.limit) {
             // When the break is that no folder can be made ready, the agent starts in one that is not.
@@ -89,19 +104,50 @@ impl AgentMerge {
         let taken = folder.with_extension("taken");
         std::fs::write(&taken, "")
             .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))?;
-        let mut prompt = opening(helpers, &taken);
+        let mut prompt = opening(helpers, &taken, self.limit);
         for kept in reds {
             prompt.push_str(&self.told(folder, kept, onto, after, line));
         }
         let started = Instant::now();
-        let (answer, _) = run_agent(
+        let ran = run_agent(
             &self.program,
             FIX_ARGS,
             folder,
             prompt,
             env.as_ref(),
+            &self.store,
             self.limit,
-        )?;
+        );
+        *clean = ran.is_ok();
+        // What it committed before it failed or ran out of time is as good as the rest, since the runners judge it.
+        let made = self.committed(folder, onto)?;
+        let ending = match &ran {
+            Ok((answer, _)) => format!(
+                "ended after {} seconds and {} tokens. It says it fixed {} and left {}",
+                started.elapsed().as_secs(),
+                tokens_of(answer),
+                numbers(answer, "fixed"),
+                numbers(answer, "left"),
+            ),
+            Err(Attempt::Failed(reason)) => format!(
+                "failed after {} seconds: {reason}",
+                started.elapsed().as_secs()
+            ),
+            Err(Attempt::Stop(_)) => "failed".to_string(),
+        };
+        (self.say)(&format!(
+            "The supervising agent on {} {ending}, and {}.",
+            named(reds),
+            match &made {
+                Some(_) => "its commits land now, for the runners to check",
+                None => "it made no commit",
+            }
+        ));
+        Ok(made)
+    }
+
+    /// The newest commit made in `folder` on top of `onto`, brought into the repository, if there is one.
+    fn committed(&self, folder: &Path, onto: &CommitId) -> Result<Option<CommitId>, Attempt> {
         let made = CommitId(git_text(folder_git(folder), &["rev-parse", "HEAD"])?);
         // Only commits on top of the landing it was given are taken, so it can undo no history.
         let on_top = git_run(
@@ -110,27 +156,16 @@ impl AgentMerge {
             None,
         )
         .is_ok();
-        let made = (on_top && made != *onto).then_some(made);
-        if let Some(made) = &made {
-            let pack = git_run(
-                store_git(&self.store),
-                &["pack-objects", "--revs", "--stdout", "-q"],
-                Some(format!("{}\n^{}\n", made.0, onto.0).as_bytes()),
-            )?;
-            self.git.take_in(&pack)?;
+        if !on_top || made == *onto {
+            return Ok(None);
         }
-        (self.say)(&format!(
-            "The supervising agent ended after {} seconds and {} tokens. It says it fixed {} and left {}, and {}.",
-            started.elapsed().as_secs(),
-            tokens_of(&answer),
-            numbers(&answer, "fixed"),
-            numbers(&answer, "left"),
-            match &made {
-                Some(_) => "its commits land now, for the runners to check",
-                None => "it made no commit",
-            }
-        ));
-        Ok(made)
+        let pack = git_run(
+            store_git(&self.store),
+            &["pack-objects", "--revs", "--stdout", "-q"],
+            Some(format!("{}\n^{}\n", made.0, onto.0).as_bytes()),
+        )?;
+        self.git.take_in(&pack)?;
+        Ok(Some(made))
     }
 
     /// One break as the supervising agent is told it: how to see it, the landings it came after, and what it printed.
@@ -143,12 +178,15 @@ impl AgentMerge {
         line: &str,
     ) -> String {
         let name = &kept.red.check.0;
+        let first = kept.red.landings.first();
         let see = match (after.checks.get(name), &after.tests) {
             (Some(command), _) => Some(command.clone()),
             (None, _) if name == runners::SETUP => Some(line.to_string()),
-            (None, Some((list, _))) if name == runners::LIST => {
-                Some(format!("set -- \"\"\n{list}"))
-            }
+            // It names every test and then those in doubt since a landing, and either half can be the broken one.
+            (None, Some((list, _))) if name == runners::LIST => Some(format!(
+                "(set -- ''\n{list}\n) && (set -- '{}'\n{list}\n)",
+                first.map_or("", |first| &first.0)
+            )),
             (None, Some((_, run))) => {
                 Some(format!("set -- '{}'\n{run}", name.replace('\'', "'\\''")))
             }
@@ -160,13 +198,23 @@ impl AgentMerge {
                 "\nRun with sh at the top of this folder:\n\n{see}\n"
             ));
         }
-        // The first landing a red names is the last one it was not seen on, and the rest came after it.
-        if let [first, .., last] = kept.red.landings.as_slice()
-            && let Ok(said) = history(folder, &format!("{}..{}", first.0, last.0))
+        // A red takes each later landing it still fails on, so the ones that can have broken it are the oldest after the first it names.
+        if let Some(first) = first
+            && let Ok(said) = git_text(
+                folder_git(folder),
+                &[
+                    "log",
+                    "--reverse",
+                    "--format=commit %H%n%B",
+                    &format!("{}..{}", first.0, onto.0),
+                ],
+            )
+            && !said.is_empty()
         {
             told.push_str(&format!(
-                "\nIt broke between {} and {}. What those landings say they did and why:\n{said}\n",
-                first.0, last.0
+                "\nWhat landed after {}, oldest first, and why. What broke it is most likely near the top:\n{}\n",
+                first.0,
+                said.chars().take(HISTORY).collect::<String>()
             ));
         }
         told.push_str(&format!(
@@ -178,7 +226,7 @@ impl AgentMerge {
 }
 
 impl Fixer for AgentMerge {
-    /// Takes on nothing unless the repository sets `helpers`, and no break a third time before it has passed.
+    /// Takes on nothing unless the repository sets `helpers`, only what the runners last saw fail, since only they can say it is fixed, and no break a third time before it has passed.
     fn takes(&self, open: &[KeptRed], onto: &CommitId) -> Vec<u64> {
         if open.is_empty()
             || self
@@ -187,12 +235,12 @@ impl Fixer for AgentMerge {
         {
             return vec![];
         }
+        let failing = runners::failing(&self.store);
         let tried = lock(&self.tried);
         open.iter()
             .filter(|kept| {
-                tried
-                    .get(&kept.red.check.0)
-                    .is_none_or(|times| *times < TRIES)
+                let name = &kept.red.check.0;
+                failing.contains(name) && tried.get(name).is_none_or(|times| *times < TRIES)
             })
             .map(|kept| kept.number)
             .collect()
@@ -208,8 +256,8 @@ impl Fixer for AgentMerge {
                 .or_default() += 1;
         }
         (self.say)(&format!(
-            "A supervising agent started on {} nobody had taken on.",
-            runners::counted(reds.len(), "break")
+            "A supervising agent started on {}, which nobody had taken on.",
+            named(reds)
         ));
         self.supervise(reds, onto, &after, after.helpers.unwrap_or(0))
             .map_err(|attempt| {
@@ -217,14 +265,24 @@ impl Fixer for AgentMerge {
                     Attempt::Failed(reason) => reason,
                     Attempt::Stop(_) => "its folder could not be read".to_string(),
                 };
-                (self.say)(&format!("The supervising agent failed: {why}."));
+                (self.say)(&format!(
+                    "The supervising agent on {} could not work: {why}.",
+                    named(reds)
+                ));
                 Fault(why)
             })
     }
 }
 
+/// The reds by number, as the log names them.
+fn named(reds: &[KeptRed]) -> String {
+    let all: Vec<String> = reds.iter().map(|kept| kept.number.to_string()).collect();
+    let what = if reds.len() == 1 { "red" } else { "reds" };
+    format!("{what} {}", all.join(", "))
+}
+
 /// The part of the supervising agent's prompt that is the same for every break.
-fn opening(helpers: usize, taken: &Path) -> String {
+fn opening(helpers: usize, taken: &Path, limit: Duration) -> String {
     let help = if helpers == 0 {
         "Do the work yourself, and start no other agent.".to_string()
     } else {
@@ -238,7 +296,8 @@ fn opening(helpers: usize, taken: &Path) -> String {
          {help}\n\n\
          Fix the cause, and keep what each landing did: never undo a landing. You answer for every fix, so read each one yourself before you commit it. Change a test only when a landing meant to change what that test expects. Never weaken, skip or delete a test to make it pass: leave the break instead.\n\n\
          See each break fail before you fix it and pass after, with the command it is listed with, and run the tests around each fix. Nothing is running for the tests here, such as a database, so start nothing for them, and leave a break that needs one.\n\n\
-         Commit each fix by itself in this folder, with a message that says what was broken, why, and what you did, and that says so when you changed a test. Name no author or helper in it. Commit only what the fix needs. Do not push and do not change branches, since Landfall lands your commits and then checks them. Answer with the numbers of the breaks you fixed and of those you left.\n"
+         You are stopped after {} seconds, and only what is committed by then is kept, so commit each fix as soon as it is ready. Commit each by itself in this folder, with `git commit --no-verify`, and a message that says what was broken, why, and what you did, and that says so when you changed a test. Name no author or helper in it. Commit only what the fix needs. Do not push and do not change branches, since Landfall lands your commits and then checks them. Answer with the numbers of the breaks you fixed and of those you left.\n",
+        limit.as_secs()
     )
 }
 

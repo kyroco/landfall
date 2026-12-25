@@ -326,6 +326,21 @@ impl AgentMerge {
                 }
                 self.pass_there(&mut first, &after, since.as_ref(), names)
             };
+            // One that never passed here is run first where the last run was, which most often settles it with no search.
+            let never: Vec<String> = traced
+                .keys()
+                .filter(|name| !memory.passed.contains_key(*name))
+                .cloned()
+                .collect();
+            if let (Some(since), false) = (&since, never.is_empty()) {
+                let said = test(since, &never);
+                for (name, passes) in never.into_iter().zip(said) {
+                    if passes == Some(false) {
+                        traced.remove(&name);
+                        origins.insert(name, Origin::Before);
+                    }
+                }
+            }
             let names: Vec<String> = traced.keys().cloned().collect();
             trace(
                 &chain,

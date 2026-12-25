@@ -1152,7 +1152,7 @@ fn running(store: &Path) -> PathBuf {
     store.with_extension("running")
 }
 
-/// Writes down that the program with this process id, which leads a group of its own, runs in `folder`, and hands back the file that says so.
+/// Writes down that the program with this process id runs in `folder`, and hands back the file that says so.
 pub(crate) fn mark_running(store: &Path, folder: &Path, id: u32) -> PathBuf {
     let marker = running(store).join(id.to_string());
     let _ = std::fs::create_dir_all(running(store));
@@ -1179,7 +1179,8 @@ pub fn end_left_running(store: &Path) {
             // Another program can have the same id by now, so only one that began at the same moment is ended.
             if !start.is_empty() && began(id) == start {
                 let _ = Command::new("kill")
-                    .args(["-KILL", "--", &format!("-{id}")])
+                    // A command of the runners leads a group, and an agent is in the group of the server that is gone.
+                    .args(["-KILL", "--", &format!("-{id}"), &id.to_string()])
                     .stderr(Stdio::null())
                     .status();
             }
@@ -1228,7 +1229,7 @@ pub(crate) fn counted(number: usize, what: &str) -> String {
 }
 
 /// Asks `child` and every program in its group to stop, so a test can clean up, and ends any still running after `GRACE`.
-pub(crate) fn stop_group(child: &mut Child) {
+fn stop_group(child: &mut Child) {
     let signal = |name: &str| {
         Command::new("kill")
             .args([name, "--", &format!("-{}", child.id())])

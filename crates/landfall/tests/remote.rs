@@ -1964,8 +1964,13 @@ fn what_nobody_took_on_is_fixed_by_one_supervising_agent(format: &str) {
         .unwrap();
     };
     let mends = "echo good > one.txt; echo good > two.txt";
-    agent_does(mends);
-    remote.merge_agent(&format!("sh '{}'", script.display()));
+    let group = place.join("group");
+    agent_does(&format!(
+        "ps -o pgid= -p $$ > '{}'; {mends}",
+        group.display()
+    ));
+    // Run in the stand-in's own place, since the real agent is one program too.
+    remote.merge_agent(&format!("exec sh '{}'", script.display()));
     // The owner of the machine signs every commit, with a key nobody can unlock here.
     let owner = place.join("owner.gitconfig");
     fs::write(
@@ -2049,6 +2054,16 @@ fn what_nobody_took_on_is_fixed_by_one_supervising_agent(format: &str) {
         .unwrap();
     let log = String::from_utf8(out.stdout).unwrap();
     assert!(log.contains("Landfall Mend what broke"), "{log}");
+    // The agent is in the server's own group, so Ctrl-C in the owner's terminal reaches both.
+    let server = remote.serving.as_ref().unwrap().id().to_string();
+    let servers = Command::new("ps")
+        .args(["-o", "pgid=", "-p", &server])
+        .output()
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(&group).unwrap().trim(),
+        String::from_utf8(servers.stdout).unwrap().trim()
+    );
     let prompt = fs::read_to_string(place.join("prompt.txt")).unwrap();
     for said in [
         "up to 2 helpers",

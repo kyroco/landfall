@@ -237,11 +237,14 @@ fn a_fix_the_shared_branch_lost_is_made_again() {
     let lost = git.tip().unwrap();
     let theirs = git.commit(&broke, "b.txt", "theirs").unwrap();
     assert_eq!(git.move_shared(&lost, &theirs).unwrap(), Move::Moved);
-    setup.flow.published(&theirs).unwrap();
-    soon("the second fix landed", || git.tip().unwrap() != theirs);
+    // The server says where the published branch is every round, so a landing not yet noted is seen on the next.
+    soon("the second fix landed", || {
+        setup.flow.published(&theirs).unwrap();
+        git.tip().unwrap() != theirs
+    });
     let landed = git.tip().unwrap();
-    setup.flow.published(&landed).unwrap();
     soon("the red was fixed", || {
+        setup.flow.published(&landed).unwrap();
         setup.reds()[0].fixed.as_ref() == Some(&landed)
     });
     assert_eq!(setup.fixes(), vec![vec![1], vec![1]]);

@@ -98,6 +98,8 @@ and none was taken twice. No test was changed.
 - An agent that looks for another way to push can find one, as a merge agent
   can: it runs any command, with the sign-in of the machine's owner.
 - A break found while the agent works is taken on after it.
+- When a server is killed, the next one ends the agent it left. A command the
+  agent was running then ends by itself, in a folder that is taken away.
 - A repository that sets `helpers` needs a server that knows the setting: an
   older one says the landing was not checked.
 

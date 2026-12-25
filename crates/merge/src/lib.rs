@@ -10,7 +10,6 @@
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::atomic::AtomicUsize;
@@ -883,14 +882,13 @@ fn run_agent(
     let started = Instant::now();
     let mut command = Command::new(program);
     setup::with_env(&mut command, env);
+    // It stays in the server's group, so Ctrl-C in the owner's terminal stops it too.
     let mut child = command
         .args(args)
         .current_dir(folder)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        // A group of its own, so it is stopped with everything it started.
-        .process_group(0)
         .spawn()
         .map_err(|_| Attempt::Failed("it could not start".to_string()))?;
     // Said on disk while it runs, so a server that starts after this one was stopped can end it.
@@ -915,12 +913,12 @@ fn run_agent(
             Ok(Some(status)) => break status,
             Ok(None) if started.elapsed() < limit => std::thread::sleep(POLL),
             Ok(None) => {
-                runners::stop_group(&mut child);
+                stop(&mut child);
                 let _ = std::fs::remove_file(&marker);
                 return Err(ran_past(limit));
             }
             Err(_) => {
-                runners::stop_group(&mut child);
+                stop(&mut child);
                 let _ = std::fs::remove_file(&marker);
                 return Err(Attempt::Failed("it could not be watched".to_string()));
             }

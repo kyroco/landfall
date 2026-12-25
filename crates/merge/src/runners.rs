@@ -1047,7 +1047,7 @@ impl AgentMerge {
     }
 }
 
-/// The jobs of a run: each check whole, each test with a standing red and each that could not run here before alone, since each answers for itself, and the rest in groups.
+/// The jobs of a run: each check whole, each test with a standing red, each that failed last time and each that could not run here before alone, so none of them makes a group be split again, and the rest in groups.
 fn jobs(
     after: &AfterLanding,
     doubt: &[String],
@@ -1066,10 +1066,9 @@ fn jobs(
     let Some((_, run)) = &after.tests else {
         return jobs;
     };
-    let (alone, together): (Vec<String>, Vec<String>) = doubt
-        .iter()
-        .cloned()
-        .partition(|name| standing(name) || memory.apart.contains(name));
+    let (alone, together): (Vec<String>, Vec<String>) = doubt.iter().cloned().partition(|name| {
+        standing(name) || memory.apart.contains(name) || memory.failing.contains(name)
+    });
     for names in alone.chunks(1).chain(together.chunks(after.together)) {
         jobs.push_back(Job {
             command: run.clone(),
@@ -1185,9 +1184,14 @@ fn beside(folder: &Path, what: &str) -> PathBuf {
     PathBuf::from(format!("{}.{what}", folder.display()))
 }
 
-/// The first line of a name, at most 80 characters of it.
+/// The first line of a name, at most 200 characters of it.
 pub(crate) fn cut(name: &str) -> String {
-    name.lines().next().unwrap_or("").chars().take(80).collect()
+    name.lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take(200)
+        .collect()
 }
 
 /// The names in one line, the first `LISTED` of them.

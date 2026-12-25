@@ -28,6 +28,8 @@ mod setup;
 
 use runners::Waiting;
 
+pub use runners::end_left_running;
+
 /// How long one merge agent, or one command of a runner, may run before it is asked to stop, unless the owner sets another limit.
 const LIMIT: Duration = Duration::from_secs(600);
 /// How long an agent asked to stop is given to end, so what it started can clean up while its folder is still there.

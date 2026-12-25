@@ -1193,6 +1193,11 @@ fn landings_are_cleared_by_runners(format: &str) {
         "while [ -e '{}' ]; do sleep 0.1; done\nended=0\nfor test in \"$@\"; do\nsh \"$test\"\ncase $? in 0) ;; 77) [ $ended = 0 ] && ended=77 ;; *) ended=1 ;; esac\ndone\nexit $ended\n",
         hold.display()
     );
+    // The first time it is ever asked, the list command names one test and fails, as one cut short does.
+    let list = format!(
+        "[ -e '{once}' ] || {{ touch '{once}'; echo t-one.sh; exit 1; }}\n{LIST}",
+        once = place.join("listed-once").display()
+    );
     let types = format!(
         "while [ -e '{}' ]; do sleep 0.1; done\n! grep -q untyped *.txt\n",
         hold.display()
@@ -1207,7 +1212,7 @@ fn landings_are_cleared_by_runners(format: &str) {
             "[after_landing]\nlist = 'sh list.sh \"$1\"'\nrun = 'sh run.sh \"$@\"'\ntogether = 8\n[after_landing.checks]\ntypes = \"sh types.sh\"\n",
         ),
         ("run.sh", &run),
-        ("list.sh", LIST),
+        ("list.sh", &list),
         ("types.sh", &types),
         (
             "t-lone.sh",
@@ -1343,6 +1348,25 @@ fn landings_are_cleared_by_runners(format: &str) {
     noted(&held);
     assert_eq!(red_of(&remote, "t-new.sh", false)["fixed"], held.as_str());
     assert_ne!(red_of(&remote, "t-new.sh", true)["red"], number);
+    // The same holds for a test that was failing before Landfall ever ran it, once somebody reports it.
+    let told = remote.said(
+        "owner/report",
+        RED,
+        &format!(r#"{{"check":"t-old.sh","printed":"broken","landings":["{held}"]}}"#),
+    );
+    let Told::Reported { .. } = told else {
+        panic!("not reported: {told:?}");
+    };
+    let number = red_of(&remote, "t-old.sh", true)["red"].clone();
+    remote.said(
+        "claude/older",
+        "landfall: claim",
+        &format!("{{\"red\": {number}}}"),
+    );
+    let held = land(&remote, "claude/older", "older.txt", "not a fix\n");
+    noted(&held);
+    assert_eq!(red_of(&remote, "t-old.sh", false)["fixed"], held.as_str());
+    assert_ne!(red_of(&remote, "t-old.sh", true)["red"], number);
     // The runners only report, so the shared branch still ends at the last landing.
     assert_eq!(remote.at("refs/heads/main").as_deref(), Some(held.as_str()));
 
@@ -1539,6 +1563,27 @@ fn a_repository_is_set_up_once_and_every_run_starts_set_up(format: &str) {
         fs::read_to_string(&seen).unwrap(),
         "ready setup\n".repeat(7)
     );
+
+    // One that changes how folders are made ready and breaks it is blamed: the landing before it is still made ready the way it knew.
+    fs::write(
+        remote.place.join("setup-answers"),
+        "{\"setup\":\"sh last.sh && export SET_UP_BY=setup\",\"read\":[\"landfall.toml\"]}\n",
+    )
+    .unwrap();
+    let nine = remote.agent("claude/nine");
+    git(&nine, &["mv", "prepare.sh", "last.sh"]);
+    change(&nine, "last.sh", "echo never; exit 4\n");
+    let broke = landed(remote.answer("claude/nine", &hand_in(&nine, "claude/nine", vec![])));
+    let red = polled(&server_log, "the second red was announced", || {
+        reds_on(&remote)
+            .into_iter()
+            .find(|red| red["fixed"].is_null())
+    });
+    assert_eq!(
+        red["landings"],
+        serde_json::json!([landing, broke]),
+        "{red}"
+    );
 }
 
 #[test]
@@ -1685,15 +1730,21 @@ fn a_check_the_server_stopped_before_it_finished_is_run_again(format: &str) {
     let place = remote.place.clone();
     let hold = place.join("hold");
     let ran = place.join("ran");
-    // The one check notes that it started, then waits while the hold file is there.
-    remote.with_tests(&[(
-        "landfall.toml",
-        &format!(
-            "[after_landing.checks]\nslow = \"echo $$ >> '{}'; while [ -e '{}' ]; do sleep 0.1; done\"\n",
-            ran.display(),
-            hold.display()
+    // The one check is one plain command, which takes its shell's place. It notes its process, then waits while the hold file is there.
+    remote.with_tests(&[
+        (
+            "landfall.toml",
+            "[after_landing.checks]\nslow = \"sh slow.sh\"\n",
         ),
-    )]);
+        (
+            "slow.sh",
+            &format!(
+                "echo $$ >> '{}'; while [ -e '{}' ]; do sleep 0.1; done\n",
+                ran.display(),
+                hold.display()
+            ),
+        ),
+    ]);
     remote.merge_agent("exit 1");
     let server_log = place.join("server.log");
     let github = remote.github.clone();

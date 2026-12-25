@@ -216,6 +216,8 @@ impl AgentMerge {
             memory = Memory::default();
         }
         let mut line = self.setup_line(at);
+        // The landings before one that changed how a folder is made ready still need the line known before it.
+        let before = line.clone();
         let mut ready = self.runner(at, &line);
         if matches!(ready, Err(Attempt::Failed(_))) && memory.passed.contains_key(SETUP) {
             // A landing may have changed how a folder is made ready, so that is learned again before anything is blamed.
@@ -225,7 +227,8 @@ impl AgentMerge {
         let mut first = match ready {
             Ok(runner) => runner,
             Err(Attempt::Failed(reason)) if memory.passed.contains_key(SETUP) => {
-                return self.setup_broke(newest, landings, reds, memory, &chain, &line, &reason);
+                let lines = [line, before];
+                return self.setup_broke(newest, landings, reds, memory, &chain, &lines, &reason);
             }
             Err(other) => return Err(other),
         };
@@ -236,10 +239,14 @@ impl AgentMerge {
             .filter(|_| after.tests.is_none() || memory.passed.contains_key(LIST));
         let named = self.names(&mut first, &after, since.as_ref());
         let kept = reds.kept().unwrap_or_default();
-        // A red is standing while it is open, and while the test it was opened for has not passed, whatever landing was taken to fix it.
+        // A red is standing while it is open, until its test has passed, and while the landing taken to fix it is in this run, which is what sees whether the fix works.
         let standing = |name: &str| {
             kept.iter().any(|kept| {
-                kept.red.check.0 == name && (kept.fixed.is_none() || memory.red.contains(name))
+                kept.red.check.0 == name
+                    && (memory.red.contains(name)
+                        || kept.fixed.as_ref().is_none_or(|fixed| {
+                            landings.iter().any(|landing| landing.landed == *fixed)
+                        }))
             })
         };
         let (every, mut doubt) = match &named {
@@ -311,10 +318,13 @@ impl AgentMerge {
                 listed(traced.keys())
             ));
             let mut test = |at: &CommitId, names: &[String]| {
-                if !self.move_to(&mut first, &line, at) {
+                if ![&line, &before]
+                    .into_iter()
+                    .any(|line| self.move_to(&mut first, line, at))
+                {
                     return vec![None; names.len()];
                 }
-                self.pass_there(&mut first, &after, names)
+                self.pass_there(&mut first, &after, since.as_ref(), names)
             };
             let names: Vec<String> = traced.keys().cloned().collect();
             trace(
@@ -328,7 +338,7 @@ impl AgentMerge {
             );
         }
         self.hand_back(&first.folder, &line, first.clean);
-        self.tell_reds(
+        let reported = self.tell_reds(
             newest,
             &found,
             &origins,
@@ -337,7 +347,8 @@ impl AgentMerge {
             named.is_ok(),
             reds,
         );
-        self.remember(&mut memory, &every, &after, at, &found, &origins);
+        self.remember(&mut memory, &every, &after, at, &found);
+        memory.red.extend(reported);
         self.write_notes(landings, at, &found, &origins, every.len());
         if memory.save(&self.store).is_err() {
             (self.say)("What passed could not be saved, so the next run looks further back.");
@@ -421,10 +432,17 @@ impl AgentMerge {
             let file = beside(&runner.folder, "names");
             let args = [since.to_string()];
             let mut ended = self.run(runner, list, &args, &file, false);
-            let printed = std::fs::read(&file).unwrap_or_default();
             if !matches!(ended, Ended::Passed) {
-                // Run again with its errors, which say what is wrong.
-                ended = self.run(runner, list, &args, &file, true);
+                // Tried twice, since a held lock or a cold build can stop it once.
+                ended = self.run(runner, list, &args, &file, false);
+            }
+            let printed = std::fs::read(&file).unwrap_or_default();
+            if matches!(ended, Ended::Failed(_)) {
+                // Its errors say what is wrong, and are kept out of the names until then.
+                ended = match self.run(runner, list, &args, &file, true) {
+                    Ended::Failed(printed) => Ended::Failed(printed),
+                    _ => ended,
+                };
             }
             let _ = std::fs::remove_file(&file);
             match ended {
@@ -607,7 +625,10 @@ impl AgentMerge {
         // Said on disk while it runs, so a server that starts after this one was stopped can end it.
         let marker = running(&self.store).join(child.id().to_string());
         let _ = std::fs::create_dir_all(running(&self.store));
-        let _ = std::fs::write(&marker, format!("{}\n{command}", runner.folder.display()));
+        let _ = std::fs::write(
+            &marker,
+            format!("{}\n{}", runner.folder.display(), began(child.id())),
+        );
         let started = Instant::now();
         let status = loop {
             match child.try_wait() {
@@ -663,6 +684,7 @@ impl AgentMerge {
         &self,
         runner: &mut Runner,
         after: &AfterLanding,
+        since: Option<&CommitId>,
         names: &[String],
     ) -> Vec<Option<bool>> {
         let answer = |ended: Ended| match ended {
@@ -671,7 +693,6 @@ impl AgentMerge {
             Ended::NotHere => None,
         };
         let job_of = |name: &String| match (after.checks.get(name), &after.tests) {
-            (_, Some((list, _))) if name == LIST => Some((list.clone(), true)),
             (Some(command), _) => Some((command.clone(), true)),
             (None, Some((_, run))) => Some((run.clone(), false)),
             (None, None) => None,
@@ -679,6 +700,18 @@ impl AgentMerge {
         names
             .iter()
             .map(|name| {
+                if name == LIST {
+                    // It names every test and then those in doubt, and either half can be the broken one.
+                    let list = after.tests.as_ref()?.0.clone();
+                    let file = beside(&runner.folder, "names");
+                    let asked = ["", since.map_or("", |since| &since.0)];
+                    let named = asked.iter().all(|since| {
+                        let args = [since.to_string()];
+                        matches!(self.run(runner, &list, &args, &file, false), Ended::Passed)
+                    });
+                    let _ = std::fs::remove_file(&file);
+                    return Some(named);
+                }
                 let (command, whole) = job_of(name)?;
                 let job = Job {
                     command,
@@ -701,7 +734,8 @@ impl AgentMerge {
         standing: &dyn Fn(&str) -> bool,
         named: bool,
         reds: &dyn Reds,
-    ) {
+    ) -> BTreeSet<String> {
+        let mut reported = BTreeSet::new();
         // This run had its folders, and most often its names, so a red for either ends too.
         let steps: Vec<(String, Outcome)> = [(SETUP, true), (LIST, named)]
             .into_iter()
@@ -720,6 +754,7 @@ impl AgentMerge {
                         _ => continue,
                     };
                     self.open_red(name, printed, landings, reds);
+                    reported.insert(name.clone());
                 }
                 Outcome::Passed => {
                     for red in kept {
@@ -737,6 +772,7 @@ impl AgentMerge {
                 _ => {}
             }
         }
+        reported
     }
 
     fn open_red(&self, name: &str, printed: &str, landings: Vec<CommitId>, reds: &dyn Reds) {
@@ -767,7 +803,6 @@ impl AgentMerge {
         after: &AfterLanding,
         at: &CommitId,
         found: &Found,
-        origins: &BTreeMap<String, Origin>,
     ) {
         for (name, outcome) in &found.outcomes {
             memory.doubt.remove(name);
@@ -784,9 +819,6 @@ impl AgentMerge {
                 Outcome::Failed(_) => {
                     memory.apart.remove(name);
                     memory.failing.insert(name.clone());
-                    if matches!(origins.get(name), Some(Origin::Broke(_))) {
-                        memory.red.insert(name.clone());
-                    }
                 }
                 Outcome::NotHere => {
                     memory.failing.remove(name);
@@ -809,6 +841,9 @@ impl AgentMerge {
             memory.passed.insert(LIST.to_string(), at.clone());
             memory.failing.remove(LIST);
             memory.red.remove(LIST);
+        } else {
+            // A repository that names tests again later starts over, as one that names them for the first time.
+            memory.passed.remove(LIST);
         }
         // A test the repository no longer has is forgotten.
         let steps = [SETUP.to_string(), LIST.to_string()];
@@ -926,7 +961,7 @@ impl AgentMerge {
         reds: &dyn Reds,
         mut memory: Memory,
         chain: &[CommitId],
-        line: &str,
+        lines: &[String; 2],
         reason: &str,
     ) -> Result<(), Attempt> {
         let name = SETUP.to_string();
@@ -937,11 +972,14 @@ impl AgentMerge {
                 .get(SETUP)
                 .map_or(0, |passed| self.place(chain, passed));
             let mut test = |at: &CommitId, _: &[String]| {
-                let ready = self.runner(at, line);
-                if let Ok(runner) = &ready {
-                    self.hand_back(&runner.folder, line, true);
-                }
-                vec![Some(ready.is_ok())]
+                let ready = lines.iter().any(|line| match self.runner(at, line) {
+                    Ok(runner) => {
+                        self.hand_back(&runner.folder, line, true);
+                        true
+                    }
+                    Err(_) => false,
+                });
+                vec![Some(ready)]
             };
             trace(
                 chain,
@@ -1098,36 +1136,33 @@ fn running(store: &Path) -> PathBuf {
     store.with_extension("running")
 }
 
-/// Ends each command a stopped server left running, and hands back the folders they ran in, which cannot be used again.
-pub(crate) fn end_left_running(store: &Path) -> Vec<PathBuf> {
-    let mut folders = vec![];
-    for entry in std::fs::read_dir(running(store))
-        .into_iter()
-        .flatten()
-        .flatten()
-    {
-        let marker = entry.path();
-        let id = entry.file_name().to_string_lossy().into_owned();
-        let said = std::fs::read_to_string(&marker).unwrap_or_default();
-        if let Some((folder, command)) = said.split_once('\n') {
-            folders.push(PathBuf::from(folder));
-            // Another program can have the same id by now, so only one that still runs this command is ended.
-            let shown = Command::new("ps")
-                .args(["-ww", "-o", "command=", "-p", &id])
-                .output()
-                .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
-                .unwrap_or_default();
-            let first = command.lines().next().unwrap_or("");
-            if !first.is_empty() && shown.contains(first) {
+/// When the program with this process id began, as `ps` says it, or nothing when there is none.
+fn began(id: u32) -> String {
+    Command::new("env")
+        .args(["LC_ALL=C", "ps", "-o", "lstart=", "-p", &id.to_string()])
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .unwrap_or_default()
+}
+
+/// Ends each command a stopped server left running, and takes away the folder it ran in, which it may have left half written. `store` is the merge part's git folder.
+pub fn end_left_running(store: &Path) {
+    let left = std::fs::read_dir(running(store));
+    for entry in left.into_iter().flatten().flatten() {
+        let said = std::fs::read_to_string(entry.path()).unwrap_or_default();
+        let id = entry.file_name().to_string_lossy().parse::<u32>();
+        if let (Some((folder, start)), Ok(id)) = (said.split_once('\n'), id) {
+            // Another program can have the same id by now, so only one that began at the same moment is ended.
+            if !start.is_empty() && began(id) == start {
                 let _ = Command::new("kill")
                     .args(["-KILL", "--", &format!("-{id}")])
                     .stderr(Stdio::null())
                     .status();
             }
+            let _ = std::fs::remove_dir_all(folder);
         }
-        let _ = std::fs::remove_file(&marker);
+        let _ = std::fs::remove_file(entry.path());
     }
-    folders
 }
 
 /// A file of Landfall's own beside `folder`, so nothing it writes is in the folder.

@@ -16,11 +16,7 @@ use super::{
 impl AgentMerge {
     /// The copies kept from an earlier run of the server, so a restart does not build them again.
     pub(crate) fn kept_copies(store: &Path) -> Vec<PathBuf> {
-        // A copy a stopped server left a command running in may be half written, so it is not used again.
-        let left = runners::end_left_running(store);
-        for folder in &left {
-            let _ = std::fs::remove_dir_all(folder);
-        }
+        runners::end_left_running(store);
         std::fs::read_dir(store.with_extension("copies"))
             .map(|dir| {
                 dir.filter_map(Result::ok)

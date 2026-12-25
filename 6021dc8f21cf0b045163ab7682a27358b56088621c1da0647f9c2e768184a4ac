@@ -1,5 +1,4 @@
-Landfall's check of this landing has not finished.
-Agent: rc5
-Onto: 17ed16f44e92f15103e813216c7378f52e688844230991840c039aca2582f0e0
+Checked by Landfall's check agent after rc5 landed.
 Work: c6678b979423b07b74b6e6de81bce675b79d40a30d3161d3b72d0aec8c9caf19
-Started: 1
+Ran 1 test or check on 6021dc8f21cf0b045163ab7682a27358b56088621c1da0647f9c2e768184a4ac, where the repository names 0 tests
+1 test or check (passed)

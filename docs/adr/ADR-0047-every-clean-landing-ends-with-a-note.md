@@ -6,6 +6,8 @@ Accepted, December 19, 2026 (LAND-86). Revises ADR-0034 Decision 1 and adds to A
 
 Revised December 21, 2026 by ADR-0053 (LAND-94): the note of a landing a merge agent combined also lists the tests that agent ran, and a failed test's line may say it failed before the landing or passed when run again.
 
+Revised December 25, 2026 by ADR-0055 (LAND-99): runners take the check agent's place, and the setup starts nothing for the tests.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The flow gains two calls on the landing check point and names no part.

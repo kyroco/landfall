@@ -6,6 +6,8 @@ Accepted, December 18, 2026 (LAND-56). Revises ADR-0039: the setup line is now l
 
 Revised December 19, 2026 by ADR-0045: a check agent waits its turn for the kept copy, and one more copy is made only for a merge agent.
 
+Revised December 25, 2026 by ADR-0055 (LAND-99): runners take the check agent's place, and the setup starts nothing for the tests.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core is not touched.

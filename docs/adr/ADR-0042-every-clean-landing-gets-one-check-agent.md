@@ -10,6 +10,8 @@ Revised December 19, 2026 by ADR-0046: a check on new work also runs the tests t
 
 Revised December 19, 2026 by ADR-0047: a landing that was not checked gets a note saying so and why, and a check the server stopped is run again when it starts.
 
+Replaced December 25, 2026 by ADR-0055 (LAND-99): runners clear the landings that wait, with no database and no check agent.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core is not touched; it already hands every clean landing to `LandingCheck`.

@@ -4,6 +4,8 @@
 
 Accepted, December 21, 2026 (LAND-94). Revises ADR-0032, ADR-0033, ADR-0035 and ADR-0047.
 
+Replaced December 25, 2026 by ADR-0055 (LAND-99): runners clear the landings that wait, with no database and no check agent.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core gains one small trait, `Reds`, which it fills itself, and names no part.

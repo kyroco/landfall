@@ -1,7 +1,7 @@
-//! Where a merge or check agent works: when the repository has a setup line,
+//! Where a merge agent or a runner works: when the repository has a setup line,
 //! copies of the repository are kept built and used again, one made ready when
 //! the server starts and one more whenever every copy is in use; with no setup
-//! line, each agent gets a fresh folder that is taken away after it, as before.
+//! line, each gets a fresh folder that is taken away after it.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -25,10 +25,10 @@ impl AgentMerge {
             .unwrap_or_default()
     }
 
-    /// Makes one copy ready at the shared branch's newest commit, so the first agent after a start finds it built.
+    /// Makes one copy ready at the shared branch's newest commit, so the first run after a start finds it built.
     pub fn ready_ahead(&self) {
-        // The copy is made ready in the check agents' turn, so a check that comes meanwhile waits for it and builds no second copy.
-        let _turn = self.turn(None, || {});
+        // A run that comes meanwhile waits for the copy and builds no second one.
+        let _running = lock(&self.running);
         let Ok(tip) = self.git.tip() else {
             return;
         };
@@ -39,22 +39,6 @@ impl AgentMerge {
             return;
         }
         let line = self.setup_line(&tip);
-        // What the tests need is brought up as the server starts, whether or not a folder needs any setup of its own.
-        let services = match self.bring_up(&tip) {
-            Ok(services) => services,
-            Err(Attempt::Failed(reason)) => {
-                (self.say)(&format!(
-                    "What this repository's tests need could not be brought up, since {reason}."
-                ));
-                None
-            }
-            Err(Attempt::Stop(_)) => None,
-        };
-        if services.is_some() {
-            (self.say)(
-                "What this repository's tests need is up, in the server's own folder, and stays up until landfall-server stop.",
-            );
-        }
         if line.is_empty() {
             return;
         }
@@ -68,7 +52,7 @@ impl AgentMerge {
                 return;
             }
         };
-        let ran = setup::run_setup(&folder, &line, self.limit, services.as_ref());
+        let ran = setup::run_setup(&folder, &line, self.limit);
         match &ran {
             Ok(_) => (self.say)(&format!(
                 "A copy of the repository was made ready ahead of need, in {} seconds.",

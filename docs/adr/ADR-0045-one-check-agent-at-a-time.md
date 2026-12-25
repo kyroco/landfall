@@ -6,6 +6,8 @@ Accepted, December 19, 2026 (LAND-84). Revises ADR-0040, Decision 2, for check a
 
 Revised December 20, 2026 by ADR-0050 (LAND-91): Decision 2 no longer holds. What the tests need is brought up by a line of its own, in a folder of the server's own, and not by the line that makes an agent's folder ready.
 
+Replaced December 25, 2026 by ADR-0055 (LAND-99): runners clear the landings that wait, with no database and no check agent.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core is not touched; it still hands every clean landing to `LandingCheck` on a thread of its own.

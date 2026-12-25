@@ -34,50 +34,38 @@ The README gets you from nothing to a first landing. This page has the rest.
    `landfall state` later says whether it landed. When no answer comes
    within 2 minutes, the helper says so, and the agent's next `landfall
    state`, `wait` or `stop` reads the answer once it comes.
-7. When the work landed by a clean merge, the server then starts one check
-   agent, `claude` on Haiku at high effort, in a folder of its own. Nobody
-   waits for it. It runs tests only, never lint or format: the tests the
-   change could break, and when other work landed since its base, the tests
-   the two changes could break together too. A
-   change no test can be affected by, such as a document, runs none. Its
-   record (each test it ran, passed or failed, out of the tests it counted
-   in the repository) becomes a note on the landing commit, on
+7. The server's runners then clear the landing. Nobody waits for them. They
+   run what the repository names in `landfall.toml` (**What runs after a
+   landing**, below), on the newest landing, for every landing that waits at
+   once. The record becomes a note on each landing commit, on
    `refs/notes/landfall`. Read it with
    `git fetch origin refs/notes/landfall:refs/notes/landfall` and
-   `git log --notes=landfall`. The server's log says the same, and that the
-   total is the agent's own count (ADR-0034, ADR-0042). The server runs
-   each test the agent saw fail again itself, on the landing and on the
-   shared commit before it. A test the landing broke is reported as a red on
-   the shared branch, with what it printed and the two landings. One that
-   passes when run again, or that failed the same way before, opens no red.
-   When the server cannot tell, it opens one (ADR-0035, ADR-0053). An agent stopped at the owner's time
-   limit still gets a note, which says it ran out of time and lists the
-   tests it ran and the ones it picked and did not run; a test it saw fail
-   is run again the same way.
+   `git log --notes=landfall`. A test that fails runs once more alone. If it
+   fails again, it runs on the landings since it last passed, and the one
+   that broke it is named in a red on the shared branch, with what the test
+   printed (ADR-0055).
 
-   Every clean landing ends with a note, so read its first line, not only
-   whether one is there (ADR-0047):
+   Every landing ends with a note, so read its first line, not only whether
+   one is there (ADR-0047):
 
-   - `Checked by Landfall's check agent after <branch> landed.`: the check
-     ran, and each test below it ends `(passed)`, `(failed)` for one the
-     landing broke, `(failing before this landing)`,
-     `(failed, then passed when run again)`, or, for a test with an open red,
-     `(passed, then failed when run again)`.
-   - `Landfall's check of this landing has not finished.`: the check is
-     waiting its turn or running. If the server stops now, it runs the
-     check again when it starts, at most twice.
-   - `Not checked by Landfall after <branch> landed: ` and the reason: the
-     check agent failed, a merge agent combined the work, no check agent
-     can start on the server's machine, or the server stopped twice while
-     the check ran. After a merge agent, the note lists each test that agent
-     ran, with the same endings, and a test the combined work broke is a red
-     too, though the work has landed.
+   - `Checked by Landfall's check agent after <branch> landed.`: the runners
+     ran. The note says how many tests and checks passed, and names each
+     other one: `(failed)` for one this landing broke,
+     `(failing before this landing)`, or
+     `(failed, then passed when run again)`. It also says how many could not
+     run on this machine, and which gave no answer.
+   - `Landfall's check of this landing has not finished.`: it waits for the
+     run going now, or is in it. If the server stops now, it is checked when
+     the server starts, at most twice.
+   - `Not checked by Landfall after <branch> landed: ` and the reason, such
+     as a `landfall.toml` that names nothing to run or cannot be read.
 
 The merge agent needs `claude` installed and signed in on the Mac that runs
 the server. If it is not, `landfall-server start` says so in one sentence, and
-a clash goes back to its agent, and no check agent starts. The merge and
-check agents, the setup line, and a test the server runs again to prove a red are the
-only code from the repository the server runs. Checks run only on the agents' machines, and the shared branch may hold work that fails
+a clash goes back to its agent, and nothing runs after a landing, since an
+agent also learns how the repository is built. The merge agent, the setup
+line and what `[after_landing]` names are the only code from the repository
+the server runs. The shared branch may hold work that fails
 a check for a while; the full checks run before `main` moves, the
 repository's own way (ADR-0029).
 
@@ -125,9 +113,9 @@ each team's own harness listens and decides who does.
   The first claim to reach the server wins; a later one is told who holds it,
   or, when the red is already fixed, the landing that fixed it (ADR-0033).
   The holder hands its fix in with `landfall done`, and when that lands the
-  red is fixed. Any red whose name is a command is
-  fixed too, claimed or not, once a later landing's check agent runs it and
-  it passes when the server runs it as well (ADR-0053). Anyone can claim with git too: a commit whose subject is
+  red is fixed. A red the runners
+  opened is fixed too, claimed or not, once its test passes on a later
+  landing (ADR-0055). Anyone can claim with git too: a commit whose subject is
   `landfall: claim` and whose body is `{"red": number}`, pushed to a branch
   of their own. A report of a check whose red is fixed opens a new red.
 - A claim has no timer. When a worker ends without fixing the red it holds,
@@ -159,6 +147,35 @@ Instead of listing each check, a `[checks_from]` table can name a command
 that prints the check names and a command that runs one. With no
 `landfall.toml`, work lands with no checks.
 
+## What runs after a landing
+
+The server runs what the `[after_landing]` table of `landfall.toml` names, on
+its own machine, from the landing itself:
+
+    [after_landing]
+    list = "sh scripts/tests-in-doubt.sh \"$1\""
+    run = "sh scripts/run-tests.sh \"$@\""
+    runners = 2
+    together = 50
+
+    [after_landing.checks]
+    types = "cargo check --workspace"
+
+- `list` prints test names, one a line. With `$1` empty it prints every test
+  the server may run. Otherwise `$1` is the commit of the last run, and it
+  prints those that may have changed since.
+- `run` gets test names as `$1` and on, and passes when all of them pass. When
+  they cannot run on this machine, such as tests that need a database, it
+  ends with exit code 77, and the server counts them as neither passed nor
+  failed. When some fail and others cannot run, either answer will do: the
+  server splits the group until it knows each by name.
+- `runners` is how many work at once, each in a built folder of its own (2).
+- `together` is how many tests one command is given (50).
+- `[after_landing.checks]` names commands that are run whole at every run.
+
+The server starts no database and no other service, and the environment is
+the one its setup line left. Leave out `list` and `run` to run only checks.
+
 ## The server
 
     landfall-server start [--stay-up] [--remote <name>] [--branch <name>] [--ssh-key <file>]
@@ -184,11 +201,9 @@ that prints the check names and a command that runs one. With no
 - `--stay-up` (Mac only) starts it in the background now and again after each
   restart, and writes what it says to `.git/landfall/server.log`.
   `landfall-server stop`, in the same clone, stops it for good.
-- When the repository's tests need something running, such as a database,
-  the server brings it up once, in a folder of its own
-  (`.git/landfall/merge.services`), and every merge or check agent uses
-  that one. A restart or an update leaves it running. `landfall-server stop`
-  takes it down, and says so (ADR-0050).
+- It starts nothing for the repository's tests, such as a database
+  (ADR-0055). An older Landfall did: stop the server with
+  `landfall-server stop` before you update from one, so it takes that down.
 - It works on SHA-1 and SHA-256 repositories alike, and needs git.
 
 Anyone who can push a branch to the repository can hand work in, and the

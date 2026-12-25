@@ -22,6 +22,7 @@ use landfall_core::{AgentName, CommitId, Fault, GitWork, LandingCheck, Merge, Me
 use serde_json::Value;
 
 mod copies;
+mod fixer;
 mod runners;
 mod settings;
 mod setup;
@@ -36,6 +37,13 @@ const LIMIT: Duration = Duration::from_secs(600);
 const GRACE: Duration = Duration::from_secs(30);
 /// How often a running merge agent is looked at to see whether it has ended.
 const POLL: Duration = Duration::from_millis(500);
+/// Who Landfall's own commits are by.
+const IDENTITY: [(&str, &str); 4] = [
+    ("GIT_AUTHOR_NAME", "Landfall"),
+    ("GIT_AUTHOR_EMAIL", "landfall@localhost"),
+    ("GIT_COMMITTER_NAME", "Landfall"),
+    ("GIT_COMMITTER_EMAIL", "landfall@localhost"),
+];
 /// Counts the folders made, so each merge agent gets a folder of its own.
 static FOLDERS: AtomicUsize = AtomicUsize::new(0);
 
@@ -101,6 +109,8 @@ pub struct AgentMerge {
     running: Mutex<()>,
     /// How many times a check had started on a landing whose check never finished, read from its note when the server starts.
     started: Mutex<HashMap<String, u32>>,
+    /// How many times the supervising agent took each broken check on since it last passed.
+    tried: Mutex<HashMap<String, u32>>,
 }
 
 /// One test a merge agent ran, and whether it passed there.
@@ -177,6 +187,7 @@ impl AgentMerge {
             waiting: Mutex::default(),
             running: Mutex::default(),
             started: Mutex::default(),
+            tried: Mutex::default(),
             store,
         }
     }
@@ -864,10 +875,15 @@ fn run_agent(
     args: &[&str],
     folder: &Path,
     prompt: String,
+    env: Option<&setup::Env>,
     limit: Duration,
 ) -> Result<(Value, u64), Attempt> {
     let started = Instant::now();
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    setup::with_env(&mut command, env);
+    // An agent that commits does it as Landfall, never as the owner of this machine.
+    command.envs(IDENTITY);
+    let mut child = command
         .args(args)
         .current_dir(folder)
         .stdin(Stdio::piped())
@@ -1106,10 +1122,7 @@ fn git_raw(
     git.args(args)
         // A sign-in git cannot make on its own must fail, not wait for a person.
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_AUTHOR_NAME", "Landfall")
-        .env("GIT_AUTHOR_EMAIL", "landfall@localhost")
-        .env("GIT_COMMITTER_NAME", "Landfall")
-        .env("GIT_COMMITTER_EMAIL", "landfall@localhost")
+        .envs(IDENTITY)
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {

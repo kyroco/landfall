@@ -34,9 +34,9 @@ const BACK: &str = "--max-count=500";
 /// How many names one line of a note lists.
 const LISTED: usize = 20;
 /// The name a red has when the repository's folder can no longer be made ready.
-const SETUP: &str = "making a folder ready";
+pub(crate) const SETUP: &str = "making a folder ready";
 /// The name a red has when the repository can no longer name its tests.
-const LIST: &str = "naming the tests in doubt";
+pub(crate) const LIST: &str = "naming the tests in doubt";
 /// How many failures one run traces, so a landing that breaks nearly everything is told at once; the rest are left for the next run.
 const TRACED: usize = 10;
 
@@ -363,6 +363,8 @@ impl AgentMerge {
             reds,
         );
         self.remember(&mut memory, &every, &after, at, &found);
+        // One that passes again may be taken on again when it next breaks.
+        lock(&self.tried).retain(|name, _| memory.failing.contains(name));
         memory.red.extend(reported);
         self.write_notes(landings, at, &found, &origins, every.len());
         if memory.save(&self.store).is_err() {
@@ -1209,7 +1211,7 @@ fn listed<'a>(names: impl ExactSizeIterator<Item = &'a String>) -> String {
 }
 
 /// How many there are of `what`, in words.
-fn counted(number: usize, what: &str) -> String {
+pub(crate) fn counted(number: usize, what: &str) -> String {
     match (number, what) {
         (1, _) => format!("1 {what}"),
         (_, "test or check") => format!("{number} tests or checks"),

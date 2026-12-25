@@ -301,6 +301,14 @@ pub trait LandingCheck: Send + Sync {
     }
 }
 
+/// Fixing what is broken on the shared branch and nobody has taken on.
+pub trait Fixer: Send + Sync {
+    /// The numbers of the reds this part takes on, out of `open`, the open reds nobody holds, with the shared branch at `onto`.
+    fn takes(&self, open: &[KeptRed], onto: &CommitId) -> Vec<u64>;
+    /// Fixes what it can of `reds` on top of the shared commit `onto`, and hands back the commit that holds the fixes, not yet on the shared branch, or `None` when it made none.
+    fn fix(&self, reds: &[KeptRed], onto: &CommitId) -> Result<Option<CommitId>, Fault>;
+}
+
 /// Keeping each agent's news until the agent next asks for anything.
 pub trait NewsDesk: Send + Sync {
     /// Keeps `news` for `agent`, after the news already kept for it.
@@ -389,6 +397,7 @@ pub struct Parts {
     pub files: Arc<dyn AgentFiles>,
     pub merger: Arc<dyn MergeStep>,
     pub checker: Arc<dyn LandingCheck>,
+    pub fixer: Arc<dyn Fixer>,
     pub news: Arc<dyn NewsDesk>,
     pub work: Arc<dyn WorkBook>,
 }

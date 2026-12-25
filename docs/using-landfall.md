@@ -73,8 +73,9 @@ repository's own way (ADR-0029).
 
 A check that fails on the shared branch is a red. Anyone who finds one
 reports it, and the server announces it to every listener through the
-repository, with no live feed (ADR-0031). Landfall starts no agent to fix it:
-each team's own harness listens and decides who does.
+repository, with no live feed (ADR-0031). Each team's own harness listens and
+decides who fixes it. With `helpers` set (below), Landfall starts an agent on
+the reds nobody has claimed.
 
 - An agent that ran `landfall check <name>` and saw it fail on the shared
   branch's files runs `landfall red <name>`. The helper reports what that
@@ -172,6 +173,15 @@ its own machine, from the landing itself:
   server splits the group until it knows each by name.
 - `runners` is how many work at once, each in a built folder of its own (2).
 - `together` is how many tests one command is given (50).
+- `helpers` turns on fixing (ADR-0056). When a check ends and there are open
+  reds nobody holds, the server claims them as `Landfall's supervising agent`
+  and starts one Claude agent on them. It may start up to `helpers` helpers,
+  which decide among themselves who takes what, and 0 means it works alone.
+  The server lands its commits, and a red ends only when its test passes. It
+  tries a break at most twice, then leaves it to you. To fix a red yourself,
+  claim it: the agent takes none that is held. Leave `helpers` out, and
+  Landfall fixes nothing. 1.0.0-rc4 and older check nothing in a repository
+  that sets it.
 - `[after_landing.checks]` names commands that are run whole at every run.
 
 A test that runs past the server's `--agent-limit` (10 minutes unless you set

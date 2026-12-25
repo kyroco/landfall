@@ -132,6 +132,7 @@ impl AgentMerge {
                 SETUP_ARGS,
                 &folder,
                 SETUP_PROMPT.to_string(),
+                None,
                 self.limit,
             )
         });

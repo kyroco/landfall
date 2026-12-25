@@ -56,12 +56,29 @@ struct Landed {
     by_agent: bool,
 }
 
-/// The core. It holds the parts and which agents have work open.
+/// The name the fixer holds reds and lands under. No branch can have it, since a branch name holds no space.
+pub const FIXER: &str = "Landfall's supervising agent";
+
+/// Where the fixer is. Only one fix is made at a time.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fixing {
+    Idle,
+    /// It is at work, and `again` says a check ended meanwhile, so the reds are looked at once more after it.
+    Working {
+        again: bool,
+    },
+    /// Its fix is on the shared branch, and the check of that landing has not ended.
+    Landed,
+}
+
+/// The core. It holds the parts and which agents have work open. A copy of it is the same flow.
+#[derive(Clone)]
 pub struct Flow {
     parts: Parts,
-    open: Mutex<BTreeMap<AgentName, OpenWork>>,
+    open: Arc<Mutex<BTreeMap<AgentName, OpenWork>>>,
     /// The landings not yet told of, kept until the front door says where they are published, or `None` when each is told of as it lands.
-    held: Option<Mutex<Vec<Landed>>>,
+    held: Option<Arc<Mutex<Vec<Landed>>>>,
+    fixing: Arc<Mutex<Fixing>>,
 }
 
 impl Flow {
@@ -70,8 +87,9 @@ impl Flow {
         let open = parts.work.open_work()?;
         Ok(Flow {
             parts,
-            open: Mutex::new(open),
+            open: Arc::new(Mutex::new(open)),
             held: None,
+            fixing: Arc::new(Mutex::new(Fixing::Idle)),
         })
     }
 
@@ -79,7 +97,7 @@ impl Flow {
     /// one of a landing until `published` says the published shared branch holds it.
     pub fn held_until_published(self) -> Self {
         Flow {
-            held: Some(Mutex::default()),
+            held: Some(Arc::default()),
             ..self
         }
     }
@@ -104,7 +122,12 @@ impl Flow {
                     self.parts.git.holds(&tip, &landing.landed),
                 ) {
                     (Ok(true), _) => ready.push(landing),
-                    (Ok(false), Ok(false)) => taken_back.push(landing.landed),
+                    (Ok(false), Ok(false)) => {
+                        if landing.agent.0 == FIXER {
+                            self.set_fixing(Fixing::Idle);
+                        }
+                        taken_back.push(landing.landed);
+                    }
                     // A landing whose place cannot be read now is kept, so it is not lost.
                     _ => held.push(landing),
                 }
@@ -201,7 +224,12 @@ impl Flow {
             return Ok(refused_without_work());
         }
         self.parts.git.take_in(pack)?;
-        let mut work = self.parts.files.handed_in(agent)?;
+        let work = self.parts.files.handed_in(agent)?;
+        self.bring_in(agent, work)
+    }
+
+    /// Lands `work`, which the git part holds, on the shared branch as `agent`'s, or says with whose work it clashes.
+    fn bring_in(&self, agent: &AgentName, mut work: CommitId) -> Result<Answer, Fault> {
         let mut by_agent = false;
         let (landed, tip) = loop {
             let tip = self.parts.git.tip()?;
@@ -261,8 +289,11 @@ impl Flow {
             landed,
             by_agent,
         } = landing;
-        // The landing stands even when the news desk cannot mark the red it fixed.
-        let _ = self.parts.news.fix_reds(&agent, &landed);
+        // The fixer's own reds are marked fixed only by a check on which their test passes, since nobody else read the fix.
+        if agent.0 != FIXER {
+            // The landing stands even when the news desk cannot mark the red it fixed.
+            let _ = self.parts.news.fix_reds(&agent, &landed);
+        }
         self.start_check(agent, onto, work, landed, by_agent);
     }
 
@@ -277,6 +308,9 @@ impl Flow {
     ) {
         // A hand-in that joined another's merge is on the shared branch through that landing, which has its own note.
         if by_agent && onto == landed {
+            if agent.0 == FIXER {
+                self.set_fixing(Fixing::Idle);
+            }
             return;
         }
         let checker = self.parts.checker.clone();
@@ -284,15 +318,101 @@ impl Flow {
             news: self.parts.news.clone(),
             git: self.parts.git.clone(),
         };
+        let flow = self.clone();
         std::thread::spawn(move || {
             // The check part logs its own failures, since the core keeps no log.
             let _ = checker.check(&agent, &onto, &work, &landed, &reds);
+            if agent.0 == FIXER {
+                flow.set_fixing(Fixing::Idle);
+            }
+            flow.fix_what_is_left();
         });
+    }
+
+    fn set_fixing(&self, now: Fixing) {
+        *self.fixing() = now;
+    }
+
+    fn fixing(&self) -> MutexGuard<'_, Fixing> {
+        self.fixing
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Has the fixer take on every open red nobody holds, unless it is at work or its last fix is still being checked, and goes on until a fix lands or it takes nothing more on.
+    fn fix_what_is_left(&self) {
+        {
+            let mut fixing = self.fixing();
+            match *fixing {
+                Fixing::Idle => *fixing = Fixing::Working { again: false },
+                Fixing::Working { .. } => {
+                    *fixing = Fixing::Working { again: true };
+                    return;
+                }
+                Fixing::Landed => return,
+            }
+        }
+        loop {
+            // The fixer logs its own failures, since the core keeps no log.
+            match self.fix_once() {
+                Ok(Some(true)) => return,
+                Ok(Some(false)) => continue,
+                Ok(None) | Err(_) => {}
+            }
+            let mut fixing = self.fixing();
+            if *fixing != (Fixing::Working { again: true }) {
+                *fixing = Fixing::Idle;
+                return;
+            }
+            *fixing = Fixing::Working { again: false };
+        }
+    }
+
+    /// One fix: claims the reds the fixer takes on, has it fix them, and lands what it made. Says whether a fix landed, or `None` when there was nothing to take on.
+    fn fix_once(&self) -> Result<Option<bool>, Fault> {
+        let fixer = AgentName(FIXER.to_string());
+        // What an earlier fix left broken is open to anyone again, the fixer included.
+        self.release_reds(&fixer)?;
+        let onto = self.parts.git.tip()?;
+        let open: Vec<KeptRed> = self
+            .reds()?
+            .into_iter()
+            .filter(|kept| kept.claimed.is_none() && kept.fixed.is_none() && kept.closed.is_none())
+            .collect();
+        let mut mine = vec![];
+        for number in self.parts.fixer.takes(&open, &onto) {
+            let kept = self.claim_red(&fixer, number)?;
+            // Somebody else can have claimed it first, and the first claim wins.
+            if kept.claimed.as_ref() == Some(&fixer) && kept.fixed.is_none() {
+                mine.push(kept);
+            }
+        }
+        if mine.is_empty() {
+            return Ok(None);
+        }
+        let made = self.parts.fixer.fix(&mine, &onto);
+        if let Ok(Some(work)) = made {
+            // Said before it lands, since its check can end before this call does.
+            self.set_fixing(Fixing::Landed);
+            if let Ok(Answer::Landed { .. }) = self.bring_in(&fixer, work) {
+                return Ok(Some(true));
+            }
+            self.set_fixing(Fixing::Working { again: false });
+        }
+        self.release_reds(&fixer)?;
+        Ok(Some(false))
     }
 
     /// Hands back to the landing check every landing whose check never finished, for the server to call once when it starts.
     pub fn check_unfinished(&self) {
-        for (agent, onto, work, landed) in self.parts.checker.unfinished() {
+        // A fixer the server stopped with is gone, so what it held is open again.
+        let _ = self.release_reds(&AgentName(FIXER.to_string()));
+        let unfinished = self.parts.checker.unfinished();
+        if unfinished.is_empty() {
+            let flow = self.clone();
+            std::thread::spawn(move || flow.fix_what_is_left());
+        }
+        for (agent, onto, work, landed) in unfinished {
             self.start_check(agent, onto, work, landed, false);
         }
     }

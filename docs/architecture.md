@@ -47,6 +47,10 @@ Decisions are in `docs/adr`. Written December 7, 2026 for LAND-1.
    at most twice (ADR-0047). On the server started on a remote, a landing
    marks its reds fixed and is checked only once the remote has it, and never
    when the remote refused it (ADR-0043).
+7. When a check ends, the flow claims every open red nobody holds and hands
+   them to the fixer (`Fixer`), and lands the commit it gives back as any
+   other work. Only the runners say what that fixed (ADR-0056,
+   `crates/merge/src/fixer.rs`).
 
 The agent can also ask **what is the state** and **wait for news**. The five
 requests are `Ask` in `crates/door/src/wire.rs`. The helper beside the agent
@@ -91,6 +95,7 @@ them, so `Parts` leaves them out (ADR-0052).
 | Running a check | `CheckRunner` | On the agent's own machine, through the helper: `crates/checks` (ADR-0007) | LAND-5 |
 | Combining work that clashes as text | `MergeStep` | One merge agent, the `claude` program on Haiku at high effort, in a folder of its own, for every clash on the same files: `crates/merge` (ADR-0032, ADR-0036) | LAND-59, LAND-60 |
 | Checking what the landings that wait broke | `LandingCheck` | Runners that run what the repository names, in built folders of their own: `crates/merge` (ADR-0055) | LAND-57, LAND-99 |
+| Fixing what broke and nobody took on | `Fixer` | One supervising agent with helpers of its own, where the repository asks for it: `crates/merge` (ADR-0056) | LAND-100 |
 | Keeping an agent's news | `NewsDesk` | One SQLite file on the server | LAND-8 |
 | Keeping each agent's open work | `WorkBook` | One SQLite file on the server: `crates/work` (ADR-0015) | LAND-20 |
 | Taking requests from agents | `FrontDoor` | Hand-ins on agents' branches of the repository's remote, answered there: `RemoteDoor` in `crates/door/src/remote.rs` (ADR-0024, ADR-0026) | LAND-33, LAND-35 |

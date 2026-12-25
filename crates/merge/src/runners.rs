@@ -93,8 +93,8 @@ enum Ended {
     Passed,
     Failed(String),
     NotHere,
-    /// It ran past the limit and was stopped.
-    RanOut,
+    /// It ran past the limit and was stopped, with the end of what it printed by then.
+    RanOut(String),
 }
 
 /// One thing for a runner to do: a check run whole, or a group of tests given to the run command.
@@ -343,6 +343,8 @@ impl AgentMerge {
         for name in failed {
             let origin = match (&since, memory.passed.get(&name)) {
                 _ if standing(&name) => Origin::Before,
+                // It failed at its last run too, and never passed here, so no landing since is asked about.
+                (_, None) if memory.failing.contains(&name) => Origin::Before,
                 // The first run blames nobody, and neither is a check named for the first time a landing's break.
                 (None, None) => Origin::Before,
                 (Some(since), None) if every.contains(&name) && !memory.knows(&name) => {
@@ -524,7 +526,7 @@ impl AgentMerge {
             match ended {
                 Ended::Passed => {}
                 Ended::Failed(printed) => return Err(printed),
-                Ended::NotHere | Ended::RanOut => {
+                Ended::NotHere | Ended::RanOut(_) => {
                     return Err("the list command gave no answer".to_string());
                 }
             }
@@ -625,15 +627,20 @@ impl AgentMerge {
                 Ended::Failed(printed) => Outcome::Failed(printed),
                 Ended::NotHere => Outcome::NotHere,
                 // A test that never ends is as broken as one that fails, and waiting for it twice helps nobody.
-                Ended::RanOut => Outcome::Failed(format!(
-                    "It ran past {} seconds and was stopped.",
-                    self.limit.as_secs()
-                )),
+                Ended::RanOut(printed) => Outcome::Failed(
+                    format!(
+                        "{}\nIt ran past {} seconds and was stopped.",
+                        printed.trim_end(),
+                        self.limit.as_secs()
+                    )
+                    .trim_start()
+                    .to_string(),
+                ),
             };
             found.outcomes.insert(name.clone(), outcome);
             return;
         }
-        if matches!(ended, Ended::RanOut) {
+        if matches!(ended, Ended::RanOut(_)) {
             // One of them never ends. Each is run alone, so the limit is waited for once more and not once for each half.
             for name in names {
                 self.sort_out(runner, job, std::slice::from_ref(name), left, found);
@@ -700,6 +707,10 @@ impl AgentMerge {
         };
         // Said on disk while it runs, so a server that starts after this one was stopped can end it.
         let marker = mark_running(&self.store, &runner.folder, child.id());
+        let printed = || {
+            let printed = std::fs::read(file).unwrap_or_default();
+            last_bytes(&String::from_utf8_lossy(&printed)).to_string()
+        };
         let started = Instant::now();
         let status = loop {
             match child.try_wait() {
@@ -709,7 +720,7 @@ impl AgentMerge {
                     stop_group(&mut child);
                     let _ = std::fs::remove_file(&marker);
                     runner.clean = false;
-                    return Ended::RanOut;
+                    return Ended::RanOut(printed());
                 }
             }
         };
@@ -717,10 +728,7 @@ impl AgentMerge {
         match status.code() {
             Some(0) => Ended::Passed,
             Some(NOT_HERE) => Ended::NotHere,
-            _ => {
-                let printed = std::fs::read(file).unwrap_or_default();
-                Ended::Failed(last_bytes(&String::from_utf8_lossy(&printed)).to_string())
-            }
+            _ => Ended::Failed(printed()),
         }
     }
 
@@ -760,7 +768,7 @@ impl AgentMerge {
     ) -> Vec<Option<bool>> {
         let answer = |ended: Ended| match ended {
             Ended::Passed => Some(true),
-            Ended::Failed(_) | Ended::RanOut => Some(false),
+            Ended::Failed(_) | Ended::RanOut(_) => Some(false),
             Ended::NotHere => None,
         };
         let job_of = |name: &String| match (after.checks.get(name), &after.tests) {

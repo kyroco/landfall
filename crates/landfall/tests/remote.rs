@@ -1863,7 +1863,7 @@ fn a_command_past_its_limit_is_asked_to_stop_and_cleans_up_first(format: &str) {
     let cleaned = remote.place.join("cleaned");
     // LAND-76 S1: t-hang.sh, once it hangs, cleans up in its folder when it is asked to stop, as a test script that takes down what it started does.
     let hang = format!(
-        "trap 'sleep 1; [ -f a.txt ] && pwd > {}; kill $holder; exit 143' TERM\nsleep 30 & holder=$!\nwait $holder\n",
+        "echo got this far\ntrap 'sleep 1; [ -f a.txt ] && pwd > {}; kill $holder; exit 143' TERM\nsleep 30 & holder=$!\nwait $holder\n",
         cleaned.display()
     );
     remote.with_tests(&[
@@ -1910,9 +1910,13 @@ fn a_command_past_its_limit_is_asked_to_stop_and_cleans_up_first(format: &str) {
     for red in &reds {
         assert_eq!(red["landings"], serde_json::json!([first, second]), "{red}");
     }
+    // What it printed before it was stopped is kept, with why it was stopped at the end.
     assert!(
-        reds.iter()
-            .any(|red| red["printed"] == "It ran past 2 seconds and was stopped."),
+        reds.iter().any(|red| {
+            let printed = red["printed"].as_str().unwrap();
+            printed.starts_with("got this far\n")
+                && printed.ends_with("\nIt ran past 2 seconds and was stopped.")
+        }),
         "{reds:?}"
     );
     // The note is written after the folder is taken away, so it is gone now.
@@ -1980,8 +1984,25 @@ fn a_check_that_already_failed_can_be_read(format: &str) {
     assert!(text.contains("## old\n\nthe words it printed\n"), "{text}");
     let log = fs::read_to_string(&server_log).unwrap();
     assert!(!log.contains("the words it printed"), "{log}");
+    // At a later run too, neither a check that never passed nor one named for the first time blames the landing.
+    let note = land(
+        &remote,
+        "claude/names-another",
+        "landfall.toml",
+        "[after_landing.checks]\nold = \"sh old.sh\"\nolder = \"sh old.sh; exit 1\"\n",
+    );
+    for check in ["old", "older"] {
+        let line = format!("{check} (failing before this landing)");
+        assert!(note.contains(&line), "{note}");
+    }
+    assert!(reds_on(&remote).is_empty());
     // Once nothing fails, there is nothing to read.
-    land(&remote, "claude/two", "old.sh", "exit 0\n");
+    land(
+        &remote,
+        "claude/mends",
+        "landfall.toml",
+        "[after_landing.checks]\nold = \"exit 0\"\n",
+    );
     assert!(!kept.exists());
     remote.stop();
 }

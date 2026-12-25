@@ -72,23 +72,32 @@ had missed.
    and which ones a run left without an answer, which the next run takes too.
 5. **A failure is proved before it is a red.** A group that fails is split in
    halves until each failing test is known by name, and that test runs once
-   more alone. If it passes, it opens no red.
+   more alone. If it passes, it opens no red. When a group runs past the
+   limit, each of its tests runs alone, so one that never ends silences no
+   other, and it counts as failed itself.
 6. **A failure is traced.** The test runs on the landings since it last
    passed, halving them, and the landing before the one to blame is run too.
    When it fails even where it last passed, something other than a landing
    changed, and no red opens. A test that nobody named before the run is a
    break of the landings of that run.
-7. **The first run ever blames nobody.** A test that fails then was failing
-   before.
+   One run traces at most 10 failures, and leaves the rest for the next.
+7. **The first run ever blames nobody**, nor does the first run after a
+   repository starts to name tests. A test that fails then was failing before.
 8. **A red ends when its test passes** on a later landing, whoever holds it.
    A test with an open red is run at every run.
 9. **A repository that can no longer be built is one red**, for making a
-   folder ready, traced the same way, and not one for each test.
+   folder ready, traced the same way, and not one for each test. Before that,
+   the setup agent is asked again, since a landing may have changed how a
+   folder is made ready. A repository that can no longer name its tests is
+   one red too, and its checks still run.
 10. **Work a merge agent combined is checked like any other landing.** What
     that agent says of its own tests goes to the log and opens no red.
 11. **The note keeps its words.** Its first line still says "Checked by
     Landfall's check agent", and each test's line its ending, since Masthead
     reads both.
+12. **A stopped server leaves nothing running.** Each command is written down
+    while it runs, and the next server ends what is left and does not use its
+    folder again.
 
 ## Rationale
 
@@ -123,7 +132,7 @@ Builds: Linux x86_64 and Mac arm64.
 - AC-2 (S2, S3): there too, with three landings that arrive during a run.
 - AC-3 (S11): `a_repository_is_set_up_once_and_every_run_starts_set_up`.
 - AC-4 (S12): `a_text_clash_is_combined_by_one_merge_agent`.
-- AC-5: a command past its limit is asked to stop and opens no red:
+- AC-5: a command past its limit is asked to stop, and is a break that hides no other:
   `a_command_past_its_limit_is_asked_to_stop_and_cleans_up_first`.
 
 ## You Are Done When

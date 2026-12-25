@@ -74,6 +74,16 @@ impl AgentMerge {
         line
     }
 
+    /// Asks a setup agent again at `at`, for a line that no longer works there, and hands back the line to use: the old one when the agent had none to give.
+    pub(crate) fn learn_again(&self, at: &CommitId) -> String {
+        let mut known = lock(&self.setup);
+        let line = self.learn_setup(at);
+        if !line.is_empty() {
+            *known = Some(line);
+        }
+        known.clone().unwrap_or_default()
+    }
+
     /// The saved setup line, when every file it was learned from is the same at `at`.
     fn kept_setup(&self, at: &CommitId) -> Option<String> {
         let saved: Value =

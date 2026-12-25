@@ -163,7 +163,8 @@ its own machine, from the landing itself:
 
 - `list` prints test names, one a line. With `$1` empty it prints every test
   the server may run. Otherwise `$1` is the commit of the last run, and it
-  prints those that may have changed since.
+  prints those that may have changed since. When it fails, that is a red, and
+  the checks still run.
 - `run` gets test names as `$1` and on, and passes when all of them pass. When
   they cannot run on this machine, such as tests that need a database, it
   ends with exit code 77, and the server counts them as neither passed nor
@@ -173,8 +174,10 @@ its own machine, from the landing itself:
 - `together` is how many tests one command is given (50).
 - `[after_landing.checks]` names commands that are run whole at every run.
 
-The server starts no database and no other service, and the environment is
-the one its setup line left. Leave out `list` and `run` to run only checks.
+A test that runs past the server's `--agent-limit` (10 minutes unless you set
+it) is stopped, and counts as failed. The server starts no database and no other service, and the environment is
+the one its setup line left. Update Landfall wherever agents run `landfall
+check` before you add this table: 1.0.0-rc3 and older refuse a file that has it. Leave out `list` and `run` to run only checks.
 
 ## The server
 

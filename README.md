@@ -4,8 +4,8 @@ Landfall lets many AI agents land their work on one shared branch of a git
 repository at the same time, with no waiting line.
 
 ![How Landfall works: agents hand in through GitHub, the Landfall server on
-your Mac lands each piece of work in about a second, and starts headless
-Claude CLI agents only when work clashes or needs a check](docs/how-landfall-works.svg)
+your Mac lands each piece of work in about a second, starts a headless
+Claude CLI agent only when work clashes, and runs your checks after](docs/how-landfall-works.svg)
 
 ## Why it matters
 
@@ -48,7 +48,9 @@ branch, as you see any commit.
 
        curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh
 
-   Run the same line again to update.
+   Run the same line again to update. From 1.0.0-rc3 or older, first run
+   `landfall-server stop` in each clone, which takes down the test database
+   those versions kept running.
 
 2. **Sign in to Claude** on that Mac by running `claude` once, if you
    haven't. The server uses your sign-in to start its merge agents, and

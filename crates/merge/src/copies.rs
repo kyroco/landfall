@@ -9,11 +9,18 @@ use std::time::Instant;
 
 use landfall_core::CommitId;
 
-use super::{AgentMerge, Attempt, FOLDERS, folder_git, git_raw, git_run, lock, setup, store_git};
+use super::{
+    AgentMerge, Attempt, FOLDERS, folder_git, git_raw, git_run, lock, runners, setup, store_git,
+};
 
 impl AgentMerge {
     /// The copies kept from an earlier run of the server, so a restart does not build them again.
     pub(crate) fn kept_copies(store: &Path) -> Vec<PathBuf> {
+        // A copy a stopped server left a command running in may be half written, so it is not used again.
+        let left = runners::end_left_running(store);
+        for folder in &left {
+            let _ = std::fs::remove_dir_all(folder);
+        }
         std::fs::read_dir(store.with_extension("copies"))
             .map(|dir| {
                 dir.filter_map(Result::ok)

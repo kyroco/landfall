@@ -1177,14 +1177,24 @@ fn hand_ins_while_stopped_are_answered_once_sha256() {
     hand_ins_while_stopped("sha256");
 }
 
+/// A list command: every test when it is given no commit, else each test file that changed since that commit, and t-lone.sh when a.txt changed to hold four.
+const LIST: &str = "if [ -z \"$1\" ]; then ls t-*.sh; exit; fi\n\
+    git diff --name-only \"$1\" HEAD | grep '^t-'\n\
+    git diff --quiet \"$1\" HEAD -- a.txt || { grep -q four a.txt && echo t-lone.sh; }\n\
+    exit 0\n";
+
 fn landings_are_cleared_by_runners(format: &str) {
     let mut remote = Remote::new(format);
     let place = remote.place.clone();
     let hold = place.join("hold");
-    // run.sh waits while the hold file is there, then runs each test it is given; a test that cannot run here ends it with 77 only when none failed.
+    // run.sh and types.sh wait while the hold file is there; run.sh then runs each test it is given; a test that cannot run here ends it with 77 only when none failed.
     // t-lone.sh breaks once a.txt says four, t-old.sh always fails, t-flaky.sh fails until its first run alone is over, and t-db.sh needs what this machine lacks.
     let run = format!(
         "while [ -e '{}' ]; do sleep 0.1; done\nended=0\nfor test in \"$@\"; do\nsh \"$test\"\ncase $? in 0) ;; 77) [ $ended = 0 ] && ended=77 ;; *) ended=1 ;; esac\ndone\nexit $ended\n",
+        hold.display()
+    );
+    let types = format!(
+        "while [ -e '{}' ]; do sleep 0.1; done\n! grep -q untyped *.txt\n",
         hold.display()
     );
     let flaky = format!(
@@ -1194,9 +1204,11 @@ fn landings_are_cleared_by_runners(format: &str) {
     remote.with_tests(&[
         (
             "landfall.toml",
-            "[after_landing]\nlist = \"ls t-*.sh\"\nrun = 'sh run.sh \"$@\"'\ntogether = 8\n[after_landing.checks]\ntypes = \"echo types ran; ! grep -q untyped *.txt\"\n",
+            "[after_landing]\nlist = 'sh list.sh \"$1\"'\nrun = 'sh run.sh \"$@\"'\ntogether = 8\n[after_landing.checks]\ntypes = \"sh types.sh\"\n",
         ),
         ("run.sh", &run),
+        ("list.sh", LIST),
+        ("types.sh", &types),
         (
             "t-lone.sh",
             "if grep -q four a.txt; then echo lone broke; exit 1; fi\n",
@@ -1271,7 +1283,18 @@ fn landings_are_cleared_by_runners(format: &str) {
     });
     assert!(note_on(&github, &two).is_none());
     fs::remove_file(&hold).unwrap();
-    assert!(!noted(&two).contains("(failed)"));
+    // No test changed, so only the check ran, and every line of the note is one Masthead reads as part of a finished check.
+    let note = noted(&two);
+    assert!(note.contains("1 test or check (passed)"), "{note}");
+    assert!(
+        note.lines().all(|line| {
+            line.ends_with("(passed)")
+                || ["Checked by Landfall's check agent", "Work: ", "Ran "]
+                    .iter()
+                    .any(|opening| line.starts_with(opening))
+        }),
+        "{note}"
+    );
     let notes = [&three, &four, &five].map(|landing| noted(landing));
     assert_eq!(runs(), 3);
     assert!(!notes[0].contains("t-lone.sh"), "{}", notes[0]);
@@ -1294,7 +1317,7 @@ fn landings_are_cleared_by_runners(format: &str) {
     let red = red_of(&remote, "types", true);
     assert_eq!(red["landings"], serde_json::json!([five, six]), "{red}");
 
-    // LAND-99 S7: a later landing on which the test passes marks its red fixed, whoever holds it.
+    // LAND-99 S7: a later landing on which the test passes marks its red fixed, whoever holds it, though the list leaves the test out.
     let mended = land(&remote, "claude/mender", "a.txt", "one\ntwo\nthree\n");
     noted(&mended);
     assert_eq!(
@@ -1322,6 +1345,39 @@ fn landings_are_cleared_by_runners(format: &str) {
     assert_ne!(red_of(&remote, "t-new.sh", true)["red"], number);
     // The runners only report, so the shared branch still ends at the last landing.
     assert_eq!(remote.at("refs/heads/main").as_deref(), Some(held.as_str()));
+
+    // A repository that can no longer name its tests has a red for that, and its checks are still run.
+    let lister = land(
+        &remote,
+        "claude/lister",
+        "list.sh",
+        "echo the list is lost >&2; exit 3\n",
+    );
+    let note = noted(&lister);
+    assert!(
+        note.contains("naming the tests in doubt (failed)")
+            && note.contains("types (failing before this landing)"),
+        "{note}"
+    );
+    let red = red_of(&remote, "naming the tests in doubt", true);
+    assert!(
+        red["printed"]
+            .as_str()
+            .unwrap()
+            .contains("the list is lost"),
+        "{red}"
+    );
+    // What changed meanwhile is still in doubt once the list works again.
+    land(
+        &remote,
+        "claude/hidden",
+        "t-one.sh",
+        "echo one broke; exit 1\n",
+    );
+    let listed = land(&remote, "claude/listed", "list.sh", LIST);
+    noted(&listed);
+    red_of(&remote, "naming the tests in doubt", false);
+    red_of(&remote, "t-one.sh", true);
 
     // LAND-99 S10: settings that cannot be read are said on the landing by their line, with nothing quoted from the file.
     let wrong = land(
@@ -1451,15 +1507,37 @@ fn a_repository_is_set_up_once_and_every_run_starts_set_up(format: &str) {
     assert_eq!(reds.len(), 1, "{reds:?}");
     assert_eq!(reds[0]["landings"], serde_json::json!([five, six]));
     assert!(reds[0]["printed"].as_str().unwrap().contains("not today"));
+    // A landing after that one did not break it, and is told so.
+    let (_, note) = checked(&remote, "claude/after", "after.txt", "after\n");
+    assert!(
+        note.contains("making a folder ready (failing before this landing)"),
+        "{note}"
+    );
     // Once a landing mends it, the red ends and the checks run again.
     let (seven, note) = checked(&remote, "claude/seven", "ready.sh", "touch ready.txt\n");
     assert!(note.contains("(passed)"), "{note}");
     polled(&server_log, "the red ended", || {
         (reds_on(&remote)[0]["fixed"] == seven.as_str()).then_some(())
     });
+
+    // A landing that makes folders ready another way breaks nothing: the line the server knew fails there, so a setup agent is asked again before anything is blamed.
+    fs::write(
+        remote.place.join("setup-answers"),
+        "{\"setup\":\"sh prepare.sh && export SET_UP_BY=setup\",\"read\":[\"landfall.toml\"]}\n",
+    )
+    .unwrap();
+    let eight = remote.agent("claude/eight");
+    git(&eight, &["mv", "ready.sh", "prepare.sh"]);
+    git(&eight, &["commit", "-q", "-m", "prepare, not ready"]);
+    let landing = landed(remote.answer("claude/eight", &hand_in(&eight, "claude/eight", vec![])));
+    let note = polled(&server_log, "the landing got its note", || {
+        note_on(&remote.github, &landing)
+    });
+    assert!(note.contains("(passed)"), "{note}");
+    assert_eq!(reds_on(&remote).len(), 1);
     assert_eq!(
         fs::read_to_string(&seen).unwrap(),
-        "ready setup\n".repeat(6)
+        "ready setup\n".repeat(7)
     );
 }
 
@@ -1611,7 +1689,7 @@ fn a_check_the_server_stopped_before_it_finished_is_run_again(format: &str) {
     remote.with_tests(&[(
         "landfall.toml",
         &format!(
-            "[after_landing.checks]\nslow = \"echo ran >> '{}'; while [ -e '{}' ]; do sleep 0.1; done\"\n",
+            "[after_landing.checks]\nslow = \"echo $$ >> '{}'; while [ -e '{}' ]; do sleep 0.1; done\"\n",
             ran.display(),
             hold.display()
         ),
@@ -1661,8 +1739,22 @@ fn a_check_the_server_stopped_before_it_finished_is_run_again(format: &str) {
     }
 
     // When it starts again, both are checked with no new hand-in, and each landing gets its finished note, since the locks a dead server left hold nothing back.
-    fs::remove_file(&hold).unwrap();
+    // The command the stopped server left running holds on, and the next server ends it before it uses any folder.
+    let left = fs::read_to_string(&ran).unwrap().trim().to_string();
+    let alive = |id: &str| {
+        Command::new("kill")
+            .args(["-0", id])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
+    assert!(alive(&left));
     remote.start();
+    polled(&server_log, "the command left running was ended", || {
+        (!alive(&left)).then_some(())
+    });
+    fs::remove_file(&hold).unwrap();
     for landing in [&one_landed, &two_landed] {
         let note = polled(&server_log, "the landing got its finished note", || {
             note_on(&github, landing)
@@ -1709,36 +1801,60 @@ fn a_check_the_server_stopped_before_it_finished_is_run_again_sha256() {
 fn a_command_past_its_limit_is_asked_to_stop_and_cleans_up_first(format: &str) {
     let mut remote = Remote::new(format);
     let cleaned = remote.place.join("cleaned");
-    // LAND-76 S1: slow runs past the limit and, asked to stop, cleans up in its folder before it ends, as a test script that takes down what it started does.
+    // LAND-76 S1: t-hang.sh, once it hangs, cleans up in its folder when it is asked to stop, as a test script that takes down what it started does.
+    let hang = format!(
+        "trap 'sleep 1; [ -f a.txt ] && pwd > {}; kill $holder; exit 143' TERM\nsleep 30 & holder=$!\nwait $holder\n",
+        cleaned.display()
+    );
     remote.with_tests(&[
         (
             "landfall.toml",
-            "[after_landing.checks]\nquick = \"exit 0\"\nslow = \"sh slow.sh\"\n",
+            "[after_landing]\nlist = \"ls t-*.sh\"\nrun = 'for test in \"$@\"; do sh \"$test\" || exit 1; done'\n",
         ),
-        (
-            "slow.sh",
-            &format!(
-                "trap 'sleep 1; [ -f a.txt ] && pwd > {}; kill $holder; exit 143' TERM\nsleep 30 & holder=$!\nwait $holder\n",
-                cleaned.display()
-            ),
-        ),
+        ("t-calm.sh", "exit 0\n"),
+        ("t-hang.sh", "exit 0\n"),
+        ("t-late.sh", "exit 0\n"),
     ]);
     remote.merge_agent("exit 1");
     remote.launch(&[], &["--agent-limit", "2s"]);
-    let first = remote.agent("claude/first");
-    change(&first, "first.txt", "first\n");
-    let landing = landed(remote.answer("claude/first", &hand_in(&first, "claude/first", vec![])));
     let server_log = remote.place.join("server.log");
-    let note = polled(&server_log, "the landing got its note", || {
-        note_on(&remote.github, &landing)
-    });
-    // What gave no answer is said to have given none, and is no red.
-    assert!(note.contains("1 test or check (passed)"), "{note}");
-    assert!(
-        note.contains("No answer from 1 test or check: slow"),
-        "{note}"
+    let land = |remote: &Remote, name: &str, files: &[(&str, &str)]| {
+        let folder = remote.agent(name);
+        for (file, text) in files {
+            change(&folder, file, text);
+        }
+        let landing = landed(remote.answer(name, &hand_in(&folder, name, vec![])));
+        let note = polled(&server_log, "the landing got its note", || {
+            note_on(&remote.github, &landing)
+        });
+        (landing, note)
+    };
+    let (first, note) = land(&remote, "claude/first", &[("first.txt", "first\n")]);
+    assert!(note.contains("3 tests or checks (passed)"), "{note}");
+
+    // LAND-99: a test that never ends is a break like any other, and silences none of the tests run together with it.
+    let (second, note) = land(
+        &remote,
+        "claude/second",
+        &[
+            ("t-hang.sh", &hang),
+            ("t-late.sh", "echo late broke; exit 1\n"),
+        ],
     );
-    assert!(reds_on(&remote).is_empty());
+    assert!(note.contains("1 test or check (passed)"), "{note}");
+    assert!(note.contains("t-hang.sh (failed)"), "{note}");
+    assert!(note.contains("t-late.sh (failed)"), "{note}");
+    let reds = polled(&server_log, "the reds were announced", || {
+        Some(reds_on(&remote)).filter(|reds| reds.len() == 2)
+    });
+    for red in &reds {
+        assert_eq!(red["landings"], serde_json::json!([first, second]), "{red}");
+    }
+    assert!(
+        reds.iter()
+            .any(|red| red["printed"] == "It ran past 2 seconds and was stopped."),
+        "{reds:?}"
+    );
     // The note is written after the folder is taken away, so it is gone now.
     let at = fs::read_to_string(&cleaned).unwrap_or_default();
     assert!(at.contains("landfall-check-"), "{at}");

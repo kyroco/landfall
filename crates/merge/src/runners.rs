@@ -35,6 +35,10 @@ const BACK: &str = "--max-count=500";
 const LISTED: usize = 20;
 /// The name a red has when the repository's folder can no longer be made ready.
 const SETUP: &str = "making a folder ready";
+/// The name a red has when the repository can no longer name its tests.
+const LIST: &str = "naming the tests in doubt";
+/// How many failures one run traces, so a landing that breaks nearly everything is told at once; the rest are left for the next run.
+const TRACED: usize = 10;
 
 /// A landing waiting to be cleared.
 pub(crate) struct Waiting {
@@ -55,6 +59,8 @@ struct Memory {
     passed: BTreeMap<String, CommitId>,
     /// Each test that failed when it last ran.
     failing: BTreeSet<String>,
+    /// Each test reported as a red that has not passed since.
+    red: BTreeSet<String>,
     /// Each test that could not run on this machine.
     apart: BTreeSet<String>,
     /// Each test a run left without an answer.
@@ -69,7 +75,7 @@ enum Outcome {
     /// It failed twice, with the end of what it printed.
     Failed(String),
     NotHere,
-    /// It ran past the limit or could not start, or its group was never told apart.
+    /// Its group was never told apart, or its failure not yet traced.
     Unfinished,
 }
 
@@ -85,7 +91,8 @@ enum Ended {
     Passed,
     Failed(String),
     NotHere,
-    Unfinished,
+    /// It ran past the limit and was stopped.
+    RanOut,
 }
 
 /// One thing for a runner to do: a check run whole, or a group of tests given to the run command.
@@ -94,6 +101,9 @@ struct Job {
     names: Vec<String>,
     whole: bool,
 }
+
+/// What the repository named: every test, and those in doubt, or what the list command printed when it failed.
+type Named = Result<(Vec<String>, Vec<String>), String>;
 
 /// A folder made ready, and the environment that left.
 struct Runner {
@@ -138,6 +148,7 @@ impl Memory {
                 .filter_map(|(name, at)| Some((name.clone(), CommitId(at.as_str()?.to_string()))))
                 .collect(),
             failing: names("failing"),
+            red: names("red"),
             apart: names("apart"),
             doubt: names("doubt"),
         }
@@ -153,6 +164,7 @@ impl Memory {
             "since": self.since.as_ref().map(|at| &at.0),
             "passed": passed,
             "failing": self.failing,
+            "red": self.red,
             "apart": self.apart,
             "doubt": self.doubt,
         });
@@ -203,40 +215,43 @@ impl AgentMerge {
         }) {
             memory = Memory::default();
         }
-        let line = self.setup_line(at);
-        let mut first = match self.runner(at, &line) {
+        let mut line = self.setup_line(at);
+        let mut ready = self.runner(at, &line);
+        if matches!(ready, Err(Attempt::Failed(_))) && memory.passed.contains_key(SETUP) {
+            // A landing may have changed how a folder is made ready, so that is learned again before anything is blamed.
+            line = self.learn_again(at);
+            ready = self.runner(at, &line);
+        }
+        let mut first = match ready {
             Ok(runner) => runner,
             Err(Attempt::Failed(reason)) if memory.passed.contains_key(SETUP) => {
                 return self.setup_broke(newest, landings, reds, memory, &chain, &line, &reason);
             }
             Err(other) => return Err(other),
         };
-        let asked = self.names(&mut first, &after, memory.since.as_ref());
-        let (every, mut doubt) = match asked {
-            Ok(asked) => asked,
-            Err(reason) => {
-                self.hand_back(&first.folder, &line, first.clean);
-                return Err(Attempt::Failed(reason));
-            }
-        };
+        // A repository that names tests for the first time has each of them run, and none of them blamed on a landing.
+        let since = memory
+            .since
+            .clone()
+            .filter(|_| after.tests.is_none() || memory.passed.contains_key(LIST));
+        let named = self.names(&mut first, &after, since.as_ref());
         let kept = reds.kept().unwrap_or_default();
+        // A red is standing while it is open, and while the test it was opened for has not passed, whatever landing was taken to fix it.
         let standing = |name: &str| {
             kept.iter().any(|kept| {
-                kept.red.check.0 == name
-                    && kept.fixed.as_ref().is_none_or(|fixed| {
-                        // A fix that landed in this run is what this run is about to see.
-                        landings.iter().any(|landing| landing.landed == *fixed)
-                    })
+                kept.red.check.0 == name && (kept.fixed.is_none() || memory.red.contains(name))
             })
         };
+        let (every, mut doubt) = match &named {
+            Ok(named) => named.clone(),
+            Err(_) => (vec![], vec![]),
+        };
         for name in &every {
-            let again =
-                memory.doubt.contains(name) || (memory.failing.contains(name) && standing(name));
-            if again && !doubt.contains(name) {
+            if (memory.doubt.contains(name) || standing(name)) && !doubt.contains(name) {
                 doubt.push(name.clone());
             }
         }
-        let jobs = jobs(&after, &doubt, &memory);
+        let jobs = jobs(&after, &doubt, &memory, &standing);
         let count = after.runners.min(jobs.len()).max(1);
         (self.say)(&format!(
             "The runners started on {}, for {}: {} of {} tests in doubt and {} checks, on {count} runners.",
@@ -246,35 +261,49 @@ impl AgentMerge {
             every.len(),
             after.checks.len()
         ));
-        let (mut runners, found) = self.share_out(first, count, at, &line, jobs, &memory);
+        let (mut runners, mut found) = self.share_out(first, count, at, &line, jobs);
+        if let Err(printed) = &named {
+            found
+                .outcomes
+                .insert(LIST.to_string(), Outcome::Failed(printed.clone()));
+        }
         let mut first = runners.remove(0);
         for runner in runners {
             self.hand_back(&runner.folder, &line, runner.clean);
         }
-        // Each failure that had passed before is traced to the landing that broke it.
-        let failed: Vec<&String> = found
+        // Each failure is traced to the landing that broke it, the checks first.
+        let mut failed: Vec<String> = found
             .outcomes
             .iter()
             .filter(|(_, outcome)| matches!(outcome, Outcome::Failed(_)))
-            .map(|(name, _)| name)
+            .map(|(name, _)| name.clone())
             .collect();
+        failed.sort_by_key(|name| every.contains(name));
         let mut origins: BTreeMap<String, Origin> = BTreeMap::new();
         let mut traced = BTreeMap::new();
         for name in failed {
-            if memory.failing.contains(name) {
-                origins.insert(name.clone(), Origin::Before);
-            } else if let Some(passed) = memory.passed.get(name) {
-                traced.insert(
-                    name.clone(),
-                    chain.iter().position(|seen| seen == passed).unwrap_or(0),
-                );
-            } else if let (Some(since), false) = (&memory.since, memory.knows(name)) {
-                // A test nobody named before came with one of these landings.
-                let from = chain.iter().position(|seen| seen == since).unwrap_or(0);
-                origins.insert(name.clone(), Origin::Broke(chain[from..].to_vec()));
-            } else {
-                origins.insert(name.clone(), Origin::Before);
-            }
+            let origin = match (&since, memory.passed.get(&name)) {
+                _ if standing(&name) => Origin::Before,
+                // The first run blames nobody, and neither is a check named for the first time a landing's break.
+                (None, None) => Origin::Before,
+                (Some(since), None) if every.contains(&name) && !memory.knows(&name) => {
+                    // A test nobody named before came with one of these landings.
+                    Origin::Broke(chain[self.place(&chain, since)..].to_vec())
+                }
+                (Some(_), None) if !memory.knows(&name) => Origin::Before,
+                (since, passed) => {
+                    if traced.len() == TRACED {
+                        found.outcomes.insert(name, Outcome::Unfinished);
+                        continue;
+                    }
+                    // One that never passed here is looked for since the last run, where it is run again before a landing is blamed.
+                    let from = passed.or(since.as_ref());
+                    let from = from.map_or(0, |from| self.place(&chain, from));
+                    traced.insert(name, from);
+                    continue;
+                }
+            };
+            origins.insert(name, origin);
         }
         if !traced.is_empty() {
             (self.say)(&format!(
@@ -299,8 +328,16 @@ impl AgentMerge {
             );
         }
         self.hand_back(&first.folder, &line, first.clean);
-        self.tell_reds(newest, &found, &origins, &kept, &standing, reds);
-        self.remember(&mut memory, &every, &after, at, &found);
+        self.tell_reds(
+            newest,
+            &found,
+            &origins,
+            &kept,
+            &standing,
+            named.is_ok(),
+            reds,
+        );
+        self.remember(&mut memory, &every, &after, at, &found, &origins);
         self.write_notes(landings, at, &found, &origins, every.len());
         if memory.save(&self.store).is_err() {
             (self.say)("What passed could not be saved, so the next run looks further back.");
@@ -337,6 +374,26 @@ impl AgentMerge {
         Ok(chain)
     }
 
+    /// Where in `chain` the commit `seen` is, or, for one a person's own merge brought in from the side, the last landing it did not come after.
+    fn place(&self, chain: &[CommitId], seen: &CommitId) -> usize {
+        let Some(at) = chain.last() else { return 0 };
+        let since = git_text(
+            store_git(&self.store),
+            &[
+                "rev-list",
+                "--count",
+                "--first-parent",
+                &at.0,
+                &format!("^{}", seen.0),
+            ],
+        );
+        let since: usize = since
+            .ok()
+            .and_then(|count| count.parse().ok())
+            .unwrap_or(chain.len());
+        (chain.len() - 1).saturating_sub(since)
+    }
+
     /// A folder at `at`, made ready by `line`, which is tried twice, since a download can fail once.
     fn runner(&self, at: &CommitId, line: &str) -> Result<Runner, Attempt> {
         let folder = self.folder_at("check", at, line)?;
@@ -356,25 +413,26 @@ impl AgentMerge {
     }
 
     /// Every test the repository names, and those the landings after `since` put in doubt: all of them when there was no run before.
-    fn names(
-        &self,
-        runner: &mut Runner,
-        after: &AfterLanding,
-        since: Option<&CommitId>,
-    ) -> Result<(Vec<String>, Vec<String>), String> {
+    fn names(&self, runner: &mut Runner, after: &AfterLanding, since: Option<&CommitId>) -> Named {
         let Some((list, _)) = &after.tests else {
             return Ok((vec![], vec![]));
         };
         let mut ask = |since: &str| {
             let file = beside(&runner.folder, "names");
-            let ended = self.run(runner, list, &[since.to_string()], &file, false);
+            let args = [since.to_string()];
+            let mut ended = self.run(runner, list, &args, &file, false);
             let printed = std::fs::read(&file).unwrap_or_default();
-            let _ = std::fs::remove_file(&file);
             if !matches!(ended, Ended::Passed) {
-                return Err(format!(
-                    "the list command of [after_landing] in {} failed",
-                    settings::FILE
-                ));
+                // Run again with its errors, which say what is wrong.
+                ended = self.run(runner, list, &args, &file, true);
+            }
+            let _ = std::fs::remove_file(&file);
+            match ended {
+                Ended::Passed => {}
+                Ended::Failed(printed) => return Err(printed),
+                Ended::NotHere | Ended::RanOut => {
+                    return Err("the list command gave no answer".to_string());
+                }
             }
             let mut names: Vec<String> = vec![];
             let mut seen = BTreeSet::new();
@@ -386,16 +444,12 @@ impl AgentMerge {
             Ok(names)
         };
         let every = ask("")?;
-        let doubt = match since {
-            None => every.clone(),
-            Some(since) => {
-                // A test the list names only as in doubt still counts as one the repository has.
-                let known: BTreeSet<&String> = every.iter().collect();
-                let mut doubt = ask(&since.0)?;
-                doubt.retain(|name| known.contains(name));
-                doubt
-            }
+        let Some(since) = since else {
+            return Ok((every.clone(), every));
         };
+        let known: BTreeSet<&String> = every.iter().collect();
+        let mut doubt = ask(&since.0)?;
+        doubt.retain(|name| known.contains(name));
         Ok((every, doubt))
     }
 
@@ -407,7 +461,6 @@ impl AgentMerge {
         at: &CommitId,
         line: &str,
         jobs: VecDeque<Job>,
-        memory: &Memory,
     ) -> (Vec<Runner>, Found) {
         let jobs = Mutex::new(jobs);
         let found = Mutex::new(Found::default());
@@ -418,7 +471,7 @@ impl AgentMerge {
                 };
                 let mut mine = Found::default();
                 let mut left = SPLITS;
-                self.sort_out(&mut runner, &job, &job.names, memory, &mut left, &mut mine);
+                self.sort_out(&mut runner, &job, &job.names, &mut left, &mut mine);
                 let mut all = lock(&found);
                 all.outcomes.append(&mut mine.outcomes);
                 all.split += mine.split;
@@ -451,53 +504,58 @@ impl AgentMerge {
         runner: &mut Runner,
         job: &Job,
         names: &[String],
-        memory: &Memory,
         left: &mut usize,
         found: &mut Found,
     ) {
-        let all = |found: &mut Found, outcome: fn() -> Outcome| {
-            for name in names {
-                found.outcomes.insert(name.clone(), outcome());
-            }
-        };
         let ended = self.run_job(runner, job, names);
-        match ended {
-            Ended::Passed => {
-                all(found, || Outcome::Passed);
-                return;
+        if matches!(ended, Ended::Passed) {
+            for name in names {
+                found.outcomes.insert(name.clone(), Outcome::Passed);
             }
-            Ended::Unfinished => {
-                all(found, || Outcome::Unfinished);
-                return;
-            }
-            Ended::NotHere if names.iter().all(|name| memory.apart.contains(name)) => {
-                all(found, || Outcome::NotHere);
-                return;
-            }
-            _ => {}
+            return;
         }
         if let [name] = names {
-            let outcome = match ended {
-                Ended::NotHere => Outcome::NotHere,
+            let ended = match ended {
                 // Run once more alone, so one bad moment opens no red.
-                _ => match self.run_job(runner, job, names) {
-                    Ended::Passed => Outcome::Flaky,
-                    Ended::Failed(printed) => Outcome::Failed(printed),
-                    Ended::NotHere => Outcome::NotHere,
-                    Ended::Unfinished => Outcome::Unfinished,
+                Ended::Failed(_) => match self.run_job(runner, job, names) {
+                    Ended::Passed => {
+                        found.outcomes.insert(name.clone(), Outcome::Flaky);
+                        return;
+                    }
+                    again => again,
                 },
+                ended => ended,
+            };
+            let outcome = match ended {
+                Ended::Passed => Outcome::Passed,
+                Ended::Failed(printed) => Outcome::Failed(printed),
+                Ended::NotHere => Outcome::NotHere,
+                // A test that never ends is as broken as one that fails, and waiting for it twice helps nobody.
+                Ended::RanOut => Outcome::Failed(format!(
+                    "It ran past {} seconds and was stopped.",
+                    self.limit.as_secs()
+                )),
             };
             found.outcomes.insert(name.clone(), outcome);
             return;
         }
+        if matches!(ended, Ended::RanOut) {
+            // One of them never ends. Each is run alone, so the limit is waited for once more and not once for each half.
+            for name in names {
+                self.sort_out(runner, job, std::slice::from_ref(name), left, found);
+            }
+            return;
+        }
         if *left < 2 {
-            all(found, || Outcome::Unfinished);
+            for name in names {
+                found.outcomes.insert(name.clone(), Outcome::Unfinished);
+            }
             return;
         }
         *left -= 2;
         let (one, other) = names.split_at(names.len() / 2);
-        self.sort_out(runner, job, one, memory, left, found);
-        self.sort_out(runner, job, other, memory, left, found);
+        self.sort_out(runner, job, one, left, found);
+        self.sort_out(runner, job, other, left, found);
         if names
             .iter()
             .all(|name| matches!(found.outcomes.get(name), Some(Outcome::Passed)))
@@ -525,7 +583,7 @@ impl AgentMerge {
     ) -> Ended {
         // What it prints goes to a file, since a program it leaves running would hold a pipe open for good.
         let Ok(out) = File::create(file) else {
-            return Ended::Unfinished;
+            return Ended::Failed("Landfall could not write beside its folder.".to_string());
         };
         let errors = match out.try_clone() {
             Ok(out) if errors => Stdio::from(out),
@@ -544,8 +602,12 @@ impl AgentMerge {
             .process_group(0)
             .spawn();
         let Ok(mut child) = child else {
-            return Ended::Unfinished;
+            return Ended::Failed("The shell could not be started.".to_string());
         };
+        // Said on disk while it runs, so a server that starts after this one was stopped can end it.
+        let marker = running(&self.store).join(child.id().to_string());
+        let _ = std::fs::create_dir_all(running(&self.store));
+        let _ = std::fs::write(&marker, format!("{}\n{command}", runner.folder.display()));
         let started = Instant::now();
         let status = loop {
             match child.try_wait() {
@@ -553,16 +615,16 @@ impl AgentMerge {
                 Ok(None) if started.elapsed() < self.limit => std::thread::sleep(LOOK),
                 _ => {
                     stop_group(&mut child);
+                    let _ = std::fs::remove_file(&marker);
                     runner.clean = false;
-                    return Ended::Unfinished;
+                    return Ended::RanOut;
                 }
             }
         };
+        let _ = std::fs::remove_file(&marker);
         match status.code() {
             Some(0) => Ended::Passed,
             Some(NOT_HERE) => Ended::NotHere,
-            // The shell's own answers for a command it cannot run or cannot find, which say nothing of a test.
-            Some(126 | 127) => Ended::Unfinished,
             _ => {
                 let printed = std::fs::read(file).unwrap_or_default();
                 Ended::Failed(last_bytes(&String::from_utf8_lossy(&printed)).to_string())
@@ -605,10 +667,11 @@ impl AgentMerge {
     ) -> Vec<Option<bool>> {
         let answer = |ended: Ended| match ended {
             Ended::Passed => Some(true),
-            Ended::Failed(_) => Some(false),
-            Ended::NotHere | Ended::Unfinished => None,
+            Ended::Failed(_) | Ended::RanOut => Some(false),
+            Ended::NotHere => None,
         };
         let job_of = |name: &String| match (after.checks.get(name), &after.tests) {
+            (_, Some((list, _))) if name == LIST => Some((list.clone(), true)),
             (Some(command), _) => Some((command.clone(), true)),
             (None, Some((_, run))) => Some((run.clone(), false)),
             (None, None) => None,
@@ -627,6 +690,7 @@ impl AgentMerge {
             .collect()
     }
 
+    #[allow(clippy::too_many_arguments)]
     /// Reports each break to `reds`, adds a landing to each open red that still fails, and ends each whose test passed.
     fn tell_reds(
         &self,
@@ -635,11 +699,17 @@ impl AgentMerge {
         origins: &BTreeMap<String, Origin>,
         kept: &[KeptRed],
         standing: &dyn Fn(&str) -> bool,
+        named: bool,
         reds: &dyn Reds,
     ) {
-        // This run had its folders, so a red for making one ready ends too.
-        let ready = (SETUP.to_string(), Outcome::Passed);
-        let outcomes = found.outcomes.iter().chain([(&ready.0, &ready.1)]);
+        // This run had its folders, and most often its names, so a red for either ends too.
+        let steps: Vec<(String, Outcome)> = [(SETUP, true), (LIST, named)]
+            .into_iter()
+            .filter(|(_, worked)| *worked)
+            .map(|(step, _)| (step.to_string(), Outcome::Passed))
+            .collect();
+        let steps = steps.iter().map(|(step, outcome)| (step, outcome));
+        let outcomes = found.outcomes.iter().chain(steps);
         for (name, outcome) in outcomes {
             match outcome {
                 Outcome::Failed(printed) => {
@@ -697,6 +767,7 @@ impl AgentMerge {
         after: &AfterLanding,
         at: &CommitId,
         found: &Found,
+        origins: &BTreeMap<String, Origin>,
     ) {
         for (name, outcome) in &found.outcomes {
             memory.doubt.remove(name);
@@ -705,11 +776,17 @@ impl AgentMerge {
                     memory.failing.remove(name);
                     memory.apart.remove(name);
                     memory.passed.insert(name.clone(), at.clone());
+                    if matches!(outcome, Outcome::Passed) {
+                        memory.red.remove(name);
+                    }
                 }
+                // Where it last passed is kept, so a later break is still traced from there.
                 Outcome::Failed(_) => {
                     memory.apart.remove(name);
-                    memory.passed.remove(name);
                     memory.failing.insert(name.clone());
+                    if matches!(origins.get(name), Some(Origin::Broke(_))) {
+                        memory.red.insert(name.clone());
+                    }
                 }
                 Outcome::NotHere => {
                     memory.failing.remove(name);
@@ -721,13 +798,34 @@ impl AgentMerge {
                 }
             }
         }
+        memory.passed.insert(SETUP.to_string(), at.clone());
+        memory.failing.remove(SETUP);
+        memory.red.remove(SETUP);
+        // With no names, nothing was cleared, so the next run asks from the same landing again.
+        if found.outcomes.contains_key(LIST) {
+            return;
+        }
+        if after.tests.is_some() {
+            memory.passed.insert(LIST.to_string(), at.clone());
+            memory.failing.remove(LIST);
+            memory.red.remove(LIST);
+        }
         // A test the repository no longer has is forgotten.
-        let named: BTreeSet<&String> = every.iter().chain(after.checks.keys()).collect();
+        let steps = [SETUP.to_string(), LIST.to_string()];
+        let named: BTreeSet<&String> = every
+            .iter()
+            .chain(after.checks.keys())
+            .chain(&steps)
+            .collect();
         memory.passed.retain(|name, _| named.contains(name));
-        for names in [&mut memory.failing, &mut memory.apart, &mut memory.doubt] {
+        for names in [
+            &mut memory.failing,
+            &mut memory.red,
+            &mut memory.apart,
+            &mut memory.doubt,
+        ] {
             names.retain(|name| named.contains(name));
         }
-        memory.passed.insert(SETUP.to_string(), at.clone());
         memory.since = Some(at.clone());
     }
 
@@ -769,10 +867,11 @@ impl AgentMerge {
                     listed(apart.iter().copied())
                 ));
             }
-            note.push_str(&format!(
-                "\n{} (passed)\n",
-                counted(passed, "test or check")
-            ));
+            note.push('\n');
+            // Masthead takes a line that ends so as a test that passed, so nothing is said when none did.
+            if passed > 0 {
+                note.push_str(&format!("{} (passed)\n", counted(passed, "test or check")));
+            }
             for name in of(|outcome| matches!(outcome, Outcome::Flaky)) {
                 note.push_str(&format!(
                     "{} (failed, then passed when run again)\n",
@@ -836,8 +935,7 @@ impl AgentMerge {
             let last = memory
                 .passed
                 .get(SETUP)
-                .and_then(|passed| chain.iter().position(|seen| seen == passed))
-                .unwrap_or(0);
+                .map_or(0, |passed| self.place(chain, passed));
             let mut test = |at: &CommitId, _: &[String]| {
                 let ready = self.runner(at, line);
                 if let Ok(runner) = &ready {
@@ -864,9 +962,11 @@ impl AgentMerge {
             _ => vec![newest.onto.clone(), newest.landed.clone()],
         };
         self.open_red(SETUP, reason, landed.clone(), reds);
-        memory.failing.insert(name);
+        let broke = !memory.failing.contains(SETUP);
+        memory.failing.insert(name.clone());
+        memory.red.insert(name);
         for landing in landings {
-            let ending = if landed[1..].contains(&landing.landed) {
+            let ending = if broke && landed[1..].contains(&landing.landed) {
                 "failed"
             } else {
                 "failing before this landing"
@@ -894,8 +994,13 @@ impl AgentMerge {
     }
 }
 
-/// The jobs of a run: each check whole, each test known to fail alone, those that could not run here before together, and the rest in groups.
-fn jobs(after: &AfterLanding, doubt: &[String], memory: &Memory) -> VecDeque<Job> {
+/// The jobs of a run: each check whole, each test with a standing red and each that could not run here before alone, since each answers for itself, and the rest in groups.
+fn jobs(
+    after: &AfterLanding,
+    doubt: &[String],
+    memory: &Memory,
+    standing: &dyn Fn(&str) -> bool,
+) -> VecDeque<Job> {
     let mut jobs: VecDeque<Job> = after
         .checks
         .iter()
@@ -908,23 +1013,17 @@ fn jobs(after: &AfterLanding, doubt: &[String], memory: &Memory) -> VecDeque<Job
     let Some((_, run)) = &after.tests else {
         return jobs;
     };
-    let mut add = |names: &[String]| {
+    let (alone, together): (Vec<String>, Vec<String>) = doubt
+        .iter()
+        .cloned()
+        .partition(|name| standing(name) || memory.apart.contains(name));
+    for names in alone.chunks(1).chain(together.chunks(after.together)) {
         jobs.push_back(Job {
             command: run.clone(),
             names: names.to_vec(),
             whole: false,
         });
-    };
-    let (failing, others): (Vec<String>, Vec<String>) = doubt
-        .iter()
-        .cloned()
-        .partition(|name| memory.failing.contains(name));
-    let (apart, others): (Vec<String>, Vec<String>) = others
-        .into_iter()
-        .partition(|name| memory.apart.contains(name));
-    failing.chunks(1).for_each(&mut add);
-    apart.chunks(after.together).for_each(&mut add);
-    others.chunks(after.together).for_each(&mut add);
+    }
     jobs
 }
 
@@ -992,6 +1091,43 @@ fn trace(
     }
     trace(chain, last, before, lo, mid, test, origins);
     trace(chain, last, after, mid, hi, test, origins);
+}
+
+/// Where the commands running now are written down, each under its process id.
+fn running(store: &Path) -> PathBuf {
+    store.with_extension("running")
+}
+
+/// Ends each command a stopped server left running, and hands back the folders they ran in, which cannot be used again.
+pub(crate) fn end_left_running(store: &Path) -> Vec<PathBuf> {
+    let mut folders = vec![];
+    for entry in std::fs::read_dir(running(store))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let marker = entry.path();
+        let id = entry.file_name().to_string_lossy().into_owned();
+        let said = std::fs::read_to_string(&marker).unwrap_or_default();
+        if let Some((folder, command)) = said.split_once('\n') {
+            folders.push(PathBuf::from(folder));
+            // Another program can have the same id by now, so only one that still runs this command is ended.
+            let shown = Command::new("ps")
+                .args(["-ww", "-o", "command=", "-p", &id])
+                .output()
+                .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+                .unwrap_or_default();
+            let first = command.lines().next().unwrap_or("");
+            if !first.is_empty() && shown.contains(first) {
+                let _ = Command::new("kill")
+                    .args(["-KILL", "--", &format!("-{id}")])
+                    .stderr(Stdio::null())
+                    .status();
+            }
+        }
+        let _ = std::fs::remove_file(&marker);
+    }
+    folders
 }
 
 /// A file of Landfall's own beside `folder`, so nothing it writes is in the folder.

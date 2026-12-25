@@ -59,6 +59,8 @@ struct Memory {
     passed: BTreeMap<String, CommitId>,
     /// Each test that failed when it last ran.
     failing: BTreeSet<String>,
+    /// The end of what each of those printed.
+    printed: BTreeMap<String, String>,
     /// Each test reported as a red that has not passed since.
     red: BTreeSet<String>,
     /// Each test that could not run on this machine.
@@ -135,7 +137,7 @@ impl Memory {
                 .map(str::to_string)
                 .collect()
         };
-        Memory {
+        let mut memory = Memory {
             since: saved
                 .get("since")
                 .and_then(Value::as_str)
@@ -148,10 +150,26 @@ impl Memory {
                 .filter_map(|(name, at)| Some((name.clone(), CommitId(at.as_str()?.to_string()))))
                 .collect(),
             failing: names("failing"),
+            printed: saved
+                .get("printed")
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+                .filter_map(|(name, text)| Some((name.clone(), text.as_str()?.to_string())))
+                .collect(),
             red: names("red"),
             apart: names("apart"),
             doubt: names("doubt"),
-        }
+        };
+        // One that failed under a Landfall that did not keep what it printed is run once more, so it can be read.
+        let unread: Vec<String> = memory
+            .failing
+            .iter()
+            .filter(|name| !memory.printed.contains_key(*name))
+            .cloned()
+            .collect();
+        memory.doubt.extend(unread);
+        memory
     }
 
     fn save(&self, store: &Path) -> std::io::Result<()> {
@@ -164,6 +182,7 @@ impl Memory {
             "since": self.since.as_ref().map(|at| &at.0),
             "passed": passed,
             "failing": self.failing,
+            "printed": self.printed,
             "red": self.red,
             "apart": self.apart,
             "doubt": self.doubt,
@@ -171,7 +190,30 @@ impl Memory {
         // Written beside and then moved, so a server stopped meanwhile leaves the old one whole.
         let beside = store.join(format!("{SAVED}.new"));
         std::fs::write(&beside, saved.to_string())?;
-        std::fs::rename(beside, store.join(SAVED))
+        std::fs::rename(beside, store.join(SAVED))?;
+        self.write_failing(store)
+    }
+
+    /// Writes what each failing test or check printed where the owner of the server can read it, or takes the file away when none fails.
+    fn write_failing(&self, store: &Path) -> std::io::Result<()> {
+        let at = failing_file(store);
+        if self.printed.is_empty() {
+            return match std::fs::remove_file(at) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            };
+        }
+        let mut text =
+            "What each test or check that fails now printed when it last ran.\n".to_string();
+        for (name, printed) in &self.printed {
+            text.push_str(&format!("\n## {name}\n\n{}\n", printed.trim_end()));
+        }
+        std::fs::write(at, text)
+    }
+
+    /// Forgets what was printed by each test that fails no longer.
+    fn keep_failing_only(&mut self) {
+        self.printed.retain(|name, _| self.failing.contains(name));
     }
 
     fn knows(&self, name: &str) -> bool {
@@ -180,6 +222,11 @@ impl Memory {
             || self.apart.contains(name)
             || self.doubt.contains(name)
     }
+}
+
+/// The file that holds what each failing test or check printed. The log only names it, since what a test prints can hold the content of a user's files.
+fn failing_file(store: &Path) -> PathBuf {
+    store.with_extension("failing.txt")
 }
 
 /// Each test or check that failed when the runners last ran it, by what is remembered in `store`.
@@ -368,6 +415,7 @@ impl AgentMerge {
             reds,
         );
         self.remember(&mut memory, &every, &after, at, &found);
+        memory.keep_failing_only();
         // One that passes again may be taken on again when it next breaks.
         lock(&self.tried).retain(|name, _| memory.failing.contains(name));
         memory.red.extend(reported);
@@ -392,6 +440,12 @@ impl AgentMerge {
             of(|outcome| matches!(outcome, Outcome::NotHere)),
             of(|outcome| matches!(outcome, Outcome::Unfinished)),
         ));
+        if of(|outcome| matches!(outcome, Outcome::Failed(_))) > 0 {
+            (self.say)(&format!(
+                "What each failing test or check printed is in {}.",
+                failing_file(&self.store).display()
+            ));
+        }
         Ok(())
     }
 
@@ -833,9 +887,10 @@ impl AgentMerge {
                     }
                 }
                 // Where it last passed is kept, so a later break is still traced from there.
-                Outcome::Failed(_) => {
+                Outcome::Failed(printed) => {
                     memory.apart.remove(name);
                     memory.failing.insert(name.clone());
+                    memory.printed.insert(name.clone(), printed.clone());
                 }
                 Outcome::NotHere => {
                     memory.failing.remove(name);
@@ -1019,6 +1074,7 @@ impl AgentMerge {
         self.open_red(SETUP, reason, landed.clone(), reds);
         let broke = !memory.failing.contains(SETUP);
         memory.failing.insert(name.clone());
+        memory.printed.insert(name.clone(), reason.to_string());
         memory.red.insert(name);
         for landing in landings {
             let ending = if broke && landed[1..].contains(&landing.landed) {

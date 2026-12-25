@@ -4,6 +4,8 @@
 
 Accepted, December 25, 2026 (LAND-99). Replaces ADR-0034, ADR-0042, ADR-0045, ADR-0046, ADR-0050 and ADR-0053, and revises ADR-0039, ADR-0040 and ADR-0047.
 
+Revised December 25, 2026 (LAND-101): the server raises its own limit on open files when it starts, since macOS gives a background program 256, and what each failing test or check printed is kept in a file beside the store that the log names.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core loses one call, `LandingCheck::combined`, and names no part.

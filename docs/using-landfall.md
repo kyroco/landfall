@@ -184,6 +184,12 @@ its own machine, from the landing itself:
   that sets it.
 - `[after_landing.checks]` names commands that are run whole at every run.
 
+What each failing test or check printed is in `landfall/merge.failing.txt` in
+the clone's git folder, and the log names the file. That is where to look when
+one fails that opened no red, because it already failed when Landfall first ran
+it. What the server runs may have 10,240 files open at once, or as many as the
+machine allows.
+
 A test that runs past the server's `--agent-limit` (10 minutes unless you set
 it) is stopped, and counts as failed. The server starts no database and no other service, and the environment is
 the one its setup line left. Update Landfall wherever agents run `landfall

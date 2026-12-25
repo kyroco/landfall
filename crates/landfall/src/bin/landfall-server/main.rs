@@ -248,7 +248,27 @@ fn git(folder: &Path, args: &[&str], ssh: Option<&str>) -> Result<String, String
     }
 }
 
+/// How many files the server, and each program it runs, may have open at once.
+const OPEN_FILES: libc::rlim_t = 10240;
+
+/// Raises the limit on open files to `OPEN_FILES`, or as near as the machine allows, since macOS starts a background program with 256 and a type check can need thousands.
+fn open_more_files() {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: both calls only read or write `limit`, which outlives them.
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) == 0 && limit.rlim_cur < OPEN_FILES {
+            limit.rlim_cur = OPEN_FILES.min(limit.rlim_max);
+            // A machine that refuses leaves the limit as it was, and the server works as before.
+            libc::setrlimit(libc::RLIMIT_NOFILE, &limit);
+        }
+    }
+}
+
 fn serve(args: &[String]) -> Result<(), String> {
+    open_more_files();
     let place = place(args)?;
     stay_up::retire_old_setup();
     let name = flag(args, "--remote").unwrap_or_else(|| "origin".to_string());

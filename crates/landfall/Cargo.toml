@@ -1,26 +1,31 @@
 [package]
 name = "landfall"
-version = "1.0.0"
-description = "Landfall: a landing service over any git repository, for agents. Two programs: landfall-server keeps the repository, and landfall is the helper beside each agent and the command line for the five requests."
+version.workspace = true
+description = "Lets many AI coding agents land their finished work on one git branch at the same time, and tests it after it lands."
+readme = "../../README.md"
+documentation = "https://github.com/kyroco/landfall/blob/main/docs/using-landfall.md"
+keywords = ["git", "agents", "merge", "claude", "merge-queue"]
+categories = ["command-line-utilities", "development-tools"]
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+exclude.workspace = true
 
 [dependencies]
 # init names the checks file as the checks part does.
-landfall-checks = { path = "../checks" }
-landfall-core = { path = "../core" }
-landfall-door = { path = "../door" }
-landfall-git = { path = "../git" }
+landfall-checks.workspace = true
+landfall-core.workspace = true
+landfall-door.workspace = true
+landfall-git.workspace = true
 # The agent's side opens the kept results with the results part, as the server does.
-landfall-results = { path = "../results" }
+landfall-results.workspace = true
 # The server's parts; the landfall program links none of them.
 # The merge part starts a Claude Code merge agent on a text clash, when one can start here.
-landfall-merge = { path = "../merge" }
-landfall-news = { path = "../news" }
-landfall-work = { path = "../work" }
+landfall-merge.workspace = true
+landfall-news.workspace = true
+landfall-work.workspace = true
 # The helper's part that gives each agent its folder.
-landfall-folder = { path = "../folder" }
+landfall-folder.workspace = true
 # The server raises how many files it, and what it runs, may open at once.
 libc = "0.2"
 

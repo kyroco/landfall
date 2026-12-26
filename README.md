@@ -1,7 +1,7 @@
 # Landfall
 
 [![Latest release](https://img.shields.io/github/v/release/kyroco/landfall?label=release)](https://github.com/kyroco/landfall/releases/latest)
-[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](https://github.com/kyroco/landfall/blob/main/LICENSE)
 
 Landfall sits on top of git, between your AI coding agents and your
 repository, so that many agents can land their finished work on the same
@@ -51,7 +51,7 @@ it landed 292 pieces of work for us across four repositories, and more than
 95% of them were on the shared branch within five seconds of reaching the
 server, with the tests running afterwards.
 
-![Agents push their finished work to GitHub. The Landfall server on your computer merges each piece into the shared branch within seconds, starts a Claude agent when two pieces of work conflict, and runs your tests after each landing.](docs/how-landfall-works.svg)
+![Agents push their finished work to GitHub. The Landfall server on your computer merges each piece into the shared branch within seconds, starts a Claude agent when two pieces of work conflict, and runs your tests after each landing.](https://raw.githubusercontent.com/kyroco/landfall/main/docs/how-landfall-works.svg)
 
 ## Getting started
 
@@ -149,7 +149,7 @@ tests = "cargo test --workspace --locked"
 
 If your tests take a long time, you can have each run cover only the ones that
 the new work might have broken, and the guide explains
-[how to set that up](docs/using-landfall.md#what-runs-after-a-landing).
+[how to set that up](https://github.com/kyroco/landfall/blob/main/docs/using-landfall.md#what-runs-after-a-landing).
 Landfall doesn't start a database, so keep the tests that need one in a full
 test run of your own.
 
@@ -186,7 +186,7 @@ tests, and the Claude agents that Landfall starts, run on your computer and
 are signed in as you. Please use Landfall on repositories where you trust
 everyone who can push. If you want the server to be the only way onto the
 shared branch, you can
-[give it a key of its own](docs/using-landfall.md#giving-the-server-its-own-key).
+[give it a key of its own](https://github.com/kyroco/landfall/blob/main/docs/using-landfall.md#giving-the-server-its-own-key).
 
 ## Instructions for your agents
 
@@ -242,10 +242,10 @@ is a good place to start.
 
 ## Learn more
 
-The [guide](docs/using-landfall.md) covers every command and setting, what each
+The [guide](https://github.com/kyroco/landfall/blob/main/docs/using-landfall.md) covers every command and setting, what each
 machine needs, and how to build Landfall from source. If you want to know how
-Landfall is put together, read about [its design](docs/architecture.md) and
-[the decisions behind it](docs/adr). What changed in each version is on the
+Landfall is put together, read about [its design](https://github.com/kyroco/landfall/blob/main/docs/architecture.md) and
+[the decisions behind it](https://github.com/kyroco/landfall/tree/main/docs/adr). What changed in each version is on the
 [releases page](https://github.com/kyroco/landfall/releases).
 
 If something doesn't work the way this page says it does, please
@@ -254,5 +254,5 @@ happened.
 
 ## License
 
-Landfall is open source under the [Apache 2.0 license](LICENSE), and it is made
+Landfall is open source under the [Apache 2.0 license](https://github.com/kyroco/landfall/blob/main/LICENSE), and it is made
 by [Kyroco](https://kyroco.ai).

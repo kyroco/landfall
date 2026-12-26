@@ -1,13 +1,14 @@
 [package]
 name = "landfall-results"
-version = "0.1.0"
-description = "Landfall's results part: keeps the result of each check by the check and its exact inputs, in one SQLite file."
+version.workspace = true
+description = "An internal part of Landfall: the result of each check, kept by the check and exactly what it read."
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+exclude.workspace = true
 
 [dependencies]
-landfall-core = { path = "../core" }
+landfall-core.workspace = true
 # SQLite is built in, so installing Landfall needs no SQLite on the machine.
 rusqlite = { version = "0.44", features = ["bundled"] }
 sha2 = "0.10"

@@ -6,8 +6,11 @@
   ],
   "documents": [
     "docs/*",
+    "CHANGELOG.md",
     "CLAUDE.md",
+    "CONTRIBUTING.md",
     "LICENSE",
-    "README.md"
+    "README.md",
+    "SECURITY.md"
   ]
 }

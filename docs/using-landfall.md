@@ -325,6 +325,6 @@ builds everything and runs every test. Landfall is built for Linux x86_64
 and Mac arm64. The shape of the code is in `docs/architecture.md`, and its
 decisions are in `docs/adr`.
 
-A release is made by pushing a tag `v<version>` that matches the version in
-`crates/landfall/Cargo.toml`. The release workflow builds and tests on both
-machines and publishes the programs it tested.
+[CONTRIBUTING.md](../CONTRIBUTING.md) says how a release is made. The release
+workflow builds and tests on both machines and publishes the programs it
+tested.

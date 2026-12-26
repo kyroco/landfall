@@ -1,12 +1,13 @@
 [package]
 name = "landfall-merge"
-version = "0.1.0"
-description = "Landfall's merge part: combines work that clashes as text with a merge agent, and checks what landed with runners."
+version.workspace = true
+description = "An internal part of Landfall: combining work that conflicts, and testing what landed."
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+exclude.workspace = true
 
 [dependencies]
-landfall-core = { path = "../core" }
+landfall-core.workspace = true
 serde_json = "1"
 toml = "0.9"

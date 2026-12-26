@@ -91,6 +91,8 @@ pub fn ready(program: &str) -> Result<(), String> {
 pub struct AgentMerge {
     program: String,
     store: PathBuf,
+    /// Where the built copies are kept.
+    built: PathBuf,
     git: Arc<dyn GitWork>,
     say: fn(&str),
     /// How long one agent may run before it is asked to stop.
@@ -173,8 +175,14 @@ struct Lead {
 }
 
 impl AgentMerge {
-    /// The merge part that runs `program`, keeps its git folder at `store`, and says each step with `say`.
-    pub fn new(program: String, store: PathBuf, git: Arc<dyn GitWork>, say: fn(&str)) -> Self {
+    /// The merge part that runs `program`, keeps its git folder at `store` and its built copies in `built`, which is outside any .git folder, and says each step with `say`.
+    pub fn new(
+        program: String,
+        store: PathBuf,
+        built: PathBuf,
+        git: Arc<dyn GitWork>,
+        say: fn(&str),
+    ) -> Self {
         AgentMerge {
             program,
             git,
@@ -183,12 +191,13 @@ impl AgentMerge {
             bringing: Mutex::default(),
             open: Mutex::default(),
             setup: Mutex::default(),
-            copies: Mutex::new(Self::kept_copies(&store)),
+            copies: Mutex::new(Self::kept_copies(&store, &built)),
             waiting: Mutex::default(),
             running: Mutex::default(),
             started: Mutex::default(),
             tried: Mutex::default(),
             store,
+            built,
         }
     }
 
@@ -324,21 +333,9 @@ impl AgentMerge {
         tried
     }
 
-    /// Sets up the folder with every side of the merge, runs the agent in it, and commits what it made.
+    /// Sets up the folder, merges the work into it, runs the agent in it, and commits what it made.
     fn merge_in(&self, folder: &Path, lead: &mut Lead, line: &str) -> Result<CommitId, Attempt> {
-        // Git exits non-zero when the merge leaves conflict markers, which the agent is there to fix, so its status is not read.
-        git_raw(
-            folder_git(folder),
-            &[
-                "merge",
-                "-q",
-                "--no-ff",
-                "--no-commit",
-                &lead.works[0].work.0,
-            ],
-            None,
-        )
-        .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))?;
+        // The setup builds the shared branch before the work is merged in, since nothing builds with conflict markers in it.
         let env = setup::run_setup(folder, line, self.limit)?;
         // What the setup wrote is kept out of the merge's commit, since only the agent's combining lands.
         let made = git_run(
@@ -354,6 +351,27 @@ impl AgentMerge {
             .collect();
         std::fs::write(&kept_out, anchored)
             .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))?;
+        // Git exits non-zero when the merge leaves conflict markers, which the agent is there to fix, so its status is not read.
+        let _ = git_raw(
+            folder_git(folder),
+            &[
+                "merge",
+                "-q",
+                "--no-ff",
+                "--no-commit",
+                &lead.works[0].work.0,
+            ],
+            None,
+        );
+        // Git merges nothing at all over a file the setup wrote, and landing that would lose the work.
+        git_run(
+            folder_git(folder),
+            &["rev-parse", "--verify", "-q", "MERGE_HEAD"],
+            None,
+        )
+        .map_err(|_| {
+            Attempt::Failed("git could not merge the work over what its setup wrote".to_string())
+        })?;
         let first = &lead.works[0];
         let agent = first.agent.0.clone();
         let landed = history(folder, &format!("{}..{}", first.work.0, lead.onto.0))?;
@@ -366,6 +384,11 @@ impl AgentMerge {
              What each landing you combine with says it did and why:\n{landed}\n\n\
              What the work being handed in says it did and why:\n{handed}\n",
         );
+        if !line.is_empty() {
+            prompt.push_str(&format!(
+                "\nThis folder was made ready with `{line}` before the work was merged in. When the work changes what that needs, such as a dependency, run it again once no conflict marker is left.\n"
+            ));
+        }
         for other in &lead.works[1..] {
             let paragraph = self.paragraph(folder, &lead.onto, other)?;
             prompt.push('\n');

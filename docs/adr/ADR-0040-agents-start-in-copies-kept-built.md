@@ -8,6 +8,8 @@ Revised December 19, 2026 by ADR-0045: a check agent waits its turn for the kept
 
 Revised December 25, 2026 by ADR-0055 (LAND-99): runners take the check agent's place, and the setup starts nothing for the tests.
 
+Revised December 25, 2026 by ADR-0057 (LAND-102): the copies are kept in `~/.landfall/copies`, outside `.git`.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core is not touched.

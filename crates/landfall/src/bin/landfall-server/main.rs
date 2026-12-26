@@ -208,6 +208,43 @@ impl Place {
     pub(crate) fn data(&self) -> &Path {
         &self.data
     }
+
+    /// The clone's folder name, with every character a path or a launch agent's name could trip over made a dash.
+    pub(crate) fn name(&self) -> String {
+        self.folder()
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || "-_.".contains(c) {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect()
+    }
+}
+
+/// Where the built copies of this clone's repository are kept: in the owner's home folder, since Claude Code lets no agent change a file anywhere under a .git folder.
+fn built_copies(place: &Place) -> Result<PathBuf, String> {
+    let home = std::env::var_os("HOME").ok_or(
+        "HOME is not set, so Landfall has nowhere to keep its built copies of the repository.",
+    )?;
+    let data = std::fs::canonicalize(&place.data).unwrap_or_else(|_| place.data.clone());
+    // Two clones can have folders of the same name, so the whole path is hashed too (FNV-1a, which every version of Landfall works out alike).
+    let hash = data
+        .as_os_str()
+        .as_encoded_bytes()
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+    let name = place.name();
+    Ok(PathBuf::from(home)
+        .join(".landfall/copies")
+        .join(format!("{name}-{hash:016x}")))
 }
 
 fn place(args: &[String]) -> Result<Place, String> {
@@ -360,6 +397,7 @@ fn serve(args: &[String]) -> Result<(), String> {
         let agent = landfall_merge::AgentMerge::new(
             "claude".to_string(),
             data.join("merge.git"),
+            built_copies(&place)?,
             git.clone(),
             landfall_door::remote::say,
         );

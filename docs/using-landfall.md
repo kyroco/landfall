@@ -172,6 +172,8 @@ its own machine, from the landing itself:
   failed. When some fail and others cannot run, either answer will do: the
   server splits the group until it knows each by name.
 - `runners` is how many work at once, each in a built folder of its own (2).
+  Landfall keeps the built folders in `~/.landfall/copies`, in a folder named
+  after your clone. If you delete the clone, delete that folder too.
 - `together` is how many tests one command is given (50).
 - `helpers` turns on fixing (ADR-0056). When a check ends and there are open
   reds nobody holds whose test the runners saw fail, the server claims them as `Landfall's supervising agent`

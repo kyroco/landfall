@@ -8,6 +8,8 @@ Revised December 18, 2026 by ADR-0040: the line is learned or checked when the s
 
 Revised December 25, 2026 by ADR-0055 (LAND-99): runners take the check agent's place, and the setup starts nothing for the tests.
 
+Revised December 25, 2026 by ADR-0057 (LAND-102): a merge agent's folder is set up before the work is merged in.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core is not touched.

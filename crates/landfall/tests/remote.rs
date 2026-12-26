@@ -144,6 +144,8 @@ impl Remote {
             ])
             .args(flags)
             .current_dir(&self.server)
+            // A home of its own, so no built copy is kept in the home of whoever runs the tests.
+            .env("HOME", self.place.join("home"))
             .envs(envs.iter().copied())
             .env("PATH", &path)
             .stdin(Stdio::null())
@@ -1627,11 +1629,11 @@ fn a_merge_agent_or_a_run_starts_in_a_copy_already_built(format: &str) {
          printf 'one\\nTWELVE\\nthree\\n' > a.txt\n\
          echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{\"tests_run\":[]},\"usage\":{}}'",
     );
-    // The setup line builds only in a copy not built yet, into a folder git ignores, and counts each build; once landfall.toml changes, the repository needs no setup.
+    // The setup line builds only in a copy not built yet, into a folder git ignores, and counts each build; as a compiler does, it fails on a file with conflict markers. Once landfall.toml changes, the repository needs no setup.
     fs::write(
         remote.place.join("setup-answers"),
         format!(
-            "{{\"setup\":\"mkdir built 2>/dev/null && echo built >> '{}'; export SET_UP_BY=setup\",\"read\":[\"landfall.toml\"]}}\n\
+            "{{\"setup\":\"if grep -q '^<<<<<<<' a.txt; then echo markers; exit 3; fi; mkdir built 2>/dev/null && echo built >> '{}'; echo made > made.txt; export SET_UP_BY=setup\",\"read\":[\"landfall.toml\"]}}\n\
              {{\"setup\":\"\",\"read\":[\"landfall.toml\"]}}\n",
             builds.display()
         ),
@@ -1669,6 +1671,10 @@ fn a_merge_agent_or_a_run_starts_in_a_copy_already_built(format: &str) {
     let first = git(&remote.github, &["rev-parse", "main"]);
     git(&remote.github, &["tag", "old-tag", "main"]);
 
+    // LAND-102: a Landfall before 1.0.0-rc7 kept its copies inside .git, and none is left there.
+    let old_copies = remote.server.join(".git/landfall/merge.copies");
+    fs::create_dir_all(old_copies.join("copy-1-0/built")).unwrap();
+
     // LAND-56 S1: the server makes a copy ready when it starts, and the first run starts in it without building first.
     remote.start();
     polled(&server_log, "a copy was made ready at start", || {
@@ -1702,6 +1708,33 @@ fn a_merge_agent_or_a_run_starts_in_a_copy_already_built(format: &str) {
     assert_eq!(rows[3][4], "setup");
     assert_eq!(rows[4][1], combined);
     assert_eq!(built(), 1, "{rows:?}");
+    // LAND-102: Claude Code refuses to change a file anywhere under a .git folder, so no agent starts in one.
+    assert!(!old_copies.exists());
+    assert!(
+        rows.iter().all(|row| !row[0].contains("/.git/")),
+        "{rows:?}"
+    );
+    // What the setup wrote in the agent's folder is not in the landing.
+    let held = git(&remote.github, &["ls-tree", "--name-only", &combined]);
+    assert!(!held.contains("made.txt"), "{held}");
+
+    // LAND-102: work git cannot merge over a file the setup wrote is handed back, and never lands without its changes.
+    let thirteen = remote.agent("claude/thirteen");
+    land(
+        &remote,
+        "claude/fourteen",
+        "a.txt",
+        "one\nFOURTEEN\nthree\n",
+    );
+    fs::write(thirteen.join("made.txt"), "the agent's own\n").unwrap();
+    change(&thirteen, "a.txt", "one\nTHIRTEEN\nthree\n");
+    match remote.answer(
+        "claude/thirteen",
+        &hand_in(&thirteen, "claude/thirteen", vec![]),
+    ) {
+        Told::Refused { why } => assert!(why.contains("git could not merge"), "{why}"),
+        other => panic!("not refused: {other:?}"),
+    }
 
     // LAND-56 S4: the repository now needs no setup, so after a restart a run starts in a plain folder, and no built copy is left on the disk.
     land(
@@ -1716,11 +1749,11 @@ fn a_merge_agent_or_a_run_starts_in_a_copy_already_built(format: &str) {
     git(&remote.github, &["tag", "new-tag", "main"]);
     remote.start();
     land(&remote, "claude/nine", "nine.txt", "nine\n");
-    let rows = noted(7);
-    assert!(rows[6][0].contains("landfall-check-"), "{rows:?}");
-    assert_eq!(rows[6][2..], [first, later], "{rows:?}");
-    let copies = remote.server.join(".git/landfall/merge.copies");
-    let left = fs::read_dir(&copies).map(|dir| dir.count()).unwrap_or(0);
+    let rows = noted(8);
+    assert!(rows[7][0].contains("landfall-check-"), "{rows:?}");
+    assert_eq!(rows[7][2..], [first, later], "{rows:?}");
+    let copies = Path::new(&rows[0][0]).parent().unwrap();
+    let left = fs::read_dir(copies).map(|dir| dir.count()).unwrap_or(0);
     assert_eq!(left, 0, "{rows:?}");
 }
 

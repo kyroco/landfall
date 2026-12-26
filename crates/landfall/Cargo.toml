@@ -21,6 +21,8 @@ landfall-news = { path = "../news" }
 landfall-work = { path = "../work" }
 # The helper's part that gives each agent its folder.
 landfall-folder = { path = "../folder" }
+# The server raises how many files it, and what it runs, may open at once.
+libc = "0.2"
 
 [dev-dependencies]
 # The tests lay out a release with its SHA256SUMS, as the release workflow does.

@@ -134,8 +134,14 @@ impl Remote {
             .append(true)
             .open(self.place.join("server.log"))
             .unwrap();
-        let serving = Command::new(SERVER)
-            .arg("start")
+        // With few files open at once, as macOS starts a program in the background.
+        let serving = Command::new("sh")
+            .args([
+                "-c",
+                "ulimit -S -n 256; exec \"$0\" \"$@\"",
+                SERVER,
+                "start",
+            ])
             .args(flags)
             .current_dir(&self.server)
             .envs(envs.iter().copied())
@@ -1857,7 +1863,7 @@ fn a_command_past_its_limit_is_asked_to_stop_and_cleans_up_first(format: &str) {
     let cleaned = remote.place.join("cleaned");
     // LAND-76 S1: t-hang.sh, once it hangs, cleans up in its folder when it is asked to stop, as a test script that takes down what it started does.
     let hang = format!(
-        "trap 'sleep 1; [ -f a.txt ] && pwd > {}; kill $holder; exit 143' TERM\nsleep 30 & holder=$!\nwait $holder\n",
+        "echo got this far\ntrap 'sleep 1; [ -f a.txt ] && pwd > {}; kill $holder; exit 143' TERM\nsleep 30 & holder=$!\nwait $holder\n",
         cleaned.display()
     );
     remote.with_tests(&[
@@ -1892,7 +1898,10 @@ fn a_command_past_its_limit_is_asked_to_stop_and_cleans_up_first(format: &str) {
         "claude/second",
         &[
             ("t-hang.sh", &hang),
-            ("t-late.sh", "echo late broke; exit 1\n"),
+            (
+                "t-late.sh",
+                "head -c 100000 /dev/zero | tr '\\0' x; echo; echo late broke; exit 1\n",
+            ),
         ],
     );
     assert!(note.contains("1 test or check (passed)"), "{note}");
@@ -1904,9 +1913,21 @@ fn a_command_past_its_limit_is_asked_to_stop_and_cleans_up_first(format: &str) {
     for red in &reds {
         assert_eq!(red["landings"], serde_json::json!([first, second]), "{red}");
     }
+    // Of a test that prints a lot, only the end is kept.
     assert!(
-        reds.iter()
-            .any(|red| red["printed"] == "It ran past 2 seconds and was stopped."),
+        reds.iter().any(|red| {
+            let printed = red["printed"].as_str().unwrap();
+            printed.ends_with("x\nlate broke\n") && printed.len() == 16 * 1024
+        }),
+        "{reds:?}"
+    );
+    // What it printed before it was stopped is kept, with why it was stopped at the end.
+    assert!(
+        reds.iter().any(|red| {
+            let printed = red["printed"].as_str().unwrap();
+            printed.starts_with("got this far\n")
+                && printed.ends_with("\nIt ran past 2 seconds and was stopped.")
+        }),
         "{reds:?}"
     );
     // The note is written after the folder is taken away, so it is gone now.
@@ -1933,6 +1954,78 @@ fn landings_are_cleared_by_runners_sha1() {
 #[test]
 fn landings_are_cleared_by_runners_sha256() {
     landings_are_cleared_by_runners("sha256");
+}
+
+fn a_check_that_already_failed_can_be_read(format: &str) {
+    let mut remote = Remote::new(format);
+    remote.with_tests(&[
+        (
+            "landfall.toml",
+            "[after_landing.checks]\nfiles = '[ \"$(ulimit -n)\" -ge 5000 ]'\nold = \"sh old.sh\"\n",
+        ),
+        ("old.sh", "echo the words it printed; exit 1\n"),
+    ]);
+    remote.merge_agent("exit 1");
+    remote.start();
+    let server_log = remote.place.join("server.log");
+    let github = remote.github.clone();
+    let land = |remote: &Remote, name: &str, file: &str, text: &str| {
+        let folder = remote.agent(name);
+        change(&folder, file, text);
+        let commit = landed(remote.answer(name, &hand_in(&folder, name, vec![])));
+        polled(&server_log, "the landing got its note", || {
+            note_on(&github, &commit)
+        })
+    };
+
+    // LAND-101 S1: a server started with room for 256 open files gives what it runs room for thousands.
+    let note = land(&remote, "claude/one", "one.txt", "one\n");
+    assert!(note.contains("1 test or check (passed)"), "{note}");
+    // S2: a check that failed before Landfall first ran it opens no red, and what it printed is in the file the log names, never in the log.
+    assert!(note.contains("old (failing before this landing)"), "{note}");
+    assert!(reds_on(&remote).is_empty());
+    let kept = remote.server.join(".git/landfall/merge.failing.txt");
+    polled(&server_log, "the log says where to read it", || {
+        fs::read_to_string(&server_log)
+            .unwrap()
+            .contains("merge.failing.txt")
+            .then_some(())
+    });
+    let text = fs::read_to_string(&kept).unwrap();
+    assert!(text.contains("## old\n\nthe words it printed\n"), "{text}");
+    let log = fs::read_to_string(&server_log).unwrap();
+    assert!(!log.contains("the words it printed"), "{log}");
+    // At a later run too, neither a check that never passed nor one named for the first time blames the landing.
+    let note = land(
+        &remote,
+        "claude/names-another",
+        "landfall.toml",
+        "[after_landing.checks]\nold = \"sh old.sh\"\nolder = \"sh old.sh; exit 1\"\n",
+    );
+    for check in ["old", "older"] {
+        let line = format!("{check} (failing before this landing)");
+        assert!(note.contains(&line), "{note}");
+    }
+    assert!(reds_on(&remote).is_empty());
+    // Once nothing fails, there is nothing to read.
+    land(
+        &remote,
+        "claude/mends",
+        "landfall.toml",
+        "[after_landing.checks]\nold = \"exit 0\"\n",
+    );
+    assert!(!kept.exists());
+    remote.stop();
+}
+
+#[test]
+fn a_check_that_already_failed_can_be_read_sha1() {
+    a_check_that_already_failed_can_be_read("sha1");
+}
+
+#[test]
+fn a_check_that_already_failed_can_be_read_sha256() {
+    a_check_that_already_failed_can_be_read("sha256");
 }
 
 fn what_nobody_took_on_is_fixed_by_one_supervising_agent(format: &str) {

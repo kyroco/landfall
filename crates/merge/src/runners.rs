@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -17,7 +18,7 @@ use serde_json::{Value, json};
 
 use super::settings::{self, AfterLanding};
 use super::{
-    AgentMerge, Attempt, GRACE, POLL, folder_git, git_run, git_text, last_bytes, lock, setup,
+    AgentMerge, Attempt, GRACE, KEPT, POLL, folder_git, git_run, git_text, last_bytes, lock, setup,
     store_git,
 };
 
@@ -59,6 +60,8 @@ struct Memory {
     passed: BTreeMap<String, CommitId>,
     /// Each test that failed when it last ran.
     failing: BTreeSet<String>,
+    /// The end of what each of those printed.
+    printed: BTreeMap<String, String>,
     /// Each test reported as a red that has not passed since.
     red: BTreeSet<String>,
     /// Each test that could not run on this machine.
@@ -91,8 +94,8 @@ enum Ended {
     Passed,
     Failed(String),
     NotHere,
-    /// It ran past the limit and was stopped.
-    RanOut,
+    /// It ran past the limit and was stopped, with the end of what it printed by then.
+    RanOut(String),
 }
 
 /// One thing for a runner to do: a check run whole, or a group of tests given to the run command.
@@ -135,7 +138,7 @@ impl Memory {
                 .map(str::to_string)
                 .collect()
         };
-        Memory {
+        let mut memory = Memory {
             since: saved
                 .get("since")
                 .and_then(Value::as_str)
@@ -148,10 +151,26 @@ impl Memory {
                 .filter_map(|(name, at)| Some((name.clone(), CommitId(at.as_str()?.to_string()))))
                 .collect(),
             failing: names("failing"),
+            printed: saved
+                .get("printed")
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+                .filter_map(|(name, text)| Some((name.clone(), text.as_str()?.to_string())))
+                .collect(),
             red: names("red"),
             apart: names("apart"),
             doubt: names("doubt"),
-        }
+        };
+        // One that failed under a Landfall that did not keep what it printed is run once more, so it can be read.
+        let unread: Vec<String> = memory
+            .failing
+            .iter()
+            .filter(|name| !memory.printed.contains_key(*name))
+            .cloned()
+            .collect();
+        memory.doubt.extend(unread);
+        memory
     }
 
     fn save(&self, store: &Path) -> std::io::Result<()> {
@@ -164,6 +183,7 @@ impl Memory {
             "since": self.since.as_ref().map(|at| &at.0),
             "passed": passed,
             "failing": self.failing,
+            "printed": self.printed,
             "red": self.red,
             "apart": self.apart,
             "doubt": self.doubt,
@@ -171,7 +191,30 @@ impl Memory {
         // Written beside and then moved, so a server stopped meanwhile leaves the old one whole.
         let beside = store.join(format!("{SAVED}.new"));
         std::fs::write(&beside, saved.to_string())?;
-        std::fs::rename(beside, store.join(SAVED))
+        std::fs::rename(beside, store.join(SAVED))?;
+        self.write_failing(store)
+    }
+
+    /// Writes what each failing test or check printed where the owner of the server can read it, or takes the file away when none fails.
+    fn write_failing(&self, store: &Path) -> std::io::Result<()> {
+        let at = failing_file(store);
+        if self.printed.is_empty() {
+            return match std::fs::remove_file(at) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            };
+        }
+        let mut text =
+            "What each test or check that fails now printed when it last ran.\n".to_string();
+        for (name, printed) in &self.printed {
+            text.push_str(&format!("\n## {name}\n\n{}\n", printed.trim_end()));
+        }
+        std::fs::write(at, text)
+    }
+
+    /// Forgets what was printed by each test that fails no longer.
+    fn keep_failing_only(&mut self) {
+        self.printed.retain(|name, _| self.failing.contains(name));
     }
 
     fn knows(&self, name: &str) -> bool {
@@ -180,6 +223,11 @@ impl Memory {
             || self.apart.contains(name)
             || self.doubt.contains(name)
     }
+}
+
+/// The file that holds what each failing test or check printed. The log only names it, since what a test prints can hold the content of a user's files.
+fn failing_file(store: &Path) -> PathBuf {
+    store.with_extension("failing.txt")
 }
 
 /// Each test or check that failed when the runners last ran it, by what is remembered in `store`.
@@ -296,6 +344,8 @@ impl AgentMerge {
         for name in failed {
             let origin = match (&since, memory.passed.get(&name)) {
                 _ if standing(&name) => Origin::Before,
+                // It failed at its last run too, and never passed here, so no landing since is asked about.
+                (_, None) if memory.failing.contains(&name) => Origin::Before,
                 // The first run blames nobody, and neither is a check named for the first time a landing's break.
                 (None, None) => Origin::Before,
                 (Some(since), None) if every.contains(&name) && !memory.knows(&name) => {
@@ -368,6 +418,7 @@ impl AgentMerge {
             reds,
         );
         self.remember(&mut memory, &every, &after, at, &found);
+        memory.keep_failing_only();
         // One that passes again may be taken on again when it next breaks.
         lock(&self.tried).retain(|name, _| memory.failing.contains(name));
         memory.red.extend(reported);
@@ -392,6 +443,12 @@ impl AgentMerge {
             of(|outcome| matches!(outcome, Outcome::NotHere)),
             of(|outcome| matches!(outcome, Outcome::Unfinished)),
         ));
+        if of(|outcome| matches!(outcome, Outcome::Failed(_))) > 0 {
+            (self.say)(&format!(
+                "What each failing test or check printed is in {}.",
+                failing_file(&self.store).display()
+            ));
+        }
         Ok(())
     }
 
@@ -470,7 +527,7 @@ impl AgentMerge {
             match ended {
                 Ended::Passed => {}
                 Ended::Failed(printed) => return Err(printed),
-                Ended::NotHere | Ended::RanOut => {
+                Ended::NotHere | Ended::RanOut(_) => {
                     return Err("the list command gave no answer".to_string());
                 }
             }
@@ -571,15 +628,20 @@ impl AgentMerge {
                 Ended::Failed(printed) => Outcome::Failed(printed),
                 Ended::NotHere => Outcome::NotHere,
                 // A test that never ends is as broken as one that fails, and waiting for it twice helps nobody.
-                Ended::RanOut => Outcome::Failed(format!(
-                    "It ran past {} seconds and was stopped.",
-                    self.limit.as_secs()
-                )),
+                Ended::RanOut(printed) => Outcome::Failed(
+                    format!(
+                        "{}\nIt ran past {} seconds and was stopped.",
+                        printed.trim_end(),
+                        self.limit.as_secs()
+                    )
+                    .trim_start()
+                    .to_string(),
+                ),
             };
             found.outcomes.insert(name.clone(), outcome);
             return;
         }
-        if matches!(ended, Ended::RanOut) {
+        if matches!(ended, Ended::RanOut(_)) {
             // One of them never ends. Each is run alone, so the limit is waited for once more and not once for each half.
             for name in names {
                 self.sort_out(runner, job, std::slice::from_ref(name), left, found);
@@ -646,6 +708,10 @@ impl AgentMerge {
         };
         // Said on disk while it runs, so a server that starts after this one was stopped can end it.
         let marker = mark_running(&self.store, &runner.folder, child.id());
+        let printed = || {
+            let end = end_of(file).unwrap_or_default();
+            last_bytes(&String::from_utf8_lossy(&end)).to_string()
+        };
         let started = Instant::now();
         let status = loop {
             match child.try_wait() {
@@ -655,7 +721,7 @@ impl AgentMerge {
                     stop_group(&mut child);
                     let _ = std::fs::remove_file(&marker);
                     runner.clean = false;
-                    return Ended::RanOut;
+                    return Ended::RanOut(printed());
                 }
             }
         };
@@ -663,10 +729,7 @@ impl AgentMerge {
         match status.code() {
             Some(0) => Ended::Passed,
             Some(NOT_HERE) => Ended::NotHere,
-            _ => {
-                let printed = std::fs::read(file).unwrap_or_default();
-                Ended::Failed(last_bytes(&String::from_utf8_lossy(&printed)).to_string())
-            }
+            _ => Ended::Failed(printed()),
         }
     }
 
@@ -706,7 +769,7 @@ impl AgentMerge {
     ) -> Vec<Option<bool>> {
         let answer = |ended: Ended| match ended {
             Ended::Passed => Some(true),
-            Ended::Failed(_) | Ended::RanOut => Some(false),
+            Ended::Failed(_) | Ended::RanOut(_) => Some(false),
             Ended::NotHere => None,
         };
         let job_of = |name: &String| match (after.checks.get(name), &after.tests) {
@@ -833,9 +896,10 @@ impl AgentMerge {
                     }
                 }
                 // Where it last passed is kept, so a later break is still traced from there.
-                Outcome::Failed(_) => {
+                Outcome::Failed(printed) => {
                     memory.apart.remove(name);
                     memory.failing.insert(name.clone());
+                    memory.printed.insert(name.clone(), printed.clone());
                 }
                 Outcome::NotHere => {
                     memory.failing.remove(name);
@@ -1019,6 +1083,7 @@ impl AgentMerge {
         self.open_red(SETUP, reason, landed.clone(), reds);
         let broke = !memory.failing.contains(SETUP);
         memory.failing.insert(name.clone());
+        memory.printed.insert(name.clone(), reason.to_string());
         memory.red.insert(name);
         for landing in landings {
             let ending = if broke && landed[1..].contains(&landing.landed) {
@@ -1188,6 +1253,16 @@ pub fn end_left_running(store: &Path) {
         }
         let _ = std::fs::remove_file(entry.path());
     }
+}
+
+/// The last bytes of `file`, and no more of it than is kept, since a test stuck in a loop can print until it is stopped.
+fn end_of(file: &Path) -> std::io::Result<Vec<u8>> {
+    let mut file = File::open(file)?;
+    let from = file.metadata()?.len().saturating_sub(KEPT as u64);
+    file.seek(SeekFrom::Start(from))?;
+    let mut end = vec![];
+    file.take(KEPT as u64).read_to_end(&mut end)?;
+    Ok(end)
 }
 
 /// A file of Landfall's own beside `folder`, so nothing it writes is in the folder.

@@ -836,6 +836,9 @@ impl LandingCheck for NoAgent {
     }
 }
 
+/// How much of the end of what a program printed is kept, in bytes.
+const KEPT: usize = 16 * 1024;
+
 /// How many times a check may have started on a landing before the server stops running it again.
 const TRIES: u32 = 2;
 
@@ -1037,7 +1040,6 @@ fn tests_of(answer: &Value) -> Vec<Ran> {
 
 /// The server keeps only the end of what a failed test printed, so only the last 16 KiB is sent.
 fn last_bytes(text: &str) -> &str {
-    const KEPT: usize = 16 * 1024;
     let mut start = text.len().saturating_sub(KEPT);
     while !text.is_char_boundary(start) {
         start += 1;

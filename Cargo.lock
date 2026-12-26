@@ -1490,7 +1490,7 @@ dependencies = [
 
 [[package]]
 name = "landfall"
-version = "1.0.0-rc7"
+version = "1.0.0"
 dependencies = [
  "landfall-checks",
  "landfall-core",

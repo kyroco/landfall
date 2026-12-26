@@ -1,5 +1,6 @@
 # Release: when a version tag is pushed, builds Landfall once on each machine we
-# ship to, runs every test on that very build, and publishes those files.
+# ship to, runs every test on that very build, and publishes those files. Then it
+# publishes the packages on crates.io, once that is turned on.
 name: Release
 
 on:
@@ -30,8 +31,8 @@ jobs:
           git checkout --quiet --detach FETCH_HEAD
       - name: The tag names the version the programs print
         run: |
-          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/landfall/Cargo.toml)"
-          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "The tag $GITHUB_REF_NAME does not match version $version in crates/landfall/Cargo.toml."; exit 1; }
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)"
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "The tag $GITHUB_REF_NAME does not match version $version in Cargo.toml."; exit 1; }
       # In release mode, so the programs the tests run are the very files shipped below.
       - run: cargo test --workspace --locked --release
       - name: Name the tested programs for this machine
@@ -67,3 +68,26 @@ jobs:
             --title "Landfall $GITHUB_REF_NAME" \
             --notes "Install: curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh" \
             landfall-* install.sh SHA256SUMS
+
+  # Off until the repository variable PUBLISH_TO_CRATES_IO is yes. crates.io lets a workflow publish only
+  # packages that exist there and name this workflow, so a person publishes each package's first version.
+  crates-io:
+    needs: publish
+    if: vars.PUBLISH_TO_CRATES_IO == 'yes'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # A plain clone, because actions/checkout makes a SHA-1 repository and this one is SHA-256.
+      - name: Check out
+        run: |
+          git clone --quiet --no-checkout --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+          git fetch --quiet --depth=1 origin "$GITHUB_SHA"
+          git checkout --quiet --detach FETCH_HEAD
+      # crates.io gives this run a token that ends after 30 minutes, so no token is stored here.
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: crates-io
+      - run: cargo publish --workspace --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io.outputs.token }}

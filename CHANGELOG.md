@@ -1,0 +1,75 @@
+# Changelog
+
+This page lists what changed in each version of Landfall for the people who use
+it. The [releases page](https://github.com/kyroco/landfall/releases) has the
+programs for each version, with notes on how to update.
+
+Version numbers follow [semantic versioning](https://semver.org): from 1.0.0 on,
+a release that could break the way you use Landfall gets a new first number.
+That covers the two programs, their commands, and `landfall.toml`. It does not
+cover the Rust packages that Landfall is built from.
+
+## Unreleased
+
+- Landfall tells Claude Code its real version number. Until now it said 0.1.0
+  when an agent used Landfall's tools through `landfall mcp`.
+
+## 1.0.0 (December 26, 2026)
+
+This is the first full release. It is the same program as 1.0.0-rc7, and these
+are the changes since 0.3.14, by the release candidate that brought them.
+
+### 1.0.0-rc7
+
+- Merge agents can do their job in a repository whose code has to be built.
+  Landfall now builds the folder before it merges the conflicting work in, and
+  keeps its built folders in `~/.landfall/copies` instead of inside `.git`,
+  where Claude Code lets no agent change a file.
+- The agent that fixes broken tests works in those same folders, so it can
+  change files too.
+- The README was rewritten, and SQLite and serde were brought up to date.
+
+### 1.0.0-rc6
+
+- What the server runs may open up to 10,240 files at once. macOS allows a
+  program in the background only 256, which is too few for some type checkers.
+- What a failing test or check printed is kept in the clone, in
+  `.git/landfall/merge.failing.txt`.
+- A test that never passed no longer holds up the search for a new break.
+
+### 1.0.0-rc5
+
+- Landfall can fix what a landing broke. With `helpers` set in `landfall.toml`,
+  a Claude agent takes on each break that nobody has claimed. It is off until
+  you ask for it.
+
+### 1.0.0-rc4
+
+- After a landing, the server runs the tests you name in `[after_landing]`
+  itself, on several runners at once, and finds the landing that broke a test.
+  Before, a Claude agent chose and ran them.
+- Landfall no longer starts a database for the tests.
+- Before you update from an older version, stop the server with that version,
+  since only it can take down a database it started.
+
+### 1.0.0-rc3
+
+- When someone else pushes to the shared branch at the same moment, Landfall
+  lands the work again on top of that push. Before, the server could get stuck.
+
+### 1.0.0-rc2
+
+- A test that fails is run again before anyone is told, and a test that was
+  already failing is not blamed on a new landing. A break is closed when its
+  test passes.
+
+### 1.0.0-rc1
+
+- A server that was stopped in the middle of a write no longer leaves lock files
+  that refuse every landing after it.
+- The notice that a newer Landfall is out understands release candidates.
+
+## 0.3.14 and older
+
+What changed in these versions is in the
+[history of the repository](https://github.com/kyroco/landfall/commits/v0.3.14).

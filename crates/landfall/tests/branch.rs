@@ -563,6 +563,12 @@ impl Agent {
         from.read_line(&mut line).unwrap();
         let hello: serde_json::Value = serde_json::from_str(&line).unwrap();
         assert_eq!(hello["result"]["protocolVersion"], "2025-11-25", "{hello}");
+        // LAND-103: an agent's client is told the version that `landfall --version` prints.
+        assert_eq!(
+            hello["result"]["serverInfo"]["version"],
+            env!("CARGO_PKG_VERSION"),
+            "{hello}"
+        );
         assert!(
             hello["result"]["capabilities"]["tools"].is_object(),
             "{hello}"

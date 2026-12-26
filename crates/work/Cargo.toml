@@ -1,12 +1,13 @@
 [package]
 name = "landfall-work"
-version = "0.1.0"
-description = "Landfall's open work part: keeps each agent's open work in one SQLite file, so it outlives a restart of the server."
+version.workspace = true
+description = "An internal part of Landfall: the work each agent has open, so that it outlives a restart of the server."
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+exclude.workspace = true
 
 [dependencies]
-landfall-core = { path = "../core" }
+landfall-core.workspace = true
 # SQLite is built in, so installing Landfall needs no SQLite on the machine.
 rusqlite = { version = "0.44", features = ["bundled"] }

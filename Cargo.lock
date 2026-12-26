@@ -1508,7 +1508,7 @@ dependencies = [
 
 [[package]]
 name = "landfall-checks"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "landfall-core",
  "landfall-folder",
@@ -1518,11 +1518,11 @@ dependencies = [
 
 [[package]]
 name = "landfall-core"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "landfall-door"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "jiff",
  "landfall-core",
@@ -1532,7 +1532,7 @@ dependencies = [
 
 [[package]]
 name = "landfall-folder"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "fuser",
  "gix",
@@ -1542,7 +1542,7 @@ dependencies = [
 
 [[package]]
 name = "landfall-git"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "gix",
  "gix-pack",
@@ -1551,7 +1551,7 @@ dependencies = [
 
 [[package]]
 name = "landfall-merge"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "landfall-core",
  "serde_json",
@@ -1560,7 +1560,7 @@ dependencies = [
 
 [[package]]
 name = "landfall-news"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "landfall-core",
  "rusqlite",
@@ -1568,7 +1568,7 @@ dependencies = [
 
 [[package]]
 name = "landfall-results"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "landfall-core",
  "rusqlite",
@@ -1577,7 +1577,7 @@ dependencies = [
 
 [[package]]
 name = "landfall-work"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "landfall-core",
  "rusqlite",

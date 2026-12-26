@@ -1,12 +1,13 @@
 [package]
 name = "landfall-news"
-version = "0.1.0"
-description = "Landfall's news part: keeps each agent's news in one SQLite file until the agent next asks for anything."
+version.workspace = true
+description = "An internal part of Landfall: the news waiting for each agent, and the tests that are broken on the shared branch."
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+exclude.workspace = true
 
 [dependencies]
-landfall-core = { path = "../core" }
+landfall-core.workspace = true
 # SQLite is built in, so installing Landfall needs no SQLite on the machine.
 rusqlite = { version = "0.44", features = ["bundled"] }

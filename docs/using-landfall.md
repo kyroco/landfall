@@ -210,7 +210,8 @@ check` before you add this table: 1.0.0-rc3 and older refuse a file that has it.
   pushes with that SSH key and no other. Make the key, let it write to the
   repository (on GitHub, a deploy key with write access), and the host can
   then refuse every other push to the shared branch, so work reaches it only
-  through a hand-in. If the remote refuses the server's push, nothing lands,
+  through a hand-in ([Giving the server its own key](#giving-the-server-its-own-key)
+  has the steps). If the remote refuses the server's push, nothing lands,
   and the agent and the log say so.
 - It keeps its own copy of the repository and its data in `.git/landfall`
   inside the clone, so your own branches and files are never moved.
@@ -227,6 +228,23 @@ check` before you add this table: 1.0.0-rc3 and older refuse a file that has it.
 
 Anyone who can push a branch to the repository can hand work in, and the
 check results an agent reports are trusted.
+
+## Giving the server its own key
+
+You can make Landfall the only way onto the shared branch, so that nobody
+pushes to it by accident. To do that, the server needs a key of its own.
+
+1. Make an SSH key on the computer that runs the server.
+2. Add the key to your repository with write access. On GitHub this is called
+   a deploy key.
+3. Start the server with `--ssh-key <file>`, where the file is the key you
+   made.
+4. Set a rule at your host that only this key may push to the shared branch.
+   On GitHub, make a ruleset for the branch that restricts updates, and put
+   "Deploy keys" on its bypass list.
+
+GitHub's bypass list lets every deploy key of the repository through, not one
+key you name, so don't give any other deploy key write access.
 
 ## The agent's side
 

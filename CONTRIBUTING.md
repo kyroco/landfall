@@ -73,5 +73,6 @@ This part is for the people who look after Landfall.
 
 The release workflow builds Landfall on Linux and Mac, runs every test on those
 very programs, and publishes them. Nothing is published when a test fails. When
-the repository variable `PUBLISH_TO_CRATES_IO` is `yes`, it then publishes the
-packages on crates.io too. A version there can be withdrawn but never replaced.
+the repository variable `PUBLISH_TO_CRATES_IO` is `yes`, it then asks Robert to
+approve the run on GitHub, and publishes the packages on crates.io too. A version
+there can be withdrawn but never replaced.

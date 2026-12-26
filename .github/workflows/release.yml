@@ -74,6 +74,9 @@ jobs:
   crates-io:
     needs: publish
     if: vars.PUBLISH_TO_CRATES_IO == 'yes'
+    # This environment takes version tags only and waits for Robert's approval. crates.io asks for it by name,
+    # so a release.yml changed on some other branch cannot publish.
+    environment: release
     runs-on: ubuntu-latest
     permissions:
       contents: read

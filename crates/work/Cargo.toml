@@ -9,4 +9,4 @@ repository.workspace = true
 [dependencies]
 landfall-core = { path = "../core" }
 # SQLite is built in, so installing Landfall needs no SQLite on the machine.
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }

@@ -876,7 +876,7 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
     remote.merge_agent(&format!(
         "while [ ! -e '{}' ]; do sleep 0.1; done\n\
          printf 'one\\nTWO and 2 and II\\nthree\\n' > a.txt\n\
-         echo five > five.log; echo stray > stray.txt\n\
+         echo five > five.log; echo five > 13-five.txt\n\
          echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"tests_run\":[{{\"command\":\"good\",\"passed\":true}},{{\"command\":\"sh clash.sh\",\"passed\":false,\"printed\":\"clash.sh broke\"}},{{\"command\":\"sh calm.sh\",\"passed\":false}}]}},\"usage\":{{\"input_tokens\":10,\"output_tokens\":5,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}}}'",
         go.display()
     ));
@@ -911,9 +911,10 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
     let four_landed = landed(remote.answer("claude/four", &hand_in(&four, "claude/four", vec![])));
     // The server says three's work is taken while the merge agent still waits, so three is not left to wait in silence.
     remote.taken("claude/three", &handed_three);
-    // Five changes a.txt the way two and three do, so it clashes as text while the merge agent still waits. It also adds a file the repository ignores.
+    // Five changes a.txt the way two and three do, so it clashes as text while the merge agent still waits. It also adds a file the repository ignores, and one that the agent gives another number.
     fs::write(five.join("a.txt"), "one\nII\nthree\n").unwrap();
     fs::write(five.join("five.log"), "five\n").unwrap();
+    fs::write(five.join("12-five.txt"), "five\n").unwrap();
     git(&five, &["add", "-f", "-A", "."]);
     git(
         &five,
@@ -942,10 +943,15 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
         git(&remote.github, &["show", &format!("{commit}:nine.txt")]),
         "nine"
     );
-    // LAND-102: each file a work brings lands, and a file neither side has does not.
+    // LAND-102: each file a work brings lands, under the name the agent gave it.
     let held = git(&remote.github, &["ls-tree", "--name-only", &commit]);
-    assert!(held.lines().any(|file| file == "five.log"), "{held}");
-    assert!(!held.contains("stray.txt"), "{held}");
+    for (file, there) in [
+        ("five.log", true),
+        ("13-five.txt", true),
+        ("12-five.txt", false),
+    ] {
+        assert_eq!(held.lines().any(|held| held == file), there, "{held}");
+    }
     // Two's and four's clean landings each get a note, with no agent started for them.
     let server_log = remote.place.join("server.log");
     for landing in [&two_landed, &four_landed] {
@@ -1645,8 +1651,10 @@ fn a_merge_agent_or_a_run_starts_in_a_copy_already_built(format: &str) {
     remote.merge_agent(
         "sh note.sh\n\
          printf 'one\\nTWELVE\\nthree\\n' > a.txt\n\
+         git add -f -A . >&2\n\
          echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{\"tests_run\":[]},\"usage\":{}}'",
     );
+    // The stand-in merge agent stages all there is in its folder, as an agent may to say that a clash is settled.
     // The setup line builds only in a copy not built yet, into a folder git ignores, and counts each build; as a compiler does, it fails on a file with conflict markers. Once landfall.toml changes, the repository needs no setup.
     fs::write(
         remote.place.join("setup-answers"),

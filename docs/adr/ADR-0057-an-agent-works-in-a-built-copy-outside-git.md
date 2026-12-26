@@ -9,7 +9,7 @@ Accepted, December 25, 2026 (LAND-102). Revises ADR-0040, Decision 1 (where the 
 - **R1 (the core names no part)**: conforms. The core is not touched.
 - **R2 (every job is a declared point with a stand-in)**: conforms. No point is added.
 - **R3 (one way in and out of each body of data)**: conforms. The copies are still worktrees of the agent part's own `merge.git`, and only that part touches them.
-- **R4 (the simplest thing that meets the results)**: conforms. The copies move to another folder, two steps change places, and one rule about what lands takes the place of a list of what does not.
+- **R4 (the simplest thing that meets the results)**: conforms. The copies move to another folder, two steps change places, and what was in the folder before the agent started is left out of the commit, as before.
 
 ## Context
 
@@ -59,21 +59,25 @@ the shell, and no setup line in them failed on a marker.
 4. **A setup that fails does not stop a merge agent.** It is told what
    failed, and starts all the same: it can combine text in a folder that does
    not build, and the work may be what mends the setup.
-5. **Only a file that one side has lands.** The commit holds the shared
-   branch's files and those the works add or change, as the agent left them.
-   Before the merge, what the setup wrote over any of them is cleared away,
-   so git can merge. The agent is told that a new file of its own does not
-   land.
+5. **What the setup or a build wrote never lands.** The server lists what is
+   in the folder and in neither side, ignored or not, once the work is merged
+   in and before the agent starts. It leaves all of that out, and takes no
+   notice of what the agent staged. What the works add or change lands, even
+   where git ignores it or the setup wrote the same file: before the merge,
+   the setup's own is cleared away so that git can merge. A file the agent
+   adds or renames lands too, as when two changes took the same number, and
+   the agent is told to take away what its own runs wrote.
 6. **A folder with no merge under way is never landed.** The server looks
    for the merge before the agent starts, so work cannot land without its
    changes.
 
 ## Rationale
 
-A list of the files the setup wrote, as ADR-0039 kept, is only right for one
-moment. The work can stop ignoring a build folder, or the agent can run the
-setup again, and then a whole build would land. What the two sides have is
-known from git and does not change while the agent works.
+A list made before the merge would miss a build folder that the work stops
+ignoring, and a whole build would land. Letting only the files of the two
+sides land was tried and dropped: an agent that gives one of two files with
+the same number a new name would have lost that file, and its author would
+have been told it landed.
 
 The shared branch as it stands is what the setup line was learned on, so it
 builds there, and what it built is still there after the merge. The home
@@ -85,8 +89,8 @@ already Landfall's.
 - The first start after the update builds a copy again.
 - Someone who moves or deletes a clone has to delete its folder in
   `~/.landfall/copies` too. The guide says so.
-- A merge agent cannot add a file of its own to a landing. It combines what
-  two sides did, so it should not need to.
+- A file that a merge agent's own runs write, that git does not ignore and
+  that the agent leaves there, lands. The agent is told so.
 - A test that a Landfall before this one ran inside `.git` now runs outside
   it, as it does for a person.
 
@@ -116,7 +120,7 @@ In `a_merge_agent_or_a_run_starts_in_a_copy_already_built`
 In `a_text_clash_is_combined_by_one_merge_agent`:
 
 - AC-5: a file that a work joining the merge adds lands, even one the
-  repository ignores, and a file neither side has does not.
+  repository ignores, and under the new name when the agent renames it.
 
 In `what_nobody_took_on_is_fixed_by_one_supervising_agent`:
 

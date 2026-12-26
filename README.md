@@ -3,24 +3,53 @@
 [![Latest release](https://img.shields.io/github/v/release/kyroco/landfall?label=release)](https://github.com/kyroco/landfall/releases/latest)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 
-When several AI coding agents work on the same repository, they end up
-waiting for each other. An agent finishes its change, but before the change
-can go in, it has to catch up with everything that landed while it was
-working and run the tests again. By the time those tests pass, another agent
-has landed something else, and it has to start over. The more agents you run,
-the longer that line gets.
+Landfall sits on top of git, between your AI coding agents and your
+repository, so that many agents can land their finished work on the same
+branch at the same time. It takes over the part that agents otherwise have to
+do one at a time, which is merging each change, settling its conflicts with
+other changes, and testing the result. Your repository stays an ordinary git
+repository, and it stays where it is today. If you would rather try Landfall
+first and read about it later, go straight to
+[getting started](#getting-started).
 
-Landfall is a small server that takes the line away. Each agent pushes its
-finished work to a branch of its own, and Landfall merges that work into your
-shared branch within a few seconds. The tests run after the work has landed
-instead of before, and when one of them breaks, Landfall finds the change that
-broke it and reports it to your agents.
+## Why we built it
 
-We built Landfall at [Kyroco](https://kyroco.ai) because our own agents were
-stuck in that line. In its first two weeks, from December 12 to December 25,
-2026, it landed 292 pieces of work for us across four repositories, and more
-than 95% of them were on the shared branch within five seconds of reaching
-the server.
+Git and the tools around it were designed for people, and AI agents finish
+work much faster than people do. In October 2026, Anthropic wrote about
+[what that did to its own tools](https://www.anthropic.com/research/redesigning-source-control).
+The company went from merging about 2,500 code changes a day in May to more
+than 30,000 a day in September, which is about twelve times as many. Writing
+the code was no longer what held it back. The bottleneck had become "all of
+the developer infrastructure built for human scale: source control, builds,
+and CI".
+
+Anthropic replaced git with a system of its own. It also said that such a
+system only makes sense for enormous repositories, and it shared what it
+had learned so that other developers could bring the best of those ideas to
+git. Landfall is our way of doing that. A server does the merging, nobody
+stands in a merge queue, a Claude agent settles the conflicts, and the tests
+run after the work has landed. Landfall is our own work, and it has no
+connection to Anthropic.
+
+You don't have to be anywhere near that size to have the problem. When several
+AI coding agents work on the same repository, they end up waiting for each
+other. An agent finishes its change, but before the change can go in, it has
+to catch up with everything that landed while it was working and run the tests
+again. By the time those tests pass, another agent has landed something else,
+and it has to start over. The more agents you run, the longer that line gets.
+
+Landfall takes that line away. Each agent pushes its finished work to a branch
+of its own, and Landfall merges that work into your shared branch within a few
+seconds. When a test breaks afterwards, Landfall finds the change that broke
+it and reports it to your agents.
+
+At [Kyroco](https://kyroco.ai), our own agents were stuck in that line. On
+December 5, 2026, twelve finished changes waited about four hours each, on
+average, to get into one of our repositories, and one of them waited almost
+six. A week later we started using Landfall. From December 12 to December 25
+it landed 292 pieces of work for us across four repositories, and more than
+95% of them were on the shared branch within five seconds of reaching the
+server, with the tests running afterwards.
 
 ![Agents push their finished work to GitHub. The Landfall server on your computer merges each piece into the shared branch within seconds, starts a Claude agent when two pieces of work conflict, and runs your tests after each landing.](docs/how-landfall-works.svg)
 

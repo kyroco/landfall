@@ -496,7 +496,9 @@ fn lands_and_answers_on_the_remote(format: &str) {
         "took {:?}",
         pushed.elapsed()
     );
-    assert_eq!(looks(&trace, traced), (1, true));
+    // A look that began just before the hand-in was pushed can already see it, and is not counted.
+    let (looked, landed_it) = looks(&trace, traced);
+    assert!(looked <= 1 && landed_it, "{looked} looks");
     assert!(!ran.exists(), "the server ran a check");
     // LAND-44 S4: the log says, each with the time, that the hand-in arrived and that it landed as that commit.
     let told = remote.told("claude/landing", &handed);
@@ -867,12 +869,14 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
             "if grep -q 'TWO and 2' a.txt; then echo clash.sh broke; exit 1; fi\n",
         ),
         ("calm.sh", "exit 0\n"),
+        (".gitignore", "*.log\n"),
     ]);
     // The stand-in agent waits for the go file, then writes the combined text into a.txt in its folder and answers that one test passed and two failed, once for each turn it takes.
     let go = remote.place.join("go");
     remote.merge_agent(&format!(
         "while [ ! -e '{}' ]; do sleep 0.1; done\n\
          printf 'one\\nTWO and 2 and II\\nthree\\n' > a.txt\n\
+         echo five > five.log; echo stray > stray.txt\n\
          echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"tests_run\":[{{\"command\":\"good\",\"passed\":true}},{{\"command\":\"sh clash.sh\",\"passed\":false,\"printed\":\"clash.sh broke\"}},{{\"command\":\"sh calm.sh\",\"passed\":false}}]}},\"usage\":{{\"input_tokens\":10,\"output_tokens\":5,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}}}'",
         go.display()
     ));
@@ -907,9 +911,10 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
     let four_landed = landed(remote.answer("claude/four", &hand_in(&four, "claude/four", vec![])));
     // The server says three's work is taken while the merge agent still waits, so three is not left to wait in silence.
     remote.taken("claude/three", &handed_three);
-    // Five changes a.txt the way two and three do, so it clashes as text while the merge agent still waits.
+    // Five changes a.txt the way two and three do, so it clashes as text while the merge agent still waits. It also adds a file the repository ignores.
     fs::write(five.join("a.txt"), "one\nII\nthree\n").unwrap();
-    git(&five, &["add", "-A"]);
+    fs::write(five.join("five.log"), "five\n").unwrap();
+    git(&five, &["add", "-f", "-A", "."]);
     git(
         &five,
         &["commit", "-q", "-m", "Spell two in Roman numerals"],
@@ -937,6 +942,10 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
         git(&remote.github, &["show", &format!("{commit}:nine.txt")]),
         "nine"
     );
+    // LAND-102: each file a work brings lands, and a file neither side has does not.
+    let held = git(&remote.github, &["ls-tree", "--name-only", &commit]);
+    assert!(held.lines().any(|file| file == "five.log"), "{held}");
+    assert!(!held.contains("stray.txt"), "{held}");
     // Two's and four's clean landings each get a note, with no agent started for them.
     let server_log = remote.place.join("server.log");
     for landing in [&two_landed, &four_landed] {
@@ -953,6 +962,12 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
     );
     assert!(
         args.windows(2).any(|pair| pair == ["--effort", "high"]),
+        "{args:?}"
+    );
+    // And it may do only what it is allowed by name, since nobody is there to say yes.
+    assert!(
+        args.windows(2)
+            .any(|pair| pair == ["--permission-mode", "dontAsk"]),
         "{args:?}"
     );
     let prompt = fs::read_to_string(remote.place.join("prompt.txt")).unwrap();
@@ -1047,6 +1062,8 @@ fn a_merge_agent_that_fails_twice_needs_a_person(format: &str) {
         };
         assert!(why.contains("not landed, needs a person"), "{why}");
     }
+    // Work that did not land is still on its branch.
+    assert_eq!(remote.at("claude/three").unwrap(), handed_three);
     // The server starts the agent once more after the first failure, and five's clash joins that second try, so exactly two starts are seen, both for three.
     let started = fs::read_to_string(&starts).unwrap_or_default();
     assert_eq!(started, "claude/three\nclaude/three\n");
@@ -1623,6 +1640,7 @@ fn a_merge_agent_or_a_run_starts_in_a_copy_already_built(format: &str) {
             "[after_landing.checks]\ngood = \"sh note.sh\"\n",
         ),
         ("note.sh", &note),
+        ("lock.txt", "locked\n"),
     ]);
     remote.merge_agent(
         "sh note.sh\n\
@@ -1633,7 +1651,7 @@ fn a_merge_agent_or_a_run_starts_in_a_copy_already_built(format: &str) {
     fs::write(
         remote.place.join("setup-answers"),
         format!(
-            "{{\"setup\":\"if grep -q '^<<<<<<<' a.txt; then echo markers; exit 3; fi; mkdir built 2>/dev/null && echo built >> '{}'; echo made > made.txt; export SET_UP_BY=setup\",\"read\":[\"landfall.toml\"]}}\n\
+            "{{\"setup\":\"if grep -q '^<<<<<<<' a.txt; then echo markers; exit 3; fi; [ ! -e broken ] || exit 4; mkdir built 2>/dev/null && touch built/out && echo built >> '{}'; echo made > made.txt; echo changed > lock.txt; export SET_UP_BY=setup\",\"read\":[\"landfall.toml\"]}}\n\
              {{\"setup\":\"\",\"read\":[\"landfall.toml\"]}}\n",
             builds.display()
         ),
@@ -1714,11 +1732,17 @@ fn a_merge_agent_or_a_run_starts_in_a_copy_already_built(format: &str) {
         rows.iter().all(|row| !row[0].contains("/.git/")),
         "{rows:?}"
     );
-    // What the setup wrote in the agent's folder is not in the landing.
-    let held = git(&remote.github, &["ls-tree", "--name-only", &combined]);
-    assert!(!held.contains("made.txt"), "{held}");
+    // What the setup wrote or changed in the agent's folder is not in the landing.
+    let holds = |commit: &str, file: &str| {
+        let held = git(&remote.github, &["ls-tree", "-r", "--name-only", commit]);
+        held.lines().any(|held| held == file)
+    };
+    let shows =
+        |commit: &str, file: &str| git(&remote.github, &["show", &format!("{commit}:{file}")]);
+    assert!(!holds(&combined, "made.txt"));
+    assert_eq!(shows(&combined, "lock.txt"), "locked");
 
-    // LAND-102: work git cannot merge over a file the setup wrote is handed back, and never lands without its changes.
+    // LAND-102: work that brings its own of what the setup wrote, and stops ignoring what it built, lands with its own files and nothing the setup made.
     let thirteen = remote.agent("claude/thirteen");
     land(
         &remote,
@@ -1726,15 +1750,36 @@ fn a_merge_agent_or_a_run_starts_in_a_copy_already_built(format: &str) {
         "a.txt",
         "one\nFOURTEEN\nthree\n",
     );
-    fs::write(thirteen.join("made.txt"), "the agent's own\n").unwrap();
-    change(&thirteen, "a.txt", "one\nTHIRTEEN\nthree\n");
-    match remote.answer(
-        "claude/thirteen",
-        &hand_in(&thirteen, "claude/thirteen", vec![]),
-    ) {
-        Told::Refused { why } => assert!(why.contains("git could not merge"), "{why}"),
-        other => panic!("not refused: {other:?}"),
+    for (file, text) in [
+        ("made.txt", "the agent's own\n"),
+        ("lock.txt", "locked again\n"),
+        (".gitignore", "other/\n"),
+    ] {
+        fs::write(thirteen.join(file), text).unwrap();
     }
+    change(&thirteen, "a.txt", "one\nTHIRTEEN\nthree\n");
+    let handed = hand_in(&thirteen, "claude/thirteen", vec![]);
+    let own = landed(remote.answer("claude/thirteen", &handed));
+    assert_eq!(shows(&own, "made.txt"), "the agent's own");
+    assert_eq!(shows(&own, "lock.txt"), "locked again");
+    assert!(!holds(&own, "built/out"));
+    noted(8);
+
+    // LAND-102: the work that mends a broken setup lands though it clashes, since its agent starts in a folder that is not made ready.
+    land(&remote, "claude/fifteen", "broken", "the setup fails\n");
+    let sixteen = remote.agent("claude/sixteen");
+    land(
+        &remote,
+        "claude/seventeen",
+        "a.txt",
+        "one\nSEVENTEEN\nthree\n",
+    );
+    git(&sixteen, &["rm", "-q", "broken"]);
+    change(&sixteen, "a.txt", "one\nSIXTEEN\nthree\n");
+    let handed = hand_in(&sixteen, "claude/sixteen", vec![]);
+    let mended = landed(remote.answer("claude/sixteen", &handed));
+    assert!(!holds(&mended, "broken"));
+    assert_eq!(noted(10)[8].len(), 4, "the agent had a setup");
 
     // LAND-56 S4: the repository now needs no setup, so after a restart a run starts in a plain folder, and no built copy is left on the disk.
     land(
@@ -1749,9 +1794,9 @@ fn a_merge_agent_or_a_run_starts_in_a_copy_already_built(format: &str) {
     git(&remote.github, &["tag", "new-tag", "main"]);
     remote.start();
     land(&remote, "claude/nine", "nine.txt", "nine\n");
-    let rows = noted(8);
-    assert!(rows[7][0].contains("landfall-check-"), "{rows:?}");
-    assert_eq!(rows[7][2..], [first, later], "{rows:?}");
+    let rows = noted(12);
+    assert!(rows[11][0].contains("landfall-check-"), "{rows:?}");
+    assert_eq!(rows[11][2..], [first, later], "{rows:?}");
     let copies = Path::new(&rows[0][0]).parent().unwrap();
     let left = fs::read_dir(copies).map(|dir| dir.count()).unwrap_or(0);
     assert_eq!(left, 0, "{rows:?}");
@@ -2092,11 +2137,18 @@ fn what_nobody_took_on_is_fixed_by_one_supervising_agent(format: &str) {
     let mends = "echo good > one.txt; echo good > two.txt";
     let group = place.join("group");
     agent_does(&format!(
-        "ps -o pgid= -p $$ > '{}'; {mends}",
-        group.display()
+        "ps -o pgid= -p $$ > '{}'; pwd > '{}'; {mends}",
+        group.display(),
+        place.join("fixed-in").display()
     ));
     // Run in the stand-in's own place, since the real agent is one program too.
     remote.merge_agent(&format!("exec sh '{}'", script.display()));
+    // The repository has a setup line, so the agent works in a built copy.
+    fs::write(
+        place.join("setup-answers"),
+        "{\"setup\":\"true\",\"read\":[]}\n",
+    )
+    .unwrap();
     // The owner of the machine signs every commit, with a key nobody can unlock here.
     let owner = place.join("owner.gitconfig");
     fs::write(
@@ -2203,6 +2255,13 @@ fn what_nobody_took_on_is_fixed_by_one_supervising_agent(format: &str) {
     let args = fs::read_to_string(place.join("args.txt")).unwrap();
     assert!(args.contains("Agent Bash"), "{args}");
     assert!(args.contains("Bash(git push:*)"), "{args}");
+    assert!(args.contains("--permission-mode\ndontAsk\n"), "{args}");
+    // LAND-102: it works in a built copy, and in no folder under .git, where Claude Code lets no agent change a file.
+    let fixed_in = fs::read_to_string(place.join("fixed-in")).unwrap();
+    assert!(
+        fixed_in.contains("/home/.landfall/copies/") && !fixed_in.contains("/.git/"),
+        "{fixed_in}"
+    );
     assert!(
         args.contains(r#""attribution":{"commit":"","pr":""}"#),
         "{args}"

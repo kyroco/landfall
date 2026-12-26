@@ -172,8 +172,6 @@ its own machine, from the landing itself:
   failed. When some fail and others cannot run, either answer will do: the
   server splits the group until it knows each by name.
 - `runners` is how many work at once, each in a built folder of its own (2).
-  Landfall keeps the built folders in `~/.landfall/copies`, in a folder named
-  after your clone. If you delete the clone, delete that folder too.
 - `together` is how many tests one command is given (50).
 - `helpers` turns on fixing (ADR-0056). When a check ends and there are open
   reds nobody holds whose test the runners saw fail, the server claims them as `Landfall's supervising agent`
@@ -217,6 +215,9 @@ check` before you add this table: 1.0.0-rc3 and older refuse a file that has it.
   and the agent and the log say so.
 - It keeps its own copy of the repository and its data in `.git/landfall`
   inside the clone, so your own branches and files are never moved.
+- It keeps the built folders its agents and runners work in under
+  `~/.landfall/copies`, in a folder named after your clone. They can take
+  gigabytes, so if you move or delete the clone, delete that folder too.
 - It writes only to the shared branch and to `refs/landfall/` on the remote:
   `refs/landfall/answers/<branch>` for each answer, `refs/landfall/results`
   for the kept results and `refs/landfall/reds` for the reds. A push there starts no GitHub workflow.

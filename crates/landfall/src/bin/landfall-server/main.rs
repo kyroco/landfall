@@ -229,8 +229,9 @@ impl Place {
 
 /// Where the built copies of this clone's repository are kept: in the owner's home folder, since Claude Code lets no agent change a file anywhere under a .git folder.
 fn built_copies(place: &Place) -> Result<PathBuf, String> {
-    let home = std::env::var_os("HOME").ok_or(
-        "HOME is not set, so Landfall has nowhere to keep its built copies of the repository.",
+    // Asks the system when HOME is not set, as it may not be for a service on Linux.
+    let home = std::env::home_dir().ok_or(
+        "Landfall found no home folder to keep its built copies of the repository in; set HOME.",
     )?;
     let data = std::fs::canonicalize(&place.data).unwrap_or_else(|_| place.data.clone());
     // Two clones can have folders of the same name, so the whole path is hashed too (FNV-1a, which every version of Landfall works out alike).
@@ -242,7 +243,7 @@ fn built_copies(place: &Place) -> Result<PathBuf, String> {
             (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
         });
     let name = place.name();
-    Ok(PathBuf::from(home)
+    Ok(home
         .join(".landfall/copies")
         .join(format!("{name}-{hash:016x}")))
 }

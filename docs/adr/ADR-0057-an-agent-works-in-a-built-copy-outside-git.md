@@ -2,14 +2,14 @@
 
 ## Status
 
-Accepted, December 25, 2026 (LAND-102). Revises ADR-0040, Decision 1 (where the copies are kept), and ADR-0039, Decision 2 (when a merge agent's folder is set up).
+Accepted, December 25, 2026 (LAND-102). Revises ADR-0040, Decision 1 (where the copies are kept), and ADR-0039, Decisions 2 and 3 (when a merge agent's folder is set up, what its commit leaves out, and what happens when the setup fails).
 
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core is not touched.
 - **R2 (every job is a declared point with a stand-in)**: conforms. No point is added.
 - **R3 (one way in and out of each body of data)**: conforms. The copies are still worktrees of the agent part's own `merge.git`, and only that part touches them.
-- **R4 (the simplest thing that meets the results)**: conforms. The copies move to another folder, and two steps change places.
+- **R4 (the simplest thing that meets the results)**: conforms. The copies move to another folder, two steps change places, and one rule about what lands takes the place of a list of what does not.
 
 ## Context
 
@@ -51,15 +51,29 @@ the shell, and no setup line in them failed on a marker.
    clone, named after the clone's folder and a hash of its whole path. The
    helper already keeps its folders in `~/.landfall`.
 2. **A server takes away the copies an earlier Landfall left** in
-   `merge.copies` when it starts, since a built copy can take gigabytes.
+   `merge.copies` when it starts with `claude` signed in, since a built copy
+   can take gigabytes.
 3. **The setup line runs before the work is merged in**, on the shared
    branch as it stands. The merge agent is told the line, so that it can run
    it again when the work changes what it needs.
-4. **Work git cannot merge is handed back.** When the setup wrote a file that
-   the work also adds, git merges nothing. The server looks for that, so work
-   is never landed without its changes.
+4. **A setup that fails does not stop a merge agent.** It is told what
+   failed, and starts all the same: it can combine text in a folder that does
+   not build, and the work may be what mends the setup.
+5. **Only a file that one side has lands.** The commit holds the shared
+   branch's files and those the works add or change, as the agent left them.
+   Before the merge, what the setup wrote over any of them is cleared away,
+   so git can merge. The agent is told that a new file of its own does not
+   land.
+6. **A folder with no merge under way is never landed.** The server looks
+   for the merge before the agent starts, so work cannot land without its
+   changes.
 
 ## Rationale
+
+A list of the files the setup wrote, as ADR-0039 kept, is only right for one
+moment. The work can stop ignoring a build folder, or the agent can run the
+setup again, and then a whole build would land. What the two sides have is
+known from git and does not change while the agent works.
 
 The shared branch as it stands is what the setup line was learned on, so it
 builds there, and what it built is still there after the merge. The home
@@ -69,8 +83,10 @@ already Landfall's.
 ## Consequences
 
 - The first start after the update builds a copy again.
-- Someone who deletes a clone has to delete its folder in
-  `~/.landfall/copies` too.
+- Someone who moves or deletes a clone has to delete its folder in
+  `~/.landfall/copies` too. The guide says so.
+- A merge agent cannot add a file of its own to a landing. It combines what
+  two sides did, so it should not need to.
 - A test that a Landfall before this one ran inside `.git` now runs outside
   it, as it does for a person.
 
@@ -93,7 +109,18 @@ In `a_merge_agent_or_a_run_starts_in_a_copy_already_built`
   combined and lands.
 - AC-2: no agent and no run starts in a folder under `.git`, and the copies
   an earlier Landfall left there are gone.
-- AC-3: work that adds a file the setup wrote is handed back with the reason.
+- AC-3: work that brings its own of what the setup wrote, and stops ignoring
+  what the setup built, lands with its own files and none of the setup's.
+- AC-4: work that mends a broken setup lands, though it clashes.
+
+In `a_text_clash_is_combined_by_one_merge_agent`:
+
+- AC-5: a file that a work joining the merge adds lands, even one the
+  repository ignores, and a file neither side has does not.
+
+In `what_nobody_took_on_is_fixed_by_one_supervising_agent`:
+
+- AC-6: the supervising agent works in a built copy outside `.git`.
 
 ## Falsifiability
 
@@ -102,5 +129,5 @@ agents still hand back more clashes than they combine, revisit.
 
 ## You Are Done When
 
-- [ ] AC-1 to AC-3 pass in SHA-1 and SHA-256: `cargo test --workspace --locked`.
+- [ ] AC-1 to AC-6 pass in SHA-1 and SHA-256: `cargo test --workspace --locked`.
 - [ ] Real agents, started by a real server, have combined a real clash and fixed a real break on a scratch repository whose setup line compiles.

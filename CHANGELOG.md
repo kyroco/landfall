@@ -9,10 +9,12 @@ a release that could break the way you use Landfall gets a new first number.
 That covers the two programs, their commands, and `landfall.toml`. It does not
 cover the Rust packages that Landfall is built from.
 
-## Unreleased
+## 1.0.1 (December 26, 2026)
 
 - Landfall tells Claude Code its real version number. Until now it said 0.1.0
   when an agent used Landfall's tools through `landfall mcp`.
+- The packages that Landfall is built from are ready to be published on
+  crates.io. Nothing else changed in how Landfall works.
 
 ## 1.0.0 (December 26, 2026)
 

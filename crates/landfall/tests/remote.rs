@@ -226,6 +226,12 @@ impl Remote {
         }
     }
 
+    /// Whether `folder` is under a .git folder of the test's own, wherever the tests themselves are run.
+    fn under_git(&self, folder: &str) -> bool {
+        let place = self.place.display().to_string();
+        folder.replacen(&place, "", 1).contains("/.git/")
+    }
+
     /// The commit a ref of the remote holds, if it has it.
     fn at(&self, name: &str) -> Option<String> {
         let out = Command::new("git")
@@ -1737,7 +1743,7 @@ fn a_merge_agent_or_a_run_starts_in_a_copy_already_built(format: &str) {
     // LAND-102: Claude Code refuses to change a file anywhere under a .git folder, so no agent starts in one.
     assert!(!old_copies.exists());
     assert!(
-        rows.iter().all(|row| !row[0].contains("/.git/")),
+        rows.iter().all(|row| !remote.under_git(&row[0])),
         "{rows:?}"
     );
     // What the setup wrote or changed in the agent's folder is not in the landing.
@@ -2267,7 +2273,7 @@ fn what_nobody_took_on_is_fixed_by_one_supervising_agent(format: &str) {
     // LAND-102: it works in a built copy, and in no folder under .git, where Claude Code lets no agent change a file.
     let fixed_in = fs::read_to_string(place.join("fixed-in")).unwrap();
     assert!(
-        fixed_in.contains("/home/.landfall/copies/") && !fixed_in.contains("/.git/"),
+        fixed_in.contains("/home/.landfall/copies/") && !remote.under_git(&fixed_in),
         "{fixed_in}"
     );
     assert!(

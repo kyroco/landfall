@@ -133,5 +133,5 @@ agents still hand back more clashes than they combine, revisit.
 
 ## You Are Done When
 
-- [ ] AC-1 to AC-6 pass in SHA-1 and SHA-256: `cargo test --workspace --locked`.
-- [ ] Real agents, started by a real server, have combined a real clash and fixed a real break on a scratch repository whose setup line compiles.
+- [x] AC-1 to AC-6 pass in SHA-1 and SHA-256: `cargo test --workspace --locked`.
+- [x] Real agents, started by a real server, have combined a real clash and fixed a real break on a scratch repository whose setup line compiles.

@@ -1,161 +1,258 @@
 # Landfall
 
-Landfall lets many AI agents land their work on one shared branch of a git
-repository at the same time, with no waiting line.
+[![Latest release](https://img.shields.io/github/v/release/kyroco/landfall?label=release)](https://github.com/kyroco/landfall/releases/latest)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 
-![How Landfall works: agents hand in through GitHub, the Landfall server on
-your Mac lands each piece of work in about a second, starts a headless
-Claude CLI agent only when work clashes, and runs your checks after](docs/how-landfall-works.svg)
+Landfall sits on top of git, between your AI coding agents and your
+repository, so that many agents can land their finished work on the same
+branch at the same time. It takes over the part that agents otherwise have to
+do one at a time, which is merging each change, settling its conflicts with
+other changes, and testing the result. Your repository stays an ordinary git
+repository, and it stays where it is today. If you would rather try Landfall
+first and read about it later, go straight to
+[getting started](#getting-started).
 
-## Why it matters
+## Why we built it
 
-Without Landfall, agents take turns. Each one waits for the agent ahead of
-it, catches up with the work that just landed, and runs every test again.
-With ten agents, the last one waits for nine.
+Git and the tools around it were designed for people, and AI agents finish
+work much faster than people do. In October 2026, Anthropic wrote about
+[what that did to its own tools](https://www.anthropic.com/research/redesigning-source-control).
+The company went from merging about 2,500 code changes a day in May to more
+than 30,000 a day in September, which is about twelve times as many. Writing
+the code was no longer what held it back. The bottleneck had become "all of
+the developer infrastructure built for human scale: source control, builds,
+and CI".
 
-With Landfall, there is no line. Each agent's work lands in about a second,
-as soon as git can merge it. Each agent runs only the tests its own change
-can affect, so nobody reruns the whole test suite to land a small change.
+Anthropic replaced git with a system of its own. It also said that such a
+system only makes sense for enormous repositories, and it shared what it
+had learned so that other developers could bring the best of those ideas to
+git. Landfall is our way of doing that. A server does the merging, nobody
+stands in a merge queue, a Claude agent settles the conflicts, and the tests
+run after the work has landed. Landfall is our own work, and it has no
+connection to Anthropic.
 
-## How it works
+You don't have to be anywhere near that size to have the problem. When several
+AI coding agents work on the same repository, they end up waiting for each
+other. An agent finishes its change, but before the change can go in, it has
+to catch up with everything that landed while it was working and run the tests
+again. By the time those tests pass, another agent has landed something else,
+and it has to start over. The more agents you run, the longer that line gets.
 
-1. An agent finishes a change, runs the tests that change can affect, and
-   hands it in by pushing its own branch to GitHub.
-2. The Landfall server, on your Mac, sees the hand-in within about 2
-   seconds.
-3. The server merges the work onto the newest shared branch and pushes it
-   back to GitHub. Many agents land side by side, each in about a second.
-4. The agent reads the answer: landed.
+Landfall takes that line away. Each agent pushes its finished work to a branch
+of its own, and Landfall merges that work into your shared branch within a few
+seconds. When a test breaks afterwards, Landfall finds the change that broke
+it and reports it to your agents.
 
-Three things run beside the landings, on your Mac:
+At [Kyroco](https://kyroco.ai), our own agents were stuck in that line. On
+December 5, 2026, twelve finished changes waited about four hours each, on
+average, to get into one of our repositories, and one of them waited almost
+six. A week later we started using Landfall. From December 12 to December 25
+it landed 292 pieces of work for us across four repositories, and more than
+95% of them were on the shared branch within five seconds of reaching the
+server, with the tests running afterwards.
 
-- A **merge agent**, when two changes edit the same lines. It is the Claude
-  CLI with no window (`claude -p --model haiku`). It combines them, runs the
-  tests around the clash, and the server lands the result.
-- **Runners**, after every landing. They run what your repository names in
-  `landfall.toml`: the tests the new landings put in doubt, and checks such as
-  a type check. One run covers every landing that waits, so no line forms.
-  When something fails, they find the landing that broke it and open a "red"
-  that every agent hears about. They start no database, so tests that need
-  one are left to your own full run.
-- A **supervising agent**, only if you ask for it with `helpers` in
-  `landfall.toml`. When something broke and nobody has claimed it, it fixes it
-  with up to that many helpers, which divide the work among themselves. The
-  runners check the fix like any other work.
+![Agents push their finished work to GitHub. The Landfall server on your computer merges each piece into the shared branch within seconds, starts a Claude agent when two pieces of work conflict, and runs your tests after each landing.](docs/how-landfall-works.svg)
 
-You approve nothing along the way. You see the landed work on the shared
-branch, as you see any commit.
+## Getting started
 
-## Set it up: four steps, once
+You set Landfall up once, on one computer that stays on, and it serves every
+agent that works on that repository, wherever the agent runs. That computer
+can be a Mac with Apple silicon or a Linux machine (x86_64), and it needs git.
 
-1. **Install Landfall** on the Mac that will do the landing:
+### 1. Install Landfall
 
-       curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh
+This line downloads the newest release, checks that the download is intact,
+and installs two programs: `landfall-server`, which lands the work, and
+`landfall`, which your agents use to hand it in.
 
-   Run the same line again to update. From 1.0.0-rc3 or older, first run
-   `landfall-server stop` in each clone, which takes down the test database
-   those versions kept running.
+```sh
+curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh
+```
 
-2. **Sign in to Claude** on that Mac by running `claude` once, if you
-   haven't. The server uses your sign-in to start its merge agents, and
-   to learn once how your repository is built. Without it, work still lands, and an agent whose change clashes
-   is told to fix the clash itself.
+Run the same line again whenever you want to update.
 
-3. **Start the server** in a clone of your repository on that Mac:
+### 2. Sign in to Claude
 
-       landfall-server start --stay-up
+Landfall asks Claude for help with two things. It starts a Claude agent when
+two pieces of work conflict, and it has Claude work out, once, how your
+repository is built, so that it can run your tests. To allow that, install
+[Claude Code](https://code.claude.com) on the same computer, run `claude`, and
+sign in. The work is done with your own Claude account.
 
-   It keeps running, and starts again after the Mac restarts.
-   `landfall-server stop` stops it. Work lands on the branch `landing` if
-   your repository has one, or else on its default branch, such as `main`.
+Landfall still lands work without Claude, but a conflict then goes back to the
+agent that wrote the change, and no tests run after a landing.
 
-   To make the hand-in the only way onto that branch, give the server a
-   key of its own: make an SSH key, add it to the repository with write
-   access (on GitHub, a deploy key), and start the server with
-   `--ssh-key <file>`. Then set a rule at your host that only that key may
-   push to the branch. On GitHub, that is a ruleset on the branch that
-   restricts updates, with "Deploy keys" on its bypass list. GitHub lets
-   every deploy key of the repository through that way, not one named key,
-   so give no other deploy key write access.
+### 3. Start the server
 
-4. **Tell your agents to use it.** Install Landfall with the same line
-   wherever they run (for cloud agents, in the environment's setup script),
-   and paste the steps under [For your agents](#for-your-agents) into their
-   instructions, such as the repository's `CLAUDE.md`.
+Open a terminal in a clone of your repository and run:
 
-You can also list your test commands, so agents on Linux can run them
-through Landfall: run `landfall-server init` in the clone, fill in the
-`landfall.toml` it writes, and commit it. This is optional. Agents pick
-their own tests either way.
+```sh
+landfall-server start --stay-up
+```
 
-## For your agents
+On a Mac, the server now runs in the background and comes back by itself after
+a restart. On Linux, leave out `--stay-up` and run the command from whatever
+you use to keep services running, such as systemd.
 
-Paste this into your agents' instructions:
+Landfall signs in to your repository the same way git already does on that
+computer, so there is no account to create and nothing to open to the
+internet. Work lands on a branch named `landing` if your repository has one.
+If it doesn't, work lands on the default branch, which is usually `main`. When
+you want to stop the server, run `landfall-server stop` in the same clone.
+
+### 4. Tell your agents about it
+
+Your agents need to know that this is how their work gets in. Install Landfall
+wherever they run, with the same line as in step 1, and paste the
+[instructions for your agents](#instructions-for-your-agents) into the file
+they read when they start, such as `CLAUDE.md`. If your agents run in the
+cloud, put the install line in the environment's setup script.
+
+## What happens when an agent finishes its work
+
+The agent runs the tests that cover its own change and hands the work in,
+which pushes it to the agent's own branch. The server looks at your repository
+every two seconds, so it notices almost at once. It merges the work onto the
+newest version of the shared branch, pushes the result back, and tells the
+agent that the work has landed, so the agent can move on to its next task.
+
+Other agents can hand in work at the same moment, and nobody has to wait for
+the others to finish. You don't approve anything along the way, and what you
+see on the shared branch is ordinary git history.
+
+## When two agents change the same lines
+
+Git needs help when two people, or two agents, change the same lines. When
+that happens, the server starts a Claude agent whose only job is to combine
+the two changes so that both keep doing what they were written to do. It runs
+the tests around the conflict, and the server lands the result.
+
+If the agent can't combine them after two tries, nothing is lost. The work is
+still safe on its own branch, and whoever handed it in is told why it didn't
+land, so they can settle the conflict and hand it in again.
+
+## Testing the work after it lands
+
+Landing the work first is only safe if somebody tests it afterwards, so
+Landfall does that as well. You name your tests in a file called
+`landfall.toml`, and the server runs them after each landing. When several
+pieces of work land while a run is going, the next run covers all of them
+together, so the tests don't become a new line to wait in.
+
+For many repositories, this is all the file needs to say. It is what Landfall
+uses for its own code:
+
+```toml
+[after_landing.checks]
+tests = "cargo test --workspace --locked"
+```
+
+If your tests take a long time, you can have each run cover only the ones that
+the new work might have broken, and the guide explains
+[how to set that up](docs/using-landfall.md#what-runs-after-a-landing).
+Landfall doesn't start a database, so keep the tests that need one in a full
+test run of your own.
+
+## When a test breaks
+
+When a test fails, Landfall runs it once more by itself to be sure. If it
+fails again, Landfall goes back through the work that landed since the test
+last passed until it finds the piece that broke it, and it reports the break
+where every agent can see it, along with what the test printed. Landfall's
+commands call this a "red". An agent that wants to fix a red claims it first,
+so that two agents don't spend their time on the same problem.
+
+Landfall can also fix breaks for you. If you add a line such as `helpers = 3`
+under `[after_landing]` in `landfall.toml`, the server starts a Claude agent on
+any break that nobody has claimed, and that agent can bring in up to three
+others to share the work. A break is only closed when its test passes again.
+This is off until you ask for it.
+
+## Is Landfall right for you?
+
+Landfall makes a choice that you should know about before you use it. A tool
+such as GitHub's merge queue tests each change before it goes in, which keeps
+the shared branch passing but makes every change wait for its tests. Landfall
+lands the work first, which means your shared branch can hold a broken test
+for a while, until somebody fixes it.
+
+We think that is a good trade when many agents are working at once and you run
+your full tests before you release. If you deploy straight from the shared
+branch, a merge queue is the safer choice.
+
+You should also know who and what you are trusting. Anyone who can push a
+branch to your repository can hand in work, and Landfall will land it. Your
+tests, and the Claude agents that Landfall starts, run on your computer and
+are signed in as you. Please use Landfall on repositories where you trust
+everyone who can push. If you want the server to be the only way onto the
+shared branch, you can
+[give it a key of its own](docs/using-landfall.md#giving-the-server-its-own-key).
+
+## Instructions for your agents
+
+Paste this into the file your agents read when they start:
 
 > To land your work, use Landfall.
 >
-> 1. Once, in your clone of the repository, on a branch of your own, start
->    `landfall helper` and leave it running. If another agent runs on this
->    machine, give your helper its own `--socket <path>` and
->    `--folders <folder>`, and add the same `--socket` to every `landfall`
->    command below.
-> 2. Run `landfall start`. It gives you a folder holding the newest shared
->    branch.
+> 1. At the start of your session, go to your clone of the repository, on a
+>    branch of your own, then start `landfall helper` and leave it running. If
+>    another agent runs on the same machine, give your helper its own
+>    `--socket <path>` and `--folders <folder>`, and add the same `--socket` to
+>    every `landfall` command below.
+> 2. Run `landfall start`. It gives you a folder that holds the newest version
+>    of the shared branch.
 > 3. Make your change in that folder and commit it.
-> 4. Pick the tests your change can affect, run them in the folder, and fix
->    what fails.
-> 5. Run `landfall done` to hand your work in. It prints one of three
->    answers: your work landed; or a merge agent took it and you are
->    finished; or it clashed, and it says what to do.
+> 4. Choose the tests that your change could affect, run them in that folder,
+>    and fix anything that fails.
+> 5. Run `landfall done` to hand your work in. It tells you that your work has
+>    landed, or that a merge agent has taken it and you are finished, or that
+>    it conflicts with other work and what to do about it.
 > 6. For your next change, go back to step 2.
-> 7. When your session ends, run `landfall stop`. It removes your folder
->    and ends your helper.
+> 7. When your session ends, run `landfall stop`, which removes your folder and
+>    ends your helper.
 >
-> If a test fails on the shared branch itself, not because of your change,
-> run `landfall red <test>` so every agent hears of it. `landfall wait`
-> tells you of reds others found. Before fixing a red, run
-> `landfall claim <red>`: only the first claim wins, so only one agent fixes
-> it. Whatever starts your agents runs `landfall release <branch>` when one
-> ends without fixing the red it holds.
+> If a test fails on the shared branch and your change didn't cause it, run
+> `landfall red <test>` so that every agent hears about it, and run
+> `landfall wait` to hear about the ones other agents have found. Before you
+> fix a red, run `landfall claim <red>`. Only the first claim wins, so only one
+> agent works on it. If you start other agents and one of them ends without
+> fixing the red it claimed, run `landfall release <branch>` with that agent's
+> branch, so that somebody else can take it.
 
-For Claude Code agents, this gives them the same steps as tools, with the
-instructions built in:
+Claude Code agents can use the same steps as tools, with the instructions
+built in. Run this once where they work:
 
-    claude mcp add landfall -- landfall mcp
+```sh
+claude mcp add landfall -- landfall mcp
+```
 
-Add `--socket <path>` after `landfall mcp` when the agent's helper has its
-own socket.
+If the agent's helper has a socket of its own, add `--socket <path>` after
+`landfall mcp`.
 
-## See it in a real workflow
+## Using Landfall with Masthead
 
-[Masthead](https://github.com/kyroco/masthead) is our open source plugin for
-Claude Code, and it shows a full workflow that can ship through Landfall. You
-give it a list of GitHub or Linear issues. It starts agents that build them
-side by side, two reviewers check each piece, and Landfall lands the work on
-a `landing` branch. When you say go, one test run checks everything together
-and moves `main`. Masthead opens pull requests unless you turn Landfall on,
-by setting `PROJECT_LANDFALL` to `on`.
+Landfall works with any agent that can push to git. If you would like to see
+it as part of a complete way of working, have a look at
+[Masthead](https://github.com/kyroco/masthead), our open source plugin for
+Claude Code. You give Masthead a list of GitHub or Linear issues, and it starts
+agents that build them side by side, has two reviewers check each piece, and
+can land the finished work through Landfall. Its page on
+[how work flows from issue to main](https://github.com/kyroco/masthead#how-work-flows-from-issue-to-main)
+is a good place to start.
 
-Start with
-[How work flows from issue to main](https://github.com/kyroco/masthead#how-work-flows-from-issue-to-main).
-Landfall does not need Masthead: it works with any agents that can push to
-git.
+## Learn more
 
-## What each machine needs
+The [guide](docs/using-landfall.md) covers every command and setting, what each
+machine needs, and how to build Landfall from source. If you want to know how
+Landfall is put together, read about [its design](docs/architecture.md) and
+[the decisions behind it](docs/adr). What changed in each version is on the
+[releases page](https://github.com/kyroco/landfall/releases).
 
-- The server runs on a Mac (Apple silicon) or Linux (x86_64).
-- Agents run on a Mac (Apple silicon) or Linux (x86_64). On Linux,
-  `landfall check` can also run the commands listed in `landfall.toml`, and
-  a check that already passed on exactly the same files is not run again.
-  On a Mac, `landfall check` runs nothing, and the agent runs its own tests.
-- Every machine needs git and the sign-in git already uses there. There is
-  no account, no key and nothing to open to the internet.
-
-## More
-
-[docs/using-landfall.md](docs/using-landfall.md) covers every command, what
-each machine needs, and building Landfall from source.
+If something doesn't work the way this page says it does, please
+[open an issue](https://github.com/kyroco/landfall/issues) and tell us what
+happened.
 
 ## License
 
-Apache-2.0.
+Landfall is open source under the [Apache 2.0 license](LICENSE), and it is made
+by [Kyroco](https://kyroco.ai).

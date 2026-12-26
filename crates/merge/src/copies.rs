@@ -15,9 +15,9 @@ use super::{
 
 impl AgentMerge {
     /// The copies kept from an earlier run of the server, so a restart does not build them again.
-    pub(crate) fn kept_copies(store: &Path) -> Vec<PathBuf> {
+    pub(crate) fn kept_copies(store: &Path, built: &Path) -> Vec<PathBuf> {
         runners::end_left_running(store);
-        std::fs::read_dir(store.with_extension("copies"))
+        std::fs::read_dir(built)
             .map(|dir| {
                 dir.filter_map(Result::ok)
                     .map(|entry| entry.path())
@@ -32,6 +32,8 @@ impl AgentMerge {
     pub fn ready_ahead(&self) {
         // A run that comes meanwhile waits for the copy and builds no second one.
         let _running = lock(&self.running);
+        // Landfall kept its copies here before 1.0.0-rc7, inside .git, and a built copy can take gigabytes.
+        let _ = std::fs::remove_dir_all(self.store.with_extension("copies"));
         let Ok(tip) = self.git.tip() else {
             return;
         };
@@ -109,12 +111,11 @@ impl AgentMerge {
             (self.say)("Every ready copy of the repository is in use, so one more is made ready.");
         }
         // A kept copy from an earlier run of the server can carry the same name, and is in use, so the next free name is taken.
-        let copies = self.store.with_extension("copies");
         let mut number = number;
-        while copies.join(format!("copy-{pid}-{number}")).exists() {
+        while self.built.join(format!("copy-{pid}-{number}")).exists() {
             number = FOLDERS.fetch_add(1, Ordering::Relaxed);
         }
-        let folder = copies.join(format!("copy-{pid}-{number}"));
+        let folder = self.built.join(format!("copy-{pid}-{number}"));
         self.add(&folder, at).map(|_| folder)
     }
 

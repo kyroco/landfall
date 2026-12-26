@@ -75,3 +75,4 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0054](ADR-0054-a-landing-beaten-to-the-remote-lands-again.md) | A landing that someone else's push beat to the remote is landed again on top of it | Accepted |
 | [ADR-0055](ADR-0055-runners-clear-landings-with-no-database.md) | Several runners clear the landings that wait, with what the repository names and no database | Accepted |
 | [ADR-0056](ADR-0056-one-supervising-agent-fixes-what-nobody-took-on.md) | One supervising agent, with helpers that divide the work themselves, fixes what a landing broke and nobody took on | Accepted |
+| [ADR-0057](ADR-0057-an-agent-works-in-a-built-copy-outside-git.md) | Built copies are kept outside the .git folder, and a merge agent's folder is set up before the work is merged in | Accepted |

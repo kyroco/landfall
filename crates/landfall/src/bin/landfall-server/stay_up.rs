@@ -26,21 +26,7 @@ fn agents(home: &Path) -> PathBuf {
 
 /// The launch agent's name for this clone, from its folder's name.
 fn label(place: &Place) -> String {
-    let name: String = place
-        .folder()
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default()
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || "-_.".contains(c) {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    format!("landfall-server.{name}")
+    format!("landfall-server.{}", place.name())
 }
 
 fn uid() -> String {

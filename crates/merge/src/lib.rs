@@ -91,6 +91,8 @@ pub fn ready(program: &str) -> Result<(), String> {
 pub struct AgentMerge {
     program: String,
     store: PathBuf,
+    /// Where the built copies are kept.
+    built: PathBuf,
     git: Arc<dyn GitWork>,
     say: fn(&str),
     /// How long one agent may run before it is asked to stop.
@@ -173,8 +175,14 @@ struct Lead {
 }
 
 impl AgentMerge {
-    /// The merge part that runs `program`, keeps its git folder at `store`, and says each step with `say`.
-    pub fn new(program: String, store: PathBuf, git: Arc<dyn GitWork>, say: fn(&str)) -> Self {
+    /// The merge part that runs `program`, keeps its git folder at `store` and its built copies in `built`, which is outside any .git folder, and says each step with `say`.
+    pub fn new(
+        program: String,
+        store: PathBuf,
+        built: PathBuf,
+        git: Arc<dyn GitWork>,
+        say: fn(&str),
+    ) -> Self {
         AgentMerge {
             program,
             git,
@@ -183,12 +191,13 @@ impl AgentMerge {
             bringing: Mutex::default(),
             open: Mutex::default(),
             setup: Mutex::default(),
-            copies: Mutex::new(Self::kept_copies(&store)),
+            copies: Mutex::new(Self::kept_copies(&store, &built)),
             waiting: Mutex::default(),
             running: Mutex::default(),
             started: Mutex::default(),
             tried: Mutex::default(),
             store,
+            built,
         }
     }
 
@@ -318,16 +327,32 @@ impl AgentMerge {
         let line = self.setup_line(&lead.onto);
         let folder = self.folder_at("merge", &lead.onto, &line)?;
         let tried = self.merge_in(&folder, lead, &line);
-        let _ = std::fs::remove_file(folder.with_extension("setup-made"));
         // A folder whose try failed is taken away, so the next try starts clean.
         self.hand_back(&folder, &line, tried.is_ok());
         tried
     }
 
-    /// Sets up the folder with every side of the merge, runs the agent in it, and commits what it made.
+    /// Sets up the folder, merges the work into it, runs the agent in it, and commits what it made.
     fn merge_in(&self, folder: &Path, lead: &mut Lead, line: &str) -> Result<CommitId, Attempt> {
+        // The setup builds the shared branch before the work is merged in, since nothing builds with conflict markers in it.
+        // An agent can combine text in a folder that does not build, and the work may be what mends the setup.
+        let (env, not_ready) = match setup::run_setup(folder, line, self.limit) {
+            Ok(env) => (env, None),
+            Err(Attempt::Failed(reason)) => (None, Some(reason)),
+            Err(stop) => return Err(stop),
+        };
+        // Git merges nothing at all over a file the setup wrote or changed, so what the work brings is cleared away, and what the shared branch has is put back.
+        let brought = self.brought(&lead.onto, &lead.works[..1])?;
+        if !brought.is_empty() {
+            // Each name is taken for that file alone, whatever signs are in it.
+            let mut clean = vec!["--literal-pathspecs", "clean", "-q", "-f", "--"];
+            clean.extend(brought.iter().map(String::as_str));
+            let _ = git_raw(folder_git(folder), &clean, None);
+        }
+        git_run(folder_git(folder), &["reset", "-q", "--hard"], None)
+            .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))?;
         // Git exits non-zero when the merge leaves conflict markers, which the agent is there to fix, so its status is not read.
-        git_raw(
+        let _ = git_raw(
             folder_git(folder),
             &[
                 "merge",
@@ -337,23 +362,23 @@ impl AgentMerge {
                 &lead.works[0].work.0,
             ],
             None,
-        )
-        .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))?;
-        let env = setup::run_setup(folder, line, self.limit)?;
-        // What the setup wrote is kept out of the merge's commit, since only the agent's combining lands.
-        let made = git_run(
+        );
+        // With no merge under way the work is not in the folder, and landing that would lose it.
+        git_run(
             folder_git(folder),
-            &["ls-files", "--others", "--exclude-standard", "--directory"],
+            &["rev-parse", "--verify", "-q", "MERGE_HEAD"],
             None,
         )
-        .map_err(|_| Attempt::Failed("its folder could not be read".to_string()))?;
-        let kept_out = folder.with_extension("setup-made");
-        let anchored: String = String::from_utf8_lossy(&made)
-            .lines()
-            .map(|file| format!("/{file}\n"))
-            .collect();
-        std::fs::write(&kept_out, anchored)
-            .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))?;
+        .map_err(|_| Attempt::Failed("git could not merge the work into its folder".to_string()))?;
+        // What is here now and in neither side was written by the setup or a build, ignored or not, and is kept out of the commit.
+        let made = untracked(folder, "--directory")?;
+        // The index is put back after the agent, so what the agent stages itself, such as all of that, does not count.
+        let index = folder.join(git_text(
+            folder_git(folder),
+            &["rev-parse", "--git-path", "index"],
+        )?);
+        let merged = std::fs::read(&index)
+            .map_err(|_| Attempt::Failed("its folder could not be read".to_string()))?;
         let first = &lead.works[0];
         let agent = first.agent.0.clone();
         let landed = history(folder, &format!("{}..{}", first.work.0, lead.onto.0))?;
@@ -362,10 +387,22 @@ impl AgentMerge {
         let mut prompt = format!(
             "You are Landfall's merge agent. The work of agent {agent} clashes as text with work already landed on the shared branch, in these files: {listed}.\n\n\
              This folder holds the shared branch with that work merged in, and git's conflict markers are in those files. Combine both sides so each keeps what it did, and never undo a landed change.\n\n\
-             Then run only the tests that cover the clashed files, the few that show the combination works, not the whole suite. Do not commit and do not push, since Landfall commits and lands the result. Report each test you ran as the command it ran and whether it passed. Nothing is running for the tests here, such as a database, so leave out a test that needs one, and start nothing for it. Landfall lands the result even when a test fails, and then checks the landing itself. A command that could not run its tests at all is not a failed test: find the right way, run it again, and do not report the run that could not start.\n\n\
+             Then run only the tests that cover the clashed files, the few that show the combination works, not the whole suite. Do not commit and do not push, since Landfall commits and lands the result. A new file you leave here lands too, unless git ignores it, so take away what your own runs wrote. Report each test you ran as the command it ran and whether it passed. Nothing is running for the tests here, such as a database, so leave out a test that needs one, and start nothing for it. Landfall lands the result even when a test fails, and then checks the landing itself. A command that could not run its tests at all is not a failed test: find the right way, run it again, and do not report the run that could not start.\n\n\
              What each landing you combine with says it did and why:\n{landed}\n\n\
              What the work being handed in says it did and why:\n{handed}\n",
         );
+        if let Some(reason) = not_ready {
+            (self.say)(&format!(
+                "{agent}: {reason}; its merge agent starts in a folder that is not made ready."
+            ));
+            prompt.push_str(&format!(
+                "\nThis folder is not made ready, since {reason}. The work may mend that, so run `{line}` again once no conflict marker is left.\n"
+            ));
+        } else if !line.is_empty() {
+            prompt.push_str(&format!(
+                "\nThis folder was made ready with `{line}` before the work was merged in. When the work changes what that needs, such as a dependency, run it again once no conflict marker is left.\n"
+            ));
+        }
         for other in &lead.works[1..] {
             let paragraph = self.paragraph(folder, &lead.onto, other)?;
             prompt.push('\n');
@@ -376,16 +413,41 @@ impl AgentMerge {
             "{agent} clashed with the shared branch in {listed}; a merge agent started on it."
         ));
         let (tests, tokens, secs) = self.run_stream(folder, lead, prompt, env.as_ref())?;
+        std::fs::write(&index, merged)
+            .map_err(|_| Attempt::Failed("its folder could not be staged".to_string()))?;
         // Git's list of clashed files is read before the add, since the add clears it.
         let unmerged = git_text(
             folder_git(folder),
             &["diff", "--name-only", "--diff-filter=U"],
         )
         .map_err(|_| Attempt::Failed("its folder could not be read".to_string()))?;
-        let mut add = folder_git(folder);
-        add.arg("-c")
-            .arg(format!("core.excludesFile={}", kept_out.display()));
-        git_run(add, &["add", "-A"], None)
+        let mut lands = untracked(folder, "--exclude-standard")?;
+        lands.retain(|file| {
+            !made
+                .iter()
+                .any(|made| file == made || made.ends_with('/') && file.starts_with(made))
+        });
+        // What the works bring lands even where the setup wrote the same file, or git ignores it.
+        lands.extend(self.brought(&lead.onto, &lead.works)?);
+        // One the agent took away or renamed is no longer there.
+        lands.retain(|file| {
+            std::fs::symlink_metadata(folder.join(file)).is_ok_and(|at| !at.is_dir())
+        });
+        let named: String = lands
+            .iter()
+            .map(|file| format!(":(top,literal){file}\0"))
+            .collect();
+        git_run(folder_git(folder), &["add", "-u"], None)
+            .and_then(|staged| {
+                if named.is_empty() {
+                    return Ok(staged);
+                }
+                git_run(
+                    folder_git(folder),
+                    &["add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"],
+                    Some(named.as_bytes()),
+                )
+            })
             .map_err(|_| Attempt::Failed("its folder could not be staged".to_string()))?;
         let mut checked: Vec<String> = unmerged
             .lines()
@@ -468,6 +530,26 @@ impl AgentMerge {
             "{agent}: the merge agent combined the work in {secs} seconds, ran {ran}, and used {tokens} tokens."
         ));
         Ok(combined)
+    }
+
+    /// The files `works` add or change since each left the shared branch, which `onto` is on.
+    fn brought(&self, onto: &CommitId, works: &[Work]) -> Result<Vec<String>, Fault> {
+        let mut files = Vec::new();
+        for work in works {
+            files.extend(names(&git_run(
+                store_git(&self.store),
+                &[
+                    "diff",
+                    "--name-only",
+                    "-z",
+                    "--no-renames",
+                    "--diff-filter=d",
+                    &format!("{}...{}", onto.0, work.work.0),
+                ],
+                None,
+            )?));
+        }
+        Ok(files)
     }
 
     /// Words that tell the agent about one more work that clashes in the same files, with its commits and the diff to fold it in from.
@@ -1116,6 +1198,26 @@ fn folder_git(folder: &Path) -> Command {
     let mut git = Command::new("git");
     git.arg("-C").arg(folder);
     git
+}
+
+/// The files in an agent's folder that git does not know: with `--directory` all of them, a folder of them as its own name, and with `--exclude-standard` those it does not ignore.
+fn untracked(folder: &Path, which: &str) -> Result<Vec<String>, Attempt> {
+    git_run(
+        folder_git(folder),
+        &["ls-files", "--others", which, "-z"],
+        None,
+    )
+    .map(|out| names(&out))
+    .map_err(|_| Attempt::Failed("its folder could not be read".to_string()))
+}
+
+/// Each name of a list whose names end in a zero byte.
+fn names(list: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(list)
+        .split('\0')
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 /// Runs git with `args`, and `input` on its standard input when there is some, and hands back its exit status and what it printed.

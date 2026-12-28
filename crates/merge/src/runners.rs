@@ -62,6 +62,8 @@ struct Memory {
     failing: BTreeSet<String>,
     /// The end of what each of those printed.
     printed: BTreeMap<String, String>,
+    /// The end of what each test that last failed and then passed when run again printed the first time.
+    unreliable: BTreeMap<String, String>,
     /// Each test reported as a red that has not passed since.
     red: BTreeSet<String>,
     /// Each test that could not run on this machine.
@@ -73,8 +75,8 @@ struct Memory {
 /// What came of one test.
 enum Outcome {
     Passed,
-    /// It failed, then passed when run again.
-    Flaky,
+    /// It failed, then passed when run again, with the end of what it printed the first time.
+    Flaky(String),
     /// It failed twice, with the end of what it printed.
     Failed(String),
     NotHere,
@@ -138,6 +140,13 @@ impl Memory {
                 .map(str::to_string)
                 .collect()
         };
+        let texts = |key: &str| {
+            let map = saved.get(key).and_then(Value::as_object);
+            map.into_iter()
+                .flatten()
+                .filter_map(|(name, text)| Some((name.clone(), text.as_str()?.to_string())))
+                .collect()
+        };
         let mut memory = Memory {
             since: saved
                 .get("since")
@@ -151,13 +160,8 @@ impl Memory {
                 .filter_map(|(name, at)| Some((name.clone(), CommitId(at.as_str()?.to_string()))))
                 .collect(),
             failing: names("failing"),
-            printed: saved
-                .get("printed")
-                .and_then(Value::as_object)
-                .into_iter()
-                .flatten()
-                .filter_map(|(name, text)| Some((name.clone(), text.as_str()?.to_string())))
-                .collect(),
+            printed: texts("printed"),
+            unreliable: texts("unreliable"),
             red: names("red"),
             apart: names("apart"),
             doubt: names("doubt"),
@@ -184,6 +188,7 @@ impl Memory {
             "passed": passed,
             "failing": self.failing,
             "printed": self.printed,
+            "unreliable": self.unreliable,
             "red": self.red,
             "apart": self.apart,
             "doubt": self.doubt,
@@ -195,19 +200,37 @@ impl Memory {
         self.write_failing(store)
     }
 
-    /// Writes what each failing test or check printed where the owner of the server can read it, or takes the file away when none fails.
+    /// Writes what each failing test or check printed, and what each unreliable one printed the first time, where the owner of the server can read it, or takes the file away when there is neither.
     fn write_failing(&self, store: &Path) -> std::io::Result<()> {
         let at = failing_file(store);
-        if self.printed.is_empty() {
+        if self.printed.is_empty() && self.unreliable.is_empty() {
             return match std::fs::remove_file(at) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
                 _ => Ok(()),
             };
         }
-        let mut text =
-            "What each test or check that fails now printed when it last ran.\n".to_string();
-        for (name, printed) in &self.printed {
-            text.push_str(&format!("\n## {name}\n\n{}\n", printed.trim_end()));
+        let mut text = String::new();
+        for (heading, kept) in [
+            (
+                "What each test or check that fails now printed when it last ran.",
+                &self.printed,
+            ),
+            (
+                "What each test or check that last failed and then passed when run again printed the first time.",
+                &self.unreliable,
+            ),
+        ] {
+            if kept.is_empty() {
+                continue;
+            }
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(heading);
+            text.push('\n');
+            for (name, printed) in kept {
+                text.push_str(&format!("\n## {name}\n\n{}\n", printed.trim_end()));
+            }
         }
         std::fs::write(at, text)
     }
@@ -225,7 +248,7 @@ impl Memory {
     }
 }
 
-/// The file that holds what each failing test or check printed. The log only names it, since what a test prints can hold the content of a user's files.
+/// The file that holds what each failing or unreliable test or check printed. The log only names it, since what a test prints can hold the content of a user's files.
 fn failing_file(store: &Path) -> PathBuf {
     store.with_extension("failing.txt")
 }
@@ -438,7 +461,7 @@ impl AgentMerge {
             counted(landings.len(), "landing"),
             at.0,
             begun.elapsed().as_secs(),
-            of(|outcome| matches!(outcome, Outcome::Passed | Outcome::Flaky)),
+            of(|outcome| matches!(outcome, Outcome::Passed | Outcome::Flaky(_))),
             of(|outcome| matches!(outcome, Outcome::Failed(_))),
             of(|outcome| matches!(outcome, Outcome::NotHere)),
             of(|outcome| matches!(outcome, Outcome::Unfinished)),
@@ -448,6 +471,16 @@ impl AgentMerge {
                 "What each failing test or check printed is in {}.",
                 failing_file(&self.store).display()
             ));
+        }
+        // The log names each one, so an unreliable test can be found; what it printed stays in the file, since it can hold the content of a user's files.
+        for (name, outcome) in &found.outcomes {
+            if matches!(outcome, Outcome::Flaky(_)) {
+                (self.say)(&format!(
+                    "{} failed, then passed when run again, so it is unreliable. What it printed the first time is in {}.",
+                    cut(name),
+                    failing_file(&self.store).display()
+                ));
+            }
         }
         Ok(())
     }
@@ -614,9 +647,9 @@ impl AgentMerge {
         if let [name] = names {
             let ended = match ended {
                 // Run once more alone, so one bad moment opens no red.
-                Ended::Failed(_) => match self.run_job(runner, job, names) {
+                Ended::Failed(first) => match self.run_job(runner, job, names) {
                     Ended::Passed => {
-                        found.outcomes.insert(name.clone(), Outcome::Flaky);
+                        found.outcomes.insert(name.clone(), Outcome::Flaky(first));
                         return;
                     }
                     again => again,
@@ -887,12 +920,17 @@ impl AgentMerge {
         for (name, outcome) in &found.outcomes {
             memory.doubt.remove(name);
             match outcome {
-                Outcome::Passed | Outcome::Flaky => {
+                Outcome::Passed | Outcome::Flaky(_) => {
                     memory.failing.remove(name);
                     memory.apart.remove(name);
                     memory.passed.insert(name.clone(), at.clone());
-                    if matches!(outcome, Outcome::Passed) {
-                        memory.red.remove(name);
+                    match outcome {
+                        Outcome::Flaky(printed) => {
+                            memory.unreliable.insert(name.clone(), printed.clone());
+                        }
+                        _ => {
+                            memory.red.remove(name);
+                        }
                     }
                 }
                 // Where it last passed is kept, so a later break is still traced from there.
@@ -934,6 +972,7 @@ impl AgentMerge {
             .chain(&steps)
             .collect();
         memory.passed.retain(|name, _| named.contains(name));
+        memory.unreliable.retain(|name, _| named.contains(name));
         for names in [
             &mut memory.failing,
             &mut memory.red,
@@ -988,7 +1027,7 @@ impl AgentMerge {
             if passed > 0 {
                 note.push_str(&format!("{} (passed)\n", counted(passed, "test or check")));
             }
-            for name in of(|outcome| matches!(outcome, Outcome::Flaky)) {
+            for name in of(|outcome| matches!(outcome, Outcome::Flaky(_))) {
                 note.push_str(&format!(
                     "{} (failed, then passed when run again)\n",
                     cut(name)

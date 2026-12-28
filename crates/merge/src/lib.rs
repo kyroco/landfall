@@ -926,6 +926,18 @@ impl LandingCheck for NoAgent {
         }
         Ok(())
     }
+
+    /// A check a stopped server cut off cannot run here either, so each is handed back to be noted as not checked.
+    fn unfinished(&self) -> Vec<(AgentName, CommitId, CommitId, CommitId)> {
+        let noted = self.git.noted().unwrap_or_default();
+        noted
+            .into_iter()
+            .filter_map(|(landed, note)| {
+                let (agent, onto, work, _) = unfinished_of(&note)?;
+                Some((agent, onto, work, landed))
+            })
+            .collect()
+    }
 }
 
 /// How much of the end of what a program printed is kept, in bytes.

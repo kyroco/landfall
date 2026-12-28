@@ -627,6 +627,17 @@ fn lands_and_answers_on_the_remote(format: &str) {
         );
         assert!(note.starts_with(NOT_CHECKED), "{note}");
     }
+
+    // LAND-122 (ADR-0026): once the remote has a branch named landing, a server started with no flags lands work there and leaves main as it was.
+    remote.stop();
+    git(&remote.github, &["branch", "landing", "main"]);
+    let main = remote.at("main");
+    remote.start();
+    let late = remote.agent("claude/late");
+    change(&late, "e.txt", "late\n");
+    let late_landed = landed(remote.answer("claude/late", &hand_in(&late, "claude/late", vec![])));
+    assert_eq!(remote.at("landing").as_deref(), Some(late_landed.as_str()));
+    assert_eq!(remote.at("main"), main);
 }
 
 #[test]
@@ -1453,8 +1464,23 @@ fn landings_are_cleared_by_runners(format: &str) {
         note.contains("landfall.toml line 3") && !note.contains("secretive"),
         "{note}"
     );
-    // LAND-99 S9: so is a repository that names nothing to run.
-    let bare = land(&remote, "claude/bare", "landfall.toml", "[checks]\n");
+    // LAND-99 S9, LAND-122: so is a repository whose landfall.toml is the one init writes, which names nothing to run until it is filled in.
+    let folder = remote.agent("claude/bare");
+    fs::remove_file(folder.join("landfall.toml")).unwrap();
+    let init = Command::new(SERVER)
+        .arg("init")
+        .current_dir(&folder)
+        .env("HOME", remote.place.join("home"))
+        .output()
+        .unwrap();
+    assert!(
+        init.status.success(),
+        "{}",
+        String::from_utf8_lossy(&init.stderr)
+    );
+    git(&folder, &["add", "-A"]);
+    git(&folder, &["commit", "-q", "-m", "init"]);
+    let bare = landed(remote.answer("claude/bare", &hand_in(&folder, "claude/bare", vec![])));
     let note = noted(&bare);
     assert!(
         note.starts_with(NOT_CHECKED) && note.contains("names nothing to run after a landing"),

@@ -641,6 +641,13 @@ fn lands_and_answers_on_the_remote(format: &str) {
         );
         assert!(note.starts_with(NOT_CHECKED), "{note}");
     }
+    // LAND-111: once claude/landing is gone from the remote, a branch named inside it hands in and gets its answer, though the old branch's answer had that name's place.
+    git(&one, &["push", "-q", "origin", ":claude/landing"]);
+    let inside = remote.agent("claude/landing/tests");
+    change(&inside, "f.txt", "inside\n");
+    let handed = hand_in(&inside, "claude/landing/tests", vec![]);
+    landed(remote.answer("claude/landing/tests", &handed));
+    remote.told_once("claude/landing/tests", &handed, "landed");
 
     // LAND-122 (ADR-0026): once the remote has a branch named landing, a server started with no flags lands work there and leaves main as it was.
     remote.stop();
@@ -1189,10 +1196,19 @@ fn hand_ins_while_stopped(format: &str) {
         ],
     );
     git(&server, &["update-ref", "refs/heads/main", &merged]);
+    // LAND-106: seven changes the line four changed, so it clashes and is not landed.
+    let seven = remote.agent("claude/seven");
+    change(&seven, "a.txt", "1\ntwo\nthree\n");
+    let handed_seven = hand_in(&seven, "claude/seven", vec![]);
     remote.start();
-    for (name, hand_in) in &handed {
-        landed(remote.answer(name, hand_in));
-    }
+    let landings_at: Vec<String> = handed
+        .iter()
+        .map(|(name, hand_in)| landed(remote.answer(name, hand_in)))
+        .collect();
+    assert!(matches!(
+        remote.answer("claude/seven", &handed_seven),
+        Told::Clash { .. }
+    ));
     let landings = |remote: &Remote| {
         git(
             &remote.github,
@@ -1227,6 +1243,93 @@ fn hand_ins_while_stopped(format: &str) {
         .map(|(name, _)| remote.at(&format!("refs/landfall/answers/{name}")))
         .collect();
     assert_eq!(again, answers);
+    // LAND-106: someone puts a.txt back, so seven's work would now merge cleanly, and the owner serves the repository from another clone.
+    let seven_answer = remote.at("refs/landfall/answers/claude/seven");
+    let person = remote.agent("person");
+    persons(&person, "a.txt", "one\ntwo\nthree\n");
+    git(&person, &["push", "-q", "origin", "HEAD:main"]);
+    let main = remote.at("main").unwrap();
+    // Five's and six's landings each got a note there.
+    let noted: Vec<(&String, String)> = landings_at[1..]
+        .iter()
+        .map(|landing| {
+            let note = polled(&remote.place.join("server.log"), "a landing's note", || {
+                note_on(&remote.github, landing)
+            });
+            (landing, note)
+        })
+        .collect();
+    // Six's branch is taken away, so its answer in the first clone's server names a branch that is gone.
+    git(&folders[2], &["push", "-q", "origin", ":claude/six"]);
+    remote.stop();
+    git(&remote.place, &["clone", "-q", "github", "other"]);
+    remote.server = remote.place.join("other");
+    remote.start();
+    // Eight lands from the other clone; seven, never handed in again, does not land, and every answer and note the first clone's server wrote stays.
+    let eight = remote.agent("claude/eight");
+    change(&eight, "eight.txt", "eight\n");
+    let handed_eight = hand_in(&eight, "claude/eight", vec![]);
+    let eight_landed = landed(remote.answer("claude/eight", &handed_eight));
+    polled(&remote.place.join("server.log"), "eight's note", || {
+        any_note_on(&remote.github, &eight_landed)
+    });
+    std::thread::sleep(Duration::from_secs(5));
+    assert_eq!(
+        git(
+            &remote.github,
+            &["rev-list", "--first-parent", &format!("{main}..main")]
+        ),
+        eight_landed
+    );
+    assert_eq!(
+        remote.at("refs/landfall/answers/claude/seven"),
+        seven_answer
+    );
+    let kept: Vec<Option<String>> = handed
+        .iter()
+        .map(|(name, _)| remote.at(&format!("refs/landfall/answers/{name}")))
+        .collect();
+    assert_eq!(kept, answers);
+    for (landing, note) in &noted {
+        assert_eq!(note_on(&remote.github, landing).as_ref(), Some(note));
+    }
+    // A branch named inside six's clashes in the other clone, and the owner goes back to the first clone, whose server still holds six's answer.
+    let inside = remote.agent("claude/six/tests");
+    persons(&person, "a.txt", "one\ntwo\nTHREE\n");
+    git(&person, &["push", "-q", "origin", "HEAD:main"]);
+    change(&inside, "a.txt", "one\ntwo\n3\n");
+    let handed_inside = hand_in(&inside, "claude/six/tests", vec![]);
+    assert!(matches!(
+        remote.answer("claude/six/tests", &handed_inside),
+        Told::Clash { .. }
+    ));
+    // Its agent then commits on top, so its branch no longer ends in that hand-in.
+    change(&inside, "later.txt", "later\n");
+    git(&inside, &["push", "-q", "origin", "+HEAD:claude/six/tests"]);
+    let inside_answer = remote.at("refs/landfall/answers/claude/six/tests");
+    let main = remote.at("main").unwrap();
+    remote.stop();
+    remote.server = remote.place.join("server");
+    remote.start();
+    // Two rounds of asking pass, and the clashed work, never handed in again, neither lands nor loses its answer.
+    std::thread::sleep(Duration::from_secs(5));
+    assert_eq!(remote.at("main").unwrap(), main);
+    assert_eq!(
+        remote.at("refs/landfall/answers/claude/six/tests"),
+        inside_answer
+    );
+    // And work handed in there lands.
+    let nine = remote.agent("claude/nine");
+    change(&nine, "nine.txt", "nine\n");
+    let handed_nine = hand_in(&nine, "claude/nine", vec![]);
+    let nine_landed = landed(remote.answer("claude/nine", &handed_nine));
+    assert_eq!(
+        git(
+            &remote.github,
+            &["rev-list", "--first-parent", &format!("{main}..main")]
+        ),
+        nine_landed
+    );
 }
 
 #[test]

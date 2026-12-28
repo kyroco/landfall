@@ -181,6 +181,12 @@ pub trait GitWork: Send + Sync {
     fn notes(&self) -> Result<Option<CommitId>, Fault> {
         Ok(None)
     }
+    /// Takes into Landfall's notes every note of the notes commit `theirs`, already stored here, that they lack,
+    /// keeping its own note where both have one on a commit, so notes another server wrote are never lost.
+    fn take_notes(&self, _theirs: &CommitId) -> Result<(), Fault> {
+        // A repository that keeps no notes has none to merge into.
+        Ok(())
+    }
     /// Every note Landfall keeps, as the commit it is on and its text.
     fn noted(&self) -> Result<Vec<(CommitId, String)>, Fault> {
         Ok(Vec::new())

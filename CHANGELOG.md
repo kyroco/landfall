@@ -15,6 +15,14 @@ cover the Rust packages that Landfall is built from.
   copy of the repository in the temporary folder for good. The next server
   ends that merge agent and every command it started, and takes the copy
   away.
+- A server started in another clone of a repository no longer lands work
+  that an earlier server already answered, such as a hand-in told it clashed,
+  and no longer wipes the notes the earlier server wrote on its landings. It
+  reads the answers and notes already on the remote before it writes its own.
+- A branch named inside one that was deleted, such as `claude/login/tests`
+  after `claude/login`, now gets its answer. Before, its work landed but the
+  agent was never told, and the server took the same hand-in up again every
+  two seconds.
 
 ## 1.0.3 (December 28, 2026)
 

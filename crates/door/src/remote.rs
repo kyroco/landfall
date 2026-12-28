@@ -53,6 +53,11 @@ pub const RELEASE: &str = "landfall: release";
 pub const CLOSE: &str = "landfall: close";
 /// Where the notes are: one record per landing commit, written only by the server, so the door may force-push it.
 pub const NOTES: &str = "refs/notes/landfall";
+/// Where the door keeps the remote's answers as it last fetched them, so a server that is new to the remote
+/// knows what another server already answered there.
+const THEIRS: &str = "refs/landfall/theirs/";
+/// Where the door keeps the remote's notes as it last fetched them, until the server has taken them in.
+const THEIR_NOTES: &str = "refs/landfall/their-notes";
 /// How often the remote is asked for its refs.
 pub const EVERY: Duration = Duration::from_secs(2);
 /// How long a hand-in's work may run before the agent is told it is taken: a clean landing takes about a second, so only a merge agent's work outlasts this.
@@ -552,6 +557,7 @@ impl Remote {
     /// the remote's, and every answer whose landing that took back becomes a
     /// refusal before the answers go out (ADR-0041).
     fn push_all(&self, pushing: &mut Reach) -> Result<(), Fault> {
+        self.take_away_stale()?;
         let tip = self.git.tip()?;
         let (specs, notes) = self.sent(&tip)?;
         let mut args = vec!["push", "--atomic", "--porcelain", self.url.as_str()];
@@ -581,6 +587,39 @@ impl Remote {
         self.refuse_taken_back()?;
         // The shared branch is now where the remote has it, so this push sends only the answers.
         self.push_all(pushing)
+    }
+
+    /// Takes away on the remote, in a push of its own, every answer of a gone branch whose name clashes with one
+    /// of the door's, since git takes no such name away and makes the other in one push.
+    fn take_away_stale(&self) -> Result<(), Fault> {
+        let ours = self.refs(ANSWERS, "objectname")?;
+        let tips = self.refs(IN, "objectname")?;
+        // The answer of a branch the remote still has is never taken away.
+        let gone: Vec<String> = self
+            .refs(THEIRS, "objectname")?
+            .into_keys()
+            .filter(|stale| !tips.contains_key(stale))
+            .filter(|stale| ours.keys().any(|branch| clash(branch, stale)))
+            .collect();
+        if gone.is_empty() {
+            return Ok(());
+        }
+        let specs: Vec<String> = gone
+            .iter()
+            .map(|stale| format!(":{ANSWERS}{stale}"))
+            .collect();
+        let mut args = vec!["push", "--atomic", "--porcelain", self.url.as_str()];
+        args.extend(specs.iter().map(String::as_str));
+        if let Err(fault) = self.reach(&args) {
+            // The remote may have taken them away all the same, so the next try asks only for what it still holds.
+            let answered = format!("+{ANSWERS}*:{THEIRS}*");
+            let _ = self.reach(&["fetch", "--prune", self.url.as_str(), &answered]);
+            return Err(fault);
+        }
+        for stale in gone {
+            self.run(&["update-ref", "-d", &format!("{THEIRS}{stale}")], None)?;
+        }
+        Ok(())
     }
 
     /// Whether someone else moved the shared branch on the remote, so that the server's branch now holds
@@ -763,6 +802,55 @@ impl Remote {
         })
     }
 
+    /// Takes in what another server wrote on the remote, as the last fetch brought it: its answer to each
+    /// branch's newest hand-in that the door has not answered, and its notes, `notes`, merged into the server's,
+    /// which already holds `held`, the notes the remote had before.
+    fn catch_up(&self, notes: Option<&CommitId>, held: Option<&CommitId>) -> Result<(), Fault> {
+        let tips = self.refs(IN, "objectname")?;
+        // An answer of a gone branch whose name clashes with a branch the remote has is never read again, and the
+        // remote may hold that branch's answer, which the door's would make every push fail.
+        for stale in self.refs(ANSWERS, "objectname")?.into_keys() {
+            if !tips.contains_key(&stale) && tips.keys().any(|branch| clash(branch, &stale)) {
+                self.run(&["update-ref", "-d", &format!("{ANSWERS}{stale}")], None)?;
+            }
+        }
+        let ours = self.refs(ANSWERS, "parent)%00%(subject")?;
+        let answers = |line: &str, tip: &str| {
+            line.split_once('\0')
+                .is_some_and(|(parent, subject)| subject == ANSWER && first(parent) == tip)
+        };
+        for (branch, line) in self.refs(THEIRS, "objectname)%00%(parent)%00%(subject")? {
+            let Some((answer, line)) = line.split_once('\0') else {
+                continue;
+            };
+            let Some(tip) = tips.get(&branch) else {
+                continue;
+            };
+            if answers(line, tip) && !ours.get(&branch).is_some_and(|own| answers(own, tip)) {
+                self.run(&["update-ref", &format!("{ANSWERS}{branch}"), answer], None)?;
+            }
+        }
+        let Some(notes) = notes else {
+            return Ok(());
+        };
+        if self.git.notes()?.as_ref() != Some(notes) {
+            // Only the notes the server lacks are packed.
+            let wanted = match held {
+                Some(held) => format!("{}\n^{}\n", notes.0, held.0),
+                None => format!("{}\n", notes.0),
+            };
+            let pack = self.run(
+                &["pack-objects", "--revs", "--stdout", "-q"],
+                Some(wanted.as_bytes()),
+            )?;
+            self.git.take_in(&pack)?;
+            self.git.take_notes(notes)?;
+        }
+        // Only now does the door count the remote's notes as seen, so a failure above fetches and merges them again.
+        self.run(&["update-ref", NOTES, &notes.0], None)?;
+        Ok(())
+    }
+
     /// Writes `bytes` as the file `name` in a commit with no parent, under the
     /// subject `message`, and points `at` to that commit.
     fn keep_file(&self, at: &str, name: &str, message: &str, bytes: &[u8]) -> Result<(), Fault> {
@@ -808,6 +896,14 @@ impl Remote {
         )?)
         .trim()
         .to_string();
+        // The branch hands in now, so an answer whose name clashes with it is of a gone branch, since git keeps no two such branches.
+        for stale in self
+            .refs(ANSWERS, "objectname")?
+            .into_keys()
+            .filter(|stale| clash(branch, stale))
+        {
+            self.run(&["update-ref", "-d", &format!("{ANSWERS}{stale}")], None)?;
+        }
         self.run(
             &["update-ref", &format!("{ANSWERS}{branch}"), &commit],
             None,
@@ -833,6 +929,21 @@ impl Remote {
 }
 
 /// Lists red numbers for a log line, as "1, 2", or "none" when there are none.
+/// Whether the branch names `one` and `other` clash, one inside the other, so git cannot keep refs of both.
+fn clash(one: &str, other: &str) -> bool {
+    let inside = |outer: &str, inner: &str| {
+        inner
+            .strip_prefix(outer)
+            .is_some_and(|rest| rest.starts_with('/'))
+    };
+    inside(one, other) || inside(other, one)
+}
+
+/// The first of the parents `%(parent)` lists, which is the hand-in an answer answers.
+fn first(parents: &str) -> &str {
+    parents.split(' ').next().unwrap_or_default()
+}
+
 fn red_numbers(numbers: &[u64]) -> String {
     if numbers.is_empty() {
         return "none".to_string();
@@ -987,12 +1098,31 @@ impl RemoteDoor {
             .collect::<Vec<_>>()
             .join("\n");
         if heads != *seen {
-            remote.reach(&[
+            let branches = format!("+refs/heads/*:{IN}*");
+            let answered = format!("+{ANSWERS}*:{THEIRS}*");
+            let notes = format!("+{NOTES}:{THEIR_NOTES}");
+            let mut fetch = vec![
                 "fetch",
                 "--prune",
-                &remote.url,
-                &format!("+refs/heads/*:{IN}*"),
-            ])?;
+                remote.url.as_str(),
+                &branches,
+                &answered,
+            ];
+            // The remote's notes are fetched only when they are not the ones the door last saw there.
+            let held = remote
+                .text(&["rev-parse", "--verify", "-q", NOTES])
+                .ok()
+                .map(CommitId);
+            let their_notes = theirs
+                .get(NOTES)
+                .map(|id| CommitId(id.to_string()))
+                .filter(|id| held.as_ref() != Some(id));
+            if their_notes.is_some() {
+                fetch.push(&notes);
+            }
+            remote.reach(&fetch)?;
+            // What another server wrote on the remote is taken in before anything is pushed over it.
+            remote.catch_up(their_notes.as_ref(), held.as_ref())?;
             *seen = heads;
         }
         let answers = remote.refs(ANSWERS, "objectname")?;
@@ -1025,7 +1155,7 @@ impl RemoteDoor {
             .into_iter()
             .filter_map(|(branch, line)| {
                 let (parent, subject) = line.split_once('\0')?;
-                (subject == ANSWER).then(|| (branch, parent.to_string()))
+                (subject == ANSWER).then(|| (branch, first(parent).to_string()))
             })
             .collect();
         // A hand-in with no answer yet, or one being landed, may be the fix for a red, so its holder's claims stay with it.

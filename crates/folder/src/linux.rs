@@ -9,6 +9,7 @@
 //! the notes are taken.
 
 use std::collections::HashMap;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, MutexGuard};
@@ -109,16 +110,11 @@ impl LinuxFolders {
 
 /// Takes down a mount at `folder` that no running program serves.
 fn let_go(folder: &Path) {
-    let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
-    let point = folder.to_string_lossy();
-    if !mounts
-        .lines()
-        .any(|line| line.split(' ').nth(1) == Some(&*point))
-    {
+    let Some(folder) = mounted_at(folder) else {
         return;
-    }
+    };
     // Whichever way this machine allows; a mount left in place makes the next step fail and say so.
-    let Ok(c_point) = std::ffi::CString::new(point.as_bytes()) else {
+    let Ok(c_point) = std::ffi::CString::new(folder.as_os_str().as_bytes()) else {
         return;
     };
     // SAFETY: umount2 reads only the path it is given, which lives until the call returns.
@@ -128,7 +124,7 @@ fn let_go(folder: &Path) {
     for program in ["fusermount3", "fusermount"] {
         let released = Command::new(program)
             .args(["-u", "-z"])
-            .arg(folder)
+            .arg(&folder)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();
@@ -136,6 +132,47 @@ fn let_go(folder: &Path) {
             return;
         }
     }
+}
+
+/// The mount point at `folder` as this machine's list of mounts names it, or `None` when nothing is mounted there.
+/// The list names the path a link leads to and writes a space, a tab, a new line or a backslash as `\` and three octal digits.
+fn mounted_at(folder: &Path) -> Option<PathBuf> {
+    // A mount nobody serves cannot be looked at, so only the folders above it are followed.
+    let real = match (folder.parent().map(Path::canonicalize), folder.file_name()) {
+        (Some(Ok(above)), Some(name)) => above.join(name),
+        _ => folder.to_path_buf(),
+    };
+    let mounts = std::fs::read("/proc/self/mounts").ok()?;
+    mounts
+        .split(|&byte| byte == b'\n')
+        .filter_map(|line| line.split(|&byte| byte == b' ').nth(1))
+        .map(unescape)
+        .find(|point| *point == real)
+}
+
+/// A path as the list of mounts writes it, with each `\` and three octal digits put back as the byte it stands for.
+fn unescape(written: &[u8]) -> PathBuf {
+    let mut bytes = Vec::with_capacity(written.len());
+    let mut rest = written;
+    while let Some((&first, after)) = rest.split_first() {
+        let digits = after
+            .get(..3)
+            .filter(|d| d.iter().all(|b| (b'0'..=b'7').contains(b)));
+        match digits {
+            Some(d) if first == b'\\' => {
+                bytes.push(
+                    d.iter()
+                        .fold(0u8, |n, b| n.wrapping_mul(8).wrapping_add(b - b'0')),
+                );
+                rest = &after[3..];
+            }
+            _ => {
+                bytes.push(first);
+                rest = after;
+            }
+        }
+    }
+    PathBuf::from(std::ffi::OsString::from_vec(bytes))
 }
 
 impl AgentFiles for LinuxFolders {

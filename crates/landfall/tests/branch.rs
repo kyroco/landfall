@@ -627,6 +627,25 @@ fn commit(folder: &Path, file: &str, text: &str) {
 }
 
 // It runs checks through the helper, which only Linux does (ADR-0038).
+/// LAND-112: drops the commits of the folder start gives back the way start says, and gives the folder the next start makes.
+fn drop_as_start_says(agent: &Agent) -> PathBuf {
+    let kept = agent.ask("start");
+    assert_eq!(kept.code, 0, "{}", kept.text);
+    let after = |words: &str| {
+        kept.text
+            .split(words)
+            .nth(1)
+            .and_then(|rest| rest.split([' ', ',']).next())
+            .unwrap_or_else(|| panic!("no {words:?}: {}", kept.text))
+            .trim_end_matches('.')
+            .to_string()
+    };
+    let folder = PathBuf::from(after("Your folder is "));
+    git(&folder, &["fetch", "-q", "origin", &after("git fetch origin ")]);
+    git(&folder, &["reset", "-q", "--hard", &after("git reset --hard ")]);
+    agent.start()
+}
+
 #[cfg(target_os = "linux")]
 fn hand_in_and_hear_back(format: &str) {
     // Two checks read a.txt, so a landing that changes it concerns both; only again lists the top folder.
@@ -768,6 +787,27 @@ fn hand_in_and_hear_back(format: &str) {
             && asked.elapsed() < Duration::from_secs(10),
         "{}",
         said.text
+    );
+    // LAND-112: the folder stays after the landing; its next work clashes, and dropping it the way start says gives the newest shared branch.
+    commit(&folder, "b.txt", "again from a\n");
+    let answering = {
+        let server = remote.server();
+        std::thread::spawn(move || {
+            let hand_in = server.next_hand_in("claude/agent-a", None);
+            server.answer(
+                "claude/agent-a",
+                &hand_in,
+                r#"{"answer":{"answer":"clash","files":["b.txt"],"with":["claude/agent-z"]},"news":[]}"#,
+            );
+        })
+    };
+    let said = a.ask("done");
+    answering.join().unwrap();
+    assert_eq!(said.code, 1, "{}", said.text);
+    let fresh = drop_as_start_says(&a);
+    assert_eq!(
+        git(&fresh, &["rev-parse", "HEAD"]),
+        git(&remote.origin, &["rev-parse", "main"])
     );
 
     // LAND-34 S2: another agent's check whose exact files already passed is answered from the kept results.
@@ -1054,23 +1094,7 @@ fn ten_agents_at_once(format: &str) {
     assert_eq!(landed, 8, "{}", log());
     // LAND-112: a clashing agent drops its commits the way start says, and its next start gives the newest shared branch.
     for agent in clashed {
-        let kept = agent.ask("start");
-        assert_eq!(kept.code, 0, "{}", kept.text);
-        let folder = PathBuf::from(
-            kept.text
-                .split("Your folder is ")
-                .nth(1)
-                .and_then(|rest| rest.split(". ").next())
-                .unwrap_or_else(|| panic!("no folder: {}", kept.text)),
-        );
-        let drop = kept
-            .text
-            .split("git reset --hard ")
-            .nth(1)
-            .and_then(|rest| rest.split(|c: char| !c.is_ascii_hexdigit()).next())
-            .unwrap_or_else(|| panic!("no way to drop the commits: {}", kept.text));
-        git(&folder, &["reset", "-q", "--hard", drop]);
-        let fresh = agent.start();
+        let fresh = drop_as_start_says(agent);
         assert_eq!(
             git(&fresh, &["rev-parse", "HEAD"]),
             git(&remote.origin, &["rev-parse", "main"])

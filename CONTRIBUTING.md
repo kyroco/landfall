@@ -32,10 +32,6 @@ It takes several minutes. The tests start real servers on repositories in a
 temporary folder, and they use a stand-in for Claude, so they need no account and
 cost nothing.
 
-If you run Clippy, delete the `target` folder before you run the tests again. It
-leaves files there that make one test fail, the one that checks what the core is
-built from.
-
 ## How the code is laid out
 
 [The architecture page](docs/architecture.md) is the place to start. The most

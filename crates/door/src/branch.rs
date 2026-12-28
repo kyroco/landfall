@@ -317,14 +317,22 @@ impl Remote {
         Ok(report)
     }
 
-    /// Makes a commit with the tree `on` has, `on` as its one parent and `message`, which goes on standard input since Linux refuses one argument over 128 KiB.
+    /// Makes a commit with the tree `on` has, `on` as its first parent and `message`, which goes on standard input since Linux refuses one argument over 128 KiB.
+    /// What the agent's branch on the remote holds and `on` does not is its second parent, so pushing it replaces nothing (LAND-107).
     fn commit_on(&self, on: &CommitId, message: &str) -> Result<CommitId, String> {
+        let mut parents = vec!["-p".to_string(), on.0.clone()];
+        if let Some(held) = self.own_tip()?
+            && git(&self.mirror, &["merge-base", "--is-ancestor", &held, &on.0]).is_err()
+        {
+            parents.extend(["-p".to_string(), held]);
+        }
         let made = Command::new("git")
             .arg("-C")
             .arg(&self.mirror)
             .args(["commit-tree", "--no-gpg-sign"])
             .arg(format!("{}^{{tree}}", on.0))
-            .args(["-p", &on.0, "-F", "-"])
+            .args(&parents)
+            .args(["-F", "-"])
             // The commit is never landed, so whose name it carries does not matter.
             .env("GIT_AUTHOR_NAME", "Landfall")
             .env("GIT_AUTHOR_EMAIL", "landfall@localhost")
@@ -346,7 +354,28 @@ impl Remote {
         text(ran(made)).map(CommitId)
     }
 
-    /// Pushes `commit` to the agent's own branch on the remote, which replaces whatever the branch held.
+    /// What the agent's branch on the remote holds, now in the mirror, or `None` when the remote has no such branch.
+    fn own_tip(&self) -> Result<Option<String>, String> {
+        let name = format!("refs/heads/{}", self.branch);
+        let Some(id) = self.ids(std::slice::from_ref(&name))?.remove(&name) else {
+            return Ok(None);
+        };
+        // Kept outside refs/heads, so the folders cloned from the mirror do not carry it.
+        git(
+            &self.mirror,
+            &[
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                &self.url,
+                &format!("+{name}:refs/landfall/own"),
+            ],
+        )
+        .map_err(|e| self.unreached(e))?;
+        Ok(Some(id))
+    }
+
+    /// Pushes `commit`, made by `commit_on`, to the agent's own branch on the remote, which it holds whole, so the push replaces nothing.
     fn push_own(&self, commit: &CommitId) -> Result<(), String> {
         git(
             &self.mirror,
@@ -354,7 +383,7 @@ impl Remote {
                 "push",
                 "--quiet",
                 &self.url,
-                &format!("+{}:refs/heads/{}", commit.0, self.branch),
+                &format!("{}:refs/heads/{}", commit.0, self.branch),
             ],
         )
         .map(drop)

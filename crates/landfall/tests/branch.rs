@@ -198,6 +198,8 @@ impl Remote {
         let serving = Command::new(SERVER)
             .args(["serve", "--remote", "origin"])
             .current_dir(self.place.join("server"))
+            // A home of its own, so the server's lock is not left in the home of whoever runs the tests.
+            .env("HOME", self.place.join("home"))
             .env("PATH", &path)
             .stdin(Stdio::null())
             .stdout(log.try_clone().unwrap())
@@ -224,6 +226,7 @@ impl Remote {
         let serving = Command::new(SERVER)
             .args(["serve", "--remote", "origin"])
             .current_dir(self.place.join("server"))
+            .env("HOME", self.place.join("home"))
             .stdin(Stdio::null())
             .stdout(log.try_clone().unwrap())
             .stderr(log)

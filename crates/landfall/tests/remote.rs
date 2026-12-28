@@ -3270,6 +3270,7 @@ fn the_server_pushes_with_a_key_of_its_own(format: &str) {
             .arg("start")
             .args(&given)
             .current_dir(&remote.server)
+            .env("HOME", remote.place.join("home"))
             .env("PATH", &path)
             .output()
             .unwrap();

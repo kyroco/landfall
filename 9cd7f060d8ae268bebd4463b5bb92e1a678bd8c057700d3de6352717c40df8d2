@@ -1,5 +1,4 @@
-Landfall's check of this landing has not finished.
-Agent: land-106
-Onto: 45f692cf1a949acbd26a638e2536a11428443ef60a73c956537ac535015023c6
+Checked by Landfall's check agent after land-106 landed.
 Work: 3a98e58c7e7bfeb475c5237f99aacc951ded2ca1746a79d04a3a2cb983fd2825
-Started: 1
+Ran 1 test or check on c340e5ebe5763c30bb0fc081e00c1a31f13def7162de4c6097fb71758545dad4, where the repository names 0 tests
+1 test or check (passed)

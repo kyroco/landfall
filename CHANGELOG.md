@@ -9,12 +9,17 @@ a release that could break the way you use Landfall gets a new first number.
 That covers the two programs, their commands, and `landfall.toml`. It does not
 cover the Rust packages that Landfall is built from.
 
-## Unreleased
+## 1.0.3 (December 28, 2026)
 
 - The one server for a repository now counts every clone of it on the
   computer, not just one clone and its worktrees. Two clones whose remote
   names the same repository, such as `git@github.com:owner/repo.git` and
   `https://github.com/owner/repo`, can no longer each run a server.
+- A server started with `--stay-up` whose clone was moved or deleted no
+  longer fails and starts again every ten seconds for good. It takes its own
+  setup away, removes the empty folders made for its log, tells you once in
+  a notice on the Mac, and stops. It also no longer serves some other
+  repository it found in a folder above the old clone.
 
 ## 1.0.2 (December 28, 2026)
 

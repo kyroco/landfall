@@ -560,11 +560,18 @@ impl Agent {
 
     /// Asks on the command line with one word after the request, as `landfall claim 1` takes its red number, naming the helper's socket as --socket=<path>, which LAND-110 says is the same flag.
     fn ask_with(&self, request: &str, arg: &str) -> Said {
-        let out = Command::new(LANDFALL)
-            .args([request, arg])
-            .arg(format!("--socket={}", self.socket.display()))
-            .output()
-            .unwrap();
+        let socket = format!("--socket={}", self.socket.display());
+        self.ask_args(&[request, arg, &socket])
+    }
+
+    /// The same with the word after the flag, as `landfall check --socket <path> <name>`, the way the README has agents sharing a machine add --socket to every command (LAND-142).
+    fn ask_after_socket(&self, request: &str, arg: &str) -> Said {
+        let socket = self.socket.display().to_string();
+        self.ask_args(&[request, "--socket", &socket, arg])
+    }
+
+    fn ask_args(&self, args: &[&str]) -> Said {
+        let out = Command::new(LANDFALL).args(args).output().unwrap();
         Said {
             text: format!(
                 "{}{}",
@@ -1222,16 +1229,17 @@ fn land62_s1_a_reported_red_is_announced_to_every_listener(format: &str) {
     let bo = remote.agent("claude/bo", 60);
     ada.start();
     bo.start();
-    // A check or a red takes its name first, as the command line reads it.
+    // A check or a red takes its name before or after the flags, as the command line reads it (LAND-142).
     let heard = std::thread::scope(|threads| {
         let listening = threads.spawn(|| bo.ask("wait"));
         // A Mac agent runs its tests itself, so only on Linux does the check go through the helper (ADR-0038).
         #[cfg(target_os = "linux")]
         {
-            let broken = ada.ask_with("check", "broken");
+            let broken = ada.ask_after_socket("check", "broken");
             assert_eq!(broken.code, 1, "{}", broken.text);
+            assert!(!broken.text.contains("good"), "{}", broken.text);
         }
-        let reported = ada.ask_with("red", "broken");
+        let reported = ada.ask_after_socket("red", "broken");
         assert_eq!(reported.code, 0, "{}", reported.text);
         assert!(reported.text.contains("red 1"), "{}", reported.text);
         listening.join().unwrap()

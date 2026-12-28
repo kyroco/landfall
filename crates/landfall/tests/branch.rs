@@ -2178,6 +2178,19 @@ fn land82_a_late_answer_settles_the_folder(format: &str) {
     let said = ada.ask("stop");
     assert_eq!(said.code, 0, "{}", said.text);
     assert!(!ada_folder.exists(), "{}", said.text);
+    // LAND-121: nothing of Ada's is left under the folders, on Linux its checkout beside the folder too.
+    let mut left = vec![];
+    let mut looking = vec![remote.place.join("folders")];
+    while let Some(dir) = looking.pop() {
+        for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            if entry.file_name().to_string_lossy().contains("claude-ada") {
+                left.push(entry.path());
+            } else if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                looking.push(entry.path());
+            }
+        }
+    }
+    assert!(left.is_empty(), "left behind: {left:?}");
 
     // LAND-82 S2: state reads the late answer and says the work landed, with its own landing commit, and the next start begins from the landing.
     let said = cy.ask("state");

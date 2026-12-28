@@ -33,20 +33,29 @@ fn label(folder: &Path) -> String {
     )
 }
 
-/// The launch agents written for the clone at `folder`, each its label and its setup file: by this release's name, and by the folder's name alone as Landfall 1.0.3 and older named them, each only when it runs that very folder.
+/// The launch agents written for the clone at `folder`, each its label and its setup file: by this release's name, and by the folder's name alone as Landfall 1.0.3 and older named them, each only when it runs that very folder, spelled as given or by its real path, as start wrote it from inside the clone.
 fn setups(home: &Path, folder: &Path) -> Vec<(String, PathBuf)> {
-    let ours = format!("<string>{}</string>", xml(&folder.display().to_string()));
-    [
-        label(folder),
-        format!("landfall-server.{}", crate::folder_name(folder)),
-    ]
-    .into_iter()
-    .map(|label| {
-        let plist = agents(home).join(format!("{label}.plist"));
-        (label, plist)
-    })
-    .filter(|(_, plist)| std::fs::read_to_string(plist).is_ok_and(|text| text.contains(&ours)))
-    .collect()
+    let mut spellings = vec![folder.to_path_buf()];
+    spellings.extend(
+        std::fs::canonicalize(folder)
+            .ok()
+            .filter(|real| real != folder),
+    );
+    let mut found: Vec<(String, PathBuf)> = vec![];
+    for folder in &spellings {
+        let ours = format!("<string>{}</string>", xml(&folder.display().to_string()));
+        for label in [
+            label(folder),
+            format!("landfall-server.{}", crate::folder_name(folder)),
+        ] {
+            let plist = agents(home).join(format!("{label}.plist"));
+            let runs_it = std::fs::read_to_string(&plist).is_ok_and(|text| text.contains(&ours));
+            if runs_it && !found.iter().any(|(seen, _)| *seen == label) {
+                found.push((label, plist));
+            }
+        }
+    }
+    found
 }
 
 /// Removes the setup files of the launch agents written for the clone at `repo`, and hands back the labels of those it removed.

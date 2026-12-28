@@ -143,8 +143,7 @@ Landfall does that as well. You name your tests in a file called
 pieces of work land while a run is going, the next run covers all of them
 together, so the tests don't become a new line to wait in.
 
-For many repositories, this is all the file needs to say. It is what Landfall
-uses for its own code:
+For many repositories, this is all the file needs to say:
 
 ```toml
 [after_landing.checks]
@@ -152,7 +151,8 @@ tests = "cargo test --workspace --locked"
 ```
 
 If your tests take a long time, you can have each run cover only the ones that
-the new work might have broken, and the guide explains
+the new work might have broken. Landfall does that for its own code, and the
+guide explains
 [how to set that up](https://github.com/kyroco/landfall/blob/main/docs/using-landfall.md#what-runs-after-a-landing).
 Landfall doesn't start a database, so keep the tests that need one in a full
 test run of your own.

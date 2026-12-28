@@ -211,20 +211,25 @@ impl Place {
 
     /// The clone's folder name, with every character a path or a launch agent's name could trip over made a dash.
     pub(crate) fn name(&self) -> String {
-        self.folder()
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default()
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || "-_.".contains(c) {
-                    c
-                } else {
-                    '-'
-                }
-            })
-            .collect()
+        folder_name(self.folder())
     }
+}
+
+/// A clone's folder name, with every character a path or a launch agent's name could trip over made a dash.
+pub(crate) fn folder_name(folder: &Path) -> String {
+    folder
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "-_.".contains(c) {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect()
 }
 
 /// Where the built copies of this clone's repository are kept: in the owner's home folder, since Claude Code lets no agent change a file anywhere under a .git folder.
@@ -411,8 +416,20 @@ fn one_server(place: &Place, url: &str, background: bool) -> Result<std::fs::Fil
 
 fn serve(args: &[String]) -> Result<(), String> {
     open_more_files();
-    let place = place(args)?;
     let background = args.iter().any(|arg| arg == stay_up::IN_BACKGROUND);
+    let found = place(args);
+    // Started by its launch agent, the server serves the very folder it was set up for: a clone that is gone would fail again every ten seconds for good, and one found in a folder above it would be some other repository.
+    if let (true, Some(repo)) = (background, flag(args, "--repo")) {
+        let same = |at: &Path| std::fs::canonicalize(at).ok();
+        let here = found.as_ref().ok().and_then(|place| same(place.folder()));
+        if here.is_none() || here != same(Path::new(&repo)) {
+            stay_up::clone_gone(Path::new(&repo), flag(args, "--data").map(PathBuf::from));
+            return Err(format!(
+                "{repo} is no longer a clone of the repository, so its Landfall server stopped and will not start again."
+            ));
+        }
+    }
+    let place = found?;
     let name = flag(args, "--remote").unwrap_or_else(|| "origin".to_string());
     let key = match flag(args, "--ssh-key") {
         Some(given) => Some(ssh_key(&given)?),

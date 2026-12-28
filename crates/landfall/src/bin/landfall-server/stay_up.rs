@@ -29,6 +29,41 @@ fn label(place: &Place) -> String {
     format!("landfall-server.{}", place.name())
 }
 
+/// Takes away the launch agent of a clone that is gone, when it is the one written for that very folder: its setup file, the server log launchd opened for it and every folder launchd made to hold that log, so nothing is left that looks like the clone. The owner is told once, in a notice on the Mac, and the agent is stopped last, since stopping it ends this server.
+pub fn clone_gone(repo: &Path, data: Option<PathBuf>) {
+    let Ok(home) = home() else { return };
+    let label = format!("landfall-server.{}", crate::folder_name(repo));
+    let plist = agents(&home).join(format!("{label}.plist"));
+    let ours = format!("<string>{}</string>", xml(&repo.display().to_string()));
+    let written = std::fs::read_to_string(&plist).unwrap_or_default();
+    if !written.contains(&ours) || std::fs::remove_file(&plist).is_err() {
+        return;
+    }
+    let data = data.unwrap_or_else(|| repo.join(".git/landfall"));
+    let _ = std::fs::remove_file(data.join("server.log"));
+    // Only empty folders are removed, so anything else under the clone's old place stays.
+    let mut folder = data.as_path();
+    while folder.starts_with(repo) && std::fs::remove_dir(folder).is_ok() {
+        let Some(parent) = folder.parent() else { break };
+        folder = parent;
+    }
+    let said = format!(
+        "{} is gone, so its Landfall server stopped and will not start again. To serve the repository from another clone, run landfall-server start --stay-up there.",
+        repo.display()
+    );
+    let script = format!(
+        "display notification \"{}\" with title \"Landfall\"",
+        said.replace('\\', "\\\\").replace('"', "\\\"")
+    );
+    let _ = Command::new("osascript")
+        .args(["-e", &script])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    bootout(&label);
+}
+
 fn uid() -> String {
     Command::new("id")
         .arg("-u")

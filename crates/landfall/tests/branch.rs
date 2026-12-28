@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use landfall_core::{CheckName, CheckRun, Input, ResultStore};
 #[cfg(target_os = "linux")]
 use landfall_results::SqliteResults;
+use pluck_rust::{checks, unlabeled};
 
 const LANDFALL: &str = env!("CARGO_BIN_EXE_landfall");
 const SERVER: &str = env!("CARGO_BIN_EXE_landfall-server");
@@ -893,12 +894,14 @@ fn hand_in_and_hear_back(format: &str) {
     );
 }
 
+#[unlabeled("OnBranch::done, with OnBranch::check, decides this in the helper, and the test kills it, so Pluck cannot count it")]
 #[test]
 #[cfg(target_os = "linux")]
 fn an_agent_hands_in_and_hears_back_through_its_branch_sha1() {
     hand_in_and_hear_back("sha1");
 }
 
+#[unlabeled("OnBranch::done, with OnBranch::check, decides this in the helper, and the test kills it, so Pluck cannot count it")]
 #[test]
 #[cfg(target_os = "linux")]
 fn an_agent_hands_in_and_hears_back_through_its_branch_sha256() {
@@ -986,12 +989,14 @@ fn open_work_after_a_helper_restart(format: &str) {
     assert_eq!(git(&remote.origin, &["show", "main:c.txt"]), "from b");
 }
 
+#[unlabeled("OnBranch::take_up decides this in the helper, and the test kills it, so Pluck cannot count it")]
 #[test]
 #[cfg(target_os = "linux")]
 fn open_work_is_kept_after_a_helper_restart_sha1() {
     open_work_after_a_helper_restart("sha1");
 }
 
+#[unlabeled("OnBranch::take_up decides this in the helper, and the test kills it, so Pluck cannot count it")]
 #[test]
 #[cfg(target_os = "linux")]
 fn open_work_is_kept_after_a_helper_restart_sha256() {
@@ -1132,11 +1137,13 @@ fn ten_agents_at_once(format: &str) {
     }
 }
 
+#[unlabeled("RemoteDoor::round, with Flow::bring_in, decides this in the server, and the test kills it, so Pluck cannot count it")]
 #[test]
 fn ten_agents_hand_in_at_once_sha1() {
     ten_agents_at_once("sha1");
 }
 
+#[unlabeled("RemoteDoor::round, with Flow::bring_in, decides this in the server, and the test kills it, so Pluck cannot count it")]
 #[test]
 fn ten_agents_hand_in_at_once_sha256() {
     ten_agents_at_once("sha256");
@@ -1182,12 +1189,14 @@ fn big_hand_in_and_answer(format: &str) {
     }
 }
 
+#[unlabeled("branch::Remote::commit_on decides this in the helper and remote::Remote::write_answer in the server, and the test kills both, so Pluck cannot count them")]
 #[test]
 #[cfg(target_os = "linux")]
 fn a_big_hand_in_and_its_answer_go_through_sha1() {
     big_hand_in_and_answer("sha1");
 }
 
+#[unlabeled("branch::Remote::commit_on decides this in the helper and remote::Remote::write_answer in the server, and the test kills both, so Pluck cannot count them")]
 #[test]
 #[cfg(target_os = "linux")]
 fn a_big_hand_in_and_its_answer_go_through_sha256() {
@@ -1274,11 +1283,13 @@ fn land62_s1_a_reported_red_is_announced_to_every_listener(format: &str) {
     assert_eq!(kept_reds(&remote), kept);
 }
 
+#[unlabeled("Flow::report_red decides this in the server, and the test kills it, so Pluck cannot count it")]
 #[test]
 fn land62_s1_a_reported_red_is_announced_to_every_listener_sha1() {
     land62_s1_a_reported_red_is_announced_to_every_listener("sha1");
 }
 
+#[unlabeled("Flow::report_red decides this in the server, and the test kills it, so Pluck cannot count it")]
 #[test]
 fn land62_s1_a_reported_red_is_announced_to_every_listener_sha256() {
     land62_s1_a_reported_red_is_announced_to_every_listener("sha256");
@@ -1425,11 +1436,13 @@ fn land62_s2_an_unclaimed_red_shows_open_with_how_long(format: &str) {
     );
 }
 
+#[unlabeled("Flow::report_red keeps when the red opened, in the server, and OnBranch::state reads it in the helper, and the test kills both, so Pluck cannot count them")]
 #[test]
 fn land62_s2_an_unclaimed_red_shows_open_with_how_long_sha1() {
     land62_s2_an_unclaimed_red_shows_open_with_how_long("sha1");
 }
 
+#[unlabeled("Flow::report_red keeps when the red opened, in the server, and OnBranch::state reads it in the helper, and the test kills both, so Pluck cannot count them")]
 #[test]
 fn land62_s2_an_unclaimed_red_shows_open_with_how_long_sha256() {
     land62_s2_an_unclaimed_red_shows_open_with_how_long("sha256");
@@ -1548,11 +1561,13 @@ fn land63_s1_the_first_claim_on_a_red_wins(format: &str) {
     assert!(loser_heard.text.contains(winner), "{}", loser_heard.text);
 }
 
+#[unlabeled("Flow::claim_red, through SqliteNews::claim_red, decides this in the server, and the test kills it, so Pluck cannot count it")]
 #[test]
 fn land63_s1_the_first_claim_on_a_red_wins_sha1() {
     land63_s1_the_first_claim_on_a_red_wins("sha1");
 }
 
+#[unlabeled("Flow::claim_red, through SqliteNews::claim_red, decides this in the server, and the test kills it, so Pluck cannot count it")]
 #[test]
 fn land63_s1_the_first_claim_on_a_red_wins_sha256() {
     land63_s1_the_first_claim_on_a_red_wins("sha256");
@@ -1618,11 +1633,13 @@ fn land63_s2_a_landed_fix_shows_the_red_fixed(format: &str) {
     assert_eq!(reds[0]["claimed_by"], "claude/ada", "{kept}");
 }
 
+#[unlabeled("Flow::published, through SqliteNews::fix_reds, decides this in the server, and the test kills it, so Pluck cannot count it")]
 #[test]
 fn land63_s2_a_landed_fix_shows_the_red_fixed_sha1() {
     land63_s2_a_landed_fix_shows_the_red_fixed("sha1");
 }
 
+#[unlabeled("Flow::published, through SqliteNews::fix_reds, decides this in the server, and the test kills it, so Pluck cannot count it")]
 #[test]
 fn land63_s2_a_landed_fix_shows_the_red_fixed_sha256() {
     land63_s2_a_landed_fix_shows_the_red_fixed("sha256");
@@ -1668,11 +1685,13 @@ fn land63_s3_a_late_listener_is_told_every_open_red_and_who_has_it(format: &str)
     assert!(!second.contains("claude/ada"), "{}", told.text);
 }
 
+#[unlabeled("OnBranch::untold_reds decides this in the helper, and the test kills it, so Pluck cannot count it")]
 #[test]
 fn land63_s3_a_late_listener_is_told_every_open_red_and_who_has_it_sha1() {
     land63_s3_a_late_listener_is_told_every_open_red_and_who_has_it("sha1");
 }
 
+#[unlabeled("OnBranch::untold_reds decides this in the helper, and the test kills it, so Pluck cannot count it")]
 #[test]
 fn land63_s3_a_late_listener_is_told_every_open_red_and_who_has_it_sha256() {
     land63_s3_a_late_listener_is_told_every_open_red_and_who_has_it("sha256");
@@ -1734,11 +1753,13 @@ fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed(format: &str) {
     assert_eq!(git(&remote.origin, &["rev-parse", "main"]), bo_landing);
 }
 
+#[unlabeled("Flow::claim_red answers a claim on a fixed red in the server, and branch::Remote::kept_on refuses unknown commits in the helper, and the test kills both, so Pluck cannot count them")]
 #[test]
 fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed_sha1() {
     land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed("sha1");
 }
 
+#[unlabeled("Flow::claim_red answers a claim on a fixed red in the server, and branch::Remote::kept_on refuses unknown commits in the helper, and the test kills both, so Pluck cannot count them")]
 #[test]
 fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed_sha256() {
     land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed("sha256");
@@ -1817,11 +1838,13 @@ fn land90_a_red_closed_as_false_is_open_no_more(format: &str) {
     assert!(kept[1]["closed_by"].is_null(), "{kept}");
 }
 
+#[unlabeled("Flow::close_red decides this in the server, and the test kills it, so Pluck cannot count it")]
 #[test]
 fn land90_a_red_closed_as_false_is_open_no_more_sha1() {
     land90_a_red_closed_as_false_is_open_no_more("sha1");
 }
 
+#[unlabeled("Flow::close_red decides this in the server, and the test kills it, so Pluck cannot count it")]
 #[test]
 fn land90_a_red_closed_as_false_is_open_no_more_sha256() {
     land90_a_red_closed_as_false_is_open_no_more("sha256");
@@ -1881,11 +1904,13 @@ fn land63_s5_a_released_claim_is_open_again_and_the_next_claim_wins(format: &str
     assert_eq!(reds[0]["claimed_by"], "claude/bo", "{kept}");
 }
 
+#[unlabeled("Flow::release_reds decides this in the server, and the test kills it, so Pluck cannot count it")]
 #[test]
 fn land63_s5_a_released_claim_is_open_again_and_the_next_claim_wins_sha1() {
     land63_s5_a_released_claim_is_open_again_and_the_next_claim_wins("sha1");
 }
 
+#[unlabeled("Flow::release_reds decides this in the server, and the test kills it, so Pluck cannot count it")]
 #[test]
 fn land63_s5_a_released_claim_is_open_again_and_the_next_claim_wins_sha256() {
     land63_s5_a_released_claim_is_open_again_and_the_next_claim_wins("sha256");
@@ -1951,11 +1976,13 @@ fn land63_s6_a_release_leaves_the_claim_with_the_handed_in_fix(format: &str) {
     assert_eq!(reds[0]["fixed"], landing, "{kept}");
 }
 
+#[unlabeled("RemoteDoor::release_said decides this in the server, and the test kills it, so Pluck cannot count it")]
 #[test]
 fn land63_s6_a_release_leaves_the_claim_with_the_handed_in_fix_sha1() {
     land63_s6_a_release_leaves_the_claim_with_the_handed_in_fix("sha1");
 }
 
+#[unlabeled("RemoteDoor::release_said decides this in the server, and the test kills it, so Pluck cannot count it")]
 #[test]
 fn land63_s6_a_release_leaves_the_claim_with_the_handed_in_fix_sha256() {
     land63_s6_a_release_leaves_the_claim_with_the_handed_in_fix("sha256");
@@ -2171,11 +2198,13 @@ fn land105_taken_work_that_fails_is_told_and_kept(format: &str) {
     );
 }
 
+#[unlabeled("AgentMerge::run_merge decides this in the server, and OnBranch::settle_taken tells it in the helper, and the test kills both, so Pluck cannot count them")]
 #[test]
 fn land105_taken_work_that_fails_is_told_and_kept_sha1() {
     land105_taken_work_that_fails_is_told_and_kept("sha1");
 }
 
+#[unlabeled("AgentMerge::run_merge decides this in the server, and OnBranch::settle_taken tells it in the helper, and the test kills both, so Pluck cannot count them")]
 #[test]
 fn land105_taken_work_that_fails_is_told_and_kept_sha256() {
     land105_taken_work_that_fails_is_told_and_kept("sha256");
@@ -2208,21 +2237,25 @@ fn land105_a_new_server_lands_taken_work_below_later_work(format: &str) {
     );
 }
 
+#[unlabeled("RemoteDoor::take_up_taken decides this in the server, and the test kills it, so Pluck cannot count it")]
 #[test]
 fn land105_a_new_server_lands_taken_work_below_later_work_sha1() {
     land105_a_new_server_lands_taken_work_below_later_work("sha1");
 }
 
+#[unlabeled("RemoteDoor::take_up_taken decides this in the server, and the test kills it, so Pluck cannot count it")]
 #[test]
 fn land105_a_new_server_lands_taken_work_below_later_work_sha256() {
     land105_a_new_server_lands_taken_work_below_later_work("sha256");
 }
 
+#[unlabeled("RemoteDoor::land, with AgentMerge::combine, decides this in the server, and the test kills it, so Pluck cannot count it")]
 #[test]
 fn land61_s1_a_clashing_agent_is_told_taken_and_state_says_landed_sha1() {
     land61_s1_a_clashing_agent_is_told_taken_and_state_says_landed("sha1");
 }
 
+#[unlabeled("RemoteDoor::land, with AgentMerge::combine, decides this in the server, and the test kills it, so Pluck cannot count it")]
 #[test]
 fn land61_s1_a_clashing_agent_is_told_taken_and_state_says_landed_sha256() {
     land61_s1_a_clashing_agent_is_told_taken_and_state_says_landed("sha256");
@@ -2314,12 +2347,14 @@ fn land66_s4_a_mac_agent_runs_no_check(format: &str) {
     assert_eq!(agent.ask("state").code, 2, "the helper still answers");
 }
 
+#[unlabeled("OnBranch::check and OnBranch::stop decide this in the helper, and are private, so a test in tests/ cannot name them")]
 #[test]
 #[cfg(not(target_os = "linux"))]
 fn land66_s4_a_mac_agent_runs_no_check_sha1() {
     land66_s4_a_mac_agent_runs_no_check("sha1");
 }
 
+#[unlabeled("OnBranch::check and OnBranch::stop decide this in the helper, and are private, so a test in tests/ cannot name them")]
 #[test]
 #[cfg(not(target_os = "linux"))]
 fn land66_s4_a_mac_agent_runs_no_check_sha256() {
@@ -2445,17 +2480,20 @@ fn land82_a_late_answer_settles_the_folder(format: &str) {
     );
 }
 
+#[unlabeled("OnBranch::settle_late decides this in the helper, and the test kills it, so Pluck cannot count it")]
 #[test]
 fn land82_a_late_answer_settles_the_folder_sha1() {
     land82_a_late_answer_settles_the_folder("sha1");
 }
 
+#[unlabeled("OnBranch::settle_late decides this in the helper, and the test kills it, so Pluck cannot count it")]
 #[test]
 fn land82_a_late_answer_settles_the_folder_sha256() {
     land82_a_late_answer_settles_the_folder("sha256");
 }
 
 /// LAND-118: a remote whose address holds a token is never named with it, by the helper as it starts or by a request it cannot carry.
+#[checks(landfall_door::branch::default_shared)]
 #[test]
 fn a_token_in_the_remote_s_address_is_never_printed() {
     let place = scratch();

@@ -4,10 +4,12 @@
 // or the open work part, which each keep their own file (ADR-0009, ADR-0015).
 
 use std::process::Command;
+use pluck_rust::unlabeled;
 
 const RESULTS_PART: &str = "landfall-results";
 const OWN_FILES: [&str; 2] = ["landfall-news", "landfall-work"];
 
+#[unlabeled("runs cargo tree on the workspace (rule R3), and calls no function of Landfall")]
 #[test]
 fn no_other_part_reaches_sqlite_but_through_the_results_part() {
     // Every crate of the workspace and everything it reaches, with every feature and every kind of dependency, nothing folded away.

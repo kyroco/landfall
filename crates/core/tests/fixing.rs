@@ -12,6 +12,7 @@ use landfall_core::{
     AgentName, Answer, CheckName, CommitId, FIXER, Fault, Fixer, Flow, GitWork, KeptRed,
     LandingCheck, Move, Parts, Red, Reds, Request,
 };
+use pluck_rust::{checks, unlabeled};
 
 /// A check that fails while `a.txt` says bad and passes once it does not, as the runners do with a test.
 struct LooksAtA {
@@ -172,6 +173,7 @@ fn soon(what: &str, look: impl Fn() -> bool) {
     }
 }
 
+#[unlabeled("Flow::fix_once decides this, and is private, so a test in tests/ cannot name it")]
 #[test]
 fn a_fixer_that_fails_lets_the_red_go() {
     let setup = setup(&[None]);
@@ -179,6 +181,7 @@ fn a_fixer_that_fails_lets_the_red_go() {
     setup.let_go_after(1);
 }
 
+#[unlabeled("Flow::tell_landed decides this, with Flow::fix_once, and is private, so a test in tests/ cannot name it")]
 #[test]
 fn a_fix_that_does_not_work_never_marks_the_red_fixed() {
     let setup = setup(&[Some("still bad"), Some("bad too"), Some("good")]);
@@ -195,6 +198,7 @@ fn a_fix_that_does_not_work_never_marks_the_red_fixed() {
     );
 }
 
+#[unlabeled("Flow::fix_once decides this, and is private, so a test in tests/ cannot name it")]
 #[test]
 fn a_red_a_worker_holds_is_left_to_the_worker() {
     let setup = setup(&[None]);
@@ -215,6 +219,7 @@ fn a_red_a_worker_holds_is_left_to_the_worker() {
     assert_eq!(setup.reds()[0].claimed, Some(ada));
 }
 
+#[checks(landfall_core::Flow::published)]
 #[test]
 fn a_fix_the_shared_branch_lost_is_made_again() {
     let Setup {
@@ -250,6 +255,7 @@ fn a_fix_the_shared_branch_lost_is_made_again() {
     assert_eq!(setup.fixes(), vec![vec![1], vec![1]]);
 }
 
+#[checks(landfall_core::Flow::check_unfinished)]
 #[test]
 fn a_server_that_starts_waits_for_the_check_of_the_last_fix() {
     let setup = setup(&[Some("good")]);

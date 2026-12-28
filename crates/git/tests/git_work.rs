@@ -16,6 +16,7 @@ use landfall_core::{
     Parts, Request,
 };
 use landfall_git::Git;
+use pluck_rust::checks;
 
 const LINES: &str = "1\n2\n3\n4\n5\n6\n7\n8\n9\n";
 
@@ -93,6 +94,7 @@ fn parents(repo: &gix::Repository, of: &CommitId) -> Vec<String> {
         .collect()
 }
 
+#[checks(<Git as GitWork>::pack, <Git as GitWork>::take_in, <Git as GitWork>::merge, <Git as GitWork>::move_shared, <Git as GitWork>::content)]
 #[test]
 fn every_scenario_holds_on_sha1_and_sha256_with_no_git_program() {
     // Scenario 6: with no PATH, nothing here can start a `git` program. This is

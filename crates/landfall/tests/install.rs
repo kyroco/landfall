@@ -5,7 +5,9 @@ mod released;
 
 use std::path::Path;
 use std::process::Command;
+use pluck_rust::unlabeled;
 
+#[unlabeled("checks install.sh, a shell script, and the usage text the programs print, which no library function holds")]
 #[test]
 fn the_install_command_installs_both_programs_from_a_release() {
     let place =
@@ -121,6 +123,7 @@ fn the_install_command_installs_both_programs_from_a_release() {
     );
 }
 
+#[unlabeled("checks install.sh, a shell script, and calls no Rust function")]
 #[test]
 fn a_machine_that_cannot_run_the_programs_is_told_so_and_keeps_what_it_had() {
     use sha2::{Digest, Sha256};
@@ -179,6 +182,7 @@ fn a_machine_that_cannot_run_the_programs_is_told_so_and_keeps_what_it_had() {
     assert!(left.is_empty(), "{left:?}");
 }
 
+#[unlabeled("checks install.sh, a shell script, and calls no Rust function")]
 #[test]
 fn the_install_leaves_one_landfall_on_the_path() {
     // LAND-41 S1: an older Landfall first on PATH, and another in a second PATH folder, as a Mac had after the 0.1 install and a later one.

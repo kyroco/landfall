@@ -952,6 +952,7 @@ mod tests {
     use super::repository;
     use std::path::Path;
 
+    #[pluck_rust::checks(super::repository)]
     #[test]
     fn every_way_of_spelling_a_github_address_names_one_repository() {
         let folder = Path::new("/nowhere");

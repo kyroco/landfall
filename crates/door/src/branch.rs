@@ -381,7 +381,7 @@ impl Remote {
         let Some(id) = self.ids(std::slice::from_ref(&name))?.remove(&name) else {
             return Ok(None);
         };
-        // Kept under its own name, so a folder whose origin is the mirror can fetch it too.
+        // Fetched, so the mirror can tell whether a commit holds it.
         self.fetch(&name)?;
         Ok(Some(id))
     }

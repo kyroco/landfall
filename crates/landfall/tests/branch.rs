@@ -1738,7 +1738,7 @@ fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed(format: &str) {
     assert_eq!(git(&remote.origin, &["rev-parse", "main"]), bo_landing);
 }
 
-#[unlabeled("Flow::claim_red answers a claim on a fixed red in the server, and branch::Remote::kept_on refuses unknown commits in the helper, and the test kills both, so Pluck cannot count them")]
+#[unlabeled("Flow::claim_red answers a claim on a fixed red in the server, and branch::Remote::kept_on refuses unknown commits in the helper, whose main gives the folder the remote as its origin, and the test kills both, so Pluck cannot count them")]
 #[test]
 fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed_sha1() {
     land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed("sha1");

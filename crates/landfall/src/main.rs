@@ -203,9 +203,8 @@ fn helper(args: &[String]) -> Result<(), String> {
         remote.mirror().to_string_lossy().into_owned(),
         folders.clone(),
     )
-    .with_branch(remote.branch());
-    #[cfg(not(target_os = "linux"))]
-    let files = files.with_origin(remote.url());
+    .with_branch(remote.branch())
+    .with_origin(remote.url());
     let files = Arc::new(files);
     let local = Local {
         files: files.clone(),

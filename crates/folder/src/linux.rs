@@ -23,6 +23,7 @@ pub struct LinuxFolders {
     source: String,
     root: PathBuf,
     branch: Option<String>,
+    origin: Option<String>,
     served: Mutex<HashMap<AgentName, mount::Served>>,
 }
 
@@ -34,6 +35,7 @@ impl LinuxFolders {
             source: source.into(),
             root: root.into(),
             branch: None,
+            origin: None,
             served: Mutex::new(HashMap::new()),
         }
     }
@@ -41,6 +43,12 @@ impl LinuxFolders {
     /// Puts each folder's work on `branch`, the agent's own branch, once cloned.
     pub fn with_branch(mut self, branch: impl Into<String>) -> Self {
         self.branch = Some(branch.into());
+        self
+    }
+
+    /// Points each folder's origin at `url` once cloned, so a fetch or a push in the folder reaches the real remote and not `source`, which holds only what the helper fetched (LAND-137).
+    pub fn with_origin(mut self, url: impl Into<String>) -> Self {
+        self.origin = Some(url.into());
         self
     }
 
@@ -72,6 +80,9 @@ impl LinuxFolders {
         checkout::clone_at(&self.source, &checkout, at)?;
         if let Some(branch) = &self.branch {
             checkout::work_on(&checkout, branch)?;
+        }
+        if let Some(url) = &self.origin {
+            checkout::set_origin(&checkout, url)?;
         }
         self.serve(&mut served, agent, &checkout, &folder)?;
         Ok(Folder(folder.to_string_lossy().into_owned()))

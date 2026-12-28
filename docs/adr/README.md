@@ -57,7 +57,7 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0036](ADR-0036-one-merge-agent-for-every-clash-on-the-same-files.md) | Hand-ins that clash on the same files are combined by one merge agent, which takes in each later clash as one more message | Accepted |
 | [ADR-0037](ADR-0037-a-taken-hand-in-ends-done.md) | An agent whose work is taken by a merge agent is done at once, and state says when it lands | Accepted |
 | [ADR-0038](ADR-0038-the-helper-runs-on-a-mac-in-a-plain-folder.md) | The helper runs on a Mac in a plain folder, and there the agent picks and runs its own tests | Accepted |
-| [ADR-0039](ADR-0039-a-setup-agent-learns-once-how-a-folder-is-made-ready.md) | A setup agent learns once how a folder is made ready, and each merge or check agent starts in a folder set up that way | Accepted, revised by ADR-0040 and ADR-0050 and ADR-0055 |
+| [ADR-0039](ADR-0039-a-setup-agent-learns-once-how-a-folder-is-made-ready.md) | A setup agent learns once how a folder is made ready, and each merge or check agent starts in a folder set up that way | Accepted, revised by ADR-0040 and ADR-0050 and ADR-0055 and ADR-0058 |
 | [ADR-0040](ADR-0040-agents-start-in-copies-kept-built.md) | Merge and check agents start in copies of the repository that are kept built and used again | Accepted, revised by ADR-0045 and ADR-0050 and ADR-0055 |
 | [ADR-0041](ADR-0041-the-server-pushes-with-a-key-of-its-own.md) | The server can push with an SSH key of its own, and a landing the remote refuses is taken back | Accepted, revised by ADR-0043 and ADR-0054 |
 | [ADR-0042](ADR-0042-every-clean-landing-gets-one-check-agent.md) | Every clean landing gets one check agent, which runs only the tests it picks | Replaced by ADR-0055 |
@@ -76,3 +76,4 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0055](ADR-0055-runners-clear-landings-with-no-database.md) | Several runners clear the landings that wait, with what the repository names and no database | Accepted |
 | [ADR-0056](ADR-0056-one-supervising-agent-fixes-what-nobody-took-on.md) | One supervising agent, with helpers that divide the work themselves, fixes what a landing broke and nobody took on | Accepted |
 | [ADR-0057](ADR-0057-an-agent-works-in-a-built-copy-outside-git.md) | Built copies are kept outside the .git folder, and a merge agent's folder is set up before the work is merged in | Accepted |
+| [ADR-0058](ADR-0058-what-a-failed-setup-printed-stays-in-the-server-s-log.md) | What a failed setup printed stays in the server's log, and the remote is told only which command failed | Accepted |

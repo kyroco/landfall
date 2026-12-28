@@ -15,6 +15,10 @@ cover the Rust packages that Landfall is built from.
   copy of the repository in the temporary folder for good. The next server
   ends that merge agent and every command it started, and takes the copy
   away.
+- When the command that makes a folder ready fails, what it printed is no
+  longer written onto the remote, in the note on a landing or in the red.
+  The remote is told only which command failed and how it ended. The last
+  lines it printed stay in the server's log on your computer.
 
 ## 1.0.3 (December 28, 2026)
 

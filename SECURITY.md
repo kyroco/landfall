@@ -34,5 +34,8 @@ These are the kinds of problems we would like to hear about:
 - Work lands that nobody handed in, or work is reported as landed when it isn't
   on the shared branch.
 - Landfall writes a password, a token or what is in your files into its log or
-  onto the remote.
+  onto the remote. There is one exception, in the log only: when the command
+  that makes a folder ready fails, the server's log on your computer keeps the
+  last lines it printed, so that you can see why. Those lines never go onto the
+  remote.
 - The install script installs something other than the programs of the release.

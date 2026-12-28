@@ -6,6 +6,8 @@ Replaced by ADR-0026, December 12, 2026 (LAND-35): the web door and the helper t
 
 The token per agent is replaced by one server token, ADR-0020 (December 9, 2026).
 
+Decision 9's rule that no file's content goes into a log has one exception since December 28, 2026, ADR-0058 (LAND-119): when a setup line fails, the server's own log keeps the last lines it printed.
+
 Accepted, December 7, 2026 (LAND-13).
 
 ## Principle Alignment

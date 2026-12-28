@@ -191,7 +191,6 @@ impl Remote {
     }
 
     /// Starts a new helper for the agent, in the same clone, after `stop_helper`.
-    #[cfg(target_os = "linux")]
     fn start_helper(&mut self, agent: &Agent) {
         self.helpers[agent.helper] = self.helper(agent);
     }
@@ -2049,9 +2048,26 @@ fn land66_s4_a_mac_agent_runs_no_check(format: &str) {
     assert_ne!(again.code, 0, "{}", again.text);
     assert!(folder.join("draft.txt").exists(), "{}", again.text);
 
-    // LAND-69: once the work landed, the folder is taken away, unless a program still sits in it.
+    // LAND-104: with no program in it, the draft not committed is at risk, so done and stop refuse, name it and keep it.
+    for ask in ["done", "stop"] {
+        let refused = agent.ask(ask);
+        assert_eq!(refused.code, 1, "{ask}: {}", refused.text);
+        assert!(refused.text.contains("draft.txt"), "{}", refused.text);
+        assert!(folder.join("draft.txt").exists(), "{}", refused.text);
+    }
+    // LAND-104: the same once the helper ends with no word, as at a restart, and a new one is asked to start work.
+    remote.stop_helper(&agent);
+    remote.start_helper(&agent);
+    let refused = agent.ask("start");
+    assert_eq!(refused.code, 1, "{}", refused.text);
+    assert!(refused.text.contains("draft.txt"), "{}", refused.text);
+    assert!(folder.join("draft.txt").exists(), "{}", refused.text);
+    // Committed, the draft is open work: start gives the same folder back, and done lands it.
     git(&folder, &["add", "draft.txt"]);
     git(&folder, &["commit", "-q", "-m", "draft"]);
+    assert_eq!(agent.start(), folder);
+
+    // LAND-69: once the work landed, the folder is taken away, unless a program still sits in it.
     let mut sitting = Command::new("sleep")
         .arg("60")
         .current_dir(&folder)

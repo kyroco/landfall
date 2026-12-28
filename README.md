@@ -71,7 +71,8 @@ curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.s
 
 Run the same line again whenever you want to update. A server that is already
 running keeps the old version until it starts again: in its clone, run
-`landfall-server stop`, then `landfall-server start --stay-up`. On Linux,
+`landfall-server stop`, then `landfall-server start --stay-up` with the same
+flags you first started it with, such as `--branch` or `--ssh-key`. On Linux,
 restart it from your service manager.
 
 ### 2. Sign in to Claude

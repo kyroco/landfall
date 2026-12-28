@@ -102,7 +102,7 @@ for folder in $PATH; do
 done
 unset IFS
 if [ -n "$replaced$removed$kept" ]; then
-  echo "A server or helper that is already running keeps the old version until it starts again: for a server started with --stay-up, run landfall-server stop and then landfall-server start --stay-up in its clone."
+  echo "A server or helper that is already running keeps the old version until it starts again: for a server started with --stay-up, run landfall-server stop and then landfall-server start --stay-up in its clone, with the same flags you first started it with."
 fi
 if [ -n "$removed" ]; then
   echo "Removed the other Landfall copies on your PATH:$removed."

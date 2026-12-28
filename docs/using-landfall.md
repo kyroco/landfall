@@ -328,7 +328,8 @@ nothing. To put the programs elsewhere, set `LANDFALL_INSTALL_DIR`.
 Run it again to update. A server or a helper that is already running keeps
 the old version until it starts again. For a server started with
 `--stay-up`, run `landfall-server stop` and then
-`landfall-server start --stay-up` in its clone; restart one run from a
+`landfall-server start --stay-up` in its clone, with the same flags you first
+started it with, since `stop` forgets them; restart one run from a
 service manager there, and start each agent's helper again.
 
 ## Coming from Landfall 0.1

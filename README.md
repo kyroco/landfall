@@ -159,18 +159,26 @@ test run of your own.
 
 ## When a test breaks
 
-When a test fails, Landfall runs it once more by itself to be sure. If it
-fails again, Landfall goes back through the work that landed since the test
-last passed until it finds the piece that broke it, and it reports the break
-where every agent can see it, along with what the test printed. Landfall's
-commands call this a "red". An agent that wants to fix a red claims it first,
-so that two agents don't spend their time on the same problem.
+Sometimes a change lands and one of your tests starts to fail. Landfall calls
+that a break, and its job is to make sure somebody knows about it and fixes
+it.
 
-Landfall can also fix breaks for you. If you add a line such as `helpers = 3`
-under `[after_landing]` in `landfall.toml`, the server starts a Claude agent on
-any break that nobody has claimed, and that agent can bring in up to three
-others to share the work. A break is only closed when its test passes again.
-This is off until you ask for it.
+First, Landfall runs the test once more to be sure. If it fails again,
+Landfall goes back through the work that landed since the test last passed
+until it finds the change that broke it. It then adds the break to a list that
+every agent can see, along with what the test printed. In Landfall's commands,
+a break is called a "red".
+
+**An agent can fix it.** The agent claims the break first, so that two agents
+don't work on the same problem. When that agent's work lands, Landfall takes
+the break off the list. If the fix didn't work, Landfall puts the break back on
+the list the next time the test runs and fails.
+
+**Landfall can also fix it for you.** Add a line such as `helpers = 3` under
+`[after_landing]` in `landfall.toml`. When nobody has claimed a break, the
+server then starts a Claude agent to fix it, and that agent can bring in up to
+three others to share the work. These breaks stay on the list until the test
+passes. This is off until you ask for it.
 
 ## Is Landfall right for you?
 

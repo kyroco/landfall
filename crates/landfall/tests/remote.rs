@@ -663,7 +663,9 @@ fn lands_and_answers_on_the_remote(format: &str) {
     assert_eq!(remote.at("main"), main);
 }
 
-#[unlabeled("RemoteDoor::round, with Flow::bring_in, decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "RemoteDoor::round, with Flow::bring_in, decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn a_hand_in_lands_and_is_answered_on_the_remote_sha1() {
     lands_and_answers_on_the_remote("sha1");
@@ -880,7 +882,9 @@ fn persons(person: &Path, file: &str, text: &str) -> String {
     git(person, &["rev-parse", "HEAD"])
 }
 
-#[unlabeled("Flow::tell_clash, with remote::Remote::make_way, decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "Flow::tell_clash, with remote::Remote::make_way, decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn hand_ins_that_clash_sha1() {
     hand_ins_that_clash("sha1");
@@ -1038,13 +1042,17 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
     assert_eq!(starts, "claude/three\n");
 }
 
-#[unlabeled("AgentMerge::combine decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "AgentMerge::combine decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn a_text_clash_is_combined_by_one_merge_agent_sha1() {
     a_text_clash_is_combined_by_one_merge_agent("sha1");
 }
 
-#[unlabeled("AgentMerge::combine decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "AgentMerge::combine decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn a_text_clash_is_combined_by_one_merge_agent_sha256() {
     a_text_clash_is_combined_by_one_merge_agent("sha256");
@@ -1113,7 +1121,9 @@ fn a_merge_agent_that_fails_twice_needs_a_person(format: &str) {
     );
 }
 
-#[unlabeled("AgentMerge::run_merge decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "AgentMerge::run_merge decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn a_merge_agent_that_fails_twice_needs_a_person_sha1() {
     a_merge_agent_that_fails_twice_needs_a_person("sha1");
@@ -1392,7 +1402,9 @@ fn hand_ins_while_stopped(format: &str) {
     assert!(matches!(known, Known::Passed { .. }), "{known:?}");
 }
 
-#[unlabeled("RemoteDoor::round, with remote::Remote::catch_up, decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "RemoteDoor::round, with remote::Remote::catch_up, decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn hand_ins_while_stopped_are_answered_once_sha1() {
     hand_ins_while_stopped("sha1");
@@ -1724,9 +1736,17 @@ fn a_repository_is_set_up_once_and_every_run_starts_set_up(format: &str) {
             seen.display()
         )
     };
+    // LAND-138 S1: the setup leaves a program running that still holds what it printed, as a build server does.
+    let held = remote.place.join("held");
     remote.with_tests(&[
         ("landfall.toml", &ready("")),
-        ("ready.sh", "touch ready.txt\n"),
+        (
+            "ready.sh",
+            &format!(
+                "touch ready.txt\nsleep 120 &\necho $! >> '{}'\n",
+                held.display()
+            ),
+        ),
     ]);
     remote.merge_agent("exit 1");
     // The stand-in setup agent reads landfall.toml and answers a working setup.
@@ -1878,9 +1898,14 @@ fn a_repository_is_set_up_once_and_every_run_starts_set_up(format: &str) {
         serde_json::json!([landing, broke]),
         "{red}"
     );
+    for pid in fs::read_to_string(&held).unwrap().lines() {
+        let _ = Command::new("kill").arg(pid).status();
+    }
 }
 
-#[unlabeled("The merge part's learn_setup and run_setup decide this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "The merge part's learn_setup and run_setup decide this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn a_repository_is_set_up_once_and_every_run_starts_set_up_sha1() {
     a_repository_is_set_up_once_and_every_run_starts_set_up("sha1");
@@ -2066,7 +2091,9 @@ fn a_merge_agent_or_a_run_starts_in_a_copy_already_built(format: &str) {
     assert_eq!(left, 0, "{rows:?}");
 }
 
-#[unlabeled("AgentMerge::ready_ahead decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "AgentMerge::ready_ahead decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn a_merge_agent_or_a_run_starts_in_a_copy_already_built_sha1() {
     a_merge_agent_or_a_run_starts_in_a_copy_already_built("sha1");
@@ -2226,7 +2253,9 @@ fn a_check_the_server_stopped_before_it_finished_is_run_again(format: &str) {
     fs::remove_file(&merging).unwrap();
 }
 
-#[unlabeled("Flow::check_unfinished, with landfall_merge::end_left_running, decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "Flow::check_unfinished, with landfall_merge::end_left_running, decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn a_check_the_server_stopped_before_it_finished_is_run_again_sha1() {
     a_check_the_server_stopped_before_it_finished_is_run_again("sha1");
@@ -2308,15 +2337,47 @@ fn a_command_past_its_limit_is_asked_to_stop_and_cleans_up_first(format: &str) {
     let at = fs::read_to_string(&cleaned).unwrap_or_default();
     assert!(at.contains("landfall-check-"), "{at}");
     assert!(!Path::new(at.trim()).exists(), "{at}");
+
+    // LAND-138 S2: a setup past its limit is stopped with what it started.
+    let started = remote.place.join("started");
+    let hold = format!("sleep 120 &\necho $! > '{}'\nwait\n", started.display());
+    land(&remote, "claude/third", &[("ready.sh", &hold)]);
+    remote.stop();
+    let _ = fs::remove_file(
+        remote
+            .server
+            .join(".git/landfall/merge.git/landfall-setup.json"),
+    );
+    fs::write(
+        remote.place.join("setup-answers"),
+        "{\"setup\":\"sh ready.sh\",\"read\":[\"landfall.toml\"]}\n",
+    )
+    .unwrap();
+    remote.launch(&[], &["--agent-limit", "2s"]);
+    let (_, note) = land(&remote, "claude/fourth", &[("fourth.txt", "fourth\n")]);
+    assert!(note.contains("did not finish"), "{note}");
+    let pid = fs::read_to_string(&started).unwrap();
+    let alive = Command::new("kill")
+        .args(["-0", pid.trim()])
+        .stderr(Stdio::null())
+        .status()
+        .unwrap()
+        .success();
+    let _ = Command::new("kill").arg(pid.trim()).status();
+    assert!(!alive, "what the setup started is still running");
 }
 
-#[unlabeled("The runners' run, under AgentMerge::with_limit, decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "The runners' run, under AgentMerge::with_limit, decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn a_command_past_its_limit_is_asked_to_stop_and_cleans_up_first_sha1() {
     a_command_past_its_limit_is_asked_to_stop_and_cleans_up_first("sha1");
 }
 
-#[unlabeled("AgentMerge::check, through the runners' clear, decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "AgentMerge::check, through the runners' clear, decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn landings_are_cleared_by_runners_sha1() {
     landings_are_cleared_by_runners("sha1");
@@ -2384,7 +2445,9 @@ fn a_check_that_already_failed_can_be_read(format: &str) {
     remote.stop();
 }
 
-#[unlabeled("The runners' clear decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "The runners' clear decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn a_check_that_already_failed_can_be_read_sha1() {
     a_check_that_already_failed_can_be_read("sha1");
@@ -2632,7 +2695,9 @@ fn what_nobody_took_on_is_fixed_by_one_supervising_agent(format: &str) {
     remote.stop();
 }
 
-#[unlabeled("Flow::fix_what_is_left, with AgentMerge::fix, decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "Flow::fix_what_is_left, with AgentMerge::fix, decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn what_nobody_took_on_is_fixed_by_one_supervising_agent_sha1() {
     what_nobody_took_on_is_fixed_by_one_supervising_agent("sha1");
@@ -2799,14 +2864,18 @@ fn an_old_setup_is_taken_away(format: &str) {
     ));
 }
 
-#[unlabeled("stay_up::retire_old_setup, stay_up::start and stay_up::stop decide this in landfall-server, a program, whose functions a test in tests/ cannot name")]
+#[unlabeled(
+    "stay_up::retire_old_setup, stay_up::start and stay_up::stop decide this in landfall-server, a program, whose functions a test in tests/ cannot name"
+)]
 #[test]
 fn an_old_setup_is_taken_away_sha1() {
     an_old_setup_is_taken_away("sha1");
 }
 
 /// LAND-131: a repository that runs checks after a landing and leaves fixing off is told once, where start was typed, that Landfall can fix what breaks; one that sets helpers is told nothing. Settings land through Landfall, as agents land them, so the owner's clone never fetches them.
-#[unlabeled("landfall-server's last_seen_settings, with landfall_merge::fixes_nothing, decides this in landfall-server, a program, whose functions a test in tests/ cannot name")]
+#[unlabeled(
+    "landfall-server's last_seen_settings, with landfall_merge::fixes_nothing, decides this in landfall-server, a program, whose functions a test in tests/ cannot name"
+)]
 #[test]
 fn says_once_at_start_that_landfall_can_fix_what_breaks() {
     let mut remote = Remote::new("sha1");
@@ -2968,7 +3037,9 @@ fn says_when_a_newer_landfall_is_out(format: &str) {
     landed(remote.answer("claude/offline", &hand_in(&two, "claude/offline", vec![])));
 }
 
-#[unlabeled("notice::newer decides this in landfall-server, a program, whose functions a test in tests/ cannot name")]
+#[unlabeled(
+    "notice::newer decides this in landfall-server, a program, whose functions a test in tests/ cannot name"
+)]
 #[test]
 fn says_when_a_newer_landfall_is_out_sha1() {
     says_when_a_newer_landfall_is_out("sha1");
@@ -3196,7 +3267,9 @@ fn says_once_why_the_remote_cannot_be_reached(format: &str) {
     assert_eq!(remote.checked(), ["claude/four"]);
 }
 
-#[unlabeled("Flow::published, with remote::Reach::failed, decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "Flow::published, with remote::Reach::failed, decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn says_once_why_the_remote_cannot_be_reached_sha1() {
     says_once_why_the_remote_cannot_be_reached("sha1");
@@ -3305,7 +3378,9 @@ fn the_background_server_signs_in_as_the_terminal_does(format: &str) {
     ));
 }
 
-#[unlabeled("stay_up::start decides this in landfall-server, a program, whose functions a test in tests/ cannot name")]
+#[unlabeled(
+    "stay_up::start decides this in landfall-server, a program, whose functions a test in tests/ cannot name"
+)]
 #[test]
 fn the_background_server_signs_in_as_the_terminal_does_sha1() {
     the_background_server_signs_in_as_the_terminal_does("sha1");
@@ -3647,13 +3722,17 @@ fn the_server_pushes_with_a_key_of_its_own(format: &str) {
     assert!(!said.contains("landfall-test-secret"), "{said}");
 }
 
-#[unlabeled("landfall-server's ssh_key refuses a bad key, in a program whose functions a test in tests/ cannot name, and remote::Remote::push_all with Flow::published decides the rest in the server, which the test kills")]
+#[unlabeled(
+    "landfall-server's ssh_key refuses a bad key, in a program whose functions a test in tests/ cannot name, and remote::Remote::push_all with Flow::published decides the rest in the server, which the test kills"
+)]
 #[test]
 fn the_server_pushes_with_a_key_of_its_own_sha1() {
     the_server_pushes_with_a_key_of_its_own("sha1");
 }
 
-#[unlabeled("landfall-server's lock and one_server decide this in landfall-server, a program, whose functions a test in tests/ cannot name")]
+#[unlabeled(
+    "landfall-server's lock and one_server decide this in landfall-server, a program, whose functions a test in tests/ cannot name"
+)]
 #[test]
 fn a_second_server_for_one_repository_is_refused_and_told_how_to_stop_the_first() {
     let mut remote = Remote::new("sha1");
@@ -3854,7 +3933,9 @@ fn a_second_server_for_one_repository_is_refused_and_told_how_to_stop_the_first(
     }
 }
 
-#[unlabeled("landfall-server's serve, with stay_up::clone_gone, decides this in landfall-server, a program, whose functions a test in tests/ cannot name")]
+#[unlabeled(
+    "landfall-server's serve, with stay_up::clone_gone, decides this in landfall-server, a program, whose functions a test in tests/ cannot name"
+)]
 #[test]
 fn a_background_server_whose_clone_is_gone_takes_its_setup_away_and_says_so_once() {
     use std::os::unix::fs::PermissionsExt;

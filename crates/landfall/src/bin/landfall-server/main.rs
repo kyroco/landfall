@@ -11,6 +11,8 @@ use std::sync::Arc;
 
 use landfall_core::{CommitId, Flow, FrontDoor, GitWork, Move, Parts};
 
+#[path = "../../flags.rs"]
+mod flags;
 #[path = "../../notice.rs"]
 mod notice;
 mod stay_up;
@@ -105,11 +107,33 @@ fn main() -> ExitCode {
         print!("{flags}");
         return ExitCode::SUCCESS;
     }
+    let in_a_clone = flags::Takes {
+        valued: &["--repo", "--data"],
+        alone: &[],
+        words: 0,
+    };
+    let start = flags::Takes {
+        valued: &[
+            "--repo",
+            "--data",
+            "--remote",
+            "--branch",
+            "--agent-limit",
+            "--ssh-key",
+        ],
+        alone: &["--stay-up", stay_up::IN_BACKGROUND],
+        words: 0,
+    };
+    let given = |command: &str, takes: &flags::Takes| {
+        flags::checked(&format!("landfall-server {command}"), &args[1..], takes)
+    };
     let ended = match args.first().map(String::as_str) {
         // serve is the old name, kept so a launch agent written before 0.2.3 still starts.
-        Some("start" | "serve") => serve(&args[1..]),
-        Some("stop") => place(&args[1..]).and_then(|place| stay_up::stop(&place)),
-        Some("init") => init(&args[1..]),
+        Some("start" | "serve") => given("start", &start).and_then(|args| serve(&args)),
+        Some("stop") => given("stop", &in_a_clone)
+            .and_then(|args| place(&args))
+            .and_then(|place| stay_up::stop(&place)),
+        Some("init") => given("init", &in_a_clone).and_then(|args| init(&args)),
         Some("--version" | "version") => {
             println!("landfall-server {}", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -182,7 +206,7 @@ fn over_ssh(url: &str) -> bool {
     }
 }
 
-/// The value given after `flag`, if any.
+/// The value given after `flag`, if any, in args `flags::checked` has read.
 fn flag(args: &[String], flag: &str) -> Option<String> {
     args.iter()
         .position(|arg| arg == flag)
@@ -513,17 +537,10 @@ fn serve(args: &[String]) -> Result<(), String> {
     }
     let place = found?;
     let name = flag(args, "--remote").unwrap_or_else(|| "origin".to_string());
-    let key = match flag(args, "--ssh-key") {
-        Some(given) => Some(ssh_key(&given)?),
-        // A flag left with nothing after it would quietly start the server on the machine's own sign-in.
-        None if args.iter().any(|arg| arg == "--ssh-key") => {
-            return Err(
-                "--ssh-key takes the path of the SSH key file Landfall signs in with; give it one, then start again."
-                    .to_string(),
-            );
-        }
-        None => None,
-    };
+    // A flag left with nothing after it was refused before, since it would quietly start the server on the machine's own sign-in.
+    let key = flag(args, "--ssh-key")
+        .map(|given| ssh_key(&given))
+        .transpose()?;
     let ssh = key.as_deref().map(landfall_door::remote::ssh_command);
     let ssh = ssh.as_deref();
     let url = git(place.folder(), &["remote", "get-url", &name], None).map_err(|_| {

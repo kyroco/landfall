@@ -2469,8 +2469,10 @@ fn an_old_setup_is_taken_away(format: &str) {
     assert!(runs[0].contains("<string>start</string>"), "{runs:?}");
     let asked = fs::read_to_string(remote.place.join("launchctl.txt")).unwrap();
     assert!(
-        asked.lines().any(|line| line.starts_with("bootstrap gui/")
-            && line.contains("/landfall-server.server")),
+        asked
+            .lines()
+            .any(|line| line.starts_with("bootstrap gui/")
+                && line.contains("/landfall-server.server")),
         "{asked}"
     );
     // LAND-109: a clone of another repository whose folder has the same name gets a setup of its own, and stop in the first clone leaves it.
@@ -2482,11 +2484,20 @@ fn an_old_setup_is_taken_away(format: &str) {
         .env("PATH", &path)
         .output()
         .unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert_eq!(setups().len(), 2, "{:?}", setups());
     owner(&["stop"]);
     let left = setups();
-    let theirs = other.place.file_name().unwrap().to_string_lossy().into_owned();
+    let theirs = other
+        .place
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
     assert!(left.len() == 1 && left[0].contains(&theirs), "{left:?}");
     // A setup Landfall 1.0.3 or older wrote, named by the folder alone, is stopped too.
     let old = agents.join("landfall-server.server.plist");
@@ -2496,11 +2507,9 @@ fn an_old_setup_is_taken_away(format: &str) {
     assert_eq!(setups().len(), 1);
     let asked = fs::read_to_string(remote.place.join("launchctl.txt")).unwrap();
     assert!(
-        asked
-            .lines()
-            .last()
-            .is_some_and(|line| line.starts_with("bootout gui/")
-                && line.contains("/landfall-server.server")),
+        asked.lines().last().is_some_and(
+            |line| line.starts_with("bootout gui/") && line.contains("/landfall-server.server")
+        ),
         "{asked}"
     );
 
@@ -3578,8 +3587,9 @@ fn a_second_server_for_one_repository_is_refused_and_told_how_to_stop_the_first(
     assert!(!plist.exists());
     let said = fs::read_to_string(&asked).unwrap();
     assert!(
-        said.lines().any(|line| line.starts_with("osascript")
-            && line.contains(&folder.display().to_string())),
+        said.lines()
+            .any(|line| line.starts_with("osascript")
+                && line.contains(&folder.display().to_string())),
         "{said}"
     );
     assert!(
@@ -3733,7 +3743,10 @@ fn a_background_server_whose_clone_is_gone_takes_its_setup_away_and_says_so_once
     // Its setup and the folders made for its log are gone, and nothing else under the old place is touched.
     assert!(!plist.exists());
     assert!(!gone.join(".git").exists());
-    assert_eq!(fs::read_to_string(gone.join("notes.txt")).unwrap(), "mine\n");
+    assert_eq!(
+        fs::read_to_string(gone.join("notes.txt")).unwrap(),
+        "mine\n"
+    );
     let said = fs::read_to_string(&asked).unwrap();
     assert!(
         said.lines()

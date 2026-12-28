@@ -1704,9 +1704,17 @@ fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed(format: &str) {
     assert_ne!(refused.code, 0, "{}", refused.text);
     assert!(refused.text.contains(&draft), "{}", refused.text);
     assert_eq!(git(&remote.origin, &["rev-parse", "claude/bo"]), draft);
-    // Bo may push only its own branch, so it takes the way the refusal gives that needs no other: it brings them into its folder and hands them in.
+    // LAND-137: in its folder, Bo takes the refusal's second way, which reaches the remote itself on both machines.
     let bo_folder = bo.start();
-    git(&bo_folder, &["fetch", "-q", "origin", "claude/bo"]);
+    let kept = format!("{draft}:refs/heads/claude/bo-kept");
+    git(&bo_folder, &["push", "-q", "origin", &kept]);
+    git(&bo_folder, &["push", "-q", "origin", "--delete", "claude/bo"]);
+    assert_eq!(git(&remote.origin, &["rev-parse", "claude/bo-kept"]), draft);
+    let gone = ["rev-parse", "-q", "--verify", "refs/heads/claude/bo"];
+    let looked = Command::new("git").arg("-C").arg(&remote.origin).args(gone).status();
+    assert_eq!(looked.unwrap().code(), Some(1));
+    // Then the first way, with the branch it kept them on: it brings them into its folder and hands them in.
+    git(&bo_folder, &["fetch", "-q", "origin", "claude/bo-kept"]);
     git(&bo_folder, &["merge", "-q", "--no-edit", "FETCH_HEAD"]);
     let handed = bo.ask("done");
     assert_eq!(handed.code, 0, "{}", handed.text);

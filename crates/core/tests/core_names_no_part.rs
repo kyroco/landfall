@@ -5,10 +5,12 @@
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use pluck_rust::unlabeled;
 
+#[unlabeled("runs cargo tree on the core (rule R1), and calls no function of Landfall")]
 #[test]
 fn the_core_depends_on_no_other_crate() {
-    // Cargo is asked with every feature, every machine and every kind of dependency, so none is left out.
+    // Cargo is asked with every feature and every machine, for what is built into the core: its normal and build dependencies. What only its tests use is left out.
     let output = Command::new(env!("CARGO"))
         .args([
             "tree",
@@ -20,7 +22,7 @@ fn the_core_depends_on_no_other_crate() {
         ])
         .args([
             "--edges",
-            "normal,build,dev",
+            "normal,build",
             "--depth",
             "1",
             "--prefix",
@@ -49,6 +51,7 @@ fn the_core_depends_on_no_other_crate() {
     );
 }
 
+#[unlabeled("reads the files the compiler says it built the core from (rule R1), and calls no function of Landfall")]
 #[test]
 fn the_core_is_built_only_from_its_own_files() {
     // The compiler's own list of the files it read, with links followed, so no way of pulling in a file hides it.

@@ -57,7 +57,7 @@ impl AgentMerge {
                 return;
             }
         };
-        let ran = setup::run_setup(&folder, &line, self.limit);
+        let ran = setup::run_setup(&folder, &line, self.limit, self.say);
         match &ran {
             Ok(_) => (self.say)(&format!(
                 "A copy of the repository was made ready ahead of need, in {} seconds.",

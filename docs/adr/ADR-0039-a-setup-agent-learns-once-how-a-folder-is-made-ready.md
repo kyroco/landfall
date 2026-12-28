@@ -10,6 +10,8 @@ Revised December 25, 2026 by ADR-0055 (LAND-99): runners take the check agent's 
 
 Revised December 25, 2026 by ADR-0057 (LAND-102): a merge agent's folder is set up before the work is merged in, and a setup that fails no longer stops it.
 
+Revised December 28, 2026 by ADR-0058 (LAND-119): what a failed setup printed goes only into the server's log, and the remote is told only which command failed.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core is not touched.

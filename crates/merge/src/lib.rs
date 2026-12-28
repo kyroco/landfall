@@ -336,7 +336,7 @@ impl AgentMerge {
     fn merge_in(&self, folder: &Path, lead: &mut Lead, line: &str) -> Result<CommitId, Attempt> {
         // The setup builds the shared branch before the work is merged in, since nothing builds with conflict markers in it.
         // An agent can combine text in a folder that does not build, and the work may be what mends the setup.
-        let (env, not_ready) = match setup::run_setup(folder, line, self.limit) {
+        let (env, not_ready) = match setup::run_setup(folder, line, self.limit, self.say) {
             Ok(env) => (env, None),
             Err(Attempt::Failed(reason)) => (None, Some(reason)),
             Err(stop) => return Err(stop),

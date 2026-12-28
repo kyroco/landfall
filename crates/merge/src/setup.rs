@@ -214,11 +214,12 @@ impl AgentMerge {
     }
 }
 
-/// Runs `line` in `folder`, and hands back the environment it left, or why it failed with the end of what it printed.
+/// Runs `line` in `folder`, and hands back the environment it left, or which command failed and how. What it printed can quote the repository's files, so only the server's log is told the end of it, with `say`, and never the reason that goes on to the remote.
 pub(crate) fn run_setup(
     folder: &Path,
     line: &str,
     limit: Duration,
+    say: fn(&str),
 ) -> Result<Option<Env>, Attempt> {
     if line.is_empty() {
         return Ok(None);
@@ -281,8 +282,11 @@ pub(crate) fn run_setup(
                 Some(code) => format!("exit status {code}"),
                 None => "a signal".to_string(),
             };
+            say(&format!(
+                "The setup `{line}` failed with {ended}, and printed at the end: {tail}"
+            ));
             Err(Attempt::Failed(format!(
-                "its setup `{line}` failed with {ended}, and printed at the end: {tail}"
+                "its setup `{line}` failed with {ended}"
             )))
         }
     }

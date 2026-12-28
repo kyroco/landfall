@@ -23,6 +23,10 @@ cover the Rust packages that Landfall is built from.
   after `claude/login`, now gets its answer. Before, its work landed but the
   agent was never told, and the server took the same hand-in up again every
   two seconds.
+- When the command that makes a folder ready fails, what it printed is no
+  longer written onto the remote, in the note on a landing or in the red.
+  The remote is told only which command failed and how it ended. The last
+  lines it printed stay in the server's log on your computer.
 
 ## 1.0.3 (December 28, 2026)
 

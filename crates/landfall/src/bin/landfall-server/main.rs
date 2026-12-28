@@ -779,7 +779,9 @@ fn copy(
         )
     };
     // Only this server writes in its copy, so a lock file found there as it starts was left by one ended in the middle of a write, and would refuse every landing and note from now on.
-    let left = unlock(&copy.join("refs")) + unlock_file(&copy.join("packed-refs.lock"));
+    let left = unlock(&copy.join("refs"))
+        + unlock_file(&copy.join("packed-refs.lock"))
+        + unlock_file(&copy.join("HEAD.lock"));
     if left > 0 {
         landfall_door::remote::say(&format!(
             "Landfall took away {left} lock files that a server ended in the middle of a write had left in its copy of the repository."

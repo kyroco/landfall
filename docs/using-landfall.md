@@ -69,6 +69,17 @@ agent and its helpers are all that runs code from the repository. The shared bra
 a check for a while; the full checks run before `main` moves, the
 repository's own way (ADR-0029).
 
+Agents that each add a line to the same file, such as a changelog, clash
+there every time, and each clash costs a merge agent. Git's own answer is one
+line in the repository's `.gitattributes` on the shared branch:
+
+    CHANGELOG.md merge=union
+
+Landfall's merge honors it: both lines land with no merge agent, in the order
+the work landed. Two lines that say something similar are both kept, so read
+the file before a release. A clash in any other file still goes to a merge
+agent. Landfall's own repository does this.
+
 ## When the shared branch is red
 
 A check that fails on the shared branch is a red. Anyone who finds one

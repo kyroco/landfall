@@ -139,14 +139,36 @@ fn takes_commits_in_and_leaves_the_shared_branch(folder: &Path, kind: Kind) {
     );
 }
 
-/// Scenario 2.
+/// Scenario 2, and LAND-132 S1: two changelog lines added at the same place
+/// both land when the shared branch's `.gitattributes` says `merge=union`, also
+/// in a copy whose HEAD names another branch, as one cloned from a person's
+/// clone on their own branch does.
 fn merges_changes_to_different_files_and_lines(folder: &Path, kind: Kind) {
-    let (repo, git) = repository(folder, kind);
-    let start = commit(&repo, None, &[("a.txt", LINES), ("b.txt", "b\n")]);
+    let (repo, _) = repository(folder, kind);
+    let start = commit(
+        &repo,
+        None,
+        &[
+            ("a.txt", LINES),
+            ("b.txt", "b\n"),
+            (".gitattributes", "CHANGELOG.md merge=union\n"),
+            ("CHANGELOG.md", "# Changes\n\n- old\n"),
+        ],
+    );
+    set_main(&repo, &start);
+    let persons = commit(&repo, None, &[("CHANGELOG.md", "- mine\n")]);
+    let persons = ObjectId::from_hex(persons.0.as_bytes()).unwrap();
+    repo.reference("refs/heads/person", persons, PreviousValue::Any, "person")
+        .unwrap();
+    std::fs::write(folder.join("HEAD"), "ref: refs/heads/person\n").unwrap();
+    let git = Git::open(folder, "main").unwrap();
     let ours = commit(
         &repo,
         Some(&start),
-        &[("a.txt", "ONE\n2\n3\n4\n5\n6\n7\n8\n9\n")],
+        &[
+            ("a.txt", "ONE\n2\n3\n4\n5\n6\n7\n8\n9\n"),
+            ("CHANGELOG.md", "# Changes\n\n- ours\n- old\n"),
+        ],
     );
     let theirs = commit(
         &repo,
@@ -154,6 +176,7 @@ fn merges_changes_to_different_files_and_lines(folder: &Path, kind: Kind) {
         &[
             ("a.txt", "1\n2\n3\n4\n5\n6\n7\n8\nNINE\n"),
             ("b.txt", "bee\n"),
+            ("CHANGELOG.md", "# Changes\n\n- theirs\n- old\n"),
         ],
     );
 
@@ -170,17 +193,34 @@ fn merges_changes_to_different_files_and_lines(folder: &Path, kind: Kind) {
         git.content(&merged, "b.txt").unwrap(),
         content_id(&repo, "file", "bee\n")
     );
+    assert_eq!(
+        git.content(&merged, "CHANGELOG.md").unwrap(),
+        content_id(&repo, "file", "# Changes\n\n- ours\n- theirs\n- old\n")
+    );
 }
 
-/// Scenario 3.
+/// Scenario 3, and LAND-132 S2: a clash in another file is still a clash,
+/// and names only that file, when both also added a line to a `merge=union` changelog.
 fn names_the_files_that_clash(folder: &Path, kind: Kind) {
     let (repo, git) = repository(folder, kind);
-    let start = commit(&repo, None, &[("a.txt", LINES), ("b.txt", "b\n")]);
+    let start = commit(
+        &repo,
+        None,
+        &[
+            ("a.txt", LINES),
+            ("b.txt", "b\n"),
+            (".gitattributes", "CHANGELOG.md merge=union\n"),
+            ("CHANGELOG.md", "- old\n"),
+        ],
+    );
     set_main(&repo, &start);
     let ours = commit(
         &repo,
         Some(&start),
-        &[("a.txt", "1\n2\nTHREE\n4\n5\n6\n7\n8\n9\n")],
+        &[
+            ("a.txt", "1\n2\nTHREE\n4\n5\n6\n7\n8\n9\n"),
+            ("CHANGELOG.md", "- ours\n- old\n"),
+        ],
     );
     let theirs = commit(
         &repo,
@@ -188,6 +228,7 @@ fn names_the_files_that_clash(folder: &Path, kind: Kind) {
         &[
             ("a.txt", "1\n2\nthree\n4\n5\n6\n7\n8\n9\n"),
             ("b.txt", "bee\n"),
+            ("CHANGELOG.md", "- theirs\n- old\n"),
         ],
     );
 

@@ -11,6 +11,11 @@ cover the Rust packages that Landfall is built from.
 
 ## Unreleased
 
+- Two agents that each add a line to the changelog no longer clash, when the
+  repository's `.gitattributes` on the shared branch says
+  `CHANGELOG.md merge=union`: both lines land with no merge agent. Before,
+  the server read that line from whatever branch your clone was on when the
+  server first started. **How a landing works** in the guide says more.
 - Work a merge agent took is no longer lost when the agent hands in its next
   change. If the merge agent cannot land it, `landfall state` now says so and
   why, and the work stays on the agent's branch. A server restarted during

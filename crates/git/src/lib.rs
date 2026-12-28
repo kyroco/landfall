@@ -29,9 +29,23 @@ impl Git {
     /// Opens the repository at `path`, whose shared branch is `shared` (such as `main`).
     pub fn open(path: &Path, shared: &str) -> Result<Self, Fault> {
         let repo = gix::open(path).map_err(fault("open the repository"))?;
-        let shared = format!("refs/heads/{shared}")
+        let shared: gix::refs::FullName = format!("refs/heads/{shared}")
             .try_into()
             .map_err(fault("read the shared branch's name"))?;
+        // A merge reads `.gitattributes`, such as `CHANGELOG.md merge=union`, from what HEAD names, and a copy cloned from a person's clone names the branch they were on (LAND-132).
+        let head = repo.head_name().map_err(fault("read HEAD"))?;
+        if repo.is_bare() && head.as_ref() != Some(&shared) {
+            repo.edit_reference(RefEdit {
+                change: Change::Update {
+                    log: LogChange::default(),
+                    expected: PreviousValue::Any,
+                    new: Target::Symbolic(shared.clone()),
+                },
+                name: "HEAD".try_into().map_err(fault("name HEAD"))?,
+                deref: false,
+            })
+            .map_err(fault("point HEAD at the shared branch"))?;
+        }
         Ok(Git {
             repo: repo.into_sync(),
             shared,

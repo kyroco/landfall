@@ -2450,25 +2450,51 @@ fn an_old_setup_is_taken_away(format: &str) {
             String::from_utf8_lossy(&out.stderr)
         );
     };
+    // The setups for clones whose folders are named server, each with what it runs.
+    let setups = || {
+        fs::read_dir(&agents)
+            .unwrap()
+            .flatten()
+            .filter(|file| {
+                file.file_name()
+                    .to_string_lossy()
+                    .starts_with("landfall-server.server")
+            })
+            .map(|file| fs::read_to_string(file.path()).unwrap())
+            .collect::<Vec<_>>()
+    };
     owner(&["start", "--stay-up"]);
-    let plist = agents.join("landfall-server.server.plist");
-    let runs = fs::read_to_string(&plist).unwrap();
-    assert!(runs.contains("<string>start</string>"), "{runs}");
+    let runs = setups();
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert!(runs[0].contains("<string>start</string>"), "{runs:?}");
     let asked = fs::read_to_string(remote.place.join("launchctl.txt")).unwrap();
     assert!(
         asked.lines().any(|line| line.starts_with("bootstrap gui/")
-            && line.ends_with("landfall-server.server.plist")),
+            && line.contains("/landfall-server.server")),
         "{asked}"
     );
+    // LAND-109: a clone of another repository whose folder has the same name gets a setup of its own, and stop in the first clone leaves it.
+    let other = Remote::new(format);
+    let out = Command::new(SERVER)
+        .args(["start", "--stay-up"])
+        .current_dir(&other.server)
+        .env("HOME", &home)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(setups().len(), 2, "{:?}", setups());
     owner(&["stop"]);
-    assert!(!plist.exists());
+    let left = setups();
+    let theirs = other.place.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(left.len() == 1 && left[0].contains(&theirs), "{left:?}");
     let asked = fs::read_to_string(remote.place.join("launchctl.txt")).unwrap();
     assert!(
         asked
             .lines()
             .last()
             .is_some_and(|line| line.starts_with("bootout gui/")
-                && line.ends_with("/landfall-server.server")),
+                && line.contains("/landfall-server.server")),
         "{asked}"
     );
 

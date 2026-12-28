@@ -327,6 +327,27 @@ fn fnv(bytes: &[u8]) -> u64 {
     })
 }
 
+/// The host ssh reaches for `host`, which the SSH settings may give a nickname, such as github-work for github.com; `host` itself when ssh does not say.
+fn ssh_host(host: &str) -> String {
+    // A host that reads as a flag is never handed to ssh.
+    if host.starts_with('-') {
+        return host.to_string();
+    }
+    Command::new("ssh")
+        .args(["-G", host])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| {
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .find_map(|line| line.strip_prefix("hostname ").map(str::to_string))
+        })
+        .unwrap_or_else(|| host.to_string())
+}
+
 /// The repository a remote address names, the same however a clone spells it: `git@github.com:owner/repo.git`, `https://github.com/owner/repo` and `ssh://git@github.com/owner/repo/` are all `github.com/owner/repo`. A remote in a folder on this machine is that folder's full path, read from `folder`, the clone.
 fn repository(url: &str, folder: &Path) -> String {
     let local = |path: &str| {
@@ -349,6 +370,13 @@ fn repository(url: &str, folder: &Path) -> String {
             (at.rsplit_once('@').map_or(at, |(_, host)| host), path)
         }
         None => return local(url),
+    };
+    let named;
+    let host = if over_ssh(url) {
+        named = ssh_host(host);
+        named.as_str()
+    } else {
+        host
     };
     let path = path.trim_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);

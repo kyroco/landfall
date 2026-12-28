@@ -705,13 +705,31 @@ fn serve(args: &[String]) -> Result<(), String> {
 /// Every tag of the remote, taken as the remote has it, so the server's copy and each agent's folder have the tags a person's clone has.
 const TAGS: &str = "+refs/tags/*:refs/tags/*";
 
-/// Has git finish its own upkeep before a fetch returns, since upkeep left running in the background can hold the lock on packed refs just as the server moves the shared branch (LAND-87).
-const UPKEEP: [&str; 4] = [
-    "-c",
-    "maintenance.autoDetach=false",
-    "-c",
-    "gc.autoDetach=false",
-];
+/// Fetches into Landfall's copy at `copy` with `args`, then has git do its own upkeep there, in the foreground, since upkeep left running in the background can hold the lock on packed refs just as the server moves the shared branch (LAND-87). Upkeep says nothing while it works, so it runs after the fetch rather than in it, where it would be ended as a remote gone silent.
+fn fetch_into(copy: &Path, args: &[&str], ssh: Option<&str>) -> Result<String, String> {
+    let fetch = [
+        &["-c", "maintenance.auto=false", "-c", "gc.auto=0", "fetch"],
+        args,
+    ]
+    .concat();
+    let fetched = git(copy, &fetch, ssh)?;
+    // Upkeep that fails leaves the copy as it was, as one inside the fetch did.
+    let _ = git(
+        copy,
+        &[
+            "-c",
+            "maintenance.autoDetach=false",
+            "-c",
+            "gc.autoDetach=false",
+            "maintenance",
+            "run",
+            "--auto",
+            "--quiet",
+        ],
+        None,
+    );
+    Ok(fetched)
+}
 
 /// Takes away every lock file under `folder`, and says how many there were.
 fn unlock(folder: &Path) -> usize {
@@ -789,19 +807,9 @@ fn copy(
             },
         )?;
         // The clone's own shared branch may hold commits nobody handed in, so the remote's replaces it.
-        git(
+        fetch_into(
             &new,
-            &[
-                UPKEEP[0],
-                UPKEEP[1],
-                UPKEEP[2],
-                UPKEEP[3],
-                "fetch",
-                "--quiet",
-                url,
-                &format!("+{shared}:{shared}"),
-                TAGS,
-            ],
+            &["--quiet", url, &format!("+{shared}:{shared}"), TAGS],
             ssh,
         )
         .map_err(unreached)?;
@@ -816,32 +824,15 @@ fn copy(
     let repo = open(&copy)?;
     let Ok(tip) = repo.tip() else {
         // A branch the copy has never had is made as a clone would have made it.
-        git(
+        fetch_into(
             &copy,
-            &[
-                UPKEEP[0],
-                UPKEEP[1],
-                UPKEEP[2],
-                UPKEEP[3],
-                "fetch",
-                "--quiet",
-                url,
-                &format!("{shared}:{shared}"),
-                TAGS,
-            ],
+            &["--quiet", url, &format!("{shared}:{shared}"), TAGS],
             ssh,
         )
         .map_err(unreached)?;
         return open(&copy);
     };
-    git(
-        &copy,
-        &[
-            UPKEEP[0], UPKEEP[1], UPKEEP[2], UPKEEP[3], "fetch", "--quiet", url, &shared, TAGS,
-        ],
-        ssh,
-    )
-    .map_err(unreached)?;
+    fetch_into(&copy, &["--quiet", url, &shared, TAGS], ssh).map_err(unreached)?;
     let faulted =
         |f: landfall_core::Fault| format!("Could not read Landfall's copy ({f}); {again}.");
     if repo.holds(&tip, &theirs).map_err(faulted)? {

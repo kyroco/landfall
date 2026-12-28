@@ -22,6 +22,11 @@ cover the Rust packages that Landfall is built from.
   time, and the group's tests, are kept in `.git/landfall/merge.unreliable.txt`
   on the server's machine. Before, nothing said which test it was. The note on
   the landing still says it failed and then passed, and no red is opened.
+- When `landfall.toml` runs checks after each landing but does not set
+  `helpers`, `landfall-server start` now says once, where you typed it, that
+  Landfall can fix what breaks and how to turn that on. `--stay-up` says it
+  too, before the server goes to the background. The commented example in
+  `landfall-server init` now says `helpers = 3`, as the README does.
 - Work a merge agent took is no longer lost when the agent hands in its next
   change. If the merge agent cannot land it, `landfall state` now says so and
   why, and the work stays on the agent's branch. A server restarted during

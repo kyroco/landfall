@@ -587,8 +587,16 @@ fn serve(args: &[String]) -> Result<(), String> {
     }
     // A remote out of reach at start is waited for, so a server started at login comes up once the network does.
     let mut reach = landfall_door::remote::Reach::default();
-    while let Err(words) = git(place.folder(), &["ls-remote", &url, "HEAD"], ssh) {
-        let words = landfall_door::remote::plain(&words);
+    let look = || {
+        let mut git = Command::new("git");
+        git.arg("-C")
+            .arg(place.folder())
+            .args(["ls-remote", &url, "HEAD"])
+            .envs(ssh.map(|ssh| ("GIT_SSH_COMMAND", ssh)));
+        // Ended after a time, as every look at the remote is, so a remote that goes silent is tried again.
+        landfall_door::remote::watched(git, "ls-remote").0
+    };
+    while let Err(landfall_core::Fault(words)) = look() {
         let words = if words.is_empty() {
             "git ls-remote failed".to_string()
         } else {

@@ -470,7 +470,7 @@ pub fn default_shared(url: &str, ssh: Option<&str>) -> Result<String, String> {
     asked
         .args(["ls-remote", "--symref", url, "HEAD", "refs/heads/landing"])
         .envs(ssh.map(|ssh| ("GIT_SSH_COMMAND", ssh)));
-    let listed = text(ran(asked.output()))
+    let listed = crate::remote::watched(asked, "ls-remote").0.map_err(|fault| fault.0)
     .map_err(|e| format!("Landfall could not reach the remote at {url} ({e}); check this machine's network and git sign-in, then start it again."))?;
     if listed
         .lines()
@@ -491,6 +491,17 @@ fn folder_name(branch: &str) -> String {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    // What reaches the remote has a time limit, so a remote that goes silent fails rather than holding the helper.
+    if let Some(verb @ ("ls-remote" | "fetch" | "push")) = args.first().copied() {
+        let mut git = Command::new("git");
+        git.arg("-C").arg(dir).arg(verb);
+        if verb != "ls-remote" {
+            git.arg("--progress");
+        }
+        git.args(&args[1..]);
+        let (said, _) = crate::remote::watched(git, verb);
+        return said.map(String::into_bytes).map_err(|fault| fault.0);
+    }
     ran(Command::new("git").arg("-C").arg(dir).args(args).output())
 }
 

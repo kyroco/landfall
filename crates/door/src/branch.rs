@@ -1315,7 +1315,6 @@ impl OnBranch {
         Ok(Told::State {
             shared: shared.0,
             open_work,
-            others: vec![],
             handing_in,
             reds,
             merge,

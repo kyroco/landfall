@@ -95,8 +95,6 @@ pub enum Told {
         shared: String,
         /// The shared commit the asker's open work started from, and the landings since.
         open_work: Option<(String, usize)>,
-        /// Every other agent with open work, and the checks the asker shares with it.
-        others: Vec<(String, Vec<String>)>,
         /// Whether "I am done" is carrying the asker's hand-in.
         #[serde(default)]
         handing_in: bool,

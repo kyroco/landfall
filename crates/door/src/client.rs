@@ -206,7 +206,6 @@ fn render_state(state: &Told, now: u64) -> String {
     let Told::State {
         shared,
         open_work,
-        others,
         handing_in,
         reds,
         merge,
@@ -254,19 +253,6 @@ fn render_state(state: &Told, now: u64) -> String {
         ),
         None => "You have no open work.\n".to_string(),
     });
-    if others.is_empty() {
-        out.push_str("No other agent has open work.\n");
-    }
-    for (agent, checks) in others {
-        out.push_str(&if checks.is_empty() {
-            format!("{agent} has open work, and shares no check with you.\n")
-        } else {
-            format!(
-                "{agent} has open work, and you are both changing files these checks read: {}.\n",
-                checks.join(", ")
-            )
-        });
-    }
     out
 }
 

@@ -512,16 +512,18 @@ impl Remote {
     pub fn changed(&self, from: &CommitId, to: &CommitId) -> Result<Vec<(String, bool)>, String> {
         let listed = text(git(
             &self.mirror,
-            &["diff", "--name-status", "--no-renames", &from.0, &to.0],
+            &["diff", "--name-status", "--no-renames", "-z", &from.0, &to.0],
         ))
         .map_err(|e| {
             format!("The helper could not compare two shared commits ({e}); wait again.")
         })?;
-        Ok(listed
-            .lines()
-            .filter_map(|line| line.split_once('\t'))
-            .map(|(status, path)| (path.to_string(), status != "M"))
-            .collect())
+        // With -z git writes each status and each path as it is, ended by a NUL, never quoted.
+        let mut fields = listed.split('\0');
+        let mut changed = vec![];
+        while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
+            changed.push((path.to_string(), status != "M"));
+        }
+        Ok(changed)
     }
 
     /// How many landings lead from `from` to `to` on the shared branch.

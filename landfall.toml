@@ -34,5 +34,7 @@ packages=""
 for folder in "$@"; do
   case "$folder" in landfall) packages="$packages -p landfall" ;; *) packages="$packages -p landfall-$folder" ;; esac
 done
+# Every test in these crates names the function it checks, or says why not (ADR-0065).
+cargo pluck check --locked $packages || exit 1
 exec cargo test --locked $packages
 '''

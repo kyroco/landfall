@@ -9,6 +9,13 @@ a release that could break the way you use Landfall gets a new first number.
 That covers the two programs, their commands, and `landfall.toml`. It does not
 cover the Rust packages that Landfall is built from.
 
+## Unreleased
+
+- A server that is stopped while a merge agent works no longer leaves a full
+  copy of the repository in the temporary folder for good. The next server
+  ends that merge agent and every command it started, and takes the copy
+  away.
+
 ## 1.0.3 (December 28, 2026)
 
 - The one server for a repository now counts every clone of it on the

@@ -2316,6 +2316,9 @@ fn land82_a_late_answer_settles_the_folder(format: &str) {
     let [(ada, ada_folder), (cy, _), (di, _)] = &agents[..] else {
         unreachable!()
     };
+    // LAND-145: a check run opens the helper's kept results, which stop must leave nothing of.
+    #[cfg(target_os = "linux")]
+    assert_eq!(ada.ask("check").code, 0);
     remote.stop_server();
     for (agent, _) in &agents {
         let said = agent.ask("done");
@@ -2353,7 +2356,7 @@ fn land82_a_late_answer_settles_the_folder(format: &str) {
     let said = ada.ask("stop");
     assert_eq!(said.code, 0, "{}", said.text);
     assert!(!ada_folder.exists(), "{}", said.text);
-    // LAND-121: nothing of Ada's is left under the folders, on Linux its checkout beside the folder too.
+    // LAND-121: nothing of Ada's is left under the folders, on Linux its checkout beside the folder and, LAND-145, its kept results too.
     let mut left = vec![];
     let mut looking = vec![remote.place.join("folders")];
     while let Some(dir) = looking.pop() {

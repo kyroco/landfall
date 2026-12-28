@@ -1948,7 +1948,10 @@ fn a_check_the_server_stopped_before_it_finished_is_run_again(format: &str) {
 
     // LAND-120: a merge agent the server was stopped during is ended by the next server, which takes its folder away.
     fs::write(&merging, "").unwrap();
-    let earlier = fs::read_to_string(&merged).unwrap_or_default().lines().count();
+    let earlier = fs::read_to_string(&merged)
+        .unwrap_or_default()
+        .lines()
+        .count();
     let four = remote.agent("claude/four");
     let five = remote.agent("claude/five");
     change(&four, "a.txt", "one\nFOUR\nthree\n");
@@ -1962,9 +1965,11 @@ fn a_check_the_server_stopped_before_it_finished_is_run_again(format: &str) {
     remote.stop();
     assert!(folder.exists());
     remote.start();
-    polled(&server_log, "the merge agent's folder was taken away", || {
-        (!folder.exists()).then_some(())
-    });
+    polled(
+        &server_log,
+        "the merge agent's folder was taken away",
+        || (!folder.exists()).then_some(()),
+    );
     // The merge agents of five's hand-in are let go, so none outlives the test.
     fs::remove_file(&merging).unwrap();
 }

@@ -24,33 +24,42 @@ fn agents(home: &Path) -> PathBuf {
     home.join("Library/LaunchAgents")
 }
 
-/// The launch agent's name for this clone, from its folder's name.
-fn label(place: &Place) -> String {
-    format!("landfall-server.{}", place.name())
+/// The launch agent's name for the clone at `folder`: its folder's name, and a hash of its whole path, since two clones can have folders of the same name.
+fn label(folder: &Path) -> String {
+    format!(
+        "landfall-server.{}-{:016x}",
+        crate::folder_name(folder),
+        crate::fnv(folder.as_os_str().as_encoded_bytes())
+    )
 }
 
-/// Takes away the launch agent of a clone that is gone, when it is the one written for that very folder: its setup file, the server log launchd opened for it and every folder launchd made to hold that log, so nothing is left that looks like the clone. The owner is told once, in a notice on the Mac, and the agent is stopped last, since stopping it ends this server.
-pub fn clone_gone(repo: &Path, data: Option<PathBuf>) {
-    let Ok(home) = home() else { return };
-    let label = format!("landfall-server.{}", crate::folder_name(repo));
-    let plist = agents(&home).join(format!("{label}.plist"));
-    let ours = format!("<string>{}</string>", xml(&repo.display().to_string()));
-    let written = std::fs::read_to_string(&plist).unwrap_or_default();
-    if !written.contains(&ours) || std::fs::remove_file(&plist).is_err() {
-        return;
-    }
-    let data = data.unwrap_or_else(|| repo.join(".git/landfall"));
-    let _ = std::fs::remove_file(data.join("server.log"));
-    // Only empty folders are removed, so anything else under the clone's old place stays.
-    let mut folder = data.as_path();
-    while folder.starts_with(repo) && std::fs::remove_dir(folder).is_ok() {
-        let Some(parent) = folder.parent() else { break };
-        folder = parent;
-    }
-    let said = format!(
-        "{} is gone, so its Landfall server stopped and will not start again. To serve the repository from another clone, run landfall-server start --stay-up there.",
-        repo.display()
-    );
+/// The launch agents written for the clone at `folder`, each its label and its setup file: by this release's name, and by the folder's name alone as Landfall 1.0.3 and older named them, each only when it runs that very folder.
+fn setups(home: &Path, folder: &Path) -> Vec<(String, PathBuf)> {
+    let ours = format!("<string>{}</string>", xml(&folder.display().to_string()));
+    [
+        label(folder),
+        format!("landfall-server.{}", crate::folder_name(folder)),
+    ]
+    .into_iter()
+    .map(|label| {
+        let plist = agents(home).join(format!("{label}.plist"));
+        (label, plist)
+    })
+    .filter(|(_, plist)| std::fs::read_to_string(plist).is_ok_and(|text| text.contains(&ours)))
+    .collect()
+}
+
+/// Removes the setup files of the launch agents written for the clone at `repo`, and hands back the labels of those it removed.
+fn take_setup_away(home: &Path, repo: &Path) -> Vec<String> {
+    setups(home, repo)
+        .into_iter()
+        .filter(|(_, plist)| std::fs::remove_file(plist).is_ok())
+        .map(|(label, _)| label)
+        .collect()
+}
+
+/// Tells the owner `said` once, in a notice on the Mac.
+fn notify(said: &str) {
     let script = format!(
         "display notification \"{}\" with title \"Landfall\"",
         said.replace('\\', "\\\\").replace('"', "\\\"")
@@ -61,7 +70,42 @@ pub fn clone_gone(repo: &Path, data: Option<PathBuf>) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
-    bootout(&label);
+}
+
+/// Takes away the launch agent of a clone that is gone, when it is the one written for that very folder: its setup file, the server log launchd opened for it and every folder launchd made to hold that log, so nothing is left that looks like the clone. The owner is told once, in a notice on the Mac, and the agent is stopped last, since stopping it ends this server.
+pub fn clone_gone(repo: &Path, data: Option<PathBuf>) {
+    let Ok(home) = home() else { return };
+    let labels = take_setup_away(&home, repo);
+    if labels.is_empty() {
+        return;
+    }
+    let data = data.unwrap_or_else(|| repo.join(".git/landfall"));
+    let _ = std::fs::remove_file(data.join("server.log"));
+    // Only empty folders are removed, so anything else under the clone's old place stays.
+    let mut folder = data.as_path();
+    while folder.starts_with(repo) && std::fs::remove_dir(folder).is_ok() {
+        let Some(parent) = folder.parent() else { break };
+        folder = parent;
+    }
+    notify(&format!(
+        "{} is gone, so its Landfall server stopped and will not start again. To serve the repository from another clone, run landfall-server start --stay-up there.",
+        repo.display()
+    ));
+    labels.iter().for_each(|label| bootout(label));
+}
+
+/// Takes away the launch agent of the clone at `repo`, left from before only one server could run for a repository, once the clone at `serving` already serves it, so it is not started again every ten seconds. The owner is told once, in a notice on the Mac, and the agent is stopped last, since stopping it ends this server.
+pub fn another_serves(repo: &Path, serving: &str) {
+    let Ok(home) = home() else { return };
+    let labels = take_setup_away(&home, repo);
+    if labels.is_empty() {
+        return;
+    }
+    notify(&format!(
+        "The clone at {serving} already serves the repository of {}, so the Landfall server set up there stopped and will not start again.",
+        repo.display()
+    ));
+    labels.iter().for_each(|label| bootout(label));
 }
 
 fn uid() -> String {
@@ -100,8 +144,15 @@ pub fn start(
     let me = std::env::current_exe().map_err(|e| {
         format!("Could not tell where landfall-server is ({e}); run it by its full path.")
     })?;
-    let label = label(place);
+    let label = label(place.folder());
     let plist = agents(&home).join(format!("{label}.plist"));
+    // A setup this clone got from Landfall 1.0.3 or older goes by the folder's name alone, and this one takes its place.
+    for (old, at) in setups(&home, place.folder()) {
+        if old != label {
+            bootout(&old);
+            let _ = std::fs::remove_file(at);
+        }
+    }
     let log = place.data().join("server.log");
     let limit = limit.map(|limit| ["--agent-limit".to_string(), limit.to_string()]);
     let key = key.map(|key| ["--ssh-key".to_string(), key.display().to_string()]);
@@ -218,24 +269,25 @@ pub fn start(
 }
 
 pub fn stop(place: &Place) -> Result<(), String> {
-    let label = label(place);
-    let plist = agents(&home()?).join(format!("{label}.plist"));
-    if !plist.is_file() {
+    let found = setups(&home()?, place.folder());
+    if found.is_empty() {
         // No background server is what stop asks for, so this ends as a success and a following start still runs.
         println!(
             "Landfall was not started with --stay-up for this clone, so there is nothing to stop; a server started with start alone stops with Ctrl-C."
         );
         return Ok(());
     }
-    bootout(&label);
+    found.iter().for_each(|(label, _)| bootout(label));
     // What the runners had started does not end with the server, so it is ended here.
     landfall_merge::end_left_running(&place.data().join("merge.git"));
-    std::fs::remove_file(&plist).map_err(|e| {
-        format!(
-            "Landfall is stopped, but {} could not be removed ({e}), so it starts again at the next restart; remove that file.",
-            plist.display()
-        )
-    })?;
+    for (_, plist) in &found {
+        std::fs::remove_file(plist).map_err(|e| {
+            format!(
+                "Landfall is stopped, but {} could not be removed ({e}), so it starts again at the next restart; remove that file.",
+                plist.display()
+            )
+        })?;
+    }
     println!("Landfall is stopped, and stays stopped after a restart.");
     Ok(())
 }

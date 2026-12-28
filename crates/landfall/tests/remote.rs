@@ -2488,6 +2488,12 @@ fn an_old_setup_is_taken_away(format: &str) {
     let left = setups();
     let theirs = other.place.file_name().unwrap().to_string_lossy().into_owned();
     assert!(left.len() == 1 && left[0].contains(&theirs), "{left:?}");
+    // A setup Landfall 1.0.3 or older wrote, named by the folder alone, is stopped too.
+    let old = agents.join("landfall-server.server.plist");
+    fs::write(&old, &runs[0]).unwrap();
+    owner(&["stop"]);
+    assert!(!old.exists());
+    assert_eq!(setups().len(), 1);
     let asked = fs::read_to_string(remote.place.join("launchctl.txt")).unwrap();
     assert!(
         asked

@@ -2302,6 +2302,24 @@ fn a_check_the_server_stopped_before_it_finished_is_run_again(format: &str) {
     });
     // The setups the later server runs are let go, and what they started ended, so none outlives the test.
     fs::remove_file(&setting_up).unwrap();
+
+    // LAND-140: a check cut off by a stop, with no working claude when the server starts again, is noted as not checked, and why.
+    fs::write(&hold, "").unwrap();
+    let before = fs::read_to_string(&ran).unwrap().lines().count();
+    let eight_landed = land(&remote, "claude/eight");
+    started(before + 1);
+    unfinished(&eight_landed);
+    remote.stop();
+    tool(&place.join("bin/claude"), "#!/bin/sh\nexit 1\n");
+    remote.start();
+    let note = polled(&server_log, "eight's note said it was not checked", || {
+        note_on(&github, &eight_landed)
+    });
+    assert!(
+        note.starts_with(NOT_CHECKED) && note.contains("claude"),
+        "{note}"
+    );
+    fs::remove_file(&hold).unwrap();
     remote.stop();
     for pid in fs::read_to_string(&set_up).unwrap().lines() {
         let _ = Command::new("kill").arg(pid).status();

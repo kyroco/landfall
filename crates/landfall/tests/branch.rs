@@ -2185,6 +2185,10 @@ fn land66_s4_a_mac_agent_runs_no_check(format: &str) {
     );
     remote.serve();
     let agent = remote.agent("claude/agent-mac", 60);
+    // LAND-141: the helper never reads the checks here, so start says nothing false about them.
+    let started = agent.ask("start");
+    assert_eq!(started.code, 0, "{}", started.text);
+    assert!(!started.text.contains("lists no checks"), "{}", started.text);
     let folder = agent.start();
     // LAND-72: the folder's origin is the repository's own remote, so the repository's scripts can fetch any branch from it.
     git(&remote.origin, &["branch", "elsewhere", "HEAD"]);

@@ -65,11 +65,11 @@ fn main() -> ExitCode {
         eprint!("{USAGE}");
         return ExitCode::from(2);
     };
-    if args[1..].iter().any(|arg| arg == "--help") {
-        if let Some(flags) = flags_of(command) {
-            print!("{flags}");
-            return ExitCode::SUCCESS;
-        }
+    if args[1..].iter().any(|arg| arg == "--help")
+        && let Some(flags) = flags_of(command)
+    {
+        print!("{flags}");
+        return ExitCode::SUCCESS;
     }
     let ended = match command.as_str() {
         "--help" | "help" => {

@@ -109,27 +109,7 @@ fn render_said(said: &Said) -> (String, i32) {
             ),
             1,
         ),
-        Told::State {
-            shared,
-            open_work,
-            others,
-            handing_in,
-            reds,
-            merge,
-            landed,
-        } => (
-            render_state(
-                shared,
-                open_work,
-                others,
-                *handing_in,
-                reds,
-                merge,
-                landed,
-                now,
-            ),
-            0,
-        ),
+        state @ Told::State { .. } => (render_state(state, now), 0),
         Told::Stopped => (
             "Stopped: the helper took away your folder, its copy of the repository, its notes and its socket, and ended.\n".to_string(),
             0,
@@ -221,16 +201,21 @@ fn render_checks(checks: &[CheckTold], seconds: Option<u64>) -> (String, i32) {
     (out, if failed > 0 { 1 } else { 0 })
 }
 
-fn render_state(
-    shared: &str,
-    open_work: &Option<(String, usize)>,
-    others: &[(String, Vec<String>)],
-    handing_in: bool,
-    reds: &[RedTold],
-    merge: &Option<Merge>,
-    landed: &Option<String>,
-    now: u64,
-) -> String {
+/// What `landfall state` prints for the helper's state answer, `state`.
+fn render_state(state: &Told, now: u64) -> String {
+    let Told::State {
+        shared,
+        open_work,
+        others,
+        handing_in,
+        reds,
+        merge,
+        landed,
+    } = state
+    else {
+        unreachable!("render_state is handed only a state answer");
+    };
+    let handing_in = *handing_in;
     let mut out = format!("The shared branch is at commit {shared}.\n");
     out.push_str(&render_reds(reds, now));
     if handing_in {

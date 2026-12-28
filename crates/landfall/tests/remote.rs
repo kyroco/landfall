@@ -2843,14 +2843,25 @@ fn says_once_at_start_that_landfall_can_fix_what_breaks() {
         ),
         (0, 1)
     );
-    assert_eq!(
-        lands(
-            &mut remote,
-            "claude/helpers",
-            "[after_landing]\nhelpers = 2\n[after_landing.checks]\ngood = \"exit 0\"\n"
-        ),
-        (1, 0)
-    );
+    // The owner sets helpers in their own clone and pushes it while no server runs, so the server's copy has not seen it: start --stay-up says nothing.
+    let helpers = "[after_landing]\nhelpers = 2\n[after_landing.checks]\ngood = \"exit 0\"\n";
+    git(&remote.server, &["pull", "-q"]);
+    fs::write(remote.server.join("landfall.toml"), helpers).unwrap();
+    git(&remote.server, &["commit", "-q", "-am", "helpers"]);
+    git(&remote.server, &["push", "-q", "origin", "HEAD:main"]);
+    let out = Command::new(SERVER)
+        .args(["start", "--stay-up"])
+        .current_dir(&remote.server)
+        .envs(kept_here(&remote.place))
+        .env("HOME", remote.place.join("home"))
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(told(&String::from_utf8_lossy(&out.stderr)), 0);
+    // A start in the terminal brings the copy level first, and says nothing either.
+    let more = helpers.replace("helpers = 2", "helpers = 1");
+    assert_eq!(lands(&mut remote, "claude/helpers", &more), (0, 0));
 }
 
 /// Starts the server with `releases` as the address of Landfall's newest release, and hands back what it said before it served.

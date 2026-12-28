@@ -605,6 +605,8 @@ impl AgentMerge {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|_| Attempt::Failed("it could not start".to_string()))?;
+        // Said on disk while it runs, so a server that starts after this one was stopped can end it and take its folder away.
+        let marker = runners::mark_running(&self.store, folder, child.id());
         let mut stdin = child.stdin.take();
         // The agent's lines go into the same inbox as the folds, so one loop hears both in order.
         let reader: Option<JoinHandle<()>> = child.stdout.take().map(|out| {
@@ -624,6 +626,7 @@ impl AgentMerge {
         if let Some(reader) = reader {
             let _ = reader.join();
         }
+        let _ = std::fs::remove_file(&marker);
         keep_folds(lead);
         let (tests, tokens) = result?;
         Ok((tests, tokens, started.elapsed().as_secs()))

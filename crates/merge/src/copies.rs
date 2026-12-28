@@ -98,6 +98,7 @@ impl AgentMerge {
         if let Some(copy) = kept {
             // A copy that lost its .git file is not reset, since git run in it would reach the repository around it.
             let whole = copy.join(".git").is_file();
+            runners::mark_in_use(&self.store, &copy);
             // Reset and clean keep what git ignores, which is where a build leaves its output.
             let moved = whole
                 && git_run(folder_git(&copy), &["reset", "-q", "--hard", &at.0], None)
@@ -137,6 +138,7 @@ impl AgentMerge {
     /// Hands a folder back after its agent: a copy whose agent ended well is kept to be used again, and any other folder is taken away.
     pub(crate) fn hand_back(&self, folder: &Path, line: &str, ended_well: bool) {
         if !line.is_empty() && ended_well {
+            let _ = std::fs::remove_file(runners::in_use(&self.store, folder));
             lock(&self.copies).push(folder.to_path_buf());
         } else {
             self.remove(folder);
@@ -145,6 +147,8 @@ impl AgentMerge {
 
     /// Makes `folder` a worktree of the store at `at`, taking it away again when that fails.
     fn add(&self, folder: &Path, at: &CommitId) -> Result<(), Attempt> {
+        // Written down before git makes it, since checking out a large repository takes a while.
+        runners::mark_in_use(&self.store, folder);
         let path = folder.to_string_lossy().into_owned();
         git_run(
             store_git(&self.store),
@@ -169,5 +173,6 @@ impl AgentMerge {
         // A copy left half made by a server that was stopped is not a worktree git can remove.
         let _ = std::fs::remove_dir_all(folder);
         let _ = git_raw(store_git(&self.store), &["worktree", "prune"], None);
+        let _ = std::fs::remove_file(runners::in_use(&self.store, folder));
     }
 }

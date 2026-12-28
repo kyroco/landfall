@@ -1886,7 +1886,14 @@ fn a_check_the_server_stopped_before_it_finished_is_run_again(format: &str) {
             ),
         ),
     ]);
-    remote.merge_agent("exit 1");
+    let merging = place.join("merging");
+    let merged = place.join("merged");
+    // The stand-in merge agent starts a command, as it does to run a test, which notes its process and folder, then waits while the merging file is there.
+    remote.merge_agent(&format!(
+        "sh -c \"echo \\$\\$ \\$(pwd) >> '{}'; while [ -e '{}' ]; do sleep 0.1; done\"; exit 1",
+        merged.display(),
+        merging.display()
+    ));
     let server_log = place.join("server.log");
     let github = remote.github.clone();
     let started = |times: usize| {
@@ -1978,6 +1985,36 @@ fn a_check_the_server_stopped_before_it_finished_is_run_again(format: &str) {
     started(before + 2);
     // The checks the stopped servers left behind are let go, so none outlives the test.
     fs::remove_file(&hold).unwrap();
+
+    // LAND-120: a merge agent the server was stopped during is ended by the next server, with the commands it started, and its folder is taken away.
+    fs::write(&merging, "").unwrap();
+    let earlier = fs::read_to_string(&merged)
+        .unwrap_or_default()
+        .lines()
+        .count();
+    let four = remote.agent("claude/four");
+    let five = remote.agent("claude/five");
+    change(&four, "a.txt", "one\nFOUR\nthree\n");
+    landed(remote.answer("claude/four", &hand_in(&four, "claude/four", vec![])));
+    change(&five, "a.txt", "one\nFIVE\nthree\n");
+    let _ = hand_in(&five, "claude/five", vec![]);
+    let said = polled(&server_log, "the merge agent started", || {
+        let said = fs::read_to_string(&merged).ok()?;
+        said.lines().nth(earlier).map(str::to_string)
+    });
+    let (command, folder) = said.split_once(' ').unwrap();
+    let folder = PathBuf::from(folder);
+    remote.stop();
+    assert!(folder.exists());
+    assert!(alive(command));
+    remote.start();
+    polled(
+        &server_log,
+        "the merge agent's command was ended and its folder taken away",
+        || (!alive(command) && !folder.exists()).then_some(()),
+    );
+    // The merge agents of five's hand-in are let go, so none outlives the test.
+    fs::remove_file(&merging).unwrap();
 }
 
 #[test]

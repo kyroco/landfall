@@ -196,6 +196,40 @@ impl NewsDesk for SqliteNews {
         red_from_row(row)
     }
 
+    fn take_reds(&self, reds: &[KeptRed]) -> Result<(), Fault> {
+        // One transaction, so no red is ever read while some are gone.
+        let mut db = self.db();
+        let tx = db.transaction().map_err(|e| fault("take in the reds", e))?;
+        tx.execute("DELETE FROM reds", [])
+            .map_err(|e| fault("take in the reds", e))?;
+        for kept in reds {
+            let landings = join(
+                kept.red
+                    .landings
+                    .iter()
+                    .map(|commit| commit.0.clone())
+                    .collect(),
+            );
+            tx.execute(
+                "INSERT INTO reds (number, check_name, printed, landings, since, claimed_by, fixed, closed_by, closed_why)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    kept.number as i64,
+                    kept.red.check.0,
+                    kept.red.printed,
+                    landings,
+                    kept.since as i64,
+                    kept.claimed.as_ref().map(|agent| agent.0.as_str()),
+                    kept.fixed.as_ref().map(|commit| commit.0.as_str()),
+                    kept.closed.as_ref().map(|(by, _)| by.0.as_str()),
+                    kept.closed.as_ref().map(|(_, why)| why.as_str()),
+                ],
+            )
+            .map_err(|e| fault("take in the reds", e))?;
+        }
+        tx.commit().map_err(|e| fault("take in the reds", e))
+    }
+
     fn reds(&self) -> Result<Vec<KeptRed>, Fault> {
         let db = self.db();
         let rows: Vec<RedRow> = {

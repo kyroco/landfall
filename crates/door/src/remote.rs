@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use landfall_core::{
     AgentFiles, AgentName, Answer, CheckName, CheckRun, CommitId, Fault, Flow, Folder, FrontDoor,
-    GitWork, Red, Request, ResultStore,
+    GitWork, KeptRed, Red, Request, ResultStore,
 };
 use serde::{Deserialize, Serialize};
 
@@ -58,6 +58,10 @@ pub const NOTES: &str = "refs/notes/landfall";
 const THEIRS: &str = "refs/landfall/theirs/";
 /// Where the door keeps the remote's notes as it last fetched them, until the server has taken them in.
 const THEIR_NOTES: &str = "refs/landfall/their-notes";
+/// Where the door keeps the remote's reds file as it last saw it there, fetched or pushed.
+const THEIR_REDS: &str = "refs/landfall/their-reds";
+/// Where the door keeps the remote's kept results as it last saw them there, fetched or pushed.
+const THEIR_RESULTS: &str = "refs/landfall/their-results";
 /// How often the remote is asked for its refs.
 pub const EVERY: Duration = Duration::from_secs(2);
 /// How long a hand-in's work may run before the agent is told it is taken: a clean landing takes about a second, so only a merge agent's work outlasts this.
@@ -571,6 +575,12 @@ impl Remote {
                 // The door's own notes ref moves only once the remote has them, so the next pack holds only new notes.
                 let _ = self.run(&["update-ref", NOTES, &notes.0], None);
             }
+            // The remote now holds the door's reds and results, so only another server's later change is taken in.
+            for (own, seen) in [(REDS, THEIR_REDS), (RESULTS, THEIR_RESULTS)] {
+                if let Ok(id) = self.text(&["rev-parse", "--verify", "-q", own]) {
+                    let _ = self.run(&["update-ref", seen, &id], None);
+                }
+            }
             return Ok(());
         };
         let Some(why) = self.refused_shared(&printed, "[remote rejected]") else {
@@ -1078,8 +1088,6 @@ impl RemoteDoor {
         landing: &Mutex<HashSet<String>>,
     ) -> Result<Vec<(String, String)>, Fault> {
         let remote = &self.remote;
-        // A reds file that fails to write is tried again next round, since the ref still differs.
-        let _ = self.announce(flow);
         let listed = remote.reach(&[
             "ls-remote",
             &remote.url,
@@ -1120,11 +1128,34 @@ impl RemoteDoor {
             if their_notes.is_some() {
                 fetch.push(&notes);
             }
+            // The reds file and the kept results are fetched only when the remote's are not the ones the door last saw there.
+            let changed = |name: &str, seen: &str| {
+                theirs.get(name).is_some_and(|id| {
+                    remote
+                        .text(&["rev-parse", "--verify", "-q", seen])
+                        .ok()
+                        .as_deref()
+                        != Some(*id)
+                })
+            };
+            let reds_changed = changed(REDS, THEIR_REDS);
+            let results_changed = changed(RESULTS, THEIR_RESULTS);
+            let reds = format!("+{REDS}:{THEIR_REDS}");
+            let results = format!("+{RESULTS}:{THEIR_RESULTS}");
+            if reds_changed {
+                fetch.push(&reds);
+            }
+            if results_changed {
+                fetch.push(&results);
+            }
             remote.reach(&fetch)?;
             // What another server wrote on the remote is taken in before anything is pushed over it.
             remote.catch_up(their_notes.as_ref(), held.as_ref())?;
+            self.take_theirs(flow, reds_changed, results_changed)?;
             *seen = heads;
         }
+        // A reds file that fails to write is tried again next round, since the ref still differs.
+        let _ = self.announce(flow);
         let answers = remote.refs(ANSWERS, "objectname")?;
         let results = remote.refs(RESULTS, "objectname")?;
         let reds = remote.refs(REDS, "objectname")?;
@@ -1272,6 +1303,38 @@ impl RemoteDoor {
             let _ = flow.published(&published);
         }
         Ok(to_land)
+    }
+
+    /// Takes in the remote's reds file when `reds`, and its kept results when `results`, as the last fetch brought
+    /// them: another server's reds stand in for the flow's, and its results join the ones kept here.
+    fn take_theirs(&self, flow: &Flow, reds: bool, results: bool) -> Result<(), Fault> {
+        let remote = &self.remote;
+        if reds {
+            let file = remote.run(
+                &["cat-file", "blob", &format!("{THEIR_REDS}:{REDS_FILE}")],
+                None,
+            )?;
+            // A reds file not written as the door writes one is passed over, and the flow's own reds go out in its place.
+            if let Ok(told) = serde_json::from_slice::<Vec<RedTold>>(&file) {
+                let kept: Vec<KeptRed> = told.into_iter().map(KeptRed::from).collect();
+                flow.take_reds(&kept)?;
+                let id = remote.text(&["rev-parse", "--verify", THEIR_REDS])?;
+                remote.run(&["update-ref", REDS, &id], None)?;
+            }
+        }
+        if results {
+            let file = remote.run(
+                &[
+                    "cat-file",
+                    "blob",
+                    &format!("{THEIR_RESULTS}:{RESULTS_FILE}"),
+                ],
+                None,
+            )?;
+            // Results are what agents look up to skip a run, so a file that cannot be taken in costs only runs.
+            let _ = self.results.take_in(&file);
+        }
+        Ok(())
     }
 
     /// Keeps the results reported with the hand-in, notes its work, and opens the agent's work.

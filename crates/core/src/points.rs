@@ -216,6 +216,12 @@ pub trait ResultStore: Send + Sync {
             "these results cannot be handed out as a file".to_string(),
         ))
     }
+    /// Takes in every result of `bytes`, a file `export` made, that it does not keep already, keeping its own where both
+    /// have a run of a check on the same inputs, so results another server kept are never lost.
+    fn take_in(&self, _bytes: &[u8]) -> Result<(), Fault> {
+        // A store that hands out no file has none to take in.
+        Ok(())
+    }
 }
 
 /// Giving an agent its files.
@@ -361,6 +367,11 @@ pub trait NewsDesk: Send + Sync {
     fn fix_red(&self, _number: u64, _commit: &CommitId) -> Result<(), Fault> {
         // Only a news desk that keeps reds can mark one.
         Err(Fault("this news desk keeps no reds".to_string()))
+    }
+    /// Keeps `reds` in place of every red it keeps, numbers and all, as another server left them.
+    fn take_reds(&self, _reds: &[KeptRed]) -> Result<(), Fault> {
+        // A news desk that keeps no reds has none to replace.
+        Ok(())
     }
     /// Lets go of every red `holder` holds that is not fixed, so each is open and unclaimed again, and hands those reds back as they are after.
     fn release_reds(&self, _holder: &AgentName) -> Result<Vec<KeptRed>, Fault> {

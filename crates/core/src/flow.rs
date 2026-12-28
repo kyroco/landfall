@@ -205,6 +205,11 @@ impl Flow {
         self.parts.news.reds()
     }
 
+    /// Keeps `reds`, as another server left them, in place of every red kept now.
+    pub fn take_reds(&self, reds: &[KeptRed]) -> Result<(), Fault> {
+        self.parts.news.take_reds(reds)
+    }
+
     fn start_work(&self, agent: &AgentName) -> Result<Answer, Fault> {
         // The tip is read under the lock a landing holds while it moves, so no landing is missed or counted twice.
         let tip = {

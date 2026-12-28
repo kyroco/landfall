@@ -54,6 +54,16 @@ impl SqliteResults {
     }
 }
 
+/// A file of its own in the temporary folder, for passing a whole results file in or out.
+fn passing_file() -> std::path::PathBuf {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    std::env::temp_dir().join(format!(
+        "landfall-results-{}-{}.sqlite",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ))
+}
+
 fn fault(doing: &str, error: rusqlite::Error) -> Fault {
     Fault(format!("could not {doing}: {error}"))
 }
@@ -192,13 +202,43 @@ impl ResultStore for SqliteResults {
         tx.commit().map_err(write)
     }
 
+    fn take_in(&self, bytes: &[u8]) -> Result<(), Fault> {
+        let copy = passing_file();
+        std::fs::write(&copy, bytes)
+            .map_err(|e| Fault(format!("could not write the results to take in: {e}")))?;
+        let taken = (|| {
+            let copy_text = copy.to_str().ok_or_else(|| {
+                Fault("the folder for passing files is not named in UTF-8".to_string())
+            })?;
+            let mut db = self.db();
+            let take = |e| fault("take in the results", e);
+            db.execute("ATTACH DATABASE ?1 AS theirs", params![copy_text])
+                .map_err(take)?;
+            // A run both keep on the same inputs keeps this store's own.
+            let merged = db.transaction().and_then(|tx| {
+                tx.execute(
+                    "INSERT OR IGNORE INTO runs (check_name, inputs_key, passed, printed_last)
+                     SELECT check_name, inputs_key, passed, printed_last FROM theirs.runs ORDER BY id",
+                    [],
+                )?;
+                tx.execute(
+                    "INSERT OR IGNORE INTO read_sets (check_name, paths_key, paths)
+                     SELECT check_name, paths_key, paths FROM theirs.read_sets",
+                    [],
+                )?;
+                tx.commit()
+            });
+            let detached = db.execute("DETACH DATABASE theirs", []);
+            merged.map_err(take)?;
+            detached.map_err(take)?;
+            Ok(())
+        })();
+        let _ = std::fs::remove_file(&copy);
+        taken
+    }
+
     fn export(&self) -> Result<Vec<u8>, Fault> {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let copy = std::env::temp_dir().join(format!(
-            "landfall-results-{}-{}.sqlite",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
+        let copy = passing_file();
         let copy_text = copy.to_str().ok_or_else(|| {
             Fault("the folder for passing files is not named in UTF-8".to_string())
         })?;

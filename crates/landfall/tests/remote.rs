@@ -3291,12 +3291,17 @@ fn the_server_pushes_with_a_key_of_its_own(format: &str) {
         locked.to_str().unwrap(),
         not_taken.to_str().unwrap(),
     );
-    for given in [
-        vec!["--ssh-key", missing.to_str().unwrap()],
-        vec!["--ssh-key", locked_at],
-        vec!["--ssh-key", not_taken_at],
-        vec!["--remote", "web", "--ssh-key", key_at],
-        vec!["--ssh-key"],
+    let missing_at = missing.to_str().unwrap();
+    // LAND-110: a key given as --ssh-key=<file> is the same key, and a flag the server does not know is refused, not passed over. Each is given with a remote out of reach, so a server that passes over the flag stops too.
+    let joined = format!("--ssh-key={missing_at}");
+    for (given, named) in [
+        (vec!["--ssh-key", missing_at], missing_at),
+        (vec!["--ssh-key", locked_at], locked_at),
+        (vec!["--ssh-key", not_taken_at], not_taken_at),
+        (vec!["--remote", "web", "--ssh-key", key_at], key_at),
+        (vec!["--ssh-key"], "--ssh-key"),
+        (vec!["--remote", "web", joined.as_str()], missing_at),
+        (vec!["--remote", "web", "--brnch", "release"], "--brnch"),
     ] {
         let out = Command::new(SERVER)
             .arg("start")
@@ -3307,7 +3312,7 @@ fn the_server_pushes_with_a_key_of_its_own(format: &str) {
             .unwrap();
         let said = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success(), "{said}");
-        assert!(said.contains(given.last().unwrap()), "{said}");
+        assert!(said.contains(named), "{said}");
     }
 
     // LAND-80: the stand-in claude is signed in, so each landing goes to the runners, which say of this repository that it names nothing to run, and a merge agent combines a clash in a.txt.

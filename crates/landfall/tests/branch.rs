@@ -2099,16 +2099,46 @@ fn state_once_answered(remote: &Remote, agent: &Agent) -> String {
 fn land105_taken_work_that_fails_is_told_and_kept(format: &str) {
     let mut remote = Remote::new(format);
     let (two, go, first, second) = taken_then_more(&mut remote, "exit 1");
+    // Two goes on once more while the merge agent still works; that hand-in waits too, and the one before it is not lost.
+    let next = two.start();
+    commit(&next, "c.txt", "from two a third time\n");
+    let third = git(&next, &["rev-parse", "HEAD"]);
+    let said = two.ask("done");
+    assert!(has_line(&said.text, "Waiting:"), "{}", said.text);
     fs::write(&go, "").unwrap();
+    let on_main = |file: &str| {
+        let shown = Command::new("git")
+            .arg("-C")
+            .arg(&remote.origin)
+            .args(["show", &format!("main:{file}")])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&shown.stdout).trim().to_string()
+    };
+    let started = Instant::now();
+    while on_main("c.txt") != "from two a third time" || on_main("b.txt") != "from two again" {
+        assert!(
+            started.elapsed() < Duration::from_secs(120),
+            "{}",
+            fs::read_to_string(remote.place.join("server.log")).unwrap_or_default()
+        );
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    // Start reads how each ended; the helper then stops with no word before state tells it, and the one started again still tells it.
+    two.start();
+    remote.stop_helper(&two);
+    remote.start_helper(&two);
     let state = state_once_answered(&remote, &two);
     assert!(
         line_starting(&state, &format!("Your hand-in of commit {first} was not landed:")).contains("failed twice"),
         "{state}"
     );
-    assert!(
-        has_line(&state, &format!("Your hand-in of commit {second} landed:")),
-        "{state}"
-    );
+    for work in [&second, &third] {
+        assert!(
+            has_line(&state, &format!("Your hand-in of commit {work} landed:")),
+            "{state}"
+        );
+    }
     assert_eq!(git(&remote.origin, &["show", "main:b.txt"]), "from two again");
     assert_eq!(git(&remote.origin, &["show", "main:a.txt"]), "from one");
     // Nothing is lost: the work that did not land is still on two's branch.

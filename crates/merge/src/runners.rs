@@ -1363,7 +1363,7 @@ pub fn end_left_running(store: &Path) {
 }
 
 /// The last bytes of `file`, and no more of it than is kept, since a test stuck in a loop can print until it is stopped.
-fn end_of(file: &Path) -> std::io::Result<Vec<u8>> {
+pub(crate) fn end_of(file: &Path) -> std::io::Result<Vec<u8>> {
     let mut file = File::open(file)?;
     let from = file.metadata()?.len().saturating_sub(KEPT as u64);
     file.seek(SeekFrom::Start(from))?;
@@ -1411,7 +1411,7 @@ pub(crate) fn counted(number: usize, what: &str) -> String {
 }
 
 /// Asks `child` and every program in its group to stop, so a test can clean up, and ends any still running after `GRACE`.
-fn stop_group(child: &mut Child) {
+pub(crate) fn stop_group(child: &mut Child) {
     let signal = |name: &str| {
         Command::new("kill")
             .args([name, "--", &format!("-{}", child.id())])

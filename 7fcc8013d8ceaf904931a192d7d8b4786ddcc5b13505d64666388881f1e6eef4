@@ -1,5 +1,4 @@
-Landfall's check of this landing has not finished.
-Agent: claude/landfall-1.0.3
-Onto: e1d54428fb1702a0dc90fbd13ef6d563278972720724ca71d6dd570b6691118a
+Checked by Landfall's check agent after claude/landfall-1.0.3 landed.
 Work: 4f06c63fb894d3b1cac5ee69c62cff597303cb632291092d19629369e0e887dd
-Started: 1
+Ran 1 test or check on 7fcc8013d8ceaf904931a192d7d8b4786ddcc5b13505d64666388881f1e6eef4, where the repository names 0 tests
+1 test or check (passed)

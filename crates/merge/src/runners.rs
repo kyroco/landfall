@@ -1225,6 +1225,18 @@ pub(crate) fn mark_running(store: &Path, folder: &Path, id: u32) -> PathBuf {
     marker
 }
 
+/// The file that says `folder` is in use, so a server that starts after this one was stopped takes it away.
+pub(crate) fn in_use(store: &Path, folder: &Path) -> PathBuf {
+    let name = folder.file_name().unwrap_or_default().to_string_lossy();
+    running(store).join(format!("folder-{name}"))
+}
+
+/// Writes down that `folder` is in use, from before it is made until it is handed back.
+pub(crate) fn mark_in_use(store: &Path, folder: &Path) {
+    let _ = std::fs::create_dir_all(running(store));
+    let _ = std::fs::write(in_use(store, folder), format!("{}\n", folder.display()));
+}
+
 /// When the program with this process id began, as `ps` says it, or nothing when there is none.
 fn began(id: u32) -> String {
     Command::new("env")
@@ -1234,15 +1246,16 @@ fn began(id: u32) -> String {
         .unwrap_or_default()
 }
 
-/// Ends each command a stopped server left running, and takes away the folder it ran in, which it may have left half written. `store` is the merge part's git folder.
+/// Ends each command a stopped server left running, and takes away the folder it ran in, and each folder it left in use, which it may have left half written. `store` is the merge part's git folder.
 pub fn end_left_running(store: &Path) {
     let left = std::fs::read_dir(running(store));
     for entry in left.into_iter().flatten().flatten() {
         let said = std::fs::read_to_string(entry.path()).unwrap_or_default();
-        let id = entry.file_name().to_string_lossy().parse::<u32>();
-        if let (Some((folder, start)), Ok(id)) = (said.split_once('\n'), id) {
+        // A folder written down while in use is named for the folder, and holds no program to end.
+        let id = entry.file_name().to_string_lossy().parse::<u32>().ok();
+        if let Some((folder, start)) = said.split_once('\n') {
             // Another program can have the same id by now, so only one that began at the same moment is ended.
-            if !start.is_empty() && began(id) == start {
+            if let Some(id) = id.filter(|id| !start.is_empty() && began(*id) == start) {
                 let _ = Command::new("kill")
                     // A command of the runners leads a group, and an agent is in the group of the server that is gone.
                     .args(["-KILL", "--", &format!("-{id}"), &id.to_string()])

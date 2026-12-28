@@ -168,9 +168,23 @@ fn say(args: &[String]) -> fn(&str) {
     }
 }
 
-/// What start says when the shared branch, as this clone last fetched it, runs something after a landing and leaves fixing off: that Landfall can fix what breaks, and how to turn it on (LAND-131). Nothing when the clone has no copy of the branch.
-fn fixing_off(place: &Place, remote: &str, branch: &str) -> Option<String> {
-    let settings = git(
+/// What start says when `settings`, the shared branch's landfall.toml, runs something after a landing and leaves fixing off: that Landfall can fix what breaks, and how to turn it on (LAND-131).
+fn fixing_off(settings: &[u8], branch: &str) -> Option<String> {
+    landfall_merge::fixes_nothing(settings).then(|| {
+        format!(
+            "Landfall can also fix what breaks after a landing: add `helpers = 3` under [after_landing] in landfall.toml on {branch}, and when nobody has claimed a break, the server starts a Claude agent on it that may bring in up to 3 helpers. Without it, Landfall only says what broke."
+        )
+    })
+}
+
+/// The shared branch's landfall.toml as this machine last saw it, for start --stay-up, which reaches no remote itself: in the server's own copy, which every landing goes through, or before there is one, in the clone's last fetch, which the copy is first made from.
+fn last_seen_settings(place: &Place, remote: &str, branch: &str) -> Option<Vec<u8>> {
+    let copy = place.data.join("repo.git");
+    if copy.join("HEAD").is_file() {
+        let copy = landfall_git::Git::open(&copy, branch).ok()?;
+        return copy.read(&copy.tip().ok()?, "landfall.toml").ok()?;
+    }
+    git(
         place.folder(),
         &[
             "show",
@@ -178,12 +192,8 @@ fn fixing_off(place: &Place, remote: &str, branch: &str) -> Option<String> {
         ],
         None,
     )
-    .ok()?;
-    landfall_merge::fixes_nothing(settings.as_bytes()).then(|| {
-        format!(
-            "Landfall can also fix what breaks after a landing: add `helpers = 3` under [after_landing] in landfall.toml on {branch}, and when nobody has claimed a break, the server starts a Claude agent on it that may bring in up to 3 helpers. Without it, Landfall only says what broke."
-        )
-    })
+    .ok()
+    .map(String::into_bytes)
 }
 
 /// The time `said` gives for --agent-limit: minutes with m or no letter, seconds with s.
@@ -618,15 +628,18 @@ fn serve(args: &[String]) -> Result<(), String> {
     if let Err(sentence) = &agents {
         say(args)(sentence);
     }
-    if let Some(sentence) = fixing_off(&place, &name, &branch) {
-        say(args)(&sentence);
-    }
     let limit = flag(args, "--agent-limit");
     let limit_time = match &limit {
         Some(said) => agent_limit(said)?,
         None => None,
     };
     if args.iter().any(|arg| arg == "--stay-up") {
+        // Said here, where it was typed, and not again by the server it hands to, whose last words --stay-up may show.
+        if let Some(sentence) = last_seen_settings(&place, &name, &branch)
+            .and_then(|settings| fixing_off(&settings, &branch))
+        {
+            say(args)(&sentence);
+        }
         drop(one);
         return stay_up::start(&place, &name, &branch, limit.as_deref(), key.as_deref());
     }
@@ -650,6 +663,16 @@ fn serve(args: &[String]) -> Result<(), String> {
         )
     })?;
     let git: Arc<dyn GitWork> = Arc::new(copy(&place, &url, &name, &branch, ssh)?);
+    // Read from the copy just brought level with the remote, and said only where start was typed: a start at login needs no word.
+    if !background
+        && let Some(sentence) = git
+            .tip()
+            .ok()
+            .and_then(|tip| git.read(&tip, "landfall.toml").ok().flatten())
+            .and_then(|settings| fixing_off(&settings, &branch))
+    {
+        say(args)(&sentence);
+    }
     let results: Arc<dyn landfall_core::ResultStore> = Arc::new(
         landfall_results::SqliteResults::open(&data.join("results.sqlite")).map_err(|f| f.0)?,
     );

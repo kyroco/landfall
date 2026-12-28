@@ -6,7 +6,10 @@ This file holds the rules for every change here. The shape of the code is in
 ## Rules for every change
 
 - Rust only. Ask before adding another language.
-- Never write a secret, a token, or the content of a user's files into a log.
+- Never write a secret, a token, or the content of a user's files into a log,
+  with one exception: when a repository's setup command fails, the server's own
+  log on the owner's machine keeps the last lines it printed (ADR-0058). Those
+  lines never go onto the remote.
 
 ## The design rules
 

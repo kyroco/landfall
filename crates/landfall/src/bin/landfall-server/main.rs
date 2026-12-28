@@ -308,6 +308,22 @@ fn place(args: &[String]) -> Result<Place, String> {
 
 /// Runs git in `folder`, signing in through `ssh` when the server has a key of its own, and hands back what it printed, or what it said was wrong.
 fn git(folder: &Path, args: &[&str], ssh: Option<&str>) -> Result<String, String> {
+    // What reaches the remote is ended when the remote goes silent, so a server starting on a bad network ends and is started again.
+    if let Some(at) = args
+        .iter()
+        .position(|arg| ["ls-remote", "fetch", "push"].contains(arg))
+    {
+        let mut git = Command::new("git");
+        git.arg("-C").arg(folder).args(&args[..=at]);
+        if args[at] != "ls-remote" {
+            git.arg("--progress");
+        }
+        git.args(&args[at + 1..])
+            .envs(ssh.map(|ssh| ("GIT_SSH_COMMAND", ssh)));
+        return landfall_door::remote::watched(git, args[at])
+            .0
+            .map_err(|fault| fault.0);
+    }
     let out = Command::new("git")
         .arg("-C")
         .arg(folder)
@@ -587,16 +603,7 @@ fn serve(args: &[String]) -> Result<(), String> {
     }
     // A remote out of reach at start is waited for, so a server started at login comes up once the network does.
     let mut reach = landfall_door::remote::Reach::default();
-    let look = || {
-        let mut git = Command::new("git");
-        git.arg("-C")
-            .arg(place.folder())
-            .args(["ls-remote", &url, "HEAD"])
-            .envs(ssh.map(|ssh| ("GIT_SSH_COMMAND", ssh)));
-        // Ended after a time, as every look at the remote is, so a remote that goes silent is tried again.
-        landfall_door::remote::watched(git, "ls-remote").0
-    };
-    while let Err(landfall_core::Fault(words)) = look() {
+    while let Err(words) = git(place.folder(), &["ls-remote", &url, "HEAD"], ssh) {
         let words = if words.is_empty() {
             "git ls-remote failed".to_string()
         } else {

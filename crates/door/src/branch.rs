@@ -1069,7 +1069,8 @@ impl OnBranch {
 
     /// Takes the folder away once the work is on the remote, unless a program sits in it (ADR-0018).
     fn put_away(&self) {
-        if in_use(&self.given).is_some() {
+        // Only a Mac takes the folder away at landing (ADR-0038, Decision 7); the folder that sees what a check reads stays until stop or the next start.
+        if self.local.runs_checks || in_use(&self.given).is_some() {
             return;
         }
         // A folder that stays is replaced at the next start, so a failure here loses nothing.

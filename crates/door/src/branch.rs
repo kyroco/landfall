@@ -484,9 +484,10 @@ impl Remote {
     }
 
     fn unreached(&self, e: String) -> String {
+        let e = crate::remote::plain(&e);
         format!(
             "The helper could not reach the remote at {} ({e}); check this machine's network and git sign-in, then try again.",
-            self.url
+            crate::remote::plain(&self.url)
         )
     }
 }
@@ -499,8 +500,10 @@ pub fn default_shared(url: &str, ssh: Option<&str>) -> Result<String, String> {
     asked
         .args(["ls-remote", "--symref", url, "HEAD", "refs/heads/landing"])
         .envs(ssh.map(|ssh| ("GIT_SSH_COMMAND", ssh)));
+    // An https address can hold a token, so the address is named without its sign-in.
+    let shown = crate::remote::plain(url);
     let listed = text(ran(asked.output()))
-    .map_err(|e| format!("Landfall could not reach the remote at {url} ({e}); check this machine's network and git sign-in, then start it again."))?;
+    .map_err(|e| format!("Landfall could not reach the remote at {shown} ({}); check this machine's network and git sign-in, then start it again.", crate::remote::plain(&e)))?;
     if listed
         .lines()
         .any(|line| line.ends_with("\trefs/heads/landing"))
@@ -511,7 +514,7 @@ pub fn default_shared(url: &str, ssh: Option<&str>) -> Result<String, String> {
         .lines()
         .find_map(|line| line.strip_prefix("ref: refs/heads/")?.strip_suffix("\tHEAD"))
         .map(str::to_string)
-        .ok_or_else(|| format!("The remote at {url} names no default branch; name the shared branch with --branch, then start it again."))
+        .ok_or_else(|| format!("The remote at {shown} names no default branch; name the shared branch with --branch, then start it again."))
 }
 
 /// The branch's name as a folder's name, which holds no slash.

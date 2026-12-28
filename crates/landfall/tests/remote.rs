@@ -3531,6 +3531,59 @@ fn a_second_server_for_one_repository_is_refused_and_told_how_to_stop_the_first(
         );
     }
 
+    // LAND-115: the other clone kept a setup of its own from before only one server could run, and its server, started by launchd, takes that setup away and says so once, so it is not started again every ten seconds.
+    use std::os::unix::fs::PermissionsExt;
+    let agents = home.join("Library/LaunchAgents");
+    fs::create_dir_all(&agents).unwrap();
+    let plist = agents.join("landfall-server.other.plist");
+    fs::write(
+        &plist,
+        format!(
+            "<plist><array><string>start</string><string>--repo</string><string>{}</string></array></plist>\n",
+            other.display()
+        ),
+    )
+    .unwrap();
+    let tools = remote.place.join("tools");
+    fs::create_dir_all(&tools).unwrap();
+    let asked = remote.place.join("asked.txt");
+    for tool in ["launchctl", "osascript"] {
+        let at = tools.join(tool);
+        fs::write(
+            &at,
+            format!("#!/bin/sh\necho \"{tool} $*\" >> '{}'\n", asked.display()),
+        )
+        .unwrap();
+        fs::set_permissions(&at, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = std::env::join_paths(std::iter::once(tools).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+    let out = Command::new(SERVER)
+        .args(["start", "--repo", other.to_str().unwrap()])
+        .args(["--data", other.join(".git/landfall").to_str().unwrap()])
+        .arg("--in-background")
+        .current_dir(&remote.place)
+        .env("HOME", &home)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(!plist.exists());
+    let said = fs::read_to_string(&asked).unwrap();
+    assert!(
+        said.lines().any(|line| line.starts_with("osascript")
+            && line.contains(&folder.display().to_string())),
+        "{said}"
+    );
+    assert!(
+        said.lines()
+            .any(|line| line.starts_with("launchctl bootout gui/")
+                && line.ends_with("/landfall-server.other")),
+        "{said}"
+    );
+
     // Started in a terminal, it is stopped there or by its process number.
     remote.stop();
     fs::remove_file(&log).unwrap();

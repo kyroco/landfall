@@ -69,7 +69,10 @@ and installs two programs: `landfall-server`, which lands the work, and
 curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh
 ```
 
-Run the same line again whenever you want to update.
+Run the same line again whenever you want to update. A server that is already
+running keeps the old version until it starts again: in its clone, run
+`landfall-server stop`, then `landfall-server start --stay-up`. On Linux,
+restart it from your service manager.
 
 ### 2. Sign in to Claude
 
@@ -179,6 +182,9 @@ for a while, until somebody fixes it.
 We think that is a good trade when many agents are working at once and you run
 your full tests before you release. If you deploy straight from the shared
 branch, a merge queue is the safer choice.
+
+Landfall does not work on a repository with submodules yet. An agent's folder
+does not hold a submodule's files, so Landfall refuses to start work there.
 
 You should also know who and what you are trusting. Anyone who can push a
 branch to your repository can hand in work, and Landfall will land it. Your

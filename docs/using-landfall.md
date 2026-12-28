@@ -218,9 +218,11 @@ check` before you add this table: 1.0.0-rc3 and older refuse a file that has it.
 - It keeps the built folders its agents and runners work in under
   `~/.landfall/copies`, in a folder named after your clone. They can take
   gigabytes, so if you move or delete the clone, delete that folder too.
-- It writes only to the shared branch and to `refs/landfall/` on the remote:
-  `refs/landfall/answers/<branch>` for each answer, `refs/landfall/results`
-  for the kept results and `refs/landfall/reds` for the reds. A push there starts no GitHub workflow.
+- It writes only to the shared branch, to `refs/landfall/` and to
+  `refs/notes/landfall` on the remote: `refs/landfall/answers/<branch>` for
+  each answer, `refs/landfall/results` for the kept results,
+  `refs/landfall/reds` for the reds and `refs/notes/landfall` for the note on
+  each landing. A push to those refs starts no GitHub workflow.
 - `--stay-up` (Mac only) starts it in the background now and again after each
   restart, and writes what it says to `.git/landfall/server.log`.
   `landfall-server stop`, in the same clone, stops it for good. If the clone
@@ -270,7 +272,8 @@ key you name, so don't give any other deploy key write access.
   branch. The branch's name is the agent's name. It needs to push that one
   branch, and nothing else.
 - `start` gives a folder under `~/landfall`, holding the newest shared
-  branch. `check` runs every check, or the one named, and says for each
+  branch. A repository with submodules is refused, since the folder does not
+  hold their files (ADR-0004). `check` runs every check, or the one named, and says for each
   whether its result was kept or it ran, then the totals. `done` hands the
   work in once, with the results of the checks you ran, and runs none
   itself. It says when the work is handed in, then gives the one answer:
@@ -310,14 +313,23 @@ key you name, so don't give any other deploy key write access.
 
 The install line downloads both programs for the machine from the newest
 release, checks them against the release's `SHA256SUMS`, and puts them in
-the first of `/usr/local/bin`, `/opt/homebrew/bin`, `~/.local/bin` and
-`~/bin` that is on your PATH and that you may write. When none is, it puts
-them in `~/.local/bin` and adds that folder to your PATH in the files your
-shell reads when a new terminal starts. It needs
+the first folder on your PATH that already holds `landfall` or
+`landfall-server` and that you may write, replacing them there. With none,
+it puts them in the first of `/usr/local/bin`, `/opt/homebrew/bin`,
+`~/.local/bin` and `~/bin` that is on your PATH and that you may write. When
+none is, it puts them in `~/.local/bin` and adds that folder to your PATH in
+the files your shell reads when a new terminal starts. It then deletes every
+other copy of `landfall` and `landfall-server` on your PATH, and names each
+one it deleted, so typing a name runs the new one (ADR-0027). It needs
 only `sh` and `curl`. On Linux the programs need glibc 2.35 or newer (Ubuntu
 22.04, Debian 12 or newer); on an older machine it says so and installs
-nothing. Run it again to update. To put the programs elsewhere, set
-`LANDFALL_INSTALL_DIR`.
+nothing. To put the programs elsewhere, set `LANDFALL_INSTALL_DIR`.
+
+Run it again to update. A server or a helper that is already running keeps
+the old version until it starts again. For a server started with
+`--stay-up`, run `landfall-server stop` and then
+`landfall-server start --stay-up` in its clone; restart one run from a
+service manager there, and start each agent's helper again.
 
 ## Coming from Landfall 0.1
 

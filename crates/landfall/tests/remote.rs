@@ -1594,7 +1594,8 @@ fn a_repository_is_set_up_once_and_every_run_starts_set_up(format: &str) {
         "ready setup\n".repeat(5)
     );
 
-    // LAND-99 S11: a landing after which no folder can be made ready is one red, that names it and says what the setup printed, and nothing else is run.
+    // LAND-99 S11: a landing after which no folder can be made ready is one red, that names it, and nothing else is run.
+    // LAND-119: what the setup printed stays in the server's log and goes nowhere on the remote, which is told only which command failed.
     let (six, note) = checked(
         &remote,
         "claude/six",
@@ -1610,7 +1611,11 @@ fn a_repository_is_set_up_once_and_every_run_starts_set_up(format: &str) {
     });
     assert_eq!(reds.len(), 1, "{reds:?}");
     assert_eq!(reds[0]["landings"], serde_json::json!([five, six]));
-    assert!(reds[0]["printed"].as_str().unwrap().contains("not today"));
+    let printed = reds[0]["printed"].as_str().unwrap();
+    assert!(printed.contains("sh ready.sh"), "{printed}");
+    assert!(!printed.contains("not today"), "{printed}");
+    assert!(!note.contains("not today"), "{note}");
+    assert!(log().contains("not today"), "{}", log());
     // A landing after that one did not break it, and is told so.
     let (_, note) = checked(&remote, "claude/after", "after.txt", "after\n");
     assert!(

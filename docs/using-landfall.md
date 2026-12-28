@@ -9,8 +9,10 @@ The README gets you from nothing to a first landing. This page has the rest.
 2. It changes files there and commits with git, and runs the tests its
    change can affect. On Linux, `landfall check` runs the listed checks as it
    goes, and a check that already passed on exactly the same files is
-   answered from the kept results and not run again. On a Mac it runs
-   nothing, and the agent runs its own tests (ADR-0038).
+   answered from the kept results and not run again. A program a check
+   leaves running, such as a server started with `&`, is stopped when the
+   check's command ends (ADR-0068). On a Mac it runs nothing, and the agent
+   runs its own tests (ADR-0038).
 3. It runs `landfall done`. The helper runs no check: it pushes the work
    once to the agent's own branch with one extra commit on top, the hand-in,
    which carries the results of the checks the agent ran. Whether to run

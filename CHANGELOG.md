@@ -11,6 +11,10 @@ cover the Rust packages that Landfall is built from.
 
 ## Unreleased
 
+- On Linux, `landfall check` now answers when a check leaves a program
+  running, such as `my-server & npm test`. That program is stopped when the
+  check's command ends. Before, the check never answered, and `start`, `done`
+  and `stop` waited behind it.
 - Two agents that each add a line to the changelog no longer clash, when the
   repository's `.gitattributes` on the shared branch says
   `CHANGELOG.md merge=union`: both lines land with no merge agent. Before,

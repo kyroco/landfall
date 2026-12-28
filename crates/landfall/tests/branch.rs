@@ -1680,6 +1680,10 @@ fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed(format: &str) {
         &remote.origin,
         &["merge-base", "--is-ancestor", &draft, "claude/bo"],
     );
+    assert_eq!(
+        git(&remote.origin, &["show", "claude/bo:draft.txt"]),
+        "work in progress"
+    );
 
     // No second fix is taken: the red keeps Ada's claim and her fix, and main has not moved.
     let kept = kept_reds(&remote);

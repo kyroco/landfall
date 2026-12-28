@@ -3521,3 +3521,80 @@ fn a_second_server_for_one_repository_is_refused_and_told_how_to_stop_the_first(
         &hand_in(&one, "claude/after-the-first", vec![]),
     ));
 }
+
+#[test]
+fn a_background_server_whose_clone_is_gone_takes_its_setup_away_and_says_so_once() {
+    use std::os::unix::fs::PermissionsExt;
+    let remote = Remote::new("sha1");
+    let home = remote.place.join("home");
+    let agents = home.join("Library/LaunchAgents");
+    fs::create_dir_all(&agents).unwrap();
+    // The clone was moved away; launchd made its log's folders again when it started the server.
+    let gone = remote.place.join("projects/kyroco");
+    let data = gone.join(".git/landfall");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(data.join("server.log"), "").unwrap();
+    let setup = |repo: &Path| {
+        format!(
+            "<plist><dict><key>ProgramArguments</key><array><string>start</string><string>--repo</string><string>{}</string></array></dict></plist>\n",
+            repo.display()
+        )
+    };
+    let plist = agents.join("landfall-server.kyroco.plist");
+    fs::write(&plist, setup(&gone)).unwrap();
+    // Stand-ins for the Mac's launchctl and osascript, which note what they are asked.
+    let tools = remote.place.join("tools");
+    fs::create_dir_all(&tools).unwrap();
+    let asked = remote.place.join("asked.txt");
+    for tool in ["launchctl", "osascript"] {
+        let at = tools.join(tool);
+        fs::write(
+            &at,
+            format!("#!/bin/sh\necho \"{tool} $*\" >> '{}'\n", asked.display()),
+        )
+        .unwrap();
+        fs::set_permissions(&at, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = std::env::join_paths(std::iter::once(tools.clone()).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+    let start = |repo: &Path| {
+        Command::new(SERVER)
+            .args(["start", "--repo", repo.to_str().unwrap()])
+            .args(["--data", repo.join(".git/landfall").to_str().unwrap()])
+            .arg("--in-background")
+            .current_dir(&remote.place)
+            .env("HOME", &home)
+            .env("PATH", &path)
+            .output()
+            .unwrap()
+    };
+
+    let out = start(&gone);
+    assert!(!out.status.success());
+    // Its setup and the folders made for its log are gone, and nothing else under the old place is touched.
+    assert!(!plist.exists());
+    assert!(!gone.exists());
+    assert!(remote.place.join("projects").exists());
+    let said = fs::read_to_string(&asked).unwrap();
+    assert!(
+        said.lines()
+            .any(|line| line.starts_with("launchctl bootout gui/")
+                && line.ends_with("/landfall-server.kyroco")),
+        "{said}"
+    );
+    assert!(
+        said.lines().any(|line| line.starts_with("osascript")
+            && line.contains(&format!("{} is gone", gone.display()))),
+        "{said}"
+    );
+
+    // A setup of the same name written for another folder is not this clone's, so it stays.
+    let elsewhere = remote.place.join("elsewhere/kyroco");
+    fs::write(&plist, setup(&elsewhere)).unwrap();
+    fs::remove_file(&asked).unwrap();
+    assert!(!start(&gone).status.success());
+    assert!(plist.exists());
+    assert!(!asked.exists());
+}

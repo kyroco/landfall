@@ -223,7 +223,10 @@ check` before you add this table: 1.0.0-rc3 and older refuse a file that has it.
   for the kept results and `refs/landfall/reds` for the reds. A push there starts no GitHub workflow.
 - `--stay-up` (Mac only) starts it in the background now and again after each
   restart, and writes what it says to `.git/landfall/server.log`.
-  `landfall-server stop`, in the same clone, stops it for good.
+  `landfall-server stop`, in the same clone, stops it for good. If the clone
+  is moved or deleted, the server takes its own setup away, tells you once in
+  a notice on the Mac, and stops; run `start --stay-up` again in the clone's
+  new place.
 - Only one server runs for a repository on a computer, counting every clone
   of it and their worktrees. Clones whose remote names the same repository
   count as one, however the address is spelled, such as

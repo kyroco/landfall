@@ -270,7 +270,10 @@ key you name, so don't give any other deploy key write access.
 
 - The helper runs inside a clone of the repository, on the agent's own work
   branch. The branch's name is the agent's name. It needs to push that one
-  branch, and nothing else.
+  branch, and nothing else. Every push keeps what the branch held. When the
+  branch on the remote holds commits Landfall did not make, `done`, `red`,
+  `claim` and `release` refuse rather than push over them, and say how to
+  keep them on another branch.
 - `start` gives a folder under `~/landfall`, holding the newest shared
   branch. A repository with submodules is refused, since the folder does not
   hold their files (ADR-0004). When the last folder still holds commits not

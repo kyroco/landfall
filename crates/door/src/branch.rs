@@ -257,8 +257,9 @@ impl Remote {
             return Err("Your folder changed while it was handed in; say done again.".to_string());
         }
         let body = serde_json::to_string(&HandIn { results }).expect("plain values");
+        let kept = self.kept_on(work, "say done again")?;
         let hand_in = self
-            .commit_on(work, &format!("{HAND_IN}\n\n{body}\n"))
+            .commit_on(work, kept, &format!("{HAND_IN}\n\n{body}\n"))
             .map_err(|e| could_not("make the hand-in commit", e))?;
         self.push_own(&hand_in).map_err(|e| {
             format!(
@@ -272,8 +273,9 @@ impl Remote {
     /// Claims red `red` on the shared commit `on` as a commit on the agent's branch, which the server answers as it answers a report.
     pub fn claim(&self, on: &CommitId, red: u64) -> Result<CommitId, String> {
         let body = serde_json::to_string(&ClaimReport { red }).expect("plain values");
+        let kept = self.kept_on(on, "claim the red again")?;
         let claim = self
-            .commit_on(on, &format!("{CLAIM}\n\n{body}\n"))
+            .commit_on(on, kept, &format!("{CLAIM}\n\n{body}\n"))
             .map_err(|e| format!("The helper could not make the claim ({e}); check that your folder is a git repository, then claim the red again."))?;
         self.push_own(&claim).map_err(|e| {
             format!(
@@ -290,8 +292,9 @@ impl Remote {
             holder: holder.to_string(),
         })
         .expect("plain values");
+        let kept = self.kept_on(on, "release the claims again")?;
         let release = self
-            .commit_on(on, &format!("{RELEASE}\n\n{body}\n"))
+            .commit_on(on, kept, &format!("{RELEASE}\n\n{body}\n"))
             .map_err(|e| format!("The helper could not make the release ({e}); check that your folder is a git repository, then release the claims again."))?;
         self.push_own(&release).map_err(|e| {
             format!(
@@ -305,8 +308,9 @@ impl Remote {
     /// Reports `red` on the shared commit `on` as a commit on the agent's branch, which the server answers as it answers a hand-in.
     pub fn report(&self, on: &CommitId, red: &RedReport) -> Result<CommitId, String> {
         let body = serde_json::to_string(red).expect("plain values");
+        let kept = self.kept_on(on, "report the red again")?;
         let report = self
-            .commit_on(on, &format!("{RED}\n\n{body}\n"))
+            .commit_on(on, kept, &format!("{RED}\n\n{body}\n"))
             .map_err(|e| format!("The helper could not make the red report ({e}); check that your folder is a git repository, then report the red again."))?;
         self.push_own(&report).map_err(|e| {
             format!(
@@ -317,23 +321,37 @@ impl Remote {
         Ok(report)
     }
 
-    /// Makes a commit with `on` as its first parent and `message`, which goes on standard input since Linux refuses one argument over 128 KiB.
-    /// The server reads only the first parent, so what the agent's branch on the remote held stays as it was (LAND-107): its tip is
-    /// the second parent and gives the files, and pushing the commit replaces nothing. A branch not there yet takes the files of `on`.
-    fn commit_on(&self, on: &CommitId, message: &str) -> Result<CommitId, String> {
-        let mut parents = vec!["-p".to_string(), on.0.clone()];
-        let mut files = on.0.clone();
-        if let Some(held) = self.own_tip()? {
-            files = held.clone();
-            if git(&self.mirror, &["merge-base", "--is-ancestor", &held, &on.0]).is_err() {
-                parents.extend(["-p".to_string(), held]);
-            }
+    /// What a commit on `on` must keep of the agent's branch on the remote so that pushing it replaces nothing (LAND-107): `None` when
+    /// the branch is not there or `on` already holds it, and its tip when that is a commit the helper made, such as a hand-in a merge
+    /// agent still has. Commits Landfall did not make are never pushed over: the error says so, names them, and says how to keep them, then `again`.
+    fn kept_on(&self, on: &CommitId, again: &str) -> Result<Option<String>, String> {
+        let Some(held) = self.own_tip()? else {
+            return Ok(None);
+        };
+        if git(&self.mirror, &["merge-base", "--is-ancestor", &held, &on.0]).is_ok() {
+            return Ok(None);
         }
+        let subject = text(git(&self.mirror, &["log", "-1", "--format=%s", &held]))
+            .map_err(|e| format!("The helper could not read branch {} of the remote ({e}); try again.", self.branch))?;
+        if subject.starts_with("landfall: ") {
+            return Ok(Some(held));
+        }
+        Err(format!(
+            "Branch {branch} on the remote holds commits Landfall did not make, up to {held}, and Landfall pushes to that branch, so it would push over them. Keep them on another branch with git push origin {held}:refs/heads/<another name>, take them off this one with git push origin --delete {branch}, then {again}.",
+            branch = self.branch
+        ))
+    }
+
+    /// Makes a commit with the files of `on`, `on` as its first parent, `kept` from `kept_on` as its second, and `message`, which goes on standard input since Linux refuses one argument over 128 KiB.
+    /// The server reads only the first parent.
+    fn commit_on(&self, on: &CommitId, kept: Option<String>, message: &str) -> Result<CommitId, String> {
+        let mut parents = vec!["-p".to_string(), on.0.clone()];
+        parents.extend(kept.into_iter().flat_map(|held| ["-p".to_string(), held]));
         let made = Command::new("git")
             .arg("-C")
             .arg(&self.mirror)
             .args(["commit-tree", "--no-gpg-sign"])
-            .arg(format!("{files}^{{tree}}"))
+            .arg(format!("{}^{{tree}}", on.0))
             .args(&parents)
             .args(["-F", "-"])
             // The commit is never landed, so whose name it carries does not matter.

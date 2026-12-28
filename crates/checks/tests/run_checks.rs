@@ -71,7 +71,7 @@ impl Setup {
                 source.join("landfall.toml"),
                 format!(
                     "[checks]\n\
-                     good = \"echo good >> {note}; cat a.txt; cat fixed 2>/dev/null || true\"\n\
+                     good = \"echo good >> {note}; sleep infinity & cat a.txt; cat fixed 2>/dev/null || true\"\n\
                      bad = \"echo bad >> {note}; cat fixed 2>/dev/null || {{ echo broken; exit 1; }}\"\n\
                      \n\
                      [checks_from]\n\
@@ -188,7 +188,7 @@ fn answer(name: &str, passed: bool, already_known: bool, printed: &str) -> Check
     }
 }
 
-#[checks(<FolderChecks as CheckRunner>::checks, <FolderChecks as CheckRunner>::run_in_folder)]
+#[checks(<FolderChecks as CheckRunner>::checks, <FolderChecks as CheckRunner>::run_in_folder, <LinuxFolders as AgentFiles>::run)]
 #[test]
 fn checks_run_in_the_folder_and_are_kept_by_their_inputs_on_sha1_and_sha256() {
     for format in ["sha1", "sha256"] {
@@ -206,6 +206,7 @@ fn runs_listed_checks_and_answers_from_what_is_kept(setup: &Setup) {
         answer("two.sh", true, false, "two\n")
     );
     assert_eq!(setup.runs(), ["two.sh"]);
+    // The good check leaves a program running that holds what it prints open, and is answered once its shell ends (LAND-139).
     assert_eq!(
         setup.run(&ada, "good"),
         answer("good", true, false, "first\n")

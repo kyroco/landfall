@@ -77,6 +77,8 @@ struct Remote {
     helpers: Vec<Child>,
     /// Where the server is in `helpers`, so a test can stop it and start it again.
     server: Option<usize>,
+    /// Where the helpers put the agents' folders.
+    folders: PathBuf,
 }
 
 impl Remote {
@@ -119,6 +121,7 @@ impl Remote {
         .unwrap();
         fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
         Remote {
+            folders: place.join("folders"),
             place,
             origin,
             helpers: vec![],
@@ -168,7 +171,7 @@ impl Remote {
                 &agent.answer_wait.to_string(),
                 "--folders",
             ])
-            .arg(self.place.join("folders"))
+            .arg(&self.folders)
             .arg("--socket")
             .arg(&agent.socket)
             .stdout(Stdio::null())
@@ -267,6 +270,7 @@ impl Remote {
             origin: self.origin.clone(),
             helpers: vec![],
             server: None,
+            folders: self.folders.clone(),
         })
     }
 
@@ -478,6 +482,8 @@ impl Drop for Remote {
         // A helper stopped this way leaves its folders mounted, so they are let go here.
         let mounts = fs::read_to_string("/proc/mounts").unwrap_or_default();
         for point in mounts.lines().filter_map(|line| line.split(' ').nth(1)) {
+            // The list writes a space in a path as \040.
+            let point = &point.replace("\\040", " ");
             // Whole path parts are compared, so test 1's folder never takes test 10's mounts down with it.
             if Path::new(point).starts_with(&self.place) {
                 let _ = Command::new("umount").args(["-l", point]).status();
@@ -913,6 +919,11 @@ fn an_agent_hands_in_and_hears_back_through_its_branch_sha256() {
 fn open_work_after_a_helper_restart(format: &str) {
     let mut remote = Remote::new(format);
     let base = git(&remote.origin, &["rev-parse", "main"]);
+    // LAND-136: the folders' path holds a space and goes through a link, which the machine's list of mounts writes otherwise.
+    let real = remote.place.join("real folders");
+    fs::create_dir_all(&real).unwrap();
+    std::os::unix::fs::symlink(&real, remote.place.join("via link")).unwrap();
+    remote.folders = remote.place.join("via link");
 
     // LAND-46 S1: the helper stops with commits not handed in, and a new helper takes them up as the open work.
     let a = remote.agent("claude/agent-a", 120);

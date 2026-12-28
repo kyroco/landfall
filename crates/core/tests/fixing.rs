@@ -173,14 +173,6 @@ fn soon(what: &str, look: impl Fn() -> bool) {
     }
 }
 
-#[unlabeled("Flow::fix_once decides this, and is private, so a test in tests/ cannot name it")]
-#[test]
-fn a_fixer_that_fails_lets_the_red_go() {
-    let setup = setup(&[None]);
-    setup.land("bob", "a.txt", "bad");
-    setup.let_go_after(1);
-}
-
 #[unlabeled("Flow::tell_landed decides this, with Flow::fix_once, and is private, so a test in tests/ cannot name it")]
 #[test]
 fn a_fix_that_does_not_work_never_marks_the_red_fixed() {

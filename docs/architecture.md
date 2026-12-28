@@ -150,7 +150,10 @@ content of a path in the merged commit.
   behind (R4).
 - **Tests and checks.** A test goes through what a user of Landfall can hit:
   the five requests, the install and the command line, on real git
-  repositories in SHA-1 and SHA-256. One command checks everything:
+  repositories. Every test runs in SHA-1. Those where the format can change
+  what they check run in SHA-256 too: the git part, content ids, and one test
+  each of the server's merge, the helper's mirror and two helpers sharing
+  results. One command checks everything:
   `cargo test --workspace --locked`.
 - **Simplest thing.** A point exists only for a job in the brief. No machinery
   for a case that has not happened (R4).

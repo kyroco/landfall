@@ -188,9 +188,13 @@ What each failing test or check printed is in `landfall/merge.failing.txt` in
 the clone's git folder, and the log names the file. That is where to look when
 one fails that opened no red, because it already failed when Landfall first ran
 it. A test or check that fails and then passes when run again opens no red
-either: the log names it as unreliable, and the same file keeps what it printed
-the first time, until it is no longer in the repository. That file stays on the
-server's machine, since what a test prints can hold what is in your files. What the server runs may have 10,240 files open at once, or as many as the
+either, and neither does a group of tests that fails together and passes once
+split. The log names each such test or check as unreliable, or says how many
+tests the group held, and `landfall/merge.unreliable.txt` beside it keeps the
+group's tests and what each printed the first time. The next run that finds
+one unreliable replaces that file, and the file says which landing and what
+time its run was. Both files stay on the server's machine, since what a test
+prints can hold what is in your files. What the server runs may have 10,240 files open at once, or as many as the
 machine allows.
 
 A test that runs past the server's `--agent-limit` (10 minutes unless you set

@@ -11,10 +11,12 @@ cover the Rust packages that Landfall is built from.
 
 ## Unreleased
 
-- When a test or check fails and then passes when run again, the server's log
-  now names it as unreliable, and `.git/landfall/merge.failing.txt` keeps what
-  it printed the first time. Before, nothing said which test it was. The note
-  on the landing still says it failed and then passed, and no red is opened.
+- When a test or check fails and then passes when run again, or a group of
+  tests fails together and passes once split, the server's log now names it as
+  unreliable, or says how many tests the group held. What it printed the first
+  time, and the group's tests, are kept in `.git/landfall/merge.unreliable.txt`
+  on the server's machine. Before, nothing said which test it was. The note on
+  the landing still says it failed and then passed, and no red is opened.
 - Work a merge agent took is no longer lost when the agent hands in its next
   change. If the merge agent cannot land it, `landfall state` now says so and
   why, and the work stays on the agent's branch. A server restarted during

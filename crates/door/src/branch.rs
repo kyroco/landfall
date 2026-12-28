@@ -760,7 +760,7 @@ impl OnBranch {
         Ok(Told::Started {
             folder: folder.to_string_lossy().into_owned(),
             checks: checks.into_iter().map(|check| check.0).collect(),
-            kept: Some(at.0),
+            kept: Some((at.0, self.remote.shared.clone())),
         })
     }
 
@@ -1441,7 +1441,7 @@ impl OnBranch {
         }
         Ok(Some(Told::Refused {
             why: format!(
-                "the folder {} holds changes that are not committed: {named}. They are at risk: Landfall takes this folder away when work lands, when work starts again and when the helper stops, and changes not committed would be deleted with it. To keep them, commit them in that folder with git add and git commit; if they are not wanted, delete them or undo them with git restore. Then {then}",
+                "the folder {} holds changes that are not committed: {named}. They are at risk: Landfall takes this folder away when work starts again, when the helper stops and, on a Mac, when work lands, and changes not committed would be deleted with it. To keep them, commit them in that folder with git add and git commit; if they are not wanted, delete them or undo them with git restore. Then {then}",
                 folder.0
             ),
         }))

@@ -82,9 +82,9 @@ fn render_said(said: &Said) -> (String, i32) {
                 format!("Its checks: {}.", checks.join(", "))
             };
             (
-                if let Some(from) = kept {
+                if let Some((from, shared)) = kept {
                     format!(
-                        "Your folder is {folder}. It holds your commits that are not handed in, which are your open work; check them and hand them in with landfall done. To drop them instead, as after a clash, copy out what you need, run git reset --hard {from} in the folder, then start work again for a folder with the newest shared branch. {checks}\n"
+                        "Your folder is {folder}. It holds your commits that are not handed in, which are your open work; check them and hand them in with landfall done. To drop them instead, as after a clash, copy out what you need, run git fetch origin {shared} and then git reset --hard {from} in the folder, then start work again for a folder with the newest shared branch. {checks}\n"
                     )
                 } else {
                     format!(

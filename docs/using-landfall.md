@@ -275,8 +275,8 @@ key you name, so don't give any other deploy key write access.
   branch. A repository with submodules is refused, since the folder does not
   hold their files (ADR-0004). When the last folder still holds commits not
   handed in, as after a clash, `start` gives that folder back and names the
-  commit to reset it to, which drops them; the next `start` then gives the
-  newest shared branch. `check` runs every check, or the one named, and says for each
+  shared branch to fetch and the commit to reset it to, which drops them;
+  the next `start` then gives the newest shared branch. `check` runs every check, or the one named, and says for each
   whether its result was kept or it ran, then the totals. `done` hands the
   work in once, with the results of the checks you ran, and runs none
   itself. It says when the work is handed in, then gives the one answer:

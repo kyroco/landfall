@@ -649,8 +649,14 @@ fn drop_as_start_says(agent: &Agent) -> PathBuf {
             .to_string()
     };
     let folder = PathBuf::from(after("Your folder is "));
-    git(&folder, &["fetch", "-q", "origin", &after("git fetch origin ")]);
-    git(&folder, &["reset", "-q", "--hard", &after("git reset --hard ")]);
+    git(
+        &folder,
+        &["fetch", "-q", "origin", &after("git fetch origin ")],
+    );
+    git(
+        &folder,
+        &["reset", "-q", "--hard", &after("git reset --hard ")],
+    );
     agent.start()
 }
 
@@ -2071,7 +2077,12 @@ fn taken_then_more(remote: &mut Remote, on_print: &str) -> (Agent, PathBuf, Stri
     let asked = Instant::now();
     let said = two.ask("done");
     assert_eq!(said.code, 0, "{}", said.text);
-    assert!(asked.elapsed() < Duration::from_secs(30), "{:?}: {}", asked.elapsed(), said.text);
+    assert!(
+        asked.elapsed() < Duration::from_secs(30),
+        "{:?}: {}",
+        asked.elapsed(),
+        said.text
+    );
     assert!(has_line(&said.text, "Waiting:"), "{}", said.text);
     (two, go, first, second)
 }
@@ -2130,7 +2141,11 @@ fn land105_taken_work_that_fails_is_told_and_kept(format: &str) {
     remote.start_helper(&two);
     let state = state_once_answered(&remote, &two);
     assert!(
-        line_starting(&state, &format!("Your hand-in of commit {first} was not landed:")).contains("failed twice"),
+        line_starting(
+            &state,
+            &format!("Your hand-in of commit {first} was not landed:")
+        )
+        .contains("failed twice"),
         "{state}"
     );
     for work in [&second, &third] {
@@ -2139,12 +2154,20 @@ fn land105_taken_work_that_fails_is_told_and_kept(format: &str) {
             "{state}"
         );
     }
-    assert_eq!(git(&remote.origin, &["show", "main:b.txt"]), "from two again");
+    assert_eq!(
+        git(&remote.origin, &["show", "main:b.txt"]),
+        "from two again"
+    );
     assert_eq!(git(&remote.origin, &["show", "main:a.txt"]), "from one");
     // Nothing is lost: the work that did not land is still on two's branch.
     git(
         &remote.origin,
-        &["merge-base", "--is-ancestor", &first, "refs/heads/claude/two"],
+        &[
+            "merge-base",
+            "--is-ancestor",
+            &first,
+            "refs/heads/claude/two",
+        ],
     );
 }
 
@@ -2175,8 +2198,14 @@ fn land105_a_new_server_lands_taken_work_below_later_work(format: &str) {
             "{state}"
         );
     }
-    assert_eq!(git(&remote.origin, &["show", "main:a.txt"]), "from one and two");
-    assert_eq!(git(&remote.origin, &["show", "main:b.txt"]), "from two again");
+    assert_eq!(
+        git(&remote.origin, &["show", "main:a.txt"]),
+        "from one and two"
+    );
+    assert_eq!(
+        git(&remote.origin, &["show", "main:b.txt"]),
+        "from two again"
+    );
 }
 
 #[test]

@@ -2798,6 +2798,47 @@ fn an_old_setup_is_taken_away_sha256() {
 }
 
 /// Starts the server with `releases` as the address of Landfall's newest release, and hands back what it said before it served.
+/// LAND-131: a repository that runs checks after a landing and leaves fixing off is told once, where start was typed, that Landfall can fix what breaks; one that sets helpers is told nothing.
+#[test]
+fn says_once_at_start_that_landfall_can_fix_what_breaks() {
+    let remote = Remote::new("sha1");
+    // A stand-in launchctl, so start --stay-up hands the server to nothing.
+    let tools = remote.place.join("tools");
+    fs::create_dir_all(&tools).unwrap();
+    tool(&tools.join("launchctl"), "#!/bin/sh\nexit 0\n");
+    let path = std::env::join_paths([tools, remote.place.join("bin")].into_iter().chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap();
+    let told = |settings: &str| {
+        let folder = remote.place.join("settings");
+        if !folder.exists() {
+            git(&remote.place, &["clone", "-q", "github", "settings"]);
+        }
+        fs::write(folder.join("landfall.toml"), settings).unwrap();
+        git(&folder, &["commit", "-q", "-am", "settings"]);
+        git(&folder, &["push", "-q", "origin", "HEAD:main"]);
+        git(&remote.server, &["fetch", "-q"]);
+        let out = Command::new(SERVER)
+            .args(["start", "--stay-up"])
+            .current_dir(&remote.server)
+            .env("HOME", remote.place.join("home"))
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&out.stderr)
+            .lines()
+            .filter(|line| line.contains("helpers = 3"))
+            .count()
+    };
+    assert_eq!(told("[after_landing.checks]\ngood = \"exit 0\"\n"), 1);
+    assert_eq!(
+        told("[after_landing]\nhelpers = 2\n[after_landing.checks]\ngood = \"exit 0\"\n"),
+        0
+    );
+}
+
 fn said_at_start(remote: &mut Remote, releases: &str) -> String {
     remote.stop();
     let log = remote.place.join("server.log");

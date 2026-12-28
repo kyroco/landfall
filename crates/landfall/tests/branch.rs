@@ -2188,3 +2188,69 @@ fn land82_a_late_answer_settles_the_folder_sha1() {
 fn land82_a_late_answer_settles_the_folder_sha256() {
     land82_a_late_answer_settles_the_folder("sha256");
 }
+
+/// LAND-118: a remote whose address holds a token is never named with it, by the helper as it starts or by a request it cannot carry.
+#[test]
+fn a_token_in_the_remote_s_address_is_never_printed() {
+    let place = scratch();
+    let clone = place.join("clone");
+    fs::create_dir_all(&clone).unwrap();
+    git(&clone, &["init", "-q", "-b", "claude/one"]);
+    git(
+        &clone,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://someone:ghp_SECRETTOKEN123@127.0.0.1:9/owner/repo.git",
+        ],
+    );
+    let socket = Path::new("/tmp").join(format!(
+        "lf-{}.sock",
+        place.file_name().unwrap().to_string_lossy()
+    ));
+    let helper = |extra: &[&str]| {
+        Command::new(LANDFALL)
+            .current_dir(&clone)
+            .arg("helper")
+            .args(extra)
+            .arg("--folders")
+            .arg(place.join("folders"))
+            .arg("--socket")
+            .arg(&socket)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+
+    // The helper that must ask the remote for its shared branch cannot reach it, and says so without the token.
+    let refused = helper(&[]).wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(!refused.status.success(), "{said}");
+    assert!(said.contains("127.0.0.1"), "{said}");
+    assert!(!said.contains("SECRETTOKEN"), "{said}");
+
+    // A helper told its shared branch starts, and a start it cannot carry says so without the token.
+    let mut serving = helper(&["--branch", "main"]);
+    let mut first = String::new();
+    BufReader::new(serving.stderr.as_mut().unwrap())
+        .read_line(&mut first)
+        .unwrap();
+    assert!(first.contains("serving"), "{first}");
+    let start = Command::new(LANDFALL)
+        .args(["start", "--socket"])
+        .arg(&socket)
+        .output()
+        .unwrap();
+    serving.kill().unwrap();
+    serving.wait().unwrap();
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&start.stdout),
+        String::from_utf8_lossy(&start.stderr)
+    );
+    assert!(!start.status.success(), "{said}");
+    assert!(said.contains("127.0.0.1"), "{said}");
+    assert!(!said.contains("SECRETTOKEN"), "{said}");
+}

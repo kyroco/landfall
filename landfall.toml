@@ -35,9 +35,11 @@ for folder in "$@"; do
   case "$folder" in landfall) packages="$packages -p landfall" ;; *) packages="$packages -p landfall-$folder" ;; esac
 done
 # Every test in these crates names the function it checks, or says why not (ADR-0065).
-# Pluck ends with 1 only when it refuses a test. A crate with no tests ends it with 2,
-# and so does anything else it cannot do; the tests below then say what is wrong.
+# Pluck ends with 1 when it refuses a test, and with 2 for a crate with no tests or
+# anything else it cannot do, which the tests below then show. Any other code, such
+# as cargo's when cargo-pluck is not installed, fails the run.
 cargo pluck check --locked $packages
-[ $? -eq 1 ] && exit 1
+status=$?
+[ $status -eq 0 ] || [ $status -eq 2 ] || exit 1
 exec cargo test --locked $packages
 '''

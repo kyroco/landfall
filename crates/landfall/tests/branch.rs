@@ -1298,7 +1298,7 @@ fn land62_s1_a_reported_red_is_announced_to_every_listener(format: &str) {
     assert_eq!(kept_reds(&remote), kept);
 }
 
-#[unlabeled("Flow::report_red decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled("Flow::report_red decides this in the server, and flags::checked which word names the check in the landfall program; the test runs both as programs and kills the server, so Pluck cannot count them")]
 #[test]
 fn land62_s1_a_reported_red_is_announced_to_every_listener_sha1() {
     land62_s1_a_reported_red_is_announced_to_every_listener("sha1");

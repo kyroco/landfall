@@ -9,20 +9,21 @@ pub struct Takes<'a> {
     pub words: usize,
 }
 
-/// `args`, given to `command`, with each `--flag=value` made `--flag value`, once each flag is one `takes` names and each that takes a value has one; else the one sentence that says what is wrong.
+/// `args`, given to `command`, with its words first, wherever they were typed, then its flags, each `--flag=value` made `--flag value`,
+/// once each flag is one `takes` names and each that takes a value has one; else the one sentence that says what is wrong.
 pub fn checked(command: &str, args: &[String], takes: &Takes) -> Result<Vec<String>, String> {
+    let mut words = vec![];
     let mut out = vec![];
-    let mut words = 0;
     let mut given = args.iter();
     while let Some(arg) = given.next() {
         if !arg.starts_with("--") {
-            words += 1;
-            if words > takes.words {
+            if words.len() == takes.words {
                 return Err(format!(
                     "{command} does not take {arg:?}; {command} --help says what it takes."
                 ));
             }
-            out.push(arg.clone());
+            // A command reads its words from the front, so a word typed after a flag counts the same (LAND-142).
+            words.push(arg.clone());
             continue;
         }
         let (name, joined) = match arg.split_once('=') {
@@ -49,5 +50,6 @@ pub fn checked(command: &str, args: &[String], takes: &Takes) -> Result<Vec<Stri
             ));
         }
     }
-    Ok(out)
+    words.extend(out);
+    Ok(words)
 }

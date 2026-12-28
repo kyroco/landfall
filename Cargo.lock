@@ -1553,6 +1553,7 @@ dependencies = [
 name = "landfall-merge"
 version = "1.0.3"
 dependencies = [
+ "jiff",
  "landfall-core",
  "serde_json",
  "toml",

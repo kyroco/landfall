@@ -73,8 +73,8 @@ struct Memory {
 /// What came of one test.
 enum Outcome {
     Passed,
-    /// It failed, then passed when run again.
-    Flaky,
+    /// It failed, then passed when run again, with the end of what it printed the first time.
+    Flaky(String),
     /// It failed twice, with the end of what it printed.
     Failed(String),
     NotHere,
@@ -120,8 +120,8 @@ struct Runner {
 #[derive(Default)]
 struct Found {
     outcomes: BTreeMap<String, Outcome>,
-    /// How many groups failed together and passed once split.
-    split: usize,
+    /// Each group that failed together and passed once split, with the end of what it printed the first time.
+    together: Vec<(Vec<String>, String)>,
 }
 
 impl Memory {
@@ -230,6 +230,11 @@ fn failing_file(store: &Path) -> PathBuf {
     store.with_extension("failing.txt")
 }
 
+/// The file that holds what each test, check or group that failed and then passed when run again printed the first time, at the last run where one did.
+fn unreliable_file(store: &Path) -> PathBuf {
+    store.with_extension("unreliable.txt")
+}
+
 /// Each test or check that failed when the runners last ran it, by what is remembered in `store`.
 pub(crate) fn failing(store: &Path) -> BTreeSet<String> {
     Memory::read(store).failing
@@ -244,6 +249,9 @@ impl AgentMerge {
         reds: &dyn Reds,
     ) -> Result<(), Attempt> {
         let begun = Instant::now();
+        let began = jiff::ZonedDateTime::now()
+            .strftime("%B %-d, %Y, %-I:%M:%S %p")
+            .to_string();
         let at = &newest.landed;
         let unfilled = |_| Attempt::Failed("its commits could not be brought in".to_string());
         self.ensure_store(at).map_err(unfilled)?;
@@ -438,7 +446,7 @@ impl AgentMerge {
             counted(landings.len(), "landing"),
             at.0,
             begun.elapsed().as_secs(),
-            of(|outcome| matches!(outcome, Outcome::Passed | Outcome::Flaky)),
+            of(|outcome| matches!(outcome, Outcome::Passed | Outcome::Flaky(_))),
             of(|outcome| matches!(outcome, Outcome::Failed(_))),
             of(|outcome| matches!(outcome, Outcome::NotHere)),
             of(|outcome| matches!(outcome, Outcome::Unfinished)),
@@ -449,7 +457,57 @@ impl AgentMerge {
                 failing_file(&self.store).display()
             ));
         }
+        self.tell_unreliable(at, &began, &found);
         Ok(())
+    }
+
+    /// Keeps what each test, check or group that failed and then passed when run again printed the first time, in a file on this machine that the next run finding one replaces, and names each in the log. The log holds no printed text, since it can hold the content of a user's files.
+    fn tell_unreliable(&self, at: &CommitId, began: &str, found: &Found) {
+        let alone: Vec<(&String, &String)> = found
+            .outcomes
+            .iter()
+            .filter_map(|(name, outcome)| match outcome {
+                Outcome::Flaky(printed) => Some((name, printed)),
+                _ => None,
+            })
+            .collect();
+        if alone.is_empty() && found.together.is_empty() {
+            return;
+        }
+        let file = unreliable_file(&self.store);
+        let mut text = format!(
+            "What each test, check or group of tests that failed and then passed when run again printed the first time, in the run on {} that began {began}.\n",
+            at.0
+        );
+        for (name, printed) in &alone {
+            text.push_str(&format!("\n## {name}\n\n{}\n", printed.trim_end()));
+        }
+        for (names, printed) in &found.together {
+            text.push_str(&format!(
+                "\n## A group of {} tests\n\n{}\n\nWhat the group printed:\n\n{}\n",
+                names.len(),
+                names.join("\n"),
+                printed.trim_end()
+            ));
+        }
+        if std::fs::write(&file, text).is_err() {
+            (self.say)("What the unreliable tests printed could not be kept.");
+            return;
+        }
+        for (name, _) in &alone {
+            (self.say)(&format!(
+                "{} failed, then passed when run again, so it is unreliable. What it printed the first time is in {}.",
+                cut(name),
+                file.display()
+            ));
+        }
+        for (names, _) in &found.together {
+            (self.say)(&format!(
+                "A group of {} tests failed, then passed when split, so one of them is unreliable. Its tests and what it printed the first time are in {}.",
+                names.len(),
+                file.display()
+            ));
+        }
     }
 
     /// The shared branch's landings up to `at`, oldest first.
@@ -571,7 +629,7 @@ impl AgentMerge {
                 self.sort_out(&mut runner, &job, &job.names, &mut left, &mut mine);
                 let mut all = lock(&found);
                 all.outcomes.append(&mut mine.outcomes);
-                all.split += mine.split;
+                all.together.append(&mut mine.together);
             }
         };
         let runners = std::thread::scope(|scope| {
@@ -614,9 +672,9 @@ impl AgentMerge {
         if let [name] = names {
             let ended = match ended {
                 // Run once more alone, so one bad moment opens no red.
-                Ended::Failed(_) => match self.run_job(runner, job, names) {
+                Ended::Failed(first) => match self.run_job(runner, job, names) {
                     Ended::Passed => {
-                        found.outcomes.insert(name.clone(), Outcome::Flaky);
+                        found.outcomes.insert(name.clone(), Outcome::Flaky(first));
                         return;
                     }
                     again => again,
@@ -662,7 +720,11 @@ impl AgentMerge {
             .iter()
             .all(|name| matches!(found.outcomes.get(name), Some(Outcome::Passed)))
         {
-            found.split += 1;
+            let printed = match ended {
+                Ended::Failed(printed) => printed,
+                _ => String::new(),
+            };
+            found.together.push((names.to_vec(), printed));
         }
     }
 
@@ -887,7 +949,7 @@ impl AgentMerge {
         for (name, outcome) in &found.outcomes {
             memory.doubt.remove(name);
             match outcome {
-                Outcome::Passed | Outcome::Flaky => {
+                Outcome::Passed | Outcome::Flaky(_) => {
                     memory.failing.remove(name);
                     memory.apart.remove(name);
                     memory.passed.insert(name.clone(), at.clone());
@@ -988,16 +1050,16 @@ impl AgentMerge {
             if passed > 0 {
                 note.push_str(&format!("{} (passed)\n", counted(passed, "test or check")));
             }
-            for name in of(|outcome| matches!(outcome, Outcome::Flaky)) {
+            for name in of(|outcome| matches!(outcome, Outcome::Flaky(_))) {
                 note.push_str(&format!(
                     "{} (failed, then passed when run again)\n",
                     cut(name)
                 ));
             }
-            if found.split > 0 {
+            if !found.together.is_empty() {
                 note.push_str(&format!(
                     "{} of tests (failed, then passed when run again)\n",
-                    counted(found.split, "group")
+                    counted(found.together.len(), "group")
                 ));
             }
             for name in of(|outcome| matches!(outcome, Outcome::Failed(_))) {

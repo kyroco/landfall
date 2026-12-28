@@ -11,6 +11,17 @@ cover the Rust packages that Landfall is built from.
 
 ## Unreleased
 
+- On a Mac, `landfall start` and the `start_work` tool now say that Landfall
+  runs no checks on that machine and that you run your own tests. Before,
+  `start` said "The repository lists no checks." even when `landfall.toml`
+  lists some.
+- `landfall wait` now tells you of a landing that changes a file your checks
+  read when the file's name holds an accent, a quote or a backslash, such as
+  `café.ex`. Before, such a landing was never told.
+- On Linux, `landfall stop` now leaves nothing of the helper's kept results
+  behind. Before, it left the results file's `-wal` and `-shm` files in the
+  folders folder after a session that ran a check, and one of them could hold
+  the end of what a check printed.
 - Two agents that each add a line to the changelog no longer clash, when the
   repository's `.gitattributes` on the shared branch says
   `CHANGELOG.md merge=union`: both lines land with no merge agent. Before,

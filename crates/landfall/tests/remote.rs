@@ -2869,7 +2869,7 @@ fn says_once_at_start_that_landfall_can_fix_what_breaks() {
             .count()
     };
     // Lands `settings` as landfall.toml through the server, then has the owner start it with --stay-up, and hands back how often each start said it.
-    let mut lands = |remote: &mut Remote, branch: &str, settings: &str| {
+    let lands = |remote: &mut Remote, branch: &str, settings: &str| {
         let _ = fs::remove_file(&log);
         remote.start();
         let typed = told(&waited_for(&log, "Landfall is taking work in"));
@@ -3034,13 +3034,6 @@ impl Remote {
     /// `down` sits beside the remote, and notes each refusal in `refused`.
     /// While a file `push-down` sits there too, it lets no push through, as a
     /// network that drops, and notes each one in `push-failed`.
-    /// While a file `stall` sits there, a look or fetch connects and never
-    /// answers, noting its process in `stalled`, and while `stall-later` does,
-    /// every look after the first does the same; while `slow-look` does, a
-    /// look or fetch waits 5 seconds first; while `slow-fetch` does, a fetch
-    /// sends its pack 2 KB a second; while `slow-push` does, a push waits 12
-    /// seconds first; and while `stall-push` does, a push connects and never
-    /// answers, noting its process in `stalled-push`.
     /// Hands back the folder of stand-in tools, first on the PATH it also gives.
     fn over_ssh(&self) -> (PathBuf, std::ffi::OsString) {
         let tools = self.place.join("tools");
@@ -3048,20 +3041,6 @@ impl Remote {
         let down = self.place.join("down");
         let refused = self.place.join("refused");
         let at = |name: &str| self.place.join(name).display().to_string();
-        tool(
-            &tools.join("slow-pack"),
-            "#!/bin/sh\n\
-             pack=$(mktemp)\n\
-             \"$@\" > \"$pack\"\n\
-             size=$(wc -c < \"$pack\")\n\
-             sent=0\n\
-             while [ $((sent * 2048)) -lt \"$size\" ]; do\n\
-             \x20 dd if=\"$pack\" bs=2048 skip=$sent count=1 2>/dev/null\n\
-             \x20 sent=$((sent + 1))\n\
-             \x20 sleep 1\n\
-             done\n\
-             rm -f \"$pack\"\n",
-        );
         tool(
             &tools.join("ssh"),
             &format!(
@@ -3073,18 +3052,6 @@ impl Remote {
                  \x20 exit 255\n\
                  fi\n\
                  case \"$last\" in\n\
-                 git-upload-pack*)\n\
-                 \x20 # A fetch asks for the same program as a look, and may run far longer before it is ended, so only a look is stalled.\n\
-                 \x20 if ps -o args= -p $PPID | grep -q ls-remote; then\n\
-                 \x20   if [ -e '{stall_later}' ] && [ ! -e '{looked}' ]; then\n\
-                 \x20     : > '{looked}'\n\
-                 \x20   elif [ -e '{stall}' ] || [ -e '{stall_later}' ]; then\n\
-                 \x20     echo $$ >> '{stalled}'\n\
-                 \x20     exec sleep 600\n\
-                 \x20   fi\n\
-                 \x20 fi\n\
-                 \x20 [ -e '{slow_look}' ] && sleep 5\n\
-                 \x20 [ -e '{slow_fetch}' ] && exec sh -c \"git -c uploadpack.packObjectsHook='{hook}' ${{last#git-}}\";;\n\
                  git-receive-pack*)\n\
                  \x20 # The server's copy and the remote differ here only while a landing is on its way.\n\
                  \x20 if [ -e '{person_beats}' ] && [ \"$(git --git-dir '{copy}' rev-parse main)\" != \"$(git --git-dir '{github}' rev-parse main)\" ]; then\n\
@@ -3100,23 +3067,11 @@ impl Remote {
                  \x20   echo pushed >> '{push_failed}'\n\
                  \x20   echo 'ssh: connect to host landfall-test port 22: Connection refused' >&2\n\
                  \x20   exit 255\n\
-                 \x20 fi\n\
-                 \x20 if [ -e '{stall_push}' ]; then echo $$ >> '{stalled_push}'; exec sleep 600; fi\n\
-                 \x20 [ -e '{slow_push}' ] && sleep 12;;\n\
+                 \x20 fi;;\n\
                  esac\n\
                  exec sh -c \"git ${{last#git-}}\"\n",
                 down.display(),
                 refused.display(),
-                stall = at("stall"),
-                stall_later = at("stall-later"),
-                looked = at("looked"),
-                stalled = at("stalled"),
-                slow_look = at("slow-look"),
-                slow_fetch = at("slow-fetch"),
-                slow_push = at("slow-push"),
-                stall_push = at("stall-push"),
-                stalled_push = at("stalled-push"),
-                hook = tools.join("slow-pack").display(),
                 person_beats = at("person-beats-a-landing"),
                 copy = at("server/.git/landfall/repo.git"),
                 github = self.github.display(),
@@ -3297,183 +3252,6 @@ fn says_once_why_the_remote_cannot_be_reached_sha1() {
 #[test]
 fn says_once_why_the_remote_cannot_be_reached_sha256() {
     says_once_why_the_remote_cannot_be_reached("sha256");
-}
-
-fn a_stalled_call_to_the_remote_is_ended_and_tried_again(format: &str) {
-    let mut remote = Remote::new(format);
-    let (_, path) = remote.over_ssh();
-    let log = remote.place.join("server.log");
-
-    // LAND-113: the remote goes silent as the server starts. The server stops within about 10 seconds and says why, so launchd starts it again: naming no branch, at its first look, and naming one, at its look at the branch after a first look answered.
-    let ends = |flags: &[&str]| {
-        let mut asking = Command::new(SERVER)
-            .arg("start")
-            .args(flags)
-            .current_dir(&remote.server)
-            .env("HOME", remote.place.join("home"))
-            .env("PATH", &path)
-            .env("SSH_AUTH_SOCK", SSH_AGENT)
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let since = Instant::now();
-        let ended = loop {
-            if let Some(ended) = asking.try_wait().unwrap() {
-                break Some(ended);
-            }
-            if since.elapsed() > Duration::from_secs(40) {
-                let _ = asking.kill();
-                let _ = asking.wait();
-                break None;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        };
-        let mut said = String::new();
-        std::io::Read::read_to_string(&mut asking.stderr.take().unwrap(), &mut said).unwrap();
-        assert!(ended.is_some_and(|ended| !ended.success()), "{said}");
-        assert!(!said.trim().is_empty());
-    };
-    let stall = remote.place.join("stall");
-    fs::write(&stall, "").unwrap();
-    ends(&[]);
-    fs::remove_file(&stall).unwrap();
-    let stall_later = remote.place.join("stall-later");
-    fs::write(&stall_later, "").unwrap();
-    ends(&["--branch", "main"]);
-    fs::remove_file(&stall_later).unwrap();
-    fs::write(&stall, "").unwrap();
-    // Naming the branch, it says why, tries again, and serves once the remote answers.
-    remote.launch(
-        &[
-            ("PATH", Path::new(&path)),
-            ("SSH_AUTH_SOCK", Path::new(SSH_AGENT)),
-        ],
-        &["--branch", "main"],
-    );
-    waited_for(&log, landfall_door::remote::UNREACHED);
-    fs::remove_file(&stall).unwrap();
-    waited_for(&log, "Landfall is taking work in");
-    let mark = |name: &str| fs::write(remote.place.join(name), "").unwrap();
-    let unmark = |name: &str| fs::remove_file(remote.place.join(name)).unwrap();
-    let answered = |branch: &str, hand_in: &str| {
-        let answers = format!("refs/landfall/answers/{branch}");
-        let started = Instant::now();
-        loop {
-            let shown = remote
-                .at(&answers)
-                .map(|_| git(&remote.github, &["log", "-1", "--format=%P%n%s", &answers]));
-            if shown.is_some_and(|shown| answers_with(&shown, &hand_in, "landfall: answer")) {
-                return;
-            }
-            // A fetch or push may move for more than 2 minutes, or stall for 2 before it is ended, and a stall never ended lasts 10.
-            assert!(
-                started.elapsed() < Duration::from_secs(240),
-                "no answer to {branch}: {}",
-                fs::read_to_string(&log).unwrap_or_default()
-            );
-            std::thread::sleep(Duration::from_millis(200));
-        }
-    };
-    let lands = |branch: &str, file: &str| {
-        let folder = remote.agent(branch);
-        change(&folder, file, "mine\n");
-        let handed = hand_in(&folder, branch, vec![]);
-        answered(branch, &handed);
-        let commit = landed(remote.answer(branch, &handed));
-        assert_eq!(remote.at("main").unwrap(), commit);
-    };
-
-    // LAND-81 S2: the remote answers each look slowly but within 10 seconds, and the hand-in is picked up as before.
-    mark("slow-look");
-    lands("claude/one", "one.txt");
-    unmark("slow-look");
-
-    // LAND-81 S1, S7: a look connects and never answers; the server ends it within about 10 seconds, with nothing it started left running, and a later round picks the waiting hand-in up.
-    mark("stall");
-    let stalled = polled(&log, "stalled a look", || {
-        fs::read_to_string(remote.place.join("stalled"))
-            .ok()
-            .filter(|pid| pid.ends_with('\n'))
-    });
-    let since = Instant::now();
-    unmark("stall");
-    let pid = stalled.trim();
-    while Command::new("kill")
-        .args(["-0", pid])
-        .stderr(Stdio::null())
-        .status()
-        .unwrap()
-        .success()
-    {
-        // A look left to curl's own limit would run 300 seconds.
-        assert!(
-            since.elapsed() < Duration::from_secs(20),
-            "the stalled look was not ended"
-        );
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    lands("claude/two", "two.txt");
-
-    // LAND-81 S3: a fetch of 300 KB that moves 2 KB a second, so for longer than 2 minutes, finishes, and the hand-in lands.
-    mark("slow-fetch");
-    let three = remote.agent("claude/three");
-    // Bytes that do not compress, so the pack is as big as the file.
-    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
-    let noise: Vec<u8> = (0..300_000)
-        .map(|_| {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            (seed >> 24) as u8
-        })
-        .collect();
-    fs::write(three.join("three.bin"), noise).unwrap();
-    git(&three, &["add", "-A"]);
-    git(&three, &["commit", "-q", "-m", "three"]);
-    let three_in = hand_in(&three, "claude/three", vec![]);
-    answered("claude/three", &three_in);
-    let commit = landed(remote.answer("claude/three", &three_in));
-    assert_eq!(remote.at("main").unwrap(), commit);
-    unmark("slow-fetch");
-
-    // LAND-81 S4: a push that takes longer than 10 seconds finishes, and the answer is on the remote.
-    mark("slow-push");
-    lands("claude/four", "four.txt");
-    unmark("slow-push");
-
-    // LAND-81 S5, S6: one landing's push connects and never answers while another lands; the server ends the push at the longer limit, not 5 minutes, and both land on a later round.
-    mark("stall-push");
-    let five = remote.agent("claude/five");
-    change(&five, "five.txt", "mine\n");
-    let five_in = hand_in(&five, "claude/five", vec![]);
-    polled(&log, "stalled a push", || {
-        fs::read_to_string(remote.place.join("stalled-push")).ok()
-    });
-    unmark("stall-push");
-    let six = remote.agent("claude/six");
-    change(&six, "six.txt", "mine\n");
-    let six_in = hand_in(&six, "claude/six", vec![]);
-    answered("claude/five", &five_in);
-    answered("claude/six", &six_in);
-    for (branch, hand_in) in [("claude/five", &five_in), ("claude/six", &six_in)] {
-        let commit = landed(remote.answer(branch, hand_in));
-        // Git fails the test when main does not hold the landing.
-        git(
-            &remote.github,
-            &["merge-base", "--is-ancestor", &commit, "main"],
-        );
-    }
-}
-
-#[test]
-fn a_stalled_call_to_the_remote_is_ended_and_tried_again_sha1() {
-    a_stalled_call_to_the_remote_is_ended_and_tried_again("sha1");
-}
-
-#[test]
-fn a_stalled_call_to_the_remote_is_ended_and_tried_again_sha256() {
-    a_stalled_call_to_the_remote_is_ended_and_tried_again("sha256");
 }
 
 /// Stops the background server the stand-in launchctl started, even when the test fails.

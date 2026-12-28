@@ -937,20 +937,22 @@ fn open_work_after_a_helper_restart(format: &str) {
     let folder = a.start();
     commit(&folder, "b.txt", "from a\n");
     let work = git(&folder, &["rev-parse", "HEAD"]);
+    // LAND-137: a folder an older helper gave has another origin, and a new helper taking it up points it at the remote.
+    git(&folder, &["remote", "set-url", "origin", "an-older-helper-s-copy"]);
     remote.stop_helper(&a);
     remote.start_helper(&a);
     // LAND-136: a folder the new helper cannot serve again is refused, never taken to hold nothing to lose.
-    let checkout = remote.folders.join(".landfall").join("claude-agent-a");
     let unmounted = Command::new("umount").arg("-l").arg(&folder).status();
     assert!(unmounted.unwrap().success());
     fs::remove_dir(&folder).unwrap();
     fs::write(&folder, "").unwrap();
     let said = a.ask("start");
     assert_ne!(said.code, 0, "{}", said.text);
-    assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), work);
     fs::remove_file(&folder).unwrap();
     assert_eq!(a.start(), folder);
     assert_eq!(git(&folder, &["rev-parse", "HEAD"]), work);
+    let remote_url = git(&a.clone, &["remote", "get-url", "origin"]);
+    assert_eq!(git(&folder, &["remote", "get-url", "origin"]), remote_url);
     let said = a.ask("state");
     assert_eq!(said.code, 0, "{}", said.text);
     assert!(

@@ -1505,17 +1505,22 @@ fn landings_are_cleared_by_runners(format: &str) {
     assert!(note.contains("1 could not run here: t-db.sh"), "{note}");
     assert!(!note.contains("(failed)"), "{note}");
     assert!(reds_on(&remote).is_empty());
-    // LAND-134 S1: the log names the test that failed and then passed, and the file that holds what it printed the first time, which the log never holds.
-    let kept = remote.server.join(".git/landfall/merge.failing.txt");
-    let unreliable = format!(
-        "t-flaky.sh failed, then passed when run again, so it is unreliable. What it printed the first time is in {}.",
-        kept.display()
-    );
+    // LAND-134 S1: the log names the test that failed and then passed, and the file on the server's machine that holds what it printed the first time, with the landing it was run on. Neither the log nor the note holds what it printed.
+    let kept = remote.server.join(".git/landfall/merge.unreliable.txt");
+    let names_it = |log: &str, named: &str| {
+        log.lines().any(|line| {
+            line.contains(named)
+                && line.contains("unreliable")
+                && line.contains(&kept.display().to_string())
+        })
+    };
     let log = polled(&server_log, "the log names the unreliable test", || {
-        Some(fs::read_to_string(&server_log).unwrap()).filter(|log| log.contains(&unreliable))
+        Some(fs::read_to_string(&server_log).unwrap()).filter(|log| names_it(log, "t-flaky.sh"))
     });
     assert!(!log.contains("flaky run"), "{log}");
+    assert!(!note.contains("flaky run"), "{note}");
     let text = fs::read_to_string(&kept).unwrap();
+    assert!(text.contains(&one), "{text}");
     assert!(text.contains("## t-flaky.sh\n\nflaky run 4\n"), "{text}");
     assert!(!place.join("agent-starts").exists());
 
@@ -1649,6 +1654,38 @@ fn landings_are_cleared_by_runners(format: &str) {
     noted(&listed);
     red_of(&remote, "naming the tests in doubt", false);
     red_of(&remote, "t-one.sh", true);
+
+    // LAND-134 S1, for tests run together: a group that fails once and passes when split is no break either, and the file holds its tests and what it printed the first time, while the log only counts them.
+    let folder = remote.agent("claude/unsure");
+    change(&folder, "t-fine.sh", "exit 0\n");
+    let once = format!(
+        "[ -e '{f}' ] || {{ touch '{f}'; echo once broke; exit 1; }}\n",
+        f = place.join("once-ran").display()
+    );
+    change(&folder, "t-once.sh", &once);
+    let unsure = landed(remote.answer("claude/unsure", &hand_in(&folder, "claude/unsure", vec![])));
+    let note = noted(&unsure);
+    assert!(
+        note.contains("1 group of tests (failed, then passed when run again)"),
+        "{note}"
+    );
+    assert!(!note.contains("once broke"), "{note}");
+    assert!(
+        reds_on(&remote)
+            .iter()
+            .all(|red| red["check"] != "t-once.sh")
+    );
+    let log = polled(&server_log, "the log counts the unreliable group", || {
+        Some(fs::read_to_string(&server_log).unwrap())
+            .filter(|log| names_it(log, "A group of 2 tests"))
+    });
+    assert!(!log.contains("once broke"), "{log}");
+    let text = fs::read_to_string(&kept).unwrap();
+    assert!(text.contains(&unsure), "{text}");
+    assert!(
+        text.contains("t-fine.sh\nt-once.sh\n") && text.contains("once broke"),
+        "{text}"
+    );
 
     // LAND-99 S10: settings that cannot be read are said on the landing by their line, with nothing quoted from the file.
     let wrong = land(

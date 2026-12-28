@@ -317,20 +317,23 @@ impl Remote {
         Ok(report)
     }
 
-    /// Makes a commit with the tree `on` has, `on` as its first parent and `message`, which goes on standard input since Linux refuses one argument over 128 KiB.
-    /// What the agent's branch on the remote holds and `on` does not is its second parent, so pushing it replaces nothing (LAND-107).
+    /// Makes a commit with `on` as its first parent and `message`, which goes on standard input since Linux refuses one argument over 128 KiB.
+    /// The server reads only the first parent, so what the agent's branch on the remote held stays as it was (LAND-107): its tip is
+    /// the second parent and gives the files, and pushing the commit replaces nothing. A branch not there yet takes the files of `on`.
     fn commit_on(&self, on: &CommitId, message: &str) -> Result<CommitId, String> {
         let mut parents = vec!["-p".to_string(), on.0.clone()];
-        if let Some(held) = self.own_tip()?
-            && git(&self.mirror, &["merge-base", "--is-ancestor", &held, &on.0]).is_err()
-        {
-            parents.extend(["-p".to_string(), held]);
+        let mut files = on.0.clone();
+        if let Some(held) = self.own_tip()? {
+            files = held.clone();
+            if git(&self.mirror, &["merge-base", "--is-ancestor", &held, &on.0]).is_err() {
+                parents.extend(["-p".to_string(), held]);
+            }
         }
         let made = Command::new("git")
             .arg("-C")
             .arg(&self.mirror)
             .args(["commit-tree", "--no-gpg-sign"])
-            .arg(format!("{}^{{tree}}", on.0))
+            .arg(format!("{files}^{{tree}}"))
             .args(&parents)
             .args(["-F", "-"])
             // The commit is never landed, so whose name it carries does not matter.

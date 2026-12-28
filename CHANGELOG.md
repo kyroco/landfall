@@ -9,6 +9,16 @@ a release that could break the way you use Landfall gets a new first number.
 That covers the two programs, their commands, and `landfall.toml`. It does not
 cover the Rust packages that Landfall is built from.
 
+## 1.0.2 (December 28, 2026)
+
+- Only one Landfall server runs for a repository, counting the clone and all
+  its worktrees. Starting a second one stops at once and gives the command
+  that stops the first. Until now a server started from a worktree ran
+  alongside the clone's own.
+- Running `landfall-server start --stay-up` while that repository's
+  background server runs no longer replaces it. Run `landfall-server stop`
+  first, then start it again.
+
 ## 1.0.1 (December 26, 2026)
 
 - Landfall tells Claude Code its real version number. Until now it said 0.1.0

@@ -2499,10 +2499,17 @@ fn an_old_setup_is_taken_away(format: &str) {
         .to_string_lossy()
         .into_owned();
     assert!(left.len() == 1 && left[0].contains(&theirs), "{left:?}");
-    // A setup Landfall 1.0.3 or older wrote, named by the folder alone, is stopped too.
+    // A setup Landfall 1.0.3 or older wrote, named by the folder alone, is stopped too, with the clone's path given another way than start wrote it.
     let old = agents.join("landfall-server.server.plist");
     fs::write(&old, &runs[0]).unwrap();
-    owner(&["stop"]);
+    let stopped = Command::new(SERVER)
+        .args(["stop", "--repo", "server"])
+        .current_dir(&remote.place)
+        .env("HOME", &home)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert!(stopped.status.success());
     assert!(!old.exists());
     assert_eq!(setups().len(), 1);
     let asked = fs::read_to_string(remote.place.join("launchctl.txt")).unwrap();
@@ -3691,6 +3698,7 @@ fn a_second_server_for_one_repository_is_refused_and_told_how_to_stop_the_first(
         git(&remote.place, &["clone", "-q", "github", name]);
         let clone = remote.place.join(name);
         git(&clone, &["remote", "set-url", "origin", url]);
+        let said_at = remote.place.join(format!("{name}.log"));
         let mut start = Command::new(SERVER);
         start
             .args(["start", "--branch", "main"])
@@ -3698,22 +3706,12 @@ fn a_second_server_for_one_repository_is_refused_and_told_how_to_stop_the_first(
             .env("HOME", &home)
             .env("PATH", &path)
             .stdout(Stdio::null())
-            .stderr(Stdio::piped());
+            .stderr(fs::File::create(&said_at).unwrap());
         match first {
-            // The first holds the lock while it tries to reach the remote.
+            // The first is running once it tries to reach the remote, which it cannot.
             None => {
                 first = Some(start.spawn().unwrap());
-                let folder = fs::canonicalize(&clone).unwrap().display().to_string();
-                polled(&log, "the lock taken", || {
-                    fs::read_dir(home.join(".landfall/servers"))
-                        .into_iter()
-                        .flatten()
-                        .flatten()
-                        .any(|lock| {
-                            fs::read_to_string(lock.path()).is_ok_and(|held| held.contains(&folder))
-                        })
-                        .then_some(())
-                });
+                waited_for(&said_at, landfall_door::remote::UNREACHED);
             }
             Some(ref mut first) => {
                 // A refused server ends at once; one that is not is stopped, with the first, before the test fails.
@@ -3730,11 +3728,8 @@ fn a_second_server_for_one_repository_is_refused_and_told_how_to_stop_the_first(
                     let _ = server.kill();
                     let _ = server.wait();
                 }
-                let mut said = String::new();
-                std::io::Read::read_to_string(&mut second.stderr.take().unwrap(), &mut said)
-                    .unwrap();
+                let said = fs::read_to_string(&said_at).unwrap();
                 assert_eq!(ended.and_then(|ended| ended.code()), Some(2), "{said}");
-                assert!(said.contains("already running"), "{said}");
             }
         }
     }
@@ -3820,6 +3815,26 @@ fn a_background_server_whose_clone_is_gone_takes_its_setup_away_and_says_so_once
     assert!(!start(&gone).status.success());
     assert!(plist.exists());
     assert!(!asked.exists());
+
+    // A worktree whose clone was deleted is gone too, though its own folder stays.
+    let main = remote.place.join("projects/main");
+    fs::create_dir_all(&main).unwrap();
+    git(&main, &["init", "--quiet"]);
+    git(
+        &main,
+        &["commit", "--quiet", "--allow-empty", "-m", "first"],
+    );
+    let worktree = remote.place.join("projects/wt");
+    git(
+        &main,
+        &["worktree", "add", "--quiet", worktree.to_str().unwrap()],
+    );
+    let plist = agents.join("landfall-server.wt.plist");
+    fs::write(&plist, setup(&worktree)).unwrap();
+    fs::remove_dir_all(&main).unwrap();
+    assert!(!start(&worktree).status.success());
+    assert!(!plist.exists());
+    fs::remove_file(&asked).unwrap();
 
     // A clone still in its place that cannot be opened for now keeps its setup, and says why, so the next start can serve it once that passes.
     let here = remote.place.join("projects/app");

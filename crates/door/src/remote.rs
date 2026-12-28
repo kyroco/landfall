@@ -35,6 +35,8 @@ pub const ANSWER: &str = "landfall: answer";
 pub const TAKEN: &str = "landfall: taken";
 /// The body of a taken commit for a hand-in that waits for its branch's earlier one, which a merge agent is landing.
 pub const QUEUED: &str = "queued";
+/// The body of a taken commit for a hand-in whose landing made way for someone else's push and is landed again (ADR-0054).
+pub const AGAIN: &str = "again";
 /// Where the answer to the hand-in on branch `<branch>` is: `ANSWERS` then the branch.
 pub const ANSWERS: &str = "refs/landfall/answers/";
 /// Where the kept results are, as one file in one commit.
@@ -240,6 +242,8 @@ pub struct Remote {
     /// The hand-ins whose landings made way, as the branch and the hand-in commit, until a round lands them again.
     /// Kept here because the agent's branch may hold something else by then.
     again: Mutex<Vec<(String, String)>>,
+    /// Held while an answer is written, so two threads answering the same branch never drop each other's answer from its chain.
+    answering: Mutex<()>,
 }
 
 /// Opens the door's own folder under `data` for the remote at `url`, whose
@@ -263,6 +267,7 @@ pub fn open(
         level: Mutex::default(),
         displaced: Mutex::default(),
         again: Mutex::default(),
+        answering: Mutex::default(),
     };
     if !remote.folder.join("HEAD").exists() {
         // The folder must hold ids of the same length as the server's repository.
@@ -596,10 +601,11 @@ impl Remote {
             .lines()
             .map(str::to_string)
             .collect();
-        // The answers change before the branch does, so none ever says landed for a landing the branch lost.
+        // The answers change before the branch does, so none ever says landed for a landing the branch lost: a taken commit
+        // on top says the hand-in is landed again, and a server started again finds it there (LAND-105).
         for (branch, hand_in, landed) in self.answered_landed()? {
             if unpushed.contains(&landed.0) {
-                self.run(&["update-ref", "-d", &format!("{ANSWERS}{branch}")], None)?;
+                self.write_answer(&branch, &hand_in, &format!("{TAKEN}\n\n{AGAIN}\n"))?;
                 self.land_again(&branch, &hand_in);
             }
         }
@@ -712,23 +718,45 @@ impl Remote {
         Ok(())
     }
 
-    /// Every answer that says its work landed, as the branch, its hand-in commit and the landing.
+    /// Every answer whose hand-in it is the newest word on, and that says its work landed, as the branch, its hand-in commit and
+    /// the landing. An answer the remote already had is left out, and so is one below a newer word on the same hand-in (LAND-105).
     fn answered_landed(&self) -> Result<Vec<(String, String, CommitId)>, Fault> {
         let mut found = vec![];
-        for (branch, line) in self.refs(ANSWERS, "parent)%00%(subject")? {
-            let Some((hand_in, subject)) = line.split_once('\0') else {
-                continue;
-            };
-            if subject != ANSWER {
-                continue;
-            }
-            let body = self.text(&["log", "-1", "--format=%b", &format!("{ANSWERS}{branch}")])?;
-            if let Ok(Said {
-                answer: Told::Landed { commit },
-                ..
-            }) = serde_json::from_str(&body)
-            {
-                found.push((branch, hand_in.to_string(), CommitId(commit)));
+        let theirs = self.refs(THEIRS, "objectname")?;
+        let tip = self.git.tip()?;
+        for branch in self.refs(ANSWERS, "objectname")?.into_keys() {
+            let mut args = vec![
+                "log".to_string(),
+                "--format=%H%x00%P%x00%s".to_string(),
+                format!("{ANSWERS}{branch}"),
+                "--not".to_string(),
+                tip.0.clone(),
+            ];
+            args.extend(theirs.get(&branch).cloned());
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let mut seen = HashSet::new();
+            for line in self.text(&args)?.lines() {
+                let mut parts = line.splitn(3, '\0');
+                let (id, parents, subject) = (
+                    parts.next().unwrap_or_default(),
+                    parts.next().unwrap_or_default(),
+                    parts.next().unwrap_or_default(),
+                );
+                if subject != ANSWER && subject != TAKEN {
+                    continue;
+                }
+                let hand_in = first(parents).to_string();
+                if !seen.insert(hand_in.clone()) || subject != ANSWER {
+                    continue;
+                }
+                let body = self.text(&["log", "-1", "--format=%b", id])?;
+                if let Ok(Said {
+                    answer: Told::Landed { commit },
+                    ..
+                }) = serde_json::from_str(&body)
+                {
+                    found.push((branch.clone(), hand_in, CommitId(commit)));
+                }
             }
         }
         Ok(found)
@@ -833,6 +861,7 @@ impl Remote {
     /// the server's own or else the one the remote had, is its second parent, so no answer is lost to a later one: readers take the
     /// first parent, and the helper reads down the chain for work a merge agent took (LAND-105).
     fn write_answer(&self, branch: &str, hand_in: &str, message: &str) -> Result<(), Fault> {
+        let _answering = lock(&self.answering);
         let tree = format!("{hand_in}^{{tree}}");
         let mut args = vec![
             "commit-tree".to_string(),
@@ -846,7 +875,17 @@ impl Remote {
                 .ok()
                 .filter(|id| !id.is_empty())
         });
-        args.extend(held.into_iter().flat_map(|held| ["-p".to_string(), held]));
+        // The chain starts at a taken commit, so a branch whose work no merge agent took keeps answers of one parent, which a helper
+        // older than LAND-105 reads too.
+        let chained = held.filter(|held| {
+            self.text(&["log", "-1", "--format=%P%x00%s", held])
+                .is_ok_and(|line| {
+                    line.split_once('\0').is_some_and(|(parents, subject)| {
+                        subject == TAKEN || parents.contains(' ')
+                    })
+                })
+        });
+        args.extend(chained.into_iter().flat_map(|held| ["-p".to_string(), held]));
         args.extend(["-F".to_string(), "-".to_string()]);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let commit = String::from_utf8_lossy(&self.run(&args, Some(message.as_bytes()))?)
@@ -1316,10 +1355,14 @@ impl RemoteDoor {
                 continue;
             }
             if !lock(landing).insert(branch.clone()) {
-                // The branch's earlier hand-in is with a merge agent, so this one is answered now as waiting for it.
+                // The branch's earlier hand-in is with a merge agent, so this one is answered now as waiting for it, and is
+                // landed after it from its own commit, whatever the branch holds by then.
+                let one = (branch.clone(), tip.to_string());
                 if taken.get(&branch).is_some_and(|earlier| earlier != tip)
+                    && !lock(&remote.again).contains(&one)
                     && remote.queued(&branch, tip).is_ok()
                 {
+                    remote.land_again(&branch, tip);
                     reported = true;
                 }
                 continue;

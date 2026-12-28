@@ -5,7 +5,7 @@
 //! reads the server's answer there. It keeps a bare git folder of its own,
 //! the mirror, which is the only thing it fetches into and pushes from.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -20,7 +20,7 @@ use landfall_core::{
 use crate::helper::{in_use, lock, read_given, read_taken, taken_at, write_given, write_taken};
 use crate::remote::{
     ANSWER, ANSWERS, CLAIM, ClaimReport, HAND_IN, HandIn, RED, REDS, REDS_FILE, RELEASE, RESULTS,
-    QUEUED, RESULTS_FILE, RedReport, ReleaseReport, Reported, TAKEN,
+    AGAIN, QUEUED, RESULTS_FILE, RedReport, ReleaseReport, Reported, TAKEN,
 };
 use crate::wire::{Ask, Back, CheckTold, Heard, Merge, RedTold, Said, Step, Told};
 
@@ -400,46 +400,52 @@ impl Remote {
         .map(drop)
     }
 
-    /// The server's answer to `hand_in`, asked for until `wait` runs out, or
-    /// `None` when none came. A taken commit for `hand_in` is answered at once
-    /// as `Told::Combining`, since the server has the work and a merge agent is combining it.
-    /// The server's answer to `hand_in` anywhere on the agent's answers, which keep each earlier answer as a second parent, or
-    /// `None` when none is there yet: work a merge agent took is answered after later work may be (LAND-105).
-    pub fn answer_below(&self, hand_in: &CommitId) -> Result<Option<Said>, String> {
+    /// The server's final answer to each of `hand_ins` that has one on the agent's answers, which keep the earlier answers as
+    /// second parents. The newest word on a hand-in decides, so a taken commit above an answer means it is not answered yet (LAND-105).
+    pub fn answers_below(&self, hand_ins: &[CommitId]) -> Result<HashMap<CommitId, Said>, String> {
+        let mut found = HashMap::new();
         let name = self.answer_ref();
-        if !self.ids(std::slice::from_ref(&name))?.contains_key(&name) {
-            return Ok(None);
+        if hand_ins.is_empty() || !self.ids(std::slice::from_ref(&name))?.contains_key(&name) {
+            return Ok(found);
         }
         self.fetch(&name)?;
-        let mut args = vec![
-            "log".to_string(),
-            "--format=%P%x00%s%x00%b%x1e".to_string(),
-            name,
-        ];
+        let mut args = vec!["log".to_string(), "--format=%H%x00%P%x00%s".to_string(), name];
         // The shared branch holds none of the answers, so its history is left out of the walk.
         let shared = self.shared_ref();
         if git(&self.mirror, &["rev-parse", "-q", "--verify", &shared]).is_ok() {
             args.extend(["--not".to_string(), shared]);
         }
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let listed = text(git(&self.mirror, &args))
-            .map_err(|e| format!("The answers on the remote could not be read ({e}); ask again."))?;
-        for one in listed.split('\x1e') {
-            let mut parts = one.trim_start_matches('\n').splitn(3, '\0');
-            let (parents, subject, body) = (
+        let unread = |e| format!("The answers on the remote could not be read ({e}); ask again.");
+        let listed = text(git(&self.mirror, &args)).map_err(unread)?;
+        let mut seen = HashSet::new();
+        for line in listed.lines() {
+            let mut parts = line.splitn(3, '\0');
+            let (id, parents, subject) = (
                 parts.next().unwrap_or_default(),
                 parts.next().unwrap_or_default(),
                 parts.next().unwrap_or_default(),
             );
-            if subject == ANSWER && parents.split(' ').next() == Some(hand_in.0.as_str()) {
-                return serde_json::from_str(body).map(Some).map_err(|_| {
-                    "The server's answer came in a form this helper cannot read; check that the helper and the server are the same version of Landfall.".to_string()
-                });
+            let hand_in = CommitId(parents.split(' ').next().unwrap_or_default().to_string());
+            if (subject != ANSWER && subject != TAKEN)
+                || !hand_ins.contains(&hand_in)
+                || !seen.insert(hand_in.clone())
+                || subject != ANSWER
+            {
+                continue;
             }
+            let body = text(git(&self.mirror, &["log", "-1", "--format=%b", id])).map_err(unread)?;
+            let said = serde_json::from_str(&body).map_err(|_| {
+                "The server's answer came in a form this helper cannot read; check that the helper and the server are the same version of Landfall.".to_string()
+            })?;
+            found.insert(hand_in, said);
         }
-        Ok(None)
+        Ok(found)
     }
 
+    /// The server's answer to `hand_in`, asked for until `wait` runs out, or
+    /// `None` when none came. A taken commit for `hand_in` is answered at once
+    /// as `Told::Combining`, since the server has the work and a merge agent is combining it.
     pub fn answer_to(&self, hand_in: &CommitId, wait: Duration) -> Result<Option<Said>, String> {
         let name = self.answer_ref();
         let deadline = Instant::now() + wait;
@@ -469,8 +475,9 @@ impl Remote {
                         "The server's answer came in a form this helper cannot read; check that the helper and the server are the same version of Landfall.".to_string()
                     });
                 }
-                // The server has the work and a merge agent is combining it, or the branch's earlier work, so nothing more is awaited.
-                if parents == hand_in.0 && subject == TAKEN {
+                // The server has the work and a merge agent is combining it, or the branch's earlier work, so nothing more is awaited;
+                // work being landed again after someone else's push gets its answer soon, so that one is waited for.
+                if parents == hand_in.0 && subject == TAKEN && body.trim() != AGAIN {
                     return Ok(Some(Said {
                         answer: if body.trim() == QUEUED {
                             Told::Queued
@@ -648,8 +655,9 @@ struct Work {
     reds: Option<(String, Vec<RedTold>)>,
     /// Whether the last hand-in was pushed and its answer is not read yet.
     awaiting: bool,
-    /// What became of each hand-in a merge agent took, by the work it carried, and whether state told it; a told one goes at the next hand-in.
-    merge: Vec<(CommitId, Merge, bool)>,
+    /// What became of each hand-in a merge agent took, by the work it carried and the hand-in, and whether state told it; a told one
+    /// goes at the next hand-in, and an untold one stays in the note on disk, so a helper started again reads it again.
+    merge: Vec<(CommitId, CommitId, Merge, bool)>,
     /// The folder's head and the hand-in, for each hand-in the server took to land later, oldest first, until its final answer is read;
     /// kept apart from `handed`, since claim and red clear that, and noted on disk, since a helper started again must still read it (LAND-105).
     taken: Vec<(CommitId, CommitId)>,
@@ -1022,7 +1030,7 @@ impl OnBranch {
                     work.handed = Some((head.clone(), hand_in.clone()));
                     work.awaiting = true;
                     // What state told of work a merge agent took goes, and what it has not told yet stays.
-                    work.merge.retain(|(_, _, told)| !told);
+                    work.merge.retain(|(_, _, _, told)| !told);
                 }
                 tell(Step::HandedIn);
                 hand_in
@@ -1052,7 +1060,7 @@ impl OnBranch {
             if !work.taken.iter().any(|(_, taken)| *taken == hand_in) {
                 work.taken.push((head, hand_in));
             }
-            write_taken(&taken_at(&self.local.given_at), &work.taken);
+            self.note_taken(&work);
             drop(work);
             self.put_away();
             return said.answer;
@@ -1340,8 +1348,10 @@ impl OnBranch {
     /// Reads the final answer to each hand-in the server took to land later, so the work and its merge lines say how it ended.
     fn settle_taken(&self) -> Result<(), String> {
         let taken = lock(&self.work).taken.clone();
+        let hand_ins: Vec<CommitId> = taken.iter().map(|(_, hand_in)| hand_in.clone()).collect();
+        let mut answers = self.remote.answers_below(&hand_ins)?;
         for (head, hand_in) in taken {
-            let Some(said) = self.remote.answer_below(&hand_in)? else {
+            let Some(said) = answers.remove(&hand_in) else {
                 continue;
             };
             let merge = match said.answer {
@@ -1364,10 +1374,22 @@ impl OnBranch {
             };
             let mut work = lock(&self.work);
             work.taken.retain(|(_, taken)| *taken != hand_in);
-            work.merge.push((head, merge, false));
-            write_taken(&taken_at(&self.local.given_at), &work.taken);
+            work.merge.push((head, hand_in, merge, false));
+            self.note_taken(&work);
         }
         Ok(())
+    }
+
+    /// Notes on disk every hand-in the server took whose end the agent has not been told, so a helper started again reads it again.
+    fn note_taken(&self, work: &Work) {
+        let mut kept = work.taken.clone();
+        kept.extend(
+            work.merge
+                .iter()
+                .filter(|(_, _, _, told)| !told)
+                .map(|(head, hand_in, _, _)| (head.clone(), hand_in.clone())),
+        );
+        write_taken(&taken_at(&self.local.given_at), &kept);
     }
 
     fn state(&self) -> Result<Told, String> {
@@ -1381,16 +1403,17 @@ impl OnBranch {
             let mut merge: Vec<(String, Merge)> = work
                 .merge
                 .iter()
-                .map(|(head, merge, _)| (head.0.clone(), merge.clone()))
+                .map(|(head, _, merge, _)| (head.0.clone(), merge.clone()))
                 .collect();
             merge.extend(
                 work.taken
                     .iter()
                     .map(|(head, _)| (head.0.clone(), Merge::Combining)),
             );
-            for (_, _, told) in &mut work.merge {
+            for (_, _, _, told) in &mut work.merge {
                 *told = true;
             }
+            self.note_taken(&work);
             // A hand-in whose answer is not read yet is still in flight, whether or not done still waits.
             (
                 work.started.clone(),

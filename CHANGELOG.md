@@ -16,7 +16,10 @@ cover the Rust packages that Landfall is built from.
   why, and the work stays on the agent's branch. A server restarted during
   the merge, or started in another clone, lands it too. Work handed in while
   a merge agent still lands the earlier work is told at once that it is
-  waiting, instead of `done` waiting 2 minutes for no answer.
+  waiting, instead of `done` waiting 2 minutes for no answer. Update Landfall
+  wherever agents run along with the server: a helper older than this one
+  does not read the answers on a branch after a merge agent has taken work
+  from it.
 
 - A server that is stopped while a merge agent works no longer leaves a full
   copy of the repository in the temporary folder for good. The next server

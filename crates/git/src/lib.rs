@@ -171,18 +171,7 @@ impl GitWork for Git {
 
     fn holds(&self, newer: &CommitId, older: &CommitId) -> Result<bool, Fault> {
         let repo = self.repo();
-        let older = id(&repo, older)?;
-        // A rev walk starts from `newer` and yields it first, so a commit holds itself.
-        for found in repo
-            .rev_walk([id(&repo, newer)?])
-            .all()
-            .map_err(fault("walk the history"))?
-        {
-            if found.map_err(fault("walk the history"))?.id == older {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        within(&repo, id(&repo, newer)?, id(&repo, older)?)
     }
 
     fn content(&self, at: &CommitId, path: &str) -> Result<Option<String>, Fault> {
@@ -376,23 +365,53 @@ impl GitWork for Git {
                 parents,
             )
             .map_err(fault("write the note"))?;
-        let expected = match previous {
-            Some(previous) => PreviousValue::MustExistAndMatch(Target::Object(previous)),
-            None => PreviousValue::MustNotExist,
+        move_notes(&repo, previous, commit.id)
+    }
+
+    fn take_notes(&self, theirs: &CommitId) -> Result<(), Fault> {
+        // Under one hold, as a note is written, so a note written meanwhile is not lost.
+        let repo = self.repo();
+        let theirs = id(&repo, theirs)?;
+        let Some(ours) = notes_tip(&repo)? else {
+            return move_notes(&repo, None, theirs);
         };
-        let name: gix::refs::FullName = NOTES.try_into().map_err(fault("read the notes name"))?;
-        let edit = RefEdit {
-            change: Change::Update {
-                log: LogChange::default(),
-                expected,
-                new: Target::Object(commit.id),
-            },
-            name,
-            deref: false,
+        if within(&repo, ours, theirs)? {
+            return Ok(());
+        }
+        if within(&repo, theirs, ours)? {
+            return move_notes(&repo, Some(ours), theirs);
+        }
+        let tree_of = |commit: ObjectId| {
+            repo.find_commit(commit)
+                .and_then(|commit| commit.tree())
+                .map_err(fault("read the notes"))
         };
-        let edited = repo.edit_references_as([edit], Some(landfall));
-        edited.map_err(fault("write the note"))?;
-        Ok(())
+        let mut editor = tree_of(ours)?.edit().map_err(fault("merge the notes"))?;
+        let own = tree_of(ours)?;
+        for entry in tree_of(theirs)?.iter() {
+            let entry = entry.map_err(fault("read the notes"))?;
+            let name = entry.filename().to_string();
+            // Where both have a note on one commit, the server's own is the newer.
+            if entry.mode().is_blob() && own.find_entry(name.as_str()).is_none() {
+                editor
+                    .upsert(name, gix::object::tree::EntryKind::Blob, entry.oid())
+                    .map_err(fault("merge the notes"))?;
+            }
+        }
+        let tree = editor.write().map_err(fault("merge the notes"))?.detach();
+        let mut time = gix::date::parse::TimeBuf::default();
+        let landfall = landfall();
+        let landfall = landfall.to_ref(&mut time);
+        let commit = repo
+            .new_commit_as(
+                landfall,
+                landfall,
+                "Notes merged by Landfall\n",
+                tree,
+                [ours, theirs],
+            )
+            .map_err(fault("merge the notes"))?;
+        move_notes(&repo, Some(ours), commit.id)
     }
 
     fn notes(&self) -> Result<Option<CommitId>, Fault> {
@@ -443,6 +462,49 @@ impl GitWork for Git {
         }
         Ok(noted)
     }
+}
+
+/// Whether `newer` holds `older`, reached through any parent.
+fn within(repo: &gix::Repository, newer: ObjectId, older: ObjectId) -> Result<bool, Fault> {
+    // A rev walk starts from `newer` and yields it first, so a commit holds itself.
+    for found in repo
+        .rev_walk([newer])
+        .all()
+        .map_err(fault("walk the history"))?
+    {
+        if found.map_err(fault("walk the history"))?.id == older {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Moves Landfall's notes ref from `previous` to `new`, only if it still points at `previous`.
+fn move_notes(
+    repo: &gix::Repository,
+    previous: Option<ObjectId>,
+    new: ObjectId,
+) -> Result<(), Fault> {
+    let expected = match previous {
+        Some(previous) => PreviousValue::MustExistAndMatch(Target::Object(previous)),
+        None => PreviousValue::MustNotExist,
+    };
+    let name: gix::refs::FullName = NOTES.try_into().map_err(fault("read the notes name"))?;
+    let edit = RefEdit {
+        change: Change::Update {
+            log: LogChange::default(),
+            expected,
+            new: Target::Object(new),
+        },
+        name,
+        deref: false,
+    };
+    let mut time = gix::date::parse::TimeBuf::default();
+    let landfall = landfall();
+    let landfall = landfall.to_ref(&mut time);
+    repo.edit_references_as([edit], Some(landfall))
+        .map_err(fault("write the note"))?;
+    Ok(())
 }
 
 /// The commit Landfall's notes ref points to, read by one name so every call finds the same newest notes.

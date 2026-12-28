@@ -268,6 +268,8 @@ pub(crate) fn run_setup(
             }
         }
     };
+    // A setup may leave nothing running (the setup agent is told so, and the server starts no service), so what it left is ended now rather than piling up with each copy.
+    runners::stop_group(&mut child);
     let printed = runners::end_of(&printed_file).unwrap_or_default();
     let _ = std::fs::remove_file(&printed_file);
     let env = std::fs::read(&env_file);

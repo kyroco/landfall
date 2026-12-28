@@ -80,11 +80,15 @@ fn the_core_is_built_only_from_its_own_files() {
                     continue;
                 };
                 let file = workspace.join(file.replace("\\ ", " "));
+                // Clippy lists the manifests it reads its lint settings from; what a manifest pulls in is the test above's to find.
+                if file.file_name().is_some_and(|name| name == "Cargo.toml") {
+                    continue;
+                }
                 // A file listed by an older build and since deleted is no longer part of the core.
-                if let Ok(real) = file.canonicalize() {
-                    if !real.starts_with(&own) {
-                        outside.push(real.display().to_string());
-                    }
+                if let Ok(real) = file.canonicalize()
+                    && !real.starts_with(&own)
+                {
+                    outside.push(real.display().to_string());
                 }
             }
         }

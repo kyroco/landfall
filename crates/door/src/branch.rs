@@ -368,7 +368,7 @@ impl Remote {
         let deadline = Instant::now() + wait;
         let mut read = None;
         loop {
-            if let Some(id) = self.ids(&[name.clone()])?.remove(&name)
+            if let Some(id) = self.ids(std::slice::from_ref(&name))?.remove(&name)
                 && read.as_ref() != Some(&id)
             {
                 self.fetch(&name)?;
@@ -836,11 +836,11 @@ impl OnBranch {
             )
         };
         match (fetched, &work.results) {
-            (None, Some((_, store))) => return Ok(store.clone()),
+            (None, Some((_, store))) => Ok(store.clone()),
             (None, None) => {
                 let store = self.fresh_file(None).map_err(could_not)?;
                 work.results = Some((String::new(), store.clone()));
-                return Ok(store);
+                Ok(store)
             }
             (Some((id, bytes)), _) => {
                 // The old file is let go before it is replaced.

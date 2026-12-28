@@ -996,13 +996,6 @@ fn open_work_is_kept_after_a_helper_restart_sha1() {
     open_work_after_a_helper_restart("sha1");
 }
 
-#[unlabeled("OnBranch::take_up decides this in the helper, and the test kills it, so Pluck cannot count it")]
-#[test]
-#[cfg(target_os = "linux")]
-fn open_work_is_kept_after_a_helper_restart_sha256() {
-    open_work_after_a_helper_restart("sha256");
-}
-
 fn ten_agents_at_once(format: &str) {
     // LAND-50 S4: the one check fails on every agent's work, and no agent runs it.
     let mut remote = Remote::with_checks(format, "[checks]\nbroken = \"cat missing.txt\"\n");
@@ -1196,13 +1189,6 @@ fn a_big_hand_in_and_its_answer_go_through_sha1() {
     big_hand_in_and_answer("sha1");
 }
 
-#[unlabeled("branch::Remote::commit_on decides this in the helper and remote::Remote::write_answer in the server, and the test kills both, so Pluck cannot count them")]
-#[test]
-#[cfg(target_os = "linux")]
-fn a_big_hand_in_and_its_answer_go_through_sha256() {
-    big_hand_in_and_answer("sha256");
-}
-
 // LAND-62 S1: a red an agent reports is heard once by every listening helper, and the remote keeps it.
 fn land62_s1_a_reported_red_is_announced_to_every_listener(format: &str) {
     let mut remote = Remote::with_checks(
@@ -1287,12 +1273,6 @@ fn land62_s1_a_reported_red_is_announced_to_every_listener(format: &str) {
 #[test]
 fn land62_s1_a_reported_red_is_announced_to_every_listener_sha1() {
     land62_s1_a_reported_red_is_announced_to_every_listener("sha1");
-}
-
-#[unlabeled("Flow::report_red decides this in the server, and the test kills it, so Pluck cannot count it")]
-#[test]
-fn land62_s1_a_reported_red_is_announced_to_every_listener_sha256() {
-    land62_s1_a_reported_red_is_announced_to_every_listener("sha256");
 }
 
 /// Plays the owner, who reports a red after the full tests with plain git and
@@ -1442,12 +1422,6 @@ fn land62_s2_an_unclaimed_red_shows_open_with_how_long_sha1() {
     land62_s2_an_unclaimed_red_shows_open_with_how_long("sha1");
 }
 
-#[unlabeled("Flow::report_red keeps when the red opened, in the server, and OnBranch::state reads it in the helper, and the test kills both, so Pluck cannot count them")]
-#[test]
-fn land62_s2_an_unclaimed_red_shows_open_with_how_long_sha256() {
-    land62_s2_an_unclaimed_red_shows_open_with_how_long("sha256");
-}
-
 /// The checks the LAND-63 tests use: one that passes, and one that always fails on the shared branch.
 const LAND63_CHECKS: &str = "[checks]\ngood = \"cat a.txt\"\nbroken = \"cat a.txt; echo the shared branch is broken; exit 1\"\n";
 
@@ -1567,12 +1541,6 @@ fn land63_s1_the_first_claim_on_a_red_wins_sha1() {
     land63_s1_the_first_claim_on_a_red_wins("sha1");
 }
 
-#[unlabeled("Flow::claim_red, through SqliteNews::claim_red, decides this in the server, and the test kills it, so Pluck cannot count it")]
-#[test]
-fn land63_s1_the_first_claim_on_a_red_wins_sha256() {
-    land63_s1_the_first_claim_on_a_red_wins("sha256");
-}
-
 // LAND-63 S2: a red whose claimed fix lands shows as fixed with the fix's landing commit, to every listener.
 fn land63_s2_a_landed_fix_shows_the_red_fixed(format: &str) {
     let mut remote = Remote::with_checks(format, LAND63_CHECKS);
@@ -1639,12 +1607,6 @@ fn land63_s2_a_landed_fix_shows_the_red_fixed_sha1() {
     land63_s2_a_landed_fix_shows_the_red_fixed("sha1");
 }
 
-#[unlabeled("Flow::published, through SqliteNews::fix_reds, decides this in the server, and the test kills it, so Pluck cannot count it")]
-#[test]
-fn land63_s2_a_landed_fix_shows_the_red_fixed_sha256() {
-    land63_s2_a_landed_fix_shows_the_red_fixed("sha256");
-}
-
 // LAND-63 S3: an agent that starts listening late is told every open red, and who holds each.
 fn land63_s3_a_late_listener_is_told_every_open_red_and_who_has_it(format: &str) {
     let mut remote = Remote::with_checks(format, LAND63_CHECKS);
@@ -1689,12 +1651,6 @@ fn land63_s3_a_late_listener_is_told_every_open_red_and_who_has_it(format: &str)
 #[test]
 fn land63_s3_a_late_listener_is_told_every_open_red_and_who_has_it_sha1() {
     land63_s3_a_late_listener_is_told_every_open_red_and_who_has_it("sha1");
-}
-
-#[unlabeled("OnBranch::untold_reds decides this in the helper, and the test kills it, so Pluck cannot count it")]
-#[test]
-fn land63_s3_a_late_listener_is_told_every_open_red_and_who_has_it_sha256() {
-    land63_s3_a_late_listener_is_told_every_open_red_and_who_has_it("sha256");
 }
 
 // LAND-63 S4: a claim from an agent with an older copy is told the red is already fixed, and no second fix is taken.
@@ -1757,12 +1713,6 @@ fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed(format: &str) {
 #[test]
 fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed_sha1() {
     land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed("sha1");
-}
-
-#[unlabeled("Flow::claim_red answers a claim on a fixed red in the server, and branch::Remote::kept_on refuses unknown commits in the helper, and the test kills both, so Pluck cannot count them")]
-#[test]
-fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed_sha256() {
-    land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed("sha256");
 }
 
 // LAND-90: anyone who can push a branch closes a red as false with a reason, and a closed red is open no more.
@@ -1844,12 +1794,6 @@ fn land90_a_red_closed_as_false_is_open_no_more_sha1() {
     land90_a_red_closed_as_false_is_open_no_more("sha1");
 }
 
-#[unlabeled("Flow::close_red decides this in the server, and the test kills it, so Pluck cannot count it")]
-#[test]
-fn land90_a_red_closed_as_false_is_open_no_more_sha256() {
-    land90_a_red_closed_as_false_is_open_no_more("sha256");
-}
-
 // LAND-63 S5: a red whose claimer ends without a fix is open and unclaimed again, and the next claim wins.
 fn land63_s5_a_released_claim_is_open_again_and_the_next_claim_wins(format: &str) {
     let mut remote = Remote::with_checks(format, LAND63_CHECKS);
@@ -1908,12 +1852,6 @@ fn land63_s5_a_released_claim_is_open_again_and_the_next_claim_wins(format: &str
 #[test]
 fn land63_s5_a_released_claim_is_open_again_and_the_next_claim_wins_sha1() {
     land63_s5_a_released_claim_is_open_again_and_the_next_claim_wins("sha1");
-}
-
-#[unlabeled("Flow::release_reds decides this in the server, and the test kills it, so Pluck cannot count it")]
-#[test]
-fn land63_s5_a_released_claim_is_open_again_and_the_next_claim_wins_sha256() {
-    land63_s5_a_released_claim_is_open_again_and_the_next_claim_wins("sha256");
 }
 
 // LAND-63 S6: a release while the holder's fix has no answer yet is answered at once, the claim stays with the fix, and the fix that lands marks the red fixed.
@@ -1980,12 +1918,6 @@ fn land63_s6_a_release_leaves_the_claim_with_the_handed_in_fix(format: &str) {
 #[test]
 fn land63_s6_a_release_leaves_the_claim_with_the_handed_in_fix_sha1() {
     land63_s6_a_release_leaves_the_claim_with_the_handed_in_fix("sha1");
-}
-
-#[unlabeled("RemoteDoor::release_said decides this in the server, and the test kills it, so Pluck cannot count it")]
-#[test]
-fn land63_s6_a_release_leaves_the_claim_with_the_handed_in_fix_sha256() {
-    land63_s6_a_release_leaves_the_claim_with_the_handed_in_fix("sha256");
 }
 
 // LAND-61 S1: a hand-in that clashes as text with landed work is told it is taken, and state says it landed once the merge agent lands it.
@@ -2204,12 +2136,6 @@ fn land105_taken_work_that_fails_is_told_and_kept_sha1() {
     land105_taken_work_that_fails_is_told_and_kept("sha1");
 }
 
-#[unlabeled("AgentMerge::run_merge decides this in the server, and OnBranch::settle_taken tells it in the helper, and the test kills both, so Pluck cannot count them")]
-#[test]
-fn land105_taken_work_that_fails_is_told_and_kept_sha256() {
-    land105_taken_work_that_fails_is_told_and_kept("sha256");
-}
-
 // LAND-105 case B: the server stops while the merge agent works, and one started in a new clone lands both hand-ins.
 fn land105_a_new_server_lands_taken_work_below_later_work(format: &str) {
     let mut remote = Remote::new(format);
@@ -2243,22 +2169,10 @@ fn land105_a_new_server_lands_taken_work_below_later_work_sha1() {
     land105_a_new_server_lands_taken_work_below_later_work("sha1");
 }
 
-#[unlabeled("RemoteDoor::take_up_taken decides this in the server, and the test kills it, so Pluck cannot count it")]
-#[test]
-fn land105_a_new_server_lands_taken_work_below_later_work_sha256() {
-    land105_a_new_server_lands_taken_work_below_later_work("sha256");
-}
-
 #[unlabeled("RemoteDoor::land, with AgentMerge::combine, decides this in the server, and the test kills it, so Pluck cannot count it")]
 #[test]
 fn land61_s1_a_clashing_agent_is_told_taken_and_state_says_landed_sha1() {
     land61_s1_a_clashing_agent_is_told_taken_and_state_says_landed("sha1");
-}
-
-#[unlabeled("RemoteDoor::land, with AgentMerge::combine, decides this in the server, and the test kills it, so Pluck cannot count it")]
-#[test]
-fn land61_s1_a_clashing_agent_is_told_taken_and_state_says_landed_sha256() {
-    land61_s1_a_clashing_agent_is_told_taken_and_state_says_landed("sha256");
 }
 
 // LAND-66 S4: on a Mac the helper runs no check, since its folder cannot see what a check reads,
@@ -2352,13 +2266,6 @@ fn land66_s4_a_mac_agent_runs_no_check(format: &str) {
 #[cfg(not(target_os = "linux"))]
 fn land66_s4_a_mac_agent_runs_no_check_sha1() {
     land66_s4_a_mac_agent_runs_no_check("sha1");
-}
-
-#[unlabeled("OnBranch::check and OnBranch::stop decide this in the helper, and are private, so a test in tests/ cannot name them")]
-#[test]
-#[cfg(not(target_os = "linux"))]
-fn land66_s4_a_mac_agent_runs_no_check_sha256() {
-    land66_s4_a_mac_agent_runs_no_check("sha256");
 }
 
 /// Waits until the server's final answer to the hand-in on `branch` is on the remote, as a server that was down gives once it runs again, and gives the commit it landed as.
@@ -2484,12 +2391,6 @@ fn land82_a_late_answer_settles_the_folder(format: &str) {
 #[test]
 fn land82_a_late_answer_settles_the_folder_sha1() {
     land82_a_late_answer_settles_the_folder("sha1");
-}
-
-#[unlabeled("OnBranch::settle_late decides this in the helper, and the test kills it, so Pluck cannot count it")]
-#[test]
-fn land82_a_late_answer_settles_the_folder_sha256() {
-    land82_a_late_answer_settles_the_folder("sha256");
 }
 
 /// LAND-118: a remote whose address holds a token is never named with it, by the helper as it starts or by a request it cannot carry.

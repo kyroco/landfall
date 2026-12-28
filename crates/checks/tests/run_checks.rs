@@ -3,6 +3,7 @@
 #![cfg(target_os = "linux")]
 
 use std::fs;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -66,12 +67,15 @@ struct Setup {
 impl Setup {
     fn new(format: &str) -> Self {
         Setup::with(format, |source, note| {
+            // The good check leaves a program waiting on this pipe, which would read b.txt once let go.
+            let made = Command::new("mkfifo").arg(format!("{note}.left")).status();
+            assert!(made.unwrap().success());
             fs::create_dir_all(source.join("tests")).unwrap();
             fs::write(
                 source.join("landfall.toml"),
                 format!(
                     "[checks]\n\
-                     good = \"echo good >> {note}; sleep infinity & cat a.txt; cat fixed 2>/dev/null || true\"\n\
+                     good = \"echo good >> {note}; (cat {note}.left > /dev/null; cat b.txt) & cat a.txt; cat fixed 2>/dev/null || true\"\n\
                      bad = \"echo bad >> {note}; cat fixed 2>/dev/null || {{ echo broken; exit 1; }}\"\n\
                      \n\
                      [checks_from]\n\
@@ -216,6 +220,12 @@ fn runs_listed_checks_and_answers_from_what_is_kept(setup: &Setup) {
         setup.run(&ada, "good"),
         answer("good", true, false, "first\n")
     );
+    // That program was stopped, so it cannot read b.txt after its result was kept: its pipe has no reader left.
+    let left = fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(setup.runs.with_extension("left"));
+    assert_eq!(left.unwrap_err().raw_os_error(), Some(libc::ENXIO));
     assert_eq!(
         setup.run(&ada, "bad"),
         answer("bad", false, false, &broken())

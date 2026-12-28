@@ -1634,10 +1634,27 @@ fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed(format: &str) {
     let landing = git(&remote.origin, &["rev-parse", "main"]);
     assert!(done.text.contains(&landing), "{}", done.text);
 
+    // Bo has pushed work in progress to its own branch, as a cloud agent does (LAND-107).
+    commit(&bo.clone, "draft.txt", "work in progress\n");
+    git(&bo.clone, &["push", "-q", "origin", "claude/bo"]);
+    let draft = git(&bo.clone, &["rev-parse", "HEAD"]);
+
     // Bo claims red 1 from its older copy, after the fix has landed.
     let late = bo.ask_with("claim", "1");
     assert_eq!(late.code, 1, "{}", late.text);
     assert!(late.text.contains(&landing), "{}", late.text);
+    // The claim went onto Bo's branch and kept the work it held.
+    assert_eq!(
+        git(
+            &remote.origin,
+            &["log", "-1", "--format=%s", "claude/bo"]
+        ),
+        "landfall: claim"
+    );
+    git(
+        &remote.origin,
+        &["merge-base", "--is-ancestor", &draft, "claude/bo"],
+    );
 
     // No second fix is taken: the red keeps Ada's claim and her fix, and main has not moved.
     let kept = kept_reds(&remote);

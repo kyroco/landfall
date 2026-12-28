@@ -1246,6 +1246,35 @@ fn began(id: u32) -> String {
         .unwrap_or_default()
 }
 
+/// Every program the one with process id `id` started, and those they started in turn, as `ps` lists them now.
+fn started_by(id: u32) -> Vec<u32> {
+    let listed = Command::new("ps")
+        .args(["-A", "-o", "pid=", "-o", "ppid="])
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+        .unwrap_or_default();
+    let pairs: Vec<(u32, u32)> = listed
+        .lines()
+        .filter_map(|line| {
+            let mut ids = line.split_whitespace().map(str::parse::<u32>);
+            Some((ids.next()?.ok()?, ids.next()?.ok()?))
+        })
+        .collect();
+    let mut found = vec![id];
+    let mut at = 0;
+    while at < found.len() {
+        let parent = found[at];
+        found.extend(
+            pairs
+                .iter()
+                .filter(|(_, of)| *of == parent)
+                .map(|(child, _)| *child),
+        );
+        at += 1;
+    }
+    found.split_off(1)
+}
+
 /// Ends each command a stopped server left running, and takes away the folder it ran in, and each folder it left in use, which it may have left half written. `store` is the merge part's git folder.
 pub fn end_left_running(store: &Path) {
     let left = std::fs::read_dir(running(store));
@@ -1256,9 +1285,12 @@ pub fn end_left_running(store: &Path) {
         if let Some((folder, start)) = said.split_once('\n') {
             // Another program can have the same id by now, so only one that began at the same moment is ended.
             if let Some(id) = id.filter(|id| !start.is_empty() && began(*id) == start) {
+                // A command of the runners leads a group, and an agent is in the group of the server that is gone, so what the agent started is found by its parents, before any of it ends.
+                let mut ids = vec![format!("-{id}"), id.to_string()];
+                ids.extend(started_by(id).iter().map(u32::to_string));
                 let _ = Command::new("kill")
-                    // A command of the runners leads a group, and an agent is in the group of the server that is gone.
-                    .args(["-KILL", "--", &format!("-{id}"), &id.to_string()])
+                    .args(["-KILL", "--"])
+                    .args(&ids)
                     .stderr(Stdio::null())
                     .status();
             }

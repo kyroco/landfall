@@ -2434,6 +2434,8 @@ fn an_old_setup_is_taken_away(format: &str) {
     }
 
     // LAND-43 S4: start --stay-up hands the server to launchctl, to run start for this clone at each login, and stop takes it back.
+    // Only one server runs for a repository, so the one in the terminal is stopped first.
+    remote.stop();
     let owner = |args: &[&str]| {
         let out = Command::new(SERVER)
             .args(args)
@@ -3066,6 +3068,15 @@ fn the_background_server_signs_in_as_the_terminal_does(format: &str) {
     fs::write(&key, KEY).unwrap();
     // The server keeps the key's real path, which differs where a folder above it is a link, as /tmp is on a Mac.
     let key = fs::canonicalize(&key).unwrap().display().to_string();
+    // The background server from before still runs, trying to reach the remote, and only one may run, so it is stopped first.
+    let stopped = Command::new(SERVER)
+        .arg("stop")
+        .current_dir(&remote.server)
+        .env("HOME", &home)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert!(stopped.status.success());
     let out = stay_up(
         Some(SSH_AGENT),
         &["--agent-limit", "20m", "--ssh-key", key.as_str()],
@@ -3438,4 +3449,70 @@ fn the_server_pushes_with_a_key_of_its_own_sha1() {
 #[test]
 fn the_server_pushes_with_a_key_of_its_own_sha256() {
     the_server_pushes_with_a_key_of_its_own("sha256");
+}
+
+#[test]
+fn a_second_server_for_one_repository_is_refused_and_told_how_to_stop_the_first() {
+    let mut remote = Remote::new("sha1");
+    let log = remote.place.join("server.log");
+    let home = remote.place.join("home");
+    let serving = || {
+        fs::read_to_string(&log)
+            .unwrap_or_default()
+            .contains("Landfall is taking work in")
+            .then_some(())
+    };
+    // A worktree of the clone is the same repository, so a server started there is refused too.
+    let worktree = remote.place.join("worktree");
+    git(
+        &remote.server,
+        &["worktree", "add", "-q", worktree.to_str().unwrap()],
+    );
+    let second = |folder: &Path| {
+        Command::new(SERVER)
+            .arg("start")
+            .current_dir(folder)
+            .env("HOME", &home)
+            .output()
+            .unwrap()
+    };
+    let folder = fs::canonicalize(&remote.server).unwrap();
+
+    // The first server was started by the launch agent, so the way to stop it is landfall-server stop for its clone.
+    remote.launch(&[], &["--in-background"]);
+    polled(&log, "served", serving);
+    let pid = remote.serving.as_ref().unwrap().id();
+    for at in [&remote.server, &worktree] {
+        let out = second(at);
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{said}");
+        assert!(said.contains("already running"), "{said}");
+        assert!(said.contains(&format!("process {pid}")), "{said}");
+        assert!(
+            said.contains(&format!("landfall-server stop --repo {}", folder.display())),
+            "{said}"
+        );
+    }
+
+    // Started in a terminal, it is stopped there or by its process number.
+    remote.stop();
+    fs::remove_file(&log).unwrap();
+    remote.start();
+    polled(&log, "served", serving);
+    let pid = remote.serving.as_ref().unwrap().id();
+    let said = String::from_utf8_lossy(&second(&worktree).stderr).into_owned();
+    assert!(
+        said.contains(&format!("Ctrl-C in the terminal it runs in, or kill {pid}")),
+        "{said}"
+    );
+
+    // Once the first has stopped, however it stopped, a new one starts and work lands on it.
+    remote.stop();
+    remote.start();
+    let one = remote.agent("claude/after-the-first");
+    change(&one, "b.txt", "new\n");
+    landed(remote.answer(
+        "claude/after-the-first",
+        &hand_in(&one, "claude/after-the-first", vec![]),
+    ));
 }

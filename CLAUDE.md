@@ -36,13 +36,16 @@ neither. Install the command once with `cargo install cargo-pluck`.
 Before you write a test for a function:
 
 1. Run `cargo pluck tests module::function` to list the tests that check it.
-2. If none are labeled, run `cargo pluck callers module::function`, read the
+2. Pluck lists no test of a function the server or a helper runs (step 6).
+   For one of those, search the tests' reasons for its name, such as
+   `grep -rn 'Flow::claim_red' crates/*/tests`, and read what you find.
+3. If none are labeled, run `cargo pluck callers module::function`, read the
    tests it lists, and label the ones that are there to check the function.
-3. Write a new test only for behavior that none of them covers, and label it.
+4. Write a new test only for behavior that none of them covers, and label it.
    Change an existing test before you add one.
-4. Name the function that makes the decision, not one that only passes its
+5. Name the function that makes the decision, not one that only passes its
    input along.
-5. The tests kill the server and the helpers, so Pluck cannot count what they
+6. The tests kill the server and the helpers, so Pluck cannot count what they
    run. When one of them decides what the test checks, write
    `#[unlabeled("<function> decides this in the server, and the test kills it, so Pluck cannot count it")]`.
-6. Run `cargo pluck` on the tests you labeled.
+7. Run `cargo pluck` on the tests you labeled.

@@ -67,7 +67,8 @@ function, and not a function of the `landfall` or `landfall-server` programs.
    `landfall.toml` runs it in `[after_landing]`'s `run`, before the tests of
    the crates in doubt, so a landing that changes only text builds nothing for
    it. A refusal is a red on the crate, and what it printed names the test and
-   why. The server's machine needs `cargo install cargo-pluck` once.
+   why. Only a refusal fails the run: a crate with no tests, which Pluck
+   answers with another exit code, goes on to its tests as before. The server's machine needs `cargo install cargo-pluck` once.
 5. `the_core_depends_on_no_other_crate` asks `cargo tree` for the core's
    normal and build dependencies, and no longer for what only its tests use.
 6. `CLAUDE.md` gives the steps to follow before writing a test, and

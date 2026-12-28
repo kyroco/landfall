@@ -2653,7 +2653,8 @@ impl Remote {
     /// While a file `push-down` sits there too, it lets no push through, as a
     /// network that drops, and notes each one in `push-failed`.
     /// While a file `stall` sits there, a look or fetch connects and never
-    /// answers, noting its process in `stalled`; while `slow-look` does, a
+    /// answers, noting its process in `stalled`, and while `stall-later` does,
+    /// every look after the first does the same; while `slow-look` does, a
     /// look or fetch waits 5 seconds first; while `slow-fetch` does, a fetch
     /// sends its pack 2 KB a second; while `slow-push` does, a push waits 12
     /// seconds first; and while `stall-push` does, a push connects and never
@@ -2692,9 +2693,13 @@ impl Remote {
                  case \"$last\" in\n\
                  git-upload-pack*)\n\
                  \x20 # A fetch asks for the same program as a look, and may run far longer before it is ended, so only a look is stalled.\n\
-                 \x20 if [ -e '{stall}' ] && ps -o args= -p $PPID | grep -q ls-remote; then\n\
-                 \x20   echo $$ >> '{stalled}'\n\
-                 \x20   exec sleep 600\n\
+                 \x20 if ps -o args= -p $PPID | grep -q ls-remote; then\n\
+                 \x20   if [ -e '{stall_later}' ] && [ ! -e '{looked}' ]; then\n\
+                 \x20     : > '{looked}'\n\
+                 \x20   elif [ -e '{stall}' ] || [ -e '{stall_later}' ]; then\n\
+                 \x20     echo $$ >> '{stalled}'\n\
+                 \x20     exec sleep 600\n\
+                 \x20   fi\n\
                  \x20 fi\n\
                  \x20 [ -e '{slow_look}' ] && sleep 5\n\
                  \x20 [ -e '{slow_fetch}' ] && exec sh -c \"git -c uploadpack.packObjectsHook='{hook}' ${{last#git-}}\";;\n\
@@ -2721,6 +2726,8 @@ impl Remote {
                 down.display(),
                 refused.display(),
                 stall = at("stall"),
+                stall_later = at("stall-later"),
+                looked = at("looked"),
                 stalled = at("stalled"),
                 slow_look = at("slow-look"),
                 slow_fetch = at("slow-fetch"),
@@ -2915,35 +2922,45 @@ fn a_stalled_call_to_the_remote_is_ended_and_tried_again(format: &str) {
     let (_, path) = remote.over_ssh();
     let log = remote.place.join("server.log");
 
-    // LAND-113: the remote goes silent as the server starts. Naming no branch, the server stops within about 10 seconds and says why, so launchd starts it again.
+    // LAND-113: the remote goes silent as the server starts. The server stops within about 10 seconds and says why, so launchd starts it again: naming no branch, at its first look, and naming one, at its look at the branch after a first look answered.
+    let ends = |flags: &[&str]| {
+        let mut asking = Command::new(SERVER)
+            .arg("start")
+            .args(flags)
+            .current_dir(&remote.server)
+            .env("HOME", remote.place.join("home"))
+            .env("PATH", &path)
+            .env("SSH_AUTH_SOCK", SSH_AGENT)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let since = Instant::now();
+        let ended = loop {
+            if let Some(ended) = asking.try_wait().unwrap() {
+                break Some(ended);
+            }
+            if since.elapsed() > Duration::from_secs(40) {
+                let _ = asking.kill();
+                let _ = asking.wait();
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        let mut said = String::new();
+        std::io::Read::read_to_string(&mut asking.stderr.take().unwrap(), &mut said).unwrap();
+        assert!(ended.is_some_and(|ended| !ended.success()), "{said}");
+        assert!(!said.trim().is_empty());
+    };
     let stall = remote.place.join("stall");
     fs::write(&stall, "").unwrap();
-    let mut asking = Command::new(SERVER)
-        .arg("start")
-        .current_dir(&remote.server)
-        .env("HOME", remote.place.join("home"))
-        .env("PATH", &path)
-        .env("SSH_AUTH_SOCK", SSH_AGENT)
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let since = Instant::now();
-    let ended = loop {
-        if let Some(ended) = asking.try_wait().unwrap() {
-            break Some(ended);
-        }
-        if since.elapsed() > Duration::from_secs(30) {
-            let _ = asking.kill();
-            let _ = asking.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    };
-    let mut said = String::new();
-    std::io::Read::read_to_string(&mut asking.stderr.take().unwrap(), &mut said).unwrap();
-    assert!(ended.is_some_and(|ended| !ended.success()), "{said}");
-    assert!(!said.trim().is_empty());
+    ends(&[]);
+    fs::remove_file(&stall).unwrap();
+    let stall_later = remote.place.join("stall-later");
+    fs::write(&stall_later, "").unwrap();
+    ends(&["--branch", "main"]);
+    fs::remove_file(&stall_later).unwrap();
+    fs::write(&stall, "").unwrap();
     // Naming the branch, it says why, tries again, and serves once the remote answers.
     remote.launch(
         &[

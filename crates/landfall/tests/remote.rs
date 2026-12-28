@@ -3600,4 +3600,25 @@ fn a_background_server_whose_clone_is_gone_takes_its_setup_away_and_says_so_once
     assert!(plist.exists());
     assert!(!asked.exists());
 
+    // A clone still in its place that cannot be opened for now keeps its setup, and says why, so the next start can serve it once that passes.
+    let here = remote.place.join("projects/app");
+    fs::create_dir_all(&here).unwrap();
+    git(&here, &["init", "--quiet"]);
+    let plist = agents.join("landfall-server.app.plist");
+    fs::write(&plist, setup(&here)).unwrap();
+    let config = here.join(".git/config");
+    let written = fs::read_to_string(&config).unwrap();
+    fs::write(&config, format!("{written}[core\n")).unwrap();
+    let out = start(&here);
+    assert!(!out.status.success());
+    assert!(plist.exists());
+    assert!(!asked.exists());
+    fs::write(&config, &written).unwrap();
+    let dot_git = here.join(".git");
+    fs::set_permissions(&dot_git, fs::Permissions::from_mode(0o000)).unwrap();
+    let out = start(&here);
+    fs::set_permissions(&dot_git, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(!out.status.success());
+    assert!(plist.exists());
+    assert!(!asked.exists());
 }

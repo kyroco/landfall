@@ -63,6 +63,15 @@ impl AgentFiles for PlainFolders {
         Ok(Folder(folder.to_string_lossy().into_owned()))
     }
 
+    fn unsaved(&self, agent: &AgentName) -> Result<Option<(Folder, Vec<String>)>, Fault> {
+        let folder = self.root.join(folder_name(agent)?);
+        if !folder.join(".git").exists() {
+            return Ok(None);
+        }
+        let paths = checkout::unsaved(&folder)?;
+        Ok(Some((Folder(folder.to_string_lossy().into_owned()), paths)))
+    }
+
     fn put_away(&self, agent: &AgentName) -> Result<(), Fault> {
         let folder = self.root.join(folder_name(agent)?);
         if folder.exists() {

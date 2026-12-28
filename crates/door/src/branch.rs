@@ -713,6 +713,9 @@ impl OnBranch {
         if let Some(problem) = in_use(&self.given) {
             return Err(problem);
         }
+        if let Some(refused) = self.at_risk("start work again")? {
+            return Ok(refused);
+        }
         let tip = self.remote.fetch_shared()?;
         let folder = self.local.files.give(&self.agent, &tip).map_err(|f| {
             format!("The helper could not make your folder: {f}; mend what it names, then start work again.")
@@ -921,6 +924,14 @@ impl OnBranch {
         let head = self.local.files.handed_in(&self.agent).map_err(|f| {
             format!("The helper could not read your folder: {f}; check that the folder is a git repository with your commits, then say done again.")
         })?;
+        // Saying done again for work already handed in only reads its answer, so it hands nothing in that could leave files behind.
+        let again = lock(&self.work)
+            .handed
+            .as_ref()
+            .is_some_and(|(work, _)| *work == head);
+        if !again && let Some(refused) = self.at_risk("say done again")? {
+            return Ok(refused);
+        }
         if self.remote.holds(&at, &head) {
             return Err("Your folder has no new commits, so there is nothing to hand in; commit your work in the folder, then say done again.".to_string());
         }
@@ -1042,6 +1053,9 @@ impl OnBranch {
                 why: "a program sits inside your folder, such as a shell; leave the folder, then stop the helper".to_string(),
             });
         }
+        if let Some(refused) = self.at_risk("stop the helper again")? {
+            return Ok(refused);
+        }
         let gone = |what: &str, done: std::io::Result<()>| match done {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!(
                 "The helper could not take away {what} ({e}); mend what it names, then stop it again."
@@ -1072,6 +1086,12 @@ impl OnBranch {
         // Only a Mac takes the folder away at landing (ADR-0038, Decision 7); the folder that sees what a check reads stays until stop or the next start.
         if self.local.runs_checks || in_use(&self.given).is_some() {
             return;
+        }
+        // Files not committed, or a folder that cannot say, keep the folder; the next start or stop says why.
+        match self.local.files.unsaved(&self.agent) {
+            Ok(None) => {}
+            Ok(Some((_, paths))) if paths.is_empty() => {}
+            _ => return,
         }
         // A folder that stays is replaced at the next start, so a failure here loses nothing.
         let _ = self.local.files.put_away(&self.agent);
@@ -1393,6 +1413,35 @@ impl OnBranch {
                 files: files.into_iter().collect(),
             }]
         })
+    }
+
+    /// A refusal naming the files in the agent's folder that are not committed, which taking the folder away would delete, with `then` as the step after saving them; `None` when there are none (LAND-104).
+    fn at_risk(&self, then: &str) -> Result<Option<Told>, String> {
+        let unsaved = self.local.files.unsaved(&self.agent).map_err(|f| {
+            format!("The helper could not see what in your folder is not committed: {f}; mend what it names, then try again.")
+        })?;
+        let Some((folder, paths)) = unsaved else {
+            return Ok(None);
+        };
+        if paths.is_empty() {
+            return Ok(None);
+        }
+        const SHOWN: usize = 20;
+        let mut named = paths
+            .iter()
+            .take(SHOWN)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        if paths.len() > SHOWN {
+            named.push_str(&format!(" and {} more", paths.len() - SHOWN));
+        }
+        Ok(Some(Told::Refused {
+            why: format!(
+                "the folder {} holds changes that are not committed: {named}. They are at risk: Landfall takes this folder away when work lands, when work starts again and when the helper stops, and changes not committed would be deleted with it. To keep them, commit them in that folder with git add and git commit; if they are not wanted, delete them or undo them with git restore. Then {then}",
+                folder.0
+            ),
+        }))
     }
 
     /// The folder the helper last gave and the shared commit it started from,

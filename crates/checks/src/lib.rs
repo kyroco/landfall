@@ -206,12 +206,20 @@ fn run(files: &dyn AgentFiles, agent: &AgentName, check: &CheckName) -> Result<C
     let (ran, printed) = command(files, agent, &run, Some(&check.0), true)?;
     let mut inputs = ran.inputs;
     // The settings file names the command, so a change to it must run the check again.
-    if !inputs.iter().any(|input| input.path == SETTINGS) {
-        inputs.push(Input {
+    match inputs.iter().find(|input| input.path == SETTINGS) {
+        None => inputs.push(Input {
             path: SETTINGS.to_string(),
             content: named,
             looked: false,
-        });
+        }),
+        // The run read another settings file than its command came from, and one input cannot name both.
+        Some(read) if read.content != named => {
+            return Err(Fault(format!(
+                "{SETTINGS} changed while {} ran, so its result is not kept; run it again",
+                check.0
+            )));
+        }
+        Some(_) => {}
     }
     let start = printed.len().saturating_sub(PRINTED_LAST);
     let mut printed_last = String::from_utf8_lossy(&printed[start..]).into_owned();

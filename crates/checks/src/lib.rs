@@ -184,7 +184,15 @@ fn names(files: &dyn AgentFiles, agent: &AgentName) -> Result<Vec<CheckName>, Fa
 
 /// Runs `check` in the folder and keeps the end of what it printed.
 fn run(files: &dyn AgentFiles, agent: &AgentName, check: &CheckName) -> Result<CheckRun, Fault> {
-    let settings = settings(files, agent)?;
+    // The settings file is named as it was when the command was read from it, so
+    // an edit before the run ends keeps no pass for a command that did not run.
+    let (named, settings) = loop {
+        let named = files.content(agent, SETTINGS)?;
+        let settings = settings(files, agent)?;
+        if files.content(agent, SETTINGS)? == named {
+            break (named, settings);
+        }
+    };
     let run = match (settings.each.get(&check.0), &settings.from) {
         (Some(command), _) => command.clone(),
         (None, Some((_, run))) => run.clone(),
@@ -201,7 +209,7 @@ fn run(files: &dyn AgentFiles, agent: &AgentName, check: &CheckName) -> Result<C
     if !inputs.iter().any(|input| input.path == SETTINGS) {
         inputs.push(Input {
             path: SETTINGS.to_string(),
-            content: files.content(agent, SETTINGS)?,
+            content: named,
             looked: false,
         });
     }

@@ -408,6 +408,13 @@ fn one_server(place: &Place, url: &str, background: bool) -> Result<std::fs::Fil
             let _ = std::io::Read::read_to_string(&mut file, &mut holder);
             let mut lines = holder.lines();
             let (pid, how, folder) = (lines.next(), lines.next(), lines.next());
+            // A background server another clone's setup still starts, from before only one could run for a repository, takes that setup away, or launchd starts it again every ten seconds.
+            if let Some(serving) = folder
+                && background
+                && std::fs::canonicalize(serving).ok() != std::fs::canonicalize(place.folder()).ok()
+            {
+                stay_up::another_serves(place.folder(), serving);
+            }
             let stop = match (pid, how, folder) {
                 (Some(_), Some("background"), Some(folder)) => {
                     format!("landfall-server stop --repo {folder}")

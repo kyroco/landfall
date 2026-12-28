@@ -3,7 +3,7 @@
 //! point and is the only part that opens that file (docs/adr/ADR-0003).
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use landfall_core::{CheckName, CheckRun, Fault, Input, Known, ResultStore, counted};
@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 /// The results of checks, kept in one SQLite file.
 pub struct SqliteResults {
     db: Mutex<Connection>,
+    path: PathBuf,
 }
 
 // A run is found by a key of its exact inputs. A check's runs fall into a few
@@ -43,7 +44,10 @@ impl SqliteResults {
         let db = Connection::open(path).map_err(|e| fault("open the results file", e))?;
         db.execute_batch(SCHEMA)
             .map_err(|e| fault("set up the results file", e))?;
-        Ok(SqliteResults { db: Mutex::new(db) })
+        Ok(SqliteResults {
+            db: Mutex::new(db),
+            path: path.to_path_buf(),
+        })
     }
 
     fn db(&self) -> MutexGuard<'_, Connection> {
@@ -243,6 +247,28 @@ impl ResultStore for SqliteResults {
         })();
         let _ = std::fs::remove_file(&copy);
         taken
+    }
+
+    fn take_away(&self) -> Result<(), Fault> {
+        let mut db = self.db();
+        let empty = Connection::open_in_memory().map_err(|e| fault("let go of the results file", e))?;
+        // Closing the file's own connection lets SQLite fold its write-ahead log in, so all of it can go.
+        std::mem::replace(&mut *db, empty)
+            .close()
+            .map_err(|(_, e)| fault("close the results file", e))?;
+        for side in ["", "-wal", "-shm", "-journal"] {
+            let path = PathBuf::from(format!("{}{side}", self.path.display()));
+            match std::fs::remove_file(&path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(Fault(format!(
+                        "could not take away {}: {e}",
+                        path.display()
+                    )));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     fn export(&self) -> Result<Vec<u8>, Fault> {

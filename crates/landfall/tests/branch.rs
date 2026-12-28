@@ -896,14 +896,14 @@ fn hand_in_and_hear_back(format: &str) {
     );
 }
 
-#[unlabeled("OnBranch::done, with OnBranch::check, decides this in the helper, and the test kills it, so Pluck cannot count it")]
+#[unlabeled("OnBranch::done, with OnBranch::check, and for LAND-143 Remote::changed, decide this in the helper, and the test kills it, so Pluck cannot count it")]
 #[test]
 #[cfg(target_os = "linux")]
 fn an_agent_hands_in_and_hears_back_through_its_branch_sha1() {
     hand_in_and_hear_back("sha1");
 }
 
-#[unlabeled("OnBranch::done, with OnBranch::check, decides this in the helper, and the test kills it, so Pluck cannot count it")]
+#[unlabeled("OnBranch::done, with OnBranch::check, and for LAND-143 Remote::changed, decide this in the helper, and the test kills it, so Pluck cannot count it")]
 #[test]
 #[cfg(target_os = "linux")]
 fn an_agent_hands_in_and_hears_back_through_its_branch_sha256() {
@@ -2267,7 +2267,7 @@ fn land66_s4_a_mac_agent_runs_no_check(format: &str) {
     assert_eq!(agent.ask("state").code, 2, "the helper still answers");
 }
 
-#[unlabeled("OnBranch::check and OnBranch::stop decide this in the helper, and are private, so a test in tests/ cannot name them")]
+#[unlabeled("OnBranch::check and OnBranch::stop decide this in the helper, and are private, so a test in tests/ cannot name them; for LAND-141, client::render decides it in the landfall command the test runs, so Pluck cannot count it")]
 #[test]
 #[cfg(not(target_os = "linux"))]
 fn land66_s4_a_mac_agent_runs_no_check_sha1() {
@@ -2396,7 +2396,7 @@ fn land82_a_late_answer_settles_the_folder(format: &str) {
     );
 }
 
-#[unlabeled("OnBranch::settle_late decides this in the helper, and the test kills it, so Pluck cannot count it")]
+#[unlabeled("OnBranch::settle_late, and for LAND-145 SqliteResults::take_away, decide this in the helper, and the test kills it, so Pluck cannot count it")]
 #[test]
 fn land82_a_late_answer_settles_the_folder_sha1() {
     land82_a_late_answer_settles_the_folder("sha1");

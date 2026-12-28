@@ -949,45 +949,27 @@ impl OnBranch {
                 self.local.results_at.display()
             )
         };
-        match (fetched, &work.results) {
-            (None, Some((_, store))) => Ok(store.clone()),
-            (None, None) => {
-                let store = self.fresh_file(None).map_err(could_not)?;
-                work.results = Some((String::new(), store.clone()));
-                Ok(store)
+        let store = match &work.results {
+            Some((_, store)) => store.clone(),
+            None => self.open_results().map_err(could_not)?,
+        };
+        let id = match fetched {
+            // What the remote keeps is taken in beside this helper's own runs, which stay.
+            Some((id, bytes)) => {
+                store.take_in(&bytes).map_err(|f| could_not(f.0))?;
+                id
             }
-            (Some((id, bytes)), _) => {
-                // The old file is let go before it is replaced.
-                work.results = None;
-                let store = self.fresh_file(Some(&bytes)).map_err(could_not)?;
-                for reported in &work.unsent {
-                    store
-                        .keep(
-                            &CheckName(reported.check.clone()),
-                            &reported.ran.clone().into(),
-                        )
-                        .map_err(|f| could_not(f.0))?;
-                }
-                work.results = Some((id, store.clone()));
-                Ok(store)
-            }
-        }
+            None => known.unwrap_or_default(),
+        };
+        work.results = Some((id, store.clone()));
+        Ok(store)
     }
 
-    /// The results file made afresh, holding `bytes` or nothing.
-    fn fresh_file(&self, bytes: Option<&[u8]>) -> Result<Arc<dyn ResultStore>, String> {
+    /// The results part's store at the helper's results path, which that part makes when it is not there.
+    fn open_results(&self) -> Result<Arc<dyn ResultStore>, String> {
         let at = &self.local.results_at;
-        for side in ["", "-wal", "-shm"] {
-            let path = PathBuf::from(format!("{}{side}", at.display()));
-            if path.exists() {
-                std::fs::remove_file(&path).map_err(|e| e.to_string())?;
-            }
-        }
         if let Some(parent) = at.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        if let Some(bytes) = bytes {
-            std::fs::write(at, bytes).map_err(|e| e.to_string())?;
         }
         (self.local.open_results)(at).map_err(|f| f.0)
     }
@@ -1156,10 +1138,17 @@ impl OnBranch {
             "its note of work the server took",
             std::fs::remove_file(taken_at(&self.local.given_at)),
         )?;
-        gone(
-            "its kept results",
-            std::fs::remove_file(&self.local.results_at),
-        )?;
+        // Only the results part takes its own files away (R3); a store left by an earlier helper is opened to be taken away.
+        let open = lock(&self.work).results.take().map(|(_, store)| store);
+        let store = match open {
+            Some(store) => store,
+            None => self.open_results().map_err(|f| {
+                format!("The helper could not take away its kept results ({f}); mend what it names, then stop it again.")
+            })?,
+        };
+        store.take_away().map_err(|f| {
+            format!("The helper could not take away its kept results ({}); mend what it names, then stop it again.", f.0)
+        })?;
         Ok(Told::Stopped)
     }
 

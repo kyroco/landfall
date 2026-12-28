@@ -9,6 +9,13 @@ a release that could break the way you use Landfall gets a new first number.
 That covers the two programs, their commands, and `landfall.toml`. It does not
 cover the Rust packages that Landfall is built from.
 
+## Unreleased
+
+- The one server for a repository now counts every clone of it on the
+  computer, not just one clone and its worktrees. Two clones whose remote
+  names the same repository, such as `git@github.com:owner/repo.git` and
+  `https://github.com/owner/repo`, can no longer each run a server.
+
 ## 1.0.2 (December 28, 2026)
 
 - Only one Landfall server runs for a repository, counting the clone and all

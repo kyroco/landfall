@@ -234,14 +234,8 @@ fn built_copies(place: &Place) -> Result<PathBuf, String> {
         "Landfall found no home folder to keep its built copies of the repository in; set HOME.",
     )?;
     let data = std::fs::canonicalize(&place.data).unwrap_or_else(|_| place.data.clone());
-    // Two clones can have folders of the same name, so the whole path is hashed too (FNV-1a, which every version of Landfall works out alike).
-    let hash = data
-        .as_os_str()
-        .as_encoded_bytes()
-        .iter()
-        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-            (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
-        });
+    // Two clones can have folders of the same name, so the whole path is hashed too.
+    let hash = fnv(data.as_os_str().as_encoded_bytes());
     let name = place.name();
     Ok(home
         .join(".landfall/copies")
@@ -305,9 +299,62 @@ fn open_more_files() {
     }
 }
 
-/// Takes the one lock a repository's server holds while it runs, in the git folder the clone and all its worktrees share, so a second server for the same repository is refused and told how to stop the first. The system lets the lock go when the server ends, however it ends.
-fn one_server(place: &Place, background: bool) -> Result<std::fs::File, String> {
-    let at = place.repo.common_folder.join("landfall-server.lock");
+/// FNV-1a, which every version of Landfall works out alike, so a name made from it stays the same across releases.
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// The repository a remote address names, the same however a clone spells it: `git@github.com:owner/repo.git`, `https://github.com/owner/repo` and `ssh://git@github.com/owner/repo/` are all `github.com/owner/repo`. A remote in a folder on this machine is that folder's full path, read from `folder`, the clone.
+fn repository(url: &str, folder: &Path) -> String {
+    let local = |path: &str| {
+        let path = folder.join(path);
+        std::fs::canonicalize(&path)
+            .unwrap_or(path)
+            .display()
+            .to_string()
+    };
+    let (host, path) = match url.split_once("://") {
+        Some(("file", path)) => return local(path),
+        // The part before the first slash is who signs in, the host and its port; only the host names the repository.
+        Some((_, rest)) => {
+            let (at, path) = rest.split_once('/').unwrap_or((rest, ""));
+            let host = at.rsplit_once('@').map_or(at, |(_, host)| host);
+            (host.split(':').next().unwrap_or(host), path)
+        }
+        None if over_ssh(url) => {
+            let (at, path) = url.split_once(':').unwrap_or((url, ""));
+            (at.rsplit_once('@').map_or(at, |(_, host)| host), path)
+        }
+        None => return local(url),
+    };
+    let path = path.trim_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    // GitHub and the other hosts take owner and repository in any case.
+    format!("{host}/{path}").to_lowercase()
+}
+
+/// Takes the one lock a repository's server holds while it runs, in the owner's home folder and named for the repository the remote address names, so a second server for the same repository is refused and told how to stop the first: from a worktree, or from another clone of it on this machine. The system lets the lock go when the server ends, however it ends.
+fn one_server(place: &Place, url: &str, background: bool) -> Result<std::fs::File, String> {
+    let home = std::env::home_dir()
+        .ok_or("Landfall found no home folder to keep its lock in; set HOME.")?;
+    let repository = repository(url, place.folder());
+    let name = repository
+        .rsplit('/')
+        .find(|part| !part.is_empty())
+        .unwrap_or("repository")
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>();
+    let servers = home.join(".landfall/servers");
+    std::fs::create_dir_all(&servers).map_err(|e| {
+        format!(
+            "Could not make the folder {} for Landfall's lock ({e}); check who may write there, then start again.",
+            servers.display()
+        )
+    })?;
+    let at = servers.join(format!("{name}-{:016x}.lock", fnv(repository.as_bytes())));
     let unlockable = |e: std::io::Error| {
         format!(
             "Could not take Landfall's lock {} ({e}); check who may write there, then start again.",
@@ -366,9 +413,6 @@ fn serve(args: &[String]) -> Result<(), String> {
     open_more_files();
     let place = place(args)?;
     let background = args.iter().any(|arg| arg == stay_up::IN_BACKGROUND);
-    // Held until the server ends; with --stay-up it is only tried, and the server started in the background takes it.
-    let one = one_server(&place, background)?;
-    stay_up::retire_old_setup();
     let name = flag(args, "--remote").unwrap_or_else(|| "origin".to_string());
     let key = match flag(args, "--ssh-key") {
         Some(given) => Some(ssh_key(&given)?),
@@ -388,6 +432,9 @@ fn serve(args: &[String]) -> Result<(), String> {
             "This clone has no remote named {name}; run start in a clone of the repository, or give --remote one that `git remote` lists."
         )
     })?;
+    // Held until the server ends; with --stay-up it is only tried, and the server started in the background takes it.
+    let one = one_server(&place, &url, background)?;
+    stay_up::retire_old_setup();
     // Said with every failure to reach the remote, so a key the remote does not take is named.
     let signed_in = key
         .as_deref()
@@ -715,4 +762,28 @@ fn init(args: &[String]) -> Result<(), String> {
     };
     println!("{said}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::repository;
+    use std::path::Path;
+
+    #[test]
+    fn every_way_of_spelling_a_github_address_names_one_repository() {
+        let folder = Path::new("/nowhere");
+        for url in [
+            "git@github.com:Kyroco/Korium.git",
+            "https://github.com/kyroco/korium",
+            "https://someone:secret@github.com/kyroco/korium.git",
+            "ssh://git@github.com:22/kyroco/korium/",
+            "git+ssh://github.com/kyroco/korium.git",
+        ] {
+            assert_eq!(repository(url, folder), "github.com/kyroco/korium", "{url}");
+        }
+        assert_ne!(
+            repository("git@github.com:kyroco/kyroco-tools.git", folder),
+            "github.com/kyroco/korium"
+        );
+    }
 }

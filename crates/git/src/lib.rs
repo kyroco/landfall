@@ -53,7 +53,6 @@ impl Git {
             });
         Ok(Found {
             git_folder: repo.git_dir().to_path_buf(),
-            common_folder: repo.common_dir().to_path_buf(),
             work_folder: repo.workdir().map(Path::to_path_buf),
             branch,
         })
@@ -89,8 +88,6 @@ impl std::ops::Deref for Held<'_> {
 pub struct Found {
     /// The folder git keeps the repository in, which `Git::open` opens.
     pub git_folder: PathBuf,
-    /// The git folder every worktree of the clone shares: `git_folder` itself, except in a worktree added with `git worktree add`.
-    pub common_folder: PathBuf,
     /// The folder of files a person edits, or `None` for a bare repository.
     pub work_folder: Option<PathBuf>,
     /// The branch HEAD names, or `None` when HEAD names no branch.

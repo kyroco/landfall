@@ -1688,24 +1688,21 @@ fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed(format: &str) {
     git(&bo.clone, &["push", "-q", "origin", "claude/bo"]);
     let draft = git(&bo.clone, &["rev-parse", "HEAD"]);
 
+    // LAND-107: a claim does not push over commits Landfall did not make; it refuses, names them, and the branch is as it was.
+    let refused = bo.ask_with("claim", "1");
+    assert_ne!(refused.code, 0, "{}", refused.text);
+    assert!(refused.text.contains(&draft), "{}", refused.text);
+    assert_eq!(git(&remote.origin, &["rev-parse", "claude/bo"]), draft);
+    // Bo keeps them on another branch and takes them off its own, as the refusal says.
+    git(&bo.clone, &["push", "-q", "origin", "claude/bo:refs/heads/claude/bo-draft"]);
+    git(&bo.clone, &["push", "-q", "origin", "--delete", "claude/bo"]);
+
     // Bo claims red 1 from its older copy, after the fix has landed.
     let late = bo.ask_with("claim", "1");
     assert_eq!(late.code, 1, "{}", late.text);
     assert!(late.text.contains(&landing), "{}", late.text);
-    // The claim went onto Bo's branch and kept the work it held.
     assert_eq!(
-        git(
-            &remote.origin,
-            &["log", "-1", "--format=%s", "claude/bo"]
-        ),
-        "landfall: claim"
-    );
-    git(
-        &remote.origin,
-        &["merge-base", "--is-ancestor", &draft, "claude/bo"],
-    );
-    assert_eq!(
-        git(&remote.origin, &["show", "claude/bo:draft.txt"]),
+        git(&remote.origin, &["show", "claude/bo-draft:draft.txt"]),
         "work in progress"
     );
 

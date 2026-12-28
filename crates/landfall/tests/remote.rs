@@ -3534,6 +3534,8 @@ fn a_background_server_whose_clone_is_gone_takes_its_setup_away_and_says_so_once
     let data = gone.join(".git/landfall");
     fs::create_dir_all(&data).unwrap();
     fs::write(data.join("server.log"), "").unwrap();
+    // A file of the person's own, left where the clone was.
+    fs::write(gone.join("notes.txt"), "mine\n").unwrap();
     let setup = |repo: &Path| {
         format!(
             "<plist><dict><key>ProgramArguments</key><array><string>start</string><string>--repo</string><string>{}</string></array></dict></plist>\n",
@@ -3575,8 +3577,8 @@ fn a_background_server_whose_clone_is_gone_takes_its_setup_away_and_says_so_once
     assert!(!out.status.success());
     // Its setup and the folders made for its log are gone, and nothing else under the old place is touched.
     assert!(!plist.exists());
-    assert!(!gone.exists());
-    assert!(remote.place.join("projects").exists());
+    assert!(!gone.join(".git").exists());
+    assert_eq!(fs::read_to_string(gone.join("notes.txt")).unwrap(), "mine\n");
     let said = fs::read_to_string(&asked).unwrap();
     assert!(
         said.lines()
@@ -3597,4 +3599,5 @@ fn a_background_server_whose_clone_is_gone_takes_its_setup_away_and_says_so_once
     assert!(!start(&gone).status.success());
     assert!(plist.exists());
     assert!(!asked.exists());
+
 }

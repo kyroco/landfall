@@ -3476,13 +3476,18 @@ fn a_second_server_for_one_repository_is_refused_and_told_how_to_stop_the_first(
             .output()
             .unwrap()
     };
+    // Another clone of the same repository is the same repository too, even with its remote spelled another way.
+    let other = remote.place.join("other");
+    git(&remote.place, &["clone", "-q", "github", "other"]);
+    let spelled = format!("file://{}/", remote.github.display());
+    git(&other, &["remote", "set-url", "origin", &spelled]);
     let folder = fs::canonicalize(&remote.server).unwrap();
 
     // The first server was started by the launch agent, so the way to stop it is landfall-server stop for its clone.
     remote.launch(&[], &["--in-background"]);
     polled(&log, "served", serving);
     let pid = remote.serving.as_ref().unwrap().id();
-    for at in [&remote.server, &worktree] {
+    for at in [&remote.server, &worktree, &other] {
         let out = second(at);
         let said = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(2), "{said}");

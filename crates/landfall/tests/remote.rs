@@ -2105,14 +2105,17 @@ fn a_check_the_server_stopped_before_it_finished_is_run_again(format: &str) {
     assert!(note_on(&github, &two_landed).is_none());
 
     // LAND-87: a server ended in the middle of writing a branch or a note leaves its lock files behind, in its own copy of the repository.
+    // LAND-132: one ended while it pointed HEAD at the shared branch leaves HEAD on the branch the copy was cloned from, and HEAD.lock.
     let copy = remote.server.join(".git/landfall/repo.git");
     for lock in [
         "packed-refs.lock",
         "refs/notes/landfall.lock",
         "refs/heads/main.lock",
+        "HEAD.lock",
     ] {
         fs::write(copy.join(lock), "").unwrap();
     }
+    fs::write(copy.join("HEAD"), "ref: refs/heads/person\n").unwrap();
 
     // When it starts again, both are checked with no new hand-in, and each landing gets its finished note, since the locks a dead server left hold nothing back.
     // The command the stopped server left running holds on, and the next server ends it before it uses any folder.

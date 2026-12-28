@@ -1437,7 +1437,7 @@ fn landings_are_cleared_by_runners(format: &str) {
         hold.display()
     );
     let flaky = format!(
-        "echo run >> '{f}'; [ $(wc -l < '{f}') -gt 4 ]\n",
+        "echo run >> '{f}'; [ $(wc -l < '{f}') -gt 4 ] || {{ echo flaky run $(wc -l < '{f}'); exit 1; }}\n",
         f = place.join("flaky-runs").display()
     );
     remote.with_tests(&[
@@ -1505,6 +1505,18 @@ fn landings_are_cleared_by_runners(format: &str) {
     assert!(note.contains("1 could not run here: t-db.sh"), "{note}");
     assert!(!note.contains("(failed)"), "{note}");
     assert!(reds_on(&remote).is_empty());
+    // LAND-134 S1: the log names the test that failed and then passed, and the file that holds what it printed the first time, which the log never holds.
+    let kept = remote.server.join(".git/landfall/merge.failing.txt");
+    let unreliable = format!(
+        "t-flaky.sh failed, then passed when run again, so it is unreliable. What it printed the first time is in {}.",
+        kept.display()
+    );
+    let log = polled(&server_log, "the log names the unreliable test", || {
+        Some(fs::read_to_string(&server_log).unwrap()).filter(|log| log.contains(&unreliable))
+    });
+    assert!(!log.contains("flaky run"), "{log}");
+    let text = fs::read_to_string(&kept).unwrap();
+    assert!(text.contains("## t-flaky.sh\n\nflaky run 4\n"), "{text}");
     assert!(!place.join("agent-starts").exists());
 
     // LAND-99 S2 and S3: three landings that arrive while a run is going are answered at once and share the next run, each gets its own note, and the red names the one of them that broke the test.
@@ -1543,6 +1555,7 @@ fn landings_are_cleared_by_runners(format: &str) {
         "{}",
         notes[2]
     );
+    // LAND-134 S2: a test that fails both times still opens a red.
     let red = red_of(&remote, "t-lone.sh", true);
     assert_eq!(red["landings"], serde_json::json!([three, four]), "{red}");
     assert!(

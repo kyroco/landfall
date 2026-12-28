@@ -82,9 +82,9 @@ fn render_said(said: &Said) -> (String, i32) {
                 format!("Its checks: {}.", checks.join(", "))
             };
             (
-                if *kept {
+                if let Some(from) = kept {
                     format!(
-                        "Your folder is {folder}. It holds your commits that are not handed in, which are your open work; check them and hand them in with landfall done. {checks}\n"
+                        "Your folder is {folder}. It holds your commits that are not handed in, which are your open work; check them and hand them in with landfall done. To drop them instead, as after a clash, copy out what you need, run git reset --hard {from} in the folder, then start work again for a folder with the newest shared branch. {checks}\n"
                     )
                 } else {
                     format!(
@@ -103,7 +103,7 @@ fn render_said(said: &Said) -> (String, i32) {
         ),
         Told::Clash { files, with } => (
             format!(
-                "Not landed: your work and {} changed the same lines in {}; copy out what you need of your change, then start work, which says how to drop these commits before it gives you a folder with the newest shared branch, and make your change there.\n",
+                "Not landed: your work and {} changed the same lines in {}; start work, which says how to drop these commits and get a folder with the newest shared branch, then make your change again there.\n",
                 whose(with),
                 files.join(", ")
             ),

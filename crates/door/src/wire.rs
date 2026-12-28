@@ -74,9 +74,9 @@ pub enum Told {
     Started {
         folder: String,
         checks: Vec<String>,
-        /// The folder was kept with its commits not handed in, rather than made afresh.
+        /// When the folder was kept with its commits not handed in, rather than made afresh, the shared commit they started from, so the agent can drop them.
         #[serde(default)]
-        kept: bool,
+        kept: Option<String>,
     },
     Checks {
         checks: Vec<CheckTold>,
@@ -328,7 +328,7 @@ impl From<Answer> for Told {
             Answer::Started { folder } => Told::Started {
                 folder: folder.0,
                 checks: vec![],
-                kept: false,
+                kept: None,
             },
             Answer::Landed { commit } => Told::Landed { commit: commit.0 },
             Answer::Clash { files, with } => Told::Clash {

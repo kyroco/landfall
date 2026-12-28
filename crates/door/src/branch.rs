@@ -737,7 +737,7 @@ impl OnBranch {
         Ok(Told::Started {
             folder: folder.0,
             checks: checks.into_iter().map(|check| check.0).collect(),
-            kept: false,
+            kept: None,
         })
     }
 
@@ -747,14 +747,14 @@ impl OnBranch {
         {
             let mut work = lock(&self.work);
             work.started = Some(at.clone());
-            work.seen.get_or_insert(at);
+            work.seen.get_or_insert(at.clone());
             work.landed = None;
         }
         let checks = self.listed()?;
         Ok(Told::Started {
             folder: folder.to_string_lossy().into_owned(),
             checks: checks.into_iter().map(|check| check.0).collect(),
-            kept: true,
+            kept: Some(at.0),
         })
     }
 

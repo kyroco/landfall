@@ -117,6 +117,44 @@ pub(crate) fn write_given(at: &Path, folder: &Path, commit: &CommitId) {
     }
 }
 
+/// Where the note of the hand-ins the server took to land later is kept, beside the note of the folder at `given_at`.
+pub(crate) fn taken_at(given_at: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.taken", given_at.display()))
+}
+
+/// The folder's head and the hand-in for each hand-in the server took, as kept at `at`, oldest first.
+pub(crate) fn read_taken(at: &Path) -> Vec<(CommitId, CommitId)> {
+    std::fs::read_to_string(at)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let (head, hand_in) = line.split_once(' ')?;
+            Some((CommitId(head.to_string()), CommitId(hand_in.to_string())))
+        })
+        .collect()
+}
+
+pub(crate) fn write_taken(at: &Path, taken: &[(CommitId, CommitId)]) {
+    let kept: String = taken
+        .iter()
+        .map(|(head, hand_in)| format!("{} {}\n", head.0, hand_in.0))
+        .collect();
+    // Without the note a helper started again cannot say how that work ended, though the server still lands it.
+    let wrote = if taken.is_empty() {
+        std::fs::remove_file(at).or_else(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => Ok(()),
+            _ => Err(e),
+        })
+    } else {
+        at.parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(at, kept))
+    };
+    if wrote.is_err() {
+        eprintln!("landfall helper: could not note the work the server took");
+    }
+}
+
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     // The folder kept here stays whole after a panic elsewhere, so keep using it.
     mutex

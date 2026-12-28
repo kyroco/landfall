@@ -118,6 +118,10 @@ fn render_said(said: &Said) -> (String, i32) {
             "Taken: the server has your work, and a merge agent is combining it with the work it clashed with, then lands it. There is nothing more for you to do; landfall state says landed once it has.\n".to_string(),
             0,
         ),
+        Told::Queued => (
+            "Waiting: the server has your work, and lands it once a merge agent has landed your earlier hand-in. There is nothing more for you to do; landfall state says how each ended.\n".to_string(),
+            0,
+        ),
         Told::News { news } if news.is_empty() => (
             "No news came before the wait ended; wait again.\n".to_string(),
             0,
@@ -222,24 +226,24 @@ fn render_state(state: &Told, now: u64) -> String {
             "Your hand-in is in flight; landfall done gives the server's answer when it comes.\n",
         );
     }
-    match merge {
-        Some(Merge::Combining) => out.push_str(
-            "Your last hand-in is with a merge agent, which is combining it; there is nothing more for you to do.\n",
-        ),
-        Some(Merge::Landed { commit }) => out.push_str(&format!(
-            "Your last hand-in landed: a merge agent combined it, and it is on the shared branch as commit {commit}.\n"
-        )),
-        Some(Merge::NotLanded { why }) => {
-            out.push_str(&format!("Your last hand-in was not landed: {why}.\n"))
-        }
-        // The merge line already names the landing of work a merge agent took.
-        None => {
-            if let Some(commit) = landed {
-                out.push_str(&format!(
-                    "Landed: your work is on the shared branch as commit {commit}.\n"
-                ));
-            }
-        }
+    for (work, merge) in merge {
+        out.push_str(&match merge {
+            Merge::Combining => format!(
+                "Your hand-in of commit {work} is not answered yet: the server has it and lands it, so there is nothing more for you to do.\n"
+            ),
+            Merge::Landed { commit } => format!(
+                "Your hand-in of commit {work} landed: a merge agent combined it, and it is on the shared branch as commit {commit}.\n"
+            ),
+            Merge::NotLanded { why } => format!(
+                "Your hand-in of commit {work} was not landed: {why}. Its work is still on your branch on the remote, for you or a person to land again.\n"
+            ),
+        });
+    }
+    // A merge line already names the landing of work a merge agent took.
+    if let (true, Some(commit)) = (merge.is_empty(), landed) {
+        out.push_str(&format!(
+            "Landed: your work is on the shared branch as commit {commit}.\n"
+        ));
     }
     out.push_str(&match open_work {
         Some((started, 0)) => {

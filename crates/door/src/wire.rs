@@ -101,9 +101,9 @@ pub enum Told {
         /// Every open red on the shared branch.
         #[serde(default)]
         reds: Vec<RedTold>,
-        /// What became of the last hand-in a merge agent took, as the helper last read it.
+        /// What became of each hand-in the server took to land later, by the work it carried, oldest first, as the helper last read it.
         #[serde(default)]
-        merge: Option<Merge>,
+        merge: Vec<(String, Merge)>,
         /// The commit the asker's last work landed as, until work starts again.
         #[serde(default)]
         landed: Option<String>,
@@ -153,6 +153,8 @@ pub enum Told {
     },
     /// The server has the hand-in and a merge agent is combining it, so the agent has nothing more to do.
     Combining,
+    /// The server has the hand-in and lands it once a merge agent has landed the branch's earlier one, so the agent has nothing more to do.
+    Queued,
     /// The helper took away what it kept for the agent and ends.
     Stopped,
 }

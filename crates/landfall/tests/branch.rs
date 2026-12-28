@@ -2023,12 +2023,11 @@ fn land61_s1_a_clashing_agent_is_told_taken_and_state_says_landed(format: &str) 
     assert_eq!(said.code, 0, "{}", said.text);
     let state = two.ask("state");
     assert_eq!(state.code, 0, "{}", state.text);
-    assert!(
-        has_line(&state.text, "Your last hand-in landed:"),
-        "{}",
-        state.text
-    );
-    let landed = line_starting(&state.text, "Your last hand-in landed:");
+    let landed = state
+        .text
+        .lines()
+        .find(|line| line.starts_with("Your hand-in of commit ") && line.contains(" landed: "))
+        .unwrap_or_else(|| panic!("{}", state.text));
     let commit_id = landed
         .split("as commit ")
         .nth(1)

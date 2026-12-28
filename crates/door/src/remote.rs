@@ -33,6 +33,8 @@ pub const HAND_IN: &str = "landfall: hand in";
 pub const ANSWER: &str = "landfall: answer";
 /// The subject of the commit that tells an agent the server has its hand-in and is still landing it, which the final answer replaces on the same ref.
 pub const TAKEN: &str = "landfall: taken";
+/// The body of a taken commit for a hand-in that waits for its branch's earlier one, which a merge agent is landing.
+pub const QUEUED: &str = "queued";
 /// Where the answer to the hand-in on branch `<branch>` is: `ANSWERS` then the branch.
 pub const ANSWERS: &str = "refs/landfall/answers/";
 /// Where the kept results are, as one file in one commit.
@@ -821,21 +823,33 @@ impl Remote {
         self.write_answer(branch, hand_in, &format!("{TAKEN}\n\n"))
     }
 
-    /// Writes a commit with `hand_in`'s tree and `message` on top of it as the answer on `branch`.
+    /// Writes the taken commit for the hand-in commit `hand_in` on `branch` that waits for the branch's earlier hand-in, which a merge agent
+    /// is landing, so the agent is answered at once and the server lands this one next (LAND-105).
+    fn queued(&self, branch: &str, hand_in: &str) -> Result<(), Fault> {
+        self.write_answer(branch, hand_in, &format!("{TAKEN}\n\n{QUEUED}\n"))
+    }
+
+    /// Writes a commit with `hand_in`'s tree and `message` on top of it as the answer on `branch`. The answer the branch held before,
+    /// the server's own or else the one the remote had, is its second parent, so no answer is lost to a later one: readers take the
+    /// first parent, and the helper reads down the chain for work a merge agent took (LAND-105).
     fn write_answer(&self, branch: &str, hand_in: &str, message: &str) -> Result<(), Fault> {
         let tree = format!("{hand_in}^{{tree}}");
-        let commit = String::from_utf8_lossy(&self.run(
-            &[
-                "commit-tree",
-                "--no-gpg-sign",
-                &tree,
-                "-p",
-                hand_in,
-                "-F",
-                "-",
-            ],
-            Some(message.as_bytes()),
-        )?)
+        let mut args = vec![
+            "commit-tree".to_string(),
+            "--no-gpg-sign".to_string(),
+            tree,
+            "-p".to_string(),
+            hand_in.to_string(),
+        ];
+        let held = [ANSWERS, THEIRS].iter().find_map(|at| {
+            self.text(&["rev-parse", "-q", "--verify", &format!("{at}{branch}")])
+                .ok()
+                .filter(|id| !id.is_empty())
+        });
+        args.extend(held.into_iter().flat_map(|held| ["-p".to_string(), held]));
+        args.extend(["-F".to_string(), "-".to_string()]);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let commit = String::from_utf8_lossy(&self.run(&args, Some(message.as_bytes()))?)
         .trim()
         .to_string();
         // The branch hands in now, so an answer whose name clashes with it is of a gone branch, since git keeps no two such branches.
@@ -1043,6 +1057,8 @@ pub struct RemoteDoor {
     told: Mutex<HashSet<(String, String)>>,
     /// The remote's reds and results files that failed once to be taken in, so a second failure passes them over.
     failed: Mutex<HashSet<String>>,
+    /// Whether a round has taken up the hand-ins taken commits name below each branch's newest, which this server does once.
+    walked: Mutex<bool>,
 }
 
 impl RemoteDoor {
@@ -1056,6 +1072,7 @@ impl RemoteDoor {
             opening,
             told: Mutex::default(),
             failed: Mutex::default(),
+            walked: Mutex::default(),
         }
     }
 
@@ -1209,16 +1226,24 @@ impl RemoteDoor {
             let _ = remote.publish();
         }
         // A taken commit does not answer its hand-in, so a server restarted during a merge takes the hand-in up again.
-        let answered: BTreeMap<String, String> = remote
-            .refs(ANSWERS, "parent)%00%(subject")?
-            .into_iter()
-            .filter_map(|(branch, line)| {
-                let (parent, subject) = line.split_once('\0')?;
-                (subject == ANSWER).then(|| (branch, first(parent).to_string()))
-            })
-            .collect();
+        let newest = remote.refs(ANSWERS, "parent)%00%(subject")?;
+        let newest_is = |kind: &str| -> BTreeMap<String, String> {
+            newest
+                .iter()
+                .filter_map(|(branch, line)| {
+                    let (parent, subject) = line.split_once('\0')?;
+                    (subject == kind).then(|| (branch.clone(), first(parent).to_string()))
+                })
+                .collect()
+        };
+        let answered = newest_is(ANSWER);
+        let taken = newest_is(TAKEN);
         // A hand-in with no answer yet, or one being landed, may be the fix for a red, so its holder's claims stay with it.
         let listed_in = remote.refs(IN, "objectname)%00%(subject")?;
+        let walked = *lock(&self.walked);
+        if !walked && self.take_up_taken(&listed_in).is_ok() {
+            *lock(&self.walked) = true;
+        }
         let mut waiting: HashSet<String> = lock(landing).iter().cloned().collect();
         waiting.extend(listed_in.iter().filter_map(|(branch, line)| {
             let (tip, subject) = line.split_once('\0')?;
@@ -1287,7 +1312,16 @@ impl RemoteDoor {
                 reported = true;
                 continue;
             }
-            if subject != HAND_IN || !lock(landing).insert(branch.clone()) {
+            if subject != HAND_IN {
+                continue;
+            }
+            if !lock(landing).insert(branch.clone()) {
+                // The branch's earlier hand-in is with a merge agent, so this one is answered now as waiting for it.
+                if taken.get(&branch).is_some_and(|earlier| earlier != tip)
+                    && remote.queued(&branch, tip).is_ok()
+                {
+                    reported = true;
+                }
                 continue;
             }
             lock(&remote.again)
@@ -1369,6 +1403,48 @@ impl RemoteDoor {
             // The remote's file stays as it is, since the results kept here now hold it, until the next results are kept.
             remote.run(&["update-ref", RESULTS, &id], None)?;
             remote.run(&["update-ref", SEEN_RESULTS, &id], None)?;
+        }
+        Ok(())
+    }
+
+    /// Has the next rounds land every hand-in a taken commit names on a branch's answers and no answer there answers, other than the
+    /// branch's newest hand-in, which a round takes up anyway: a server started during a merge, or in a new clone, so lands work a
+    /// merge agent took though later work went in on top of it (LAND-105). `listed_in` is each branch's tip and its subject.
+    fn take_up_taken(&self, listed_in: &BTreeMap<String, String>) -> Result<(), Fault> {
+        let remote = &self.remote;
+        let shared = remote.git.tip()?;
+        let ours = remote.refs(ANSWERS, "objectname")?;
+        let theirs = remote.refs(THEIRS, "objectname")?;
+        for (branch, line) in listed_in {
+            let tip = line.split_once('\0').map_or(line.as_str(), |(tip, _)| tip);
+            let Some(chain) = ours.get(branch).or_else(|| theirs.get(branch)) else {
+                continue;
+            };
+            // The answers come newest first, and a hand-in's answer is always newer than its taken commit.
+            let listed = remote.text(&["log", "--format=%P%x00%s", chain, "--not", &shared.0])?;
+            let mut answered = HashSet::new();
+            let mut open: Vec<String> = vec![];
+            for line in listed.lines() {
+                let Some((parents, subject)) = line.split_once('\0') else {
+                    continue;
+                };
+                let hand_in = first(parents).to_string();
+                if subject == ANSWER {
+                    answered.insert(hand_in);
+                } else if subject == TAKEN
+                    && hand_in != tip
+                    && !answered.contains(&hand_in)
+                    && !open.contains(&hand_in)
+                {
+                    open.push(hand_in);
+                }
+            }
+            for hand_in in open.iter().rev() {
+                say(&format!(
+                    "{branch} has a hand-in a merge agent took that was never answered ({hand_in}), so it is landed again."
+                ));
+                remote.land_again(branch, hand_in);
+            }
         }
         Ok(())
     }

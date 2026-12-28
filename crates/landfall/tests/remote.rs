@@ -1259,6 +1259,8 @@ fn hand_ins_while_stopped(format: &str) {
             (landing, note)
         })
         .collect();
+    // Six's branch is taken away, so its answer in the first clone's server names a branch that is gone.
+    git(&folders[2], &["push", "-q", "origin", ":claude/six"]);
     remote.stop();
     git(&remote.place, &["clone", "-q", "github", "other"]);
     remote.server = remote.place.join("other");
@@ -1291,6 +1293,28 @@ fn hand_ins_while_stopped(format: &str) {
     for (landing, note) in &noted {
         assert_eq!(note_on(&remote.github, landing).as_ref(), Some(note));
     }
+    // A branch named inside six's clashes in the other clone, and the owner goes back to the first clone, whose server still holds six's answer.
+    let inside = remote.agent("claude/six/tests");
+    persons(&person, "a.txt", "one\ntwo\nTHREE\n");
+    git(&person, &["push", "-q", "origin", "HEAD:main"]);
+    change(&inside, "a.txt", "one\ntwo\n3\n");
+    let handed_inside = hand_in(&inside, "claude/six/tests", vec![]);
+    assert!(matches!(
+        remote.answer("claude/six/tests", &handed_inside),
+        Told::Clash { .. }
+    ));
+    let inside_answer = remote.at("refs/landfall/answers/claude/six/tests");
+    let main = remote.at("main").unwrap();
+    remote.stop();
+    remote.server = remote.place.join("server");
+    remote.start();
+    // Two rounds of asking pass, and the clashed work, never handed in again, neither lands nor loses its answer.
+    std::thread::sleep(Duration::from_secs(5));
+    assert_eq!(remote.at("main").unwrap(), main);
+    assert_eq!(
+        remote.at("refs/landfall/answers/claude/six/tests"),
+        inside_answer
+    );
 }
 
 #[test]

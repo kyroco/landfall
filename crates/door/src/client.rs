@@ -57,6 +57,12 @@ pub fn render_step(step: &Step) -> String {
 
 /// How the command ends: 0 when the request did what was asked, 1 when the
 /// answer reports a problem with the work, 2 when the request did not get through.
+/// What start says of the checks when it names none: on Linux the helper read the list, and elsewhere it never looks (ADR-0038).
+#[cfg(target_os = "linux")]
+const NO_CHECKS: &str = "The repository lists no checks.";
+#[cfg(not(target_os = "linux"))]
+const NO_CHECKS: &str = "On this machine Landfall runs no checks: pick the tests your change can affect and run them yourself in your folder.";
+
 pub fn render(back: &Back) -> (String, i32) {
     match back {
         Back::Problem(sentence) => (format!("{sentence}\n"), 2),
@@ -77,7 +83,7 @@ fn render_said(said: &Said) -> (String, i32) {
             kept,
         } => {
             let checks = if checks.is_empty() {
-                "The repository lists no checks.".to_string()
+                NO_CHECKS.to_string()
             } else {
                 format!("Its checks: {}.", checks.join(", "))
             };

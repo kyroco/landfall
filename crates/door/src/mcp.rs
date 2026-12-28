@@ -117,12 +117,17 @@ const RUN_CHECK_TOOL: &str = "Run one check by name, or every check when no name
 #[cfg(not(target_os = "linux"))]
 const RUN_CHECK_TOOL: &str = "Refuses on this machine, where Landfall runs no checks: run the tests your change can affect yourself, in your folder.";
 
+#[cfg(target_os = "linux")]
+const START_WORK_TOOL: &str = "Start work: get a folder holding the newest shared branch, and the names of the repository's checks. Make and commit your change in that folder.";
+#[cfg(not(target_os = "linux"))]
+const START_WORK_TOOL: &str = "Start work: get a folder holding the newest shared branch. Make and commit your change in that folder.";
+
 fn tools() -> Value {
     let none = json!({"type": "object", "properties": {}});
     json!([
         {
             "name": "start_work",
-            "description": "Start work: get a folder holding the newest shared branch, and the names of the repository's checks. Make and commit your change in that folder.",
+            "description": START_WORK_TOOL,
             "inputSchema": none,
         },
         {

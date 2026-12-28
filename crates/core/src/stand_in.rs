@@ -443,7 +443,7 @@ impl NewsDesk for StandInNews {
             return Ok(open.clone());
         }
         let kept = KeptRed {
-            number: reds.len() as u64 + 1,
+            number: reds.iter().map(|kept| kept.number).max().unwrap_or(0) + 1,
             since,
             red,
             claimed: None,
@@ -456,6 +456,11 @@ impl NewsDesk for StandInNews {
 
     fn reds(&self) -> Result<Vec<KeptRed>, Fault> {
         Ok(lock(&self.reds).clone())
+    }
+
+    fn take_reds(&self, reds: &[KeptRed]) -> Result<(), Fault> {
+        *lock(&self.reds) = reds.to_vec();
+        Ok(())
     }
 
     fn claim_red(&self, number: u64, agent: &AgentName) -> Result<Option<KeptRed>, Fault> {

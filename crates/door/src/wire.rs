@@ -220,6 +220,30 @@ impl From<KeptRed> for RedTold {
     }
 }
 
+impl From<RedTold> for KeptRed {
+    fn from(told: RedTold) -> Self {
+        let closed = told
+            .closed_by
+            .map(|by| (AgentName(by), told.closed_why.unwrap_or_default()));
+        KeptRed {
+            number: told.red,
+            since: told.since,
+            red: landfall_core::Red {
+                check: landfall_core::CheckName(told.check),
+                printed: told.printed,
+                landings: told
+                    .landings
+                    .into_iter()
+                    .map(landfall_core::CommitId)
+                    .collect(),
+            },
+            claimed: told.claimed_by.map(AgentName),
+            fixed: told.fixed.map(landfall_core::CommitId),
+            closed,
+        }
+    }
+}
+
 /// The answer to a close, read from the red as it stands after it: closed, or fixed before the close came.
 pub fn close_told(kept: KeptRed) -> Told {
     let red = kept.number;

@@ -1259,6 +1259,13 @@ fn hand_ins_while_stopped(format: &str) {
             (landing, note)
         })
         .collect();
+    // The first clone's server also opened a red, which the remote's reds file lists with five's and six's kept results.
+    let told = remote.said(
+        "owner/report",
+        RED,
+        &format!(r#"{{"check":"t-old.sh","printed":"broken","landings":["{main}"]}}"#),
+    );
+    assert!(matches!(told, Told::Reported { .. }), "{told:?}");
     // Six's branch is taken away, so its answer in the first clone's server names a branch that is gone.
     git(&folders[2], &["push", "-q", "origin", ":claude/six"]);
     remote.stop();
@@ -1268,8 +1275,23 @@ fn hand_ins_while_stopped(format: &str) {
     // Eight lands from the other clone; seven, never handed in again, does not land, and every answer and note the first clone's server wrote stays.
     let eight = remote.agent("claude/eight");
     change(&eight, "eight.txt", "eight\n");
-    let handed_eight = hand_in(&eight, "claude/eight", vec![]);
+    let eight_txt = format!("file:{}", git(&eight, &["rev-parse", "HEAD:eight.txt"]));
+    let reported = Reported {
+        check: "other".to_string(),
+        ran: Ran {
+            passed: true,
+            inputs: vec![("eight.txt".to_string(), Some(eight_txt.clone()), false)],
+            printed_last: String::new(),
+        },
+    };
+    let handed_eight = hand_in(&eight, "claude/eight", vec![reported]);
     let eight_landed = landed(remote.answer("claude/eight", &handed_eight));
+    let told = remote.said(
+        "owner/report",
+        RED,
+        &format!(r#"{{"check":"t-new.sh","printed":"broken too","landings":["{eight_landed}"]}}"#),
+    );
+    assert!(matches!(told, Told::Reported { .. }), "{told:?}");
     polled(&remote.place.join("server.log"), "eight's note", || {
         any_note_on(&remote.github, &eight_landed)
     });
@@ -1290,6 +1312,37 @@ fn hand_ins_while_stopped(format: &str) {
         .map(|(name, _)| remote.at(&format!("refs/landfall/answers/{name}")))
         .collect();
     assert_eq!(kept, answers);
+    // The results the first clone's server kept are still there.
+    let file = remote.place.join("kept.sqlite");
+    let bytes = Command::new("git")
+        .arg("--git-dir")
+        .arg(&remote.github)
+        .args(["show", "refs/landfall/results:results.sqlite"])
+        .output()
+        .unwrap()
+        .stdout;
+    fs::write(&file, bytes).unwrap();
+    let results = landfall_results::SqliteResults::open(&file).unwrap();
+    let known = results
+        .lookup(&CheckName("good".to_string()), &mut |path| {
+            Ok((path == "a.txt").then(|| a_txt.clone()))
+        })
+        .unwrap();
+    assert!(matches!(known, Known::Passed { .. }), "{known:?}");
+    // Both reds are listed, each with its own number.
+    let reds = remote.reds();
+    let mut checks: Vec<(&str, u64)> = reds
+        .iter()
+        .map(|red| (red.check.as_str(), red.red))
+        .collect();
+    checks.sort();
+    assert!(
+        checks.len() == 2
+            && checks[0].0 == "t-new.sh"
+            && checks[1].0 == "t-old.sh"
+            && checks[0].1 != checks[1].1,
+        "{checks:?}"
+    );
     for (landing, note) in &noted {
         assert_eq!(note_on(&remote.github, landing).as_ref(), Some(note));
     }
@@ -1330,6 +1383,23 @@ fn hand_ins_while_stopped(format: &str) {
         ),
         nine_landed
     );
+    // The result eight reported in the other clone is still kept on the remote.
+    let bytes = Command::new("git")
+        .arg("--git-dir")
+        .arg(&remote.github)
+        .args(["show", "refs/landfall/results:results.sqlite"])
+        .output()
+        .unwrap()
+        .stdout;
+    let file = remote.place.join("kept-again.sqlite");
+    fs::write(&file, bytes).unwrap();
+    let results = landfall_results::SqliteResults::open(&file).unwrap();
+    let known = results
+        .lookup(&CheckName("other".to_string()), &mut |path| {
+            Ok((path == "eight.txt").then(|| eight_txt.clone()))
+        })
+        .unwrap();
+    assert!(matches!(known, Known::Passed { .. }), "{known:?}");
 }
 
 #[test]

@@ -1035,6 +1035,8 @@ pub struct RemoteDoor {
     opening: String,
     /// The red report, claim and release commits already answered, by branch, so a later answer on the same ref, such as a merge agent's, does not make one look unanswered; two agents' claims can be the same commit.
     told: Mutex<HashSet<(String, String)>>,
+    /// The remote's reds and results files that failed once to be taken in, so a second failure passes them over.
+    failed: Mutex<HashSet<String>>,
 }
 
 impl RemoteDoor {
@@ -1047,7 +1049,17 @@ impl RemoteDoor {
             every: EVERY,
             opening,
             told: Mutex::default(),
+            failed: Mutex::default(),
         }
+    }
+
+    /// Whether the remote's file `id`, which failed to be taken in, is passed over: a failure that passes, such as a
+    /// full disk, is tried again in the next round, and only a file that fails again is passed over.
+    fn pass_over(&self, id: &str, fault: Fault) -> Result<(), Fault> {
+        if lock(&self.failed).insert(id.to_string()) {
+            return Err(fault);
+        }
+        Ok(())
     }
 }
 
@@ -1332,18 +1344,22 @@ impl RemoteDoor {
                     let kept: Vec<KeptRed> = told.into_iter().map(KeptRed::from).collect();
                     flow.take_reds(&kept)
                 });
-            // A reds file that cannot be taken in, such as one that gives two reds one number, is passed over, and the flow's own reds go out in its place.
-            if taken.is_ok() {
-                remote.run(&["update-ref", REDS, &id], None)?;
+            // A reds file that cannot be taken in twice, such as one that gives two reds one number, is passed over, and the flow's own reds go out in its place.
+            match taken {
+                Ok(()) => remote.run(&["update-ref", REDS, &id], None).map(|_| ())?,
+                Err(fault) => self.pass_over(&id, fault)?,
             }
             remote.run(&["update-ref", SEEN_REDS, &id], None)?;
         }
         if results {
             let id = remote.text(&["rev-parse", "--verify", THEIR_RESULTS])?;
-            // Results are what agents look up to skip a run, so a file that cannot be taken in costs only runs.
-            let _ = remote
+            // Results are what agents look up to skip a run, so a file that cannot be taken in twice costs only runs.
+            if let Err(fault) = remote
                 .run(&["cat-file", "blob", &format!("{id}:{RESULTS_FILE}")], None)
-                .and_then(|file| self.results.take_in(&file));
+                .and_then(|file| self.results.take_in(&file))
+            {
+                self.pass_over(&id, fault)?;
+            }
             // The remote's file stays as it is, since the results kept here now hold it, until the next results are kept.
             remote.run(&["update-ref", RESULTS, &id], None)?;
             remote.run(&["update-ref", SEEN_RESULTS, &id], None)?;

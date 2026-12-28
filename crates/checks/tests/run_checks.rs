@@ -279,6 +279,30 @@ fn runs_listed_checks_and_answers_from_what_is_kept(setup: &Setup) {
         setup.run(&ada, "gate.sh"),
         answer("gate.sh", false, false, &failed("edited\n"))
     );
+
+    // A check that opens the settings file after the edit read another file than its command came from, so nothing is kept.
+    let gated = format!(
+        "cat {} > /dev/null; cat landfall.toml > /dev/null; echo gated",
+        gate.display()
+    );
+    let settings = fs::read_to_string(folder.join("landfall.toml"))
+        .unwrap()
+        .replace("[checks]\n", &format!("[checks]\ngated = \"{gated}\"\n"));
+    fs::write(folder.join("landfall.toml"), settings).unwrap();
+    std::thread::scope(|scope| {
+        let running = scope.spawn(|| setup.runner.run_in_folder(&ada, &check("gated")));
+        let open = fs::OpenOptions::new().write(true).open(&gate).unwrap();
+        let edited = fs::read_to_string(folder.join("landfall.toml"))
+            .unwrap()
+            .replace(&gated, "echo edited; exit 1");
+        fs::write(folder.join("landfall.toml"), edited).unwrap();
+        drop(open);
+        assert!(running.join().unwrap().is_err());
+    });
+    assert_eq!(
+        setup.run(&ada, "gated"),
+        answer("gated", false, false, &failed("edited\n"))
+    );
 }
 
 #[checks(<LinuxFolders as AgentFiles>::run)]

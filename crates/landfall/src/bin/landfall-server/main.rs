@@ -271,12 +271,20 @@ fn built_copies(place: &Place) -> Result<PathBuf, String> {
         .join(format!("{name}-{hash:016x}")))
 }
 
-/// Whether `folder` may still hold a repository of its own, a clone's .git or a bare repository's HEAD: only a folder where both are not there at all holds none, and one that cannot be read for now may.
+/// Whether `folder` may still hold a repository of its own: a clone's .git, a bare repository's HEAD, or a worktree's .git file whose git folder is still there. Only one where none is there at all holds none, and one that cannot be read for now may.
 fn holds_a_repository(folder: &Path) -> bool {
-    let there = |at: PathBuf| {
-        !std::fs::metadata(at).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-    };
-    there(folder.join(".git/HEAD")) || there(folder.join("HEAD"))
+    let there =
+        |at: &Path| !std::fs::metadata(at).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    let dot_git = folder.join(".git");
+    if std::fs::metadata(&dot_git).is_ok_and(|meta| meta.is_file()) {
+        // A worktree's .git names its git folder, which goes with the clone it belongs to.
+        return std::fs::read_to_string(&dot_git).map_or(true, |text| {
+            text.lines()
+                .find_map(|line| line.strip_prefix("gitdir: "))
+                .is_none_or(|named| there(&folder.join(named.trim()).join("HEAD")))
+        });
+    }
+    there(&dot_git.join("HEAD")) || there(&folder.join("HEAD"))
 }
 
 fn place(args: &[String]) -> Result<Place, String> {

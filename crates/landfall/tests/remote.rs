@@ -1778,6 +1778,16 @@ fn a_repository_is_set_up_once_and_every_run_starts_set_up(format: &str) {
     remote.start();
     checked(&remote, "claude/one", "one.txt", "one\n");
     checked(&remote, "claude/two", "two.txt", "two\n");
+    // LAND-138 S1: and what it left running is ended, since a setup may start nothing that stays.
+    for pid in fs::read_to_string(&held).unwrap().lines() {
+        let alive = Command::new("kill")
+            .args(["-0", pid])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success();
+        assert!(!alive, "what the setup left running is still running");
+    }
     assert_eq!(learned(), 1, "{}", log());
     assert_eq!(
         fs::read_to_string(&seen).unwrap(),

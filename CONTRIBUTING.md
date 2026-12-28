@@ -44,6 +44,9 @@ are the way they are.
 Landfall is written in Rust only. A change to how it behaves needs a test that
 fails without the change, and a decision that somebody might question later needs
 a short record in `docs/adr`.
+Each test names the function it checks, with `#[checks(...)]` from
+[Pluck](https://github.com/kyroco/pluck-rust), or says why it names none; the
+steps are in [CLAUDE.md](CLAUDE.md).
 
 ## Getting a change in
 

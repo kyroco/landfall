@@ -37,6 +37,19 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_string()
 }
 
+/// What keeps a test's program to the test's own place: the folders it makes for agents go in place/tmp, not in the temporary folder of whoever runs the tests, and it asks no one whether a newer Landfall is out.
+fn kept_here(place: &Path) -> [(&'static str, String); 2] {
+    let tmp = place.join("tmp");
+    fs::create_dir_all(&tmp).unwrap();
+    [
+        ("TMPDIR", tmp.display().to_string()),
+        (
+            "LANDFALL_RELEASES",
+            format!("file://{}", place.join("no-releases").display()),
+        ),
+    ]
+}
+
 fn scratch() -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
@@ -146,6 +159,7 @@ impl Remote {
             .current_dir(&self.server)
             // A home of its own, so no built copy is kept in the home of whoever runs the tests.
             .env("HOME", self.place.join("home"))
+            .envs(kept_here(&self.place))
             .envs(envs.iter().copied())
             .env("PATH", &path)
             .stdin(Stdio::null())
@@ -627,6 +641,17 @@ fn lands_and_answers_on_the_remote(format: &str) {
         );
         assert!(note.starts_with(NOT_CHECKED), "{note}");
     }
+
+    // LAND-122 (ADR-0026): once the remote has a branch named landing, a server started with no flags lands work there and leaves main as it was.
+    remote.stop();
+    git(&remote.github, &["branch", "landing", "main"]);
+    let main = remote.at("main");
+    remote.start();
+    let late = remote.agent("claude/late");
+    change(&late, "e.txt", "late\n");
+    let late_landed = landed(remote.answer("claude/late", &hand_in(&late, "claude/late", vec![])));
+    assert_eq!(remote.at("landing").as_deref(), Some(late_landed.as_str()));
+    assert_eq!(remote.at("main"), main);
 }
 
 #[test]
@@ -1453,8 +1478,23 @@ fn landings_are_cleared_by_runners(format: &str) {
         note.contains("landfall.toml line 3") && !note.contains("secretive"),
         "{note}"
     );
-    // LAND-99 S9: so is a repository that names nothing to run.
-    let bare = land(&remote, "claude/bare", "landfall.toml", "[checks]\n");
+    // LAND-99 S9, LAND-122: so is a repository whose landfall.toml is the one init writes, which names nothing to run until it is filled in.
+    let folder = remote.agent("claude/bare");
+    fs::remove_file(folder.join("landfall.toml")).unwrap();
+    let init = Command::new(SERVER)
+        .arg("init")
+        .current_dir(&folder)
+        .env("HOME", remote.place.join("home"))
+        .output()
+        .unwrap();
+    assert!(
+        init.status.success(),
+        "{}",
+        String::from_utf8_lossy(&init.stderr)
+    );
+    git(&folder, &["add", "-A"]);
+    git(&folder, &["commit", "-q", "-m", "init"]);
+    let bare = landed(remote.answer("claude/bare", &hand_in(&folder, "claude/bare", vec![])));
     let note = noted(&bare);
     assert!(
         note.starts_with(NOT_CHECKED) && note.contains("names nothing to run after a landing"),
@@ -2438,6 +2478,7 @@ fn an_old_setup_is_taken_away(format: &str) {
     remote.stop();
     let owner = |args: &[&str]| {
         let out = Command::new(SERVER)
+            .envs(kept_here(&remote.place))
             .args(args)
             .current_dir(&remote.server)
             .env("HOME", &home)
@@ -3014,7 +3055,7 @@ impl Drop for Background {
 fn the_background_server_signs_in_as_the_terminal_does(format: &str) {
     let remote = Remote::new(format);
     let (tools, path) = remote.over_ssh();
-    // A stand-in for the Mac's launchctl, which starts the launch agent as launchd does: with only the settings its file names.
+    // A stand-in for the Mac's launchctl, which starts the launch agent as launchd does: with only the settings its file names, and the test's own place.
     let pid = remote.place.join("background.pid");
     let _background = Background(pid.clone());
     tool(
@@ -3033,7 +3074,7 @@ fn the_background_server_signs_in_as_the_terminal_does(format: &str) {
              set --\n\
              while IFS= read -r line; do set -- \"$@\" \"$line\"; done < \"$plist.vars\"\n\
              while IFS= read -r line; do set -- \"$@\" \"$line\"; done < \"$plist.args\"\n\
-             env -i HOME=\"$HOME\" \"$@\" < /dev/null >> \"$log\" 2>&1 &\n\
+             env -i HOME=\"$HOME\" TMPDIR=\"$TMPDIR\" LANDFALL_RELEASES=\"$LANDFALL_RELEASES\" \"$@\" < /dev/null >> \"$log\" 2>&1 &\n\
              echo $! > \"$pid\"\n",
             pid = pid.display()
         ),
@@ -3042,6 +3083,7 @@ fn the_background_server_signs_in_as_the_terminal_does(format: &str) {
     fs::create_dir_all(&home).unwrap();
     let stay_up = |agent: Option<&str>, more: &[&str]| {
         let mut command = Command::new(SERVER);
+        command.envs(kept_here(&remote.place));
         command
             .args(["start", "--stay-up"])
             .args(more)
@@ -3267,9 +3309,11 @@ fn the_server_pushes_with_a_key_of_its_own(format: &str) {
         vec!["--ssh-key"],
     ] {
         let out = Command::new(SERVER)
+            .envs(kept_here(&remote.place))
             .arg("start")
             .args(&given)
             .current_dir(&remote.server)
+            .env("HOME", remote.place.join("home"))
             .env("PATH", &path)
             .output()
             .unwrap();
@@ -3468,8 +3512,10 @@ fn a_second_server_for_one_repository_is_refused_and_told_how_to_stop_the_first(
         &remote.server,
         &["worktree", "add", "-q", worktree.to_str().unwrap()],
     );
+    let kept = kept_here(&remote.place);
     let second = |folder: &Path| {
         Command::new(SERVER)
+            .envs(kept.clone())
             .arg("start")
             .current_dir(folder)
             .env("HOME", &home)
@@ -3561,6 +3607,7 @@ fn a_background_server_whose_clone_is_gone_takes_its_setup_away_and_says_so_once
     .unwrap();
     let start = |repo: &Path| {
         Command::new(SERVER)
+            .envs(kept_here(&remote.place))
             .args(["start", "--repo", repo.to_str().unwrap()])
             .args(["--data", repo.join(".git/landfall").to_str().unwrap()])
             .arg("--in-background")

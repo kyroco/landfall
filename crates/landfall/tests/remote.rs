@@ -2261,6 +2261,51 @@ fn a_check_the_server_stopped_before_it_finished_is_run_again(format: &str) {
     );
     // The merge agents of five's hand-in are let go, so none outlives the test.
     fs::remove_file(&merging).unwrap();
+
+    // LAND-138: a setup the server was stopped during is ended by the next server, with what it started.
+    let setting_up = place.join("setting-up");
+    let set_up = place.join("set-up");
+    fs::write(&setting_up, "").unwrap();
+    let six = remote.agent("claude/six");
+    change(
+        &six,
+        "ready.sh",
+        &format!(
+            "sleep 120 &\necho $! >> '{}'\nwhile [ -e '{}' ]; do sleep 0.1; done\n",
+            set_up.display(),
+            setting_up.display()
+        ),
+    );
+    landed(remote.answer("claude/six", &hand_in(&six, "claude/six", vec![])));
+    remote.stop();
+    let _ = fs::remove_file(
+        remote
+            .server
+            .join(".git/landfall/merge.git/landfall-setup.json"),
+    );
+    fs::write(
+        place.join("setup-answers"),
+        "{\"setup\":\"sh ready.sh\",\"read\":[\"landfall.toml\"]}\n",
+    )
+    .unwrap();
+    remote.start();
+    land(&remote, "claude/seven");
+    let held = polled(&server_log, "the setup started", || {
+        let said = fs::read_to_string(&set_up).ok()?;
+        said.lines().next().map(str::to_string)
+    });
+    remote.stop();
+    assert!(alive(&held));
+    remote.start();
+    polled(&server_log, "what the setup started was ended", || {
+        (!alive(&held)).then_some(())
+    });
+    // The setups the later server runs are let go, and what they started ended, so none outlives the test.
+    fs::remove_file(&setting_up).unwrap();
+    remote.stop();
+    for pid in fs::read_to_string(&set_up).unwrap().lines() {
+        let _ = Command::new("kill").arg(pid).status();
+    }
 }
 
 #[unlabeled(

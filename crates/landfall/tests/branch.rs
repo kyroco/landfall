@@ -198,7 +198,8 @@ impl Remote {
     /// Starts the real server, in a clone of its own, taking work in through the remote.
     fn serve(&mut self) {
         // The server may push any ref, as on the owner's own machine.
-        fs::remove_file(self.origin.join("hooks").join("pre-receive")).unwrap();
+        // A server started again in a new clone finds the hook already gone.
+        let _ = fs::remove_file(self.origin.join("hooks").join("pre-receive"));
         git(&self.place, &["clone", "-q", "--bare", "origin", "server"]);
         let log = fs::File::create(self.place.join("server.log")).unwrap();
         // The stand-in claude comes first on the server's PATH, so a merge agent finds only the stand-in.
@@ -229,6 +230,13 @@ impl Remote {
         let server = &mut self.helpers[self.server.expect("no server was started")];
         server.kill().unwrap();
         server.wait().unwrap();
+    }
+
+    /// Stops the server and starts one in a new clone of the remote, as when the owner moves it to another machine.
+    fn serve_from_new_clone(&mut self) {
+        self.stop_server();
+        fs::rename(self.place.join("server"), self.place.join("server-before")).unwrap();
+        self.serve();
     }
 
     /// Starts the server again in its own folder, so the hand-ins left waiting get their answers.
@@ -1323,8 +1331,9 @@ fn owner_says(remote: &Remote, branch: &str, subject: &str, body: &str) -> serde
             .output()
             .unwrap();
         let shown = String::from_utf8_lossy(&shown.stdout).into_owned();
-        if let Some((parent, said)) = shown.split_once('\0')
-            && parent == report
+        // The answer's first parent is what it answers; a second is the answer before it.
+        if let Some((parents, said)) = shown.split_once('\0')
+            && parents.split(' ').next() == Some(report.as_str())
         {
             return serde_json::from_str(said.trim()).unwrap();
         }
@@ -2015,12 +2024,11 @@ fn land61_s1_a_clashing_agent_is_told_taken_and_state_says_landed(format: &str) 
     assert_eq!(said.code, 0, "{}", said.text);
     let state = two.ask("state");
     assert_eq!(state.code, 0, "{}", state.text);
-    assert!(
-        has_line(&state.text, "Your last hand-in landed:"),
-        "{}",
-        state.text
-    );
-    let landed = line_starting(&state.text, "Your last hand-in landed:");
+    let landed = state
+        .text
+        .lines()
+        .find(|line| line.starts_with("Your hand-in of commit ") && line.contains(" landed: "))
+        .unwrap_or_else(|| panic!("{}", state.text));
     let commit_id = landed
         .split("as commit ")
         .nth(1)
@@ -2034,6 +2042,151 @@ fn land61_s1_a_clashing_agent_is_told_taken_and_state_says_landed(format: &str) 
         &remote.origin,
         &["merge-base", "--is-ancestor", commit_id, "main"],
     );
+}
+
+/// LAND-105: two hands in work that clashes with one's and is taken, then hands in more work while the merge agent still works.
+/// The second hand-in is answered at once, and gives the work of two's folders, oldest first. `on_print` is what the merge agent does once the go file is there.
+fn taken_then_more(remote: &mut Remote, on_print: &str) -> (Agent, PathBuf, String, String) {
+    let go = remote.place.join("go");
+    remote.merge_agent(&format!(
+        "while [ ! -e '{}' ]; do sleep 0.1; done\n{on_print}",
+        go.display()
+    ));
+    remote.serve();
+    let one = remote.agent("claude/one", 60);
+    let two = remote.agent("claude/two", 60);
+    let folder_one = one.start();
+    let folder_two = two.start();
+    commit(&folder_one, "a.txt", "from one\n");
+    let said = one.ask("done");
+    assert_eq!(said.code, 0, "{}", said.text);
+    commit(&folder_two, "a.txt", "from two\n");
+    let first = git(&folder_two, &["rev-parse", "HEAD"]);
+    let said = two.ask("done");
+    assert!(has_line(&said.text, "Taken:"), "{}", said.text);
+    // Two goes on to its next change, as it is told, while the merge agent still works.
+    let next = two.start();
+    commit(&next, "b.txt", "from two again\n");
+    let second = git(&next, &["rev-parse", "HEAD"]);
+    let asked = Instant::now();
+    let said = two.ask("done");
+    assert_eq!(said.code, 0, "{}", said.text);
+    assert!(asked.elapsed() < Duration::from_secs(30), "{:?}: {}", asked.elapsed(), said.text);
+    assert!(has_line(&said.text, "Waiting:"), "{}", said.text);
+    (two, go, first, second)
+}
+
+/// Asks `agent` for its state until no hand-in of it waits for the server, and gives the last state.
+fn state_once_answered(remote: &Remote, agent: &Agent) -> String {
+    let started = Instant::now();
+    loop {
+        let state = agent.ask("state");
+        assert_eq!(state.code, 0, "{}", state.text);
+        if !state.text.contains("is not answered yet") {
+            return state.text;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(120),
+            "{}\n{}",
+            state.text,
+            fs::read_to_string(remote.place.join("server.log")).unwrap_or_default()
+        );
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+// LAND-105 case A: the merge agent fails twice on taken work while later work lands; the agent is told, and the taken work stays on its branch.
+fn land105_taken_work_that_fails_is_told_and_kept(format: &str) {
+    let mut remote = Remote::new(format);
+    let (two, go, first, second) = taken_then_more(&mut remote, "exit 1");
+    // Two goes on once more while the merge agent still works; that hand-in waits too, and the one before it is not lost.
+    let next = two.start();
+    commit(&next, "c.txt", "from two a third time\n");
+    let third = git(&next, &["rev-parse", "HEAD"]);
+    let said = two.ask("done");
+    assert!(has_line(&said.text, "Waiting:"), "{}", said.text);
+    fs::write(&go, "").unwrap();
+    let on_main = |file: &str| {
+        let shown = Command::new("git")
+            .arg("-C")
+            .arg(&remote.origin)
+            .args(["show", &format!("main:{file}")])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&shown.stdout).trim().to_string()
+    };
+    let started = Instant::now();
+    while on_main("c.txt") != "from two a third time" || on_main("b.txt") != "from two again" {
+        assert!(
+            started.elapsed() < Duration::from_secs(120),
+            "{}",
+            fs::read_to_string(remote.place.join("server.log")).unwrap_or_default()
+        );
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    // Start reads how each ended; the helper then stops with no word before state tells it, and the one started again still tells it.
+    two.start();
+    remote.stop_helper(&two);
+    remote.start_helper(&two);
+    let state = state_once_answered(&remote, &two);
+    assert!(
+        line_starting(&state, &format!("Your hand-in of commit {first} was not landed:")).contains("failed twice"),
+        "{state}"
+    );
+    for work in [&second, &third] {
+        assert!(
+            has_line(&state, &format!("Your hand-in of commit {work} landed:")),
+            "{state}"
+        );
+    }
+    assert_eq!(git(&remote.origin, &["show", "main:b.txt"]), "from two again");
+    assert_eq!(git(&remote.origin, &["show", "main:a.txt"]), "from one");
+    // Nothing is lost: the work that did not land is still on two's branch.
+    git(
+        &remote.origin,
+        &["merge-base", "--is-ancestor", &first, "refs/heads/claude/two"],
+    );
+}
+
+#[test]
+fn land105_taken_work_that_fails_is_told_and_kept_sha1() {
+    land105_taken_work_that_fails_is_told_and_kept("sha1");
+}
+
+#[test]
+fn land105_taken_work_that_fails_is_told_and_kept_sha256() {
+    land105_taken_work_that_fails_is_told_and_kept("sha256");
+}
+
+// LAND-105 case B: the server stops while the merge agent works, and one started in a new clone lands both hand-ins.
+fn land105_a_new_server_lands_taken_work_below_later_work(format: &str) {
+    let mut remote = Remote::new(format);
+    let (two, go, first, second) = taken_then_more(
+        &mut remote,
+        "printf 'from one and two\\n' > a.txt\n\
+         echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{\"tests_run\":[{\"command\":\"good\",\"passed\":true}]},\"usage\":{\"input_tokens\":10,\"output_tokens\":5,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}'",
+    );
+    remote.serve_from_new_clone();
+    fs::write(&go, "").unwrap();
+    let state = state_once_answered(&remote, &two);
+    for work in [&first, &second] {
+        assert!(
+            has_line(&state, &format!("Your hand-in of commit {work} landed:")),
+            "{state}"
+        );
+    }
+    assert_eq!(git(&remote.origin, &["show", "main:a.txt"]), "from one and two");
+    assert_eq!(git(&remote.origin, &["show", "main:b.txt"]), "from two again");
+}
+
+#[test]
+fn land105_a_new_server_lands_taken_work_below_later_work_sha1() {
+    land105_a_new_server_lands_taken_work_below_later_work("sha1");
+}
+
+#[test]
+fn land105_a_new_server_lands_taken_work_below_later_work_sha256() {
+    land105_a_new_server_lands_taken_work_below_later_work("sha256");
 }
 
 #[test]

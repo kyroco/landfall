@@ -4,6 +4,8 @@
 
 Accepted, December 13, 2026 (LAND-61, split from LAND-51).
 
+Revised December 28, 2026 by ADR-0059 (LAND-105): a later answer no longer replaces a merge agent's final answer, and the helper keeps every taken hand-in until it reads how each ended, so the limit below ends.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core is not touched.

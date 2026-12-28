@@ -18,7 +18,9 @@ cover the Rust packages that Landfall is built from.
 - A server started in another clone of a repository no longer lands work
   that an earlier server already answered, such as a hand-in told it clashed,
   and no longer wipes the notes the earlier server wrote on its landings. It
-  reads the answers and notes already on the remote before it writes its own.
+  reads the answers, notes, open reds and kept check results already on the
+  remote before it writes its own, so a new server neither erases the reds
+  and results another left there nor gives a new red a number already used.
 - A branch named inside one that was deleted, such as `claude/login/tests`
   after `claude/login`, now gets its answer. Before, its work landed but the
   agent was never told, and the server took the same hand-in up again every

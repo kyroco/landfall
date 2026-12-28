@@ -56,6 +56,8 @@ pub const NOTES: &str = "refs/notes/landfall";
 /// Where the door keeps the remote's answers as it last fetched them, so a server that is new to the remote
 /// knows what another server already answered there.
 const THEIRS: &str = "refs/landfall/theirs/";
+/// Where the door keeps the remote's notes as it last fetched them, until the server has taken them in.
+const THEIR_NOTES: &str = "refs/landfall/their-notes";
 /// How often the remote is asked for its refs.
 pub const EVERY: Duration = Duration::from_secs(2);
 /// How long a hand-in's work may run before the agent is told it is taken: a clean landing takes about a second, so only a merge agent's work outlasts this.
@@ -805,6 +807,13 @@ impl Remote {
     /// which already holds `held`, the notes the remote had before.
     fn catch_up(&self, notes: Option<&CommitId>, held: Option<&CommitId>) -> Result<(), Fault> {
         let tips = self.refs(IN, "objectname")?;
+        // An answer of a gone branch whose name clashes with a branch the remote has is never read again, and the
+        // remote may hold that branch's answer, which the door's would make every push fail.
+        for stale in self.refs(ANSWERS, "objectname")?.into_keys() {
+            if !tips.contains_key(&stale) && tips.keys().any(|branch| clash(branch, &stale)) {
+                self.run(&["update-ref", "-d", &format!("{ANSWERS}{stale}")], None)?;
+            }
+        }
         let ours = self.refs(ANSWERS, "parent)%00%(subject")?;
         let answers = |line: &str, tip: &str| {
             line.split_once('\0')
@@ -818,10 +827,6 @@ impl Remote {
                 continue;
             };
             if answers(line, tip) && !ours.get(&branch).is_some_and(|own| answers(own, tip)) {
-                // The branch is on the remote, so an answer of the door's whose name clashes with it is of a gone branch.
-                for stale in ours.keys().filter(|stale| clash(&branch, stale)) {
-                    self.run(&["update-ref", "-d", &format!("{ANSWERS}{stale}")], None)?;
-                }
                 self.run(&["update-ref", &format!("{ANSWERS}{branch}"), answer], None)?;
             }
         }
@@ -841,6 +846,8 @@ impl Remote {
             self.git.take_in(&pack)?;
             self.git.take_notes(notes)?;
         }
+        // Only now does the door count the remote's notes as seen, so a failure above fetches and merges them again.
+        self.run(&["update-ref", NOTES, &notes.0], None)?;
         Ok(())
     }
 
@@ -1093,7 +1100,7 @@ impl RemoteDoor {
         if heads != *seen {
             let branches = format!("+refs/heads/*:{IN}*");
             let answered = format!("+{ANSWERS}*:{THEIRS}*");
-            let notes = format!("+{NOTES}:{NOTES}");
+            let notes = format!("+{NOTES}:{THEIR_NOTES}");
             let mut fetch = vec![
                 "fetch",
                 "--prune",

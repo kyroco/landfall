@@ -2636,25 +2636,73 @@ fn an_old_setup_is_taken_away(format: &str) {
             String::from_utf8_lossy(&out.stderr)
         );
     };
+    // The setups for clones whose folders are named server, each with what it runs.
+    let setups = || {
+        fs::read_dir(&agents)
+            .unwrap()
+            .flatten()
+            .filter(|file| {
+                file.file_name()
+                    .to_string_lossy()
+                    .starts_with("landfall-server.server")
+            })
+            .map(|file| fs::read_to_string(file.path()).unwrap())
+            .collect::<Vec<_>>()
+    };
     owner(&["start", "--stay-up"]);
-    let plist = agents.join("landfall-server.server.plist");
-    let runs = fs::read_to_string(&plist).unwrap();
-    assert!(runs.contains("<string>start</string>"), "{runs}");
-    let asked = fs::read_to_string(remote.place.join("launchctl.txt")).unwrap();
-    assert!(
-        asked.lines().any(|line| line.starts_with("bootstrap gui/")
-            && line.ends_with("landfall-server.server.plist")),
-        "{asked}"
-    );
-    owner(&["stop"]);
-    assert!(!plist.exists());
+    let runs = setups();
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert!(runs[0].contains("<string>start</string>"), "{runs:?}");
     let asked = fs::read_to_string(remote.place.join("launchctl.txt")).unwrap();
     assert!(
         asked
             .lines()
-            .last()
-            .is_some_and(|line| line.starts_with("bootout gui/")
-                && line.ends_with("/landfall-server.server")),
+            .any(|line| line.starts_with("bootstrap gui/")
+                && line.contains("/landfall-server.server")),
+        "{asked}"
+    );
+    // LAND-109: a clone of another repository whose folder has the same name gets a setup of its own, and stop in the first clone leaves it.
+    let other = Remote::new(format);
+    let out = Command::new(SERVER)
+        .args(["start", "--stay-up"])
+        .current_dir(&other.server)
+        .env("HOME", &home)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(setups().len(), 2, "{:?}", setups());
+    owner(&["stop"]);
+    let left = setups();
+    let theirs = other
+        .place
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    assert!(left.len() == 1 && left[0].contains(&theirs), "{left:?}");
+    // A setup Landfall 1.0.3 or older wrote, named by the folder alone, is stopped too, with the clone's path given another way than start wrote it.
+    let old = agents.join("landfall-server.server.plist");
+    fs::write(&old, &runs[0]).unwrap();
+    let stopped = Command::new(SERVER)
+        .args(["stop", "--repo", "server"])
+        .current_dir(&remote.place)
+        .env("HOME", &home)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert!(stopped.status.success());
+    assert!(!old.exists());
+    assert_eq!(setups().len(), 1);
+    let asked = fs::read_to_string(remote.place.join("launchctl.txt")).unwrap();
+    assert!(
+        asked.lines().last().is_some_and(
+            |line| line.starts_with("bootout gui/") && line.contains("/landfall-server.server")
+        ),
         "{asked}"
     );
 
@@ -2798,7 +2846,8 @@ impl Remote {
     /// While a file `push-down` sits there too, it lets no push through, as a
     /// network that drops, and notes each one in `push-failed`.
     /// While a file `stall` sits there, a look or fetch connects and never
-    /// answers, noting its process in `stalled`; while `slow-look` does, a
+    /// answers, noting its process in `stalled`, and while `stall-later` does,
+    /// every look after the first does the same; while `slow-look` does, a
     /// look or fetch waits 5 seconds first; while `slow-fetch` does, a fetch
     /// sends its pack 2 KB a second; while `slow-push` does, a push waits 12
     /// seconds first; and while `stall-push` does, a push connects and never
@@ -2837,9 +2886,13 @@ impl Remote {
                  case \"$last\" in\n\
                  git-upload-pack*)\n\
                  \x20 # A fetch asks for the same program as a look, and may run far longer before it is ended, so only a look is stalled.\n\
-                 \x20 if [ -e '{stall}' ] && ps -o args= -p $PPID | grep -q ls-remote; then\n\
-                 \x20   echo $$ >> '{stalled}'\n\
-                 \x20   exec sleep 600\n\
+                 \x20 if ps -o args= -p $PPID | grep -q ls-remote; then\n\
+                 \x20   if [ -e '{stall_later}' ] && [ ! -e '{looked}' ]; then\n\
+                 \x20     : > '{looked}'\n\
+                 \x20   elif [ -e '{stall}' ] || [ -e '{stall_later}' ]; then\n\
+                 \x20     echo $$ >> '{stalled}'\n\
+                 \x20     exec sleep 600\n\
+                 \x20   fi\n\
                  \x20 fi\n\
                  \x20 [ -e '{slow_look}' ] && sleep 5\n\
                  \x20 [ -e '{slow_fetch}' ] && exec sh -c \"git -c uploadpack.packObjectsHook='{hook}' ${{last#git-}}\";;\n\
@@ -2866,6 +2919,8 @@ impl Remote {
                 down.display(),
                 refused.display(),
                 stall = at("stall"),
+                stall_later = at("stall-later"),
+                looked = at("looked"),
                 stalled = at("stalled"),
                 slow_look = at("slow-look"),
                 slow_fetch = at("slow-fetch"),
@@ -3058,11 +3113,57 @@ fn says_once_why_the_remote_cannot_be_reached_sha256() {
 fn a_stalled_call_to_the_remote_is_ended_and_tried_again(format: &str) {
     let mut remote = Remote::new(format);
     let (_, path) = remote.over_ssh();
-    remote.start_with(&[
-        ("PATH", Path::new(&path)),
-        ("SSH_AUTH_SOCK", Path::new(SSH_AGENT)),
-    ]);
     let log = remote.place.join("server.log");
+
+    // LAND-113: the remote goes silent as the server starts. The server stops within about 10 seconds and says why, so launchd starts it again: naming no branch, at its first look, and naming one, at its look at the branch after a first look answered.
+    let ends = |flags: &[&str]| {
+        let mut asking = Command::new(SERVER)
+            .arg("start")
+            .args(flags)
+            .current_dir(&remote.server)
+            .env("HOME", remote.place.join("home"))
+            .env("PATH", &path)
+            .env("SSH_AUTH_SOCK", SSH_AGENT)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let since = Instant::now();
+        let ended = loop {
+            if let Some(ended) = asking.try_wait().unwrap() {
+                break Some(ended);
+            }
+            if since.elapsed() > Duration::from_secs(40) {
+                let _ = asking.kill();
+                let _ = asking.wait();
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        let mut said = String::new();
+        std::io::Read::read_to_string(&mut asking.stderr.take().unwrap(), &mut said).unwrap();
+        assert!(ended.is_some_and(|ended| !ended.success()), "{said}");
+        assert!(!said.trim().is_empty());
+    };
+    let stall = remote.place.join("stall");
+    fs::write(&stall, "").unwrap();
+    ends(&[]);
+    fs::remove_file(&stall).unwrap();
+    let stall_later = remote.place.join("stall-later");
+    fs::write(&stall_later, "").unwrap();
+    ends(&["--branch", "main"]);
+    fs::remove_file(&stall_later).unwrap();
+    fs::write(&stall, "").unwrap();
+    // Naming the branch, it says why, tries again, and serves once the remote answers.
+    remote.launch(
+        &[
+            ("PATH", Path::new(&path)),
+            ("SSH_AUTH_SOCK", Path::new(SSH_AGENT)),
+        ],
+        &["--branch", "main"],
+    );
+    waited_for(&log, landfall_door::remote::UNREACHED);
+    fs::remove_file(&stall).unwrap();
     waited_for(&log, "Landfall is taking work in");
     let mark = |name: &str| fs::write(remote.place.join(name), "").unwrap();
     let unmark = |name: &str| fs::remove_file(remote.place.join(name)).unwrap();
@@ -3446,12 +3547,17 @@ fn the_server_pushes_with_a_key_of_its_own(format: &str) {
         locked.to_str().unwrap(),
         not_taken.to_str().unwrap(),
     );
-    for given in [
-        vec!["--ssh-key", missing.to_str().unwrap()],
-        vec!["--ssh-key", locked_at],
-        vec!["--ssh-key", not_taken_at],
-        vec!["--remote", "web", "--ssh-key", key_at],
-        vec!["--ssh-key"],
+    let missing_at = missing.to_str().unwrap();
+    // LAND-110: a key given as --ssh-key=<file> is the same key, and a flag the server does not know is refused, not passed over. Each is given with a remote out of reach, so a server that passes over the flag stops too.
+    let joined = format!("--ssh-key={missing_at}");
+    for (given, named) in [
+        (vec!["--ssh-key", missing_at], missing_at),
+        (vec!["--ssh-key", locked_at], locked_at),
+        (vec!["--ssh-key", not_taken_at], not_taken_at),
+        (vec!["--remote", "web", "--ssh-key", key_at], key_at),
+        (vec!["--ssh-key"], "--ssh-key"),
+        (vec!["--remote", "web", joined.as_str()], missing_at),
+        (vec!["--remote", "web", "--brnch", "release"], "--brnch"),
     ] {
         let out = Command::new(SERVER)
             .envs(kept_here(&remote.place))
@@ -3464,7 +3570,7 @@ fn the_server_pushes_with_a_key_of_its_own(format: &str) {
             .unwrap();
         let said = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success(), "{said}");
-        assert!(said.contains(given.last().unwrap()), "{said}");
+        assert!(said.contains(named), "{said}");
     }
 
     // LAND-80: the stand-in claude is signed in, so each landing goes to the runners, which say of this repository that it names nothing to run, and a merge agent combines a clash in a.txt.
@@ -3690,6 +3796,60 @@ fn a_second_server_for_one_repository_is_refused_and_told_how_to_stop_the_first(
         );
     }
 
+    // LAND-115: the other clone kept a setup of its own from before only one server could run, and its server, started by launchd, takes that setup away and says so once, so it is not started again every ten seconds.
+    use std::os::unix::fs::PermissionsExt;
+    let agents = home.join("Library/LaunchAgents");
+    fs::create_dir_all(&agents).unwrap();
+    let plist = agents.join("landfall-server.other.plist");
+    fs::write(
+        &plist,
+        format!(
+            "<plist><array><string>start</string><string>--repo</string><string>{}</string></array></plist>\n",
+            other.display()
+        ),
+    )
+    .unwrap();
+    let tools = remote.place.join("tools");
+    fs::create_dir_all(&tools).unwrap();
+    let asked = remote.place.join("asked.txt");
+    for tool in ["launchctl", "osascript"] {
+        let at = tools.join(tool);
+        fs::write(
+            &at,
+            format!("#!/bin/sh\necho \"{tool} $*\" >> '{}'\n", asked.display()),
+        )
+        .unwrap();
+        fs::set_permissions(&at, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = std::env::join_paths(std::iter::once(tools).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+    let out = Command::new(SERVER)
+        .args(["start", "--repo", other.to_str().unwrap()])
+        .args(["--data", other.join(".git/landfall").to_str().unwrap()])
+        .arg("--in-background")
+        .current_dir(&remote.place)
+        .env("HOME", &home)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(!plist.exists());
+    let said = fs::read_to_string(&asked).unwrap();
+    assert!(
+        said.lines()
+            .any(|line| line.starts_with("osascript")
+                && line.contains(&folder.display().to_string())),
+        "{said}"
+    );
+    assert!(
+        said.lines()
+            .any(|line| line.starts_with("launchctl bootout gui/")
+                && line.ends_with("/landfall-server.other")),
+        "{said}"
+    );
+
     // Started in a terminal, it is stopped there or by its process number.
     remote.stop();
     fs::remove_file(&log).unwrap();
@@ -3701,6 +3861,26 @@ fn a_second_server_for_one_repository_is_refused_and_told_how_to_stop_the_first(
         said.contains(&format!("Ctrl-C in the terminal it runs in, or kill {pid}")),
         "{said}"
     );
+    // A server in a terminal is no leftover setup, so the other clone's setup stays while it runs.
+    fs::write(
+        &plist,
+        format!(
+            "<plist><array><string>start</string><string>--repo</string><string>{}</string></array></plist>\n",
+            other.display()
+        ),
+    )
+    .unwrap();
+    let out = Command::new(SERVER)
+        .args(["start", "--repo", other.to_str().unwrap()])
+        .args(["--data", other.join(".git/landfall").to_str().unwrap()])
+        .arg("--in-background")
+        .current_dir(&remote.place)
+        .env("HOME", &home)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(plist.exists());
 
     // Once the first has stopped, however it stopped, a new one starts and work lands on it.
     remote.stop();
@@ -3711,6 +3891,59 @@ fn a_second_server_for_one_repository_is_refused_and_told_how_to_stop_the_first(
         "claude/after-the-first",
         &hand_in(&one, "claude/after-the-first", vec![]),
     ));
+
+    // LAND-114: a clone that reaches the repository through a nickname for the host in the SSH settings, such as github-work, is the same repository too.
+    remote.stop();
+    let ssh = remote.place.join("tools/ssh");
+    fs::write(
+        &ssh,
+        "#!/bin/sh\n[ \"$1\" = -G ] || exit 255\ncase \"$2\" in github-work) echo 'hostname github.com' ;; *) echo \"hostname $2\" ;; esac\n",
+    )
+    .unwrap();
+    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut first = None;
+    for (name, url) in [
+        ("work-a", "git@github.com:owner/repo.git"),
+        ("work-b", "git@github-work:owner/repo.git"),
+    ] {
+        git(&remote.place, &["clone", "-q", "github", name]);
+        let clone = remote.place.join(name);
+        git(&clone, &["remote", "set-url", "origin", url]);
+        let said_at = remote.place.join(format!("{name}.log"));
+        let mut start = Command::new(SERVER);
+        start
+            .args(["start", "--branch", "main"])
+            .current_dir(&clone)
+            .env("HOME", &home)
+            .env("PATH", &path)
+            .stdout(Stdio::null())
+            .stderr(fs::File::create(&said_at).unwrap());
+        match first {
+            // The first is running once it tries to reach the remote, which it cannot.
+            None => {
+                first = Some(start.spawn().unwrap());
+                waited_for(&said_at, landfall_door::remote::UNREACHED);
+            }
+            Some(ref mut first) => {
+                // A refused server ends at once; one that is not is stopped, with the first, before the test fails.
+                let mut second = start.spawn().unwrap();
+                let waited = Instant::now();
+                let ended = loop {
+                    match second.try_wait().unwrap() {
+                        Some(ended) => break Some(ended),
+                        None if waited.elapsed() > Duration::from_secs(30) => break None,
+                        None => std::thread::sleep(Duration::from_millis(100)),
+                    }
+                };
+                for server in [&mut second, first] {
+                    let _ = server.kill();
+                    let _ = server.wait();
+                }
+                let said = fs::read_to_string(&said_at).unwrap();
+                assert_eq!(ended.and_then(|ended| ended.code()), Some(2), "{said}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -3725,6 +3958,8 @@ fn a_background_server_whose_clone_is_gone_takes_its_setup_away_and_says_so_once
     let data = gone.join(".git/landfall");
     fs::create_dir_all(&data).unwrap();
     fs::write(data.join("server.log"), "").unwrap();
+    // A file of the person's own, left where the clone was.
+    fs::write(gone.join("notes.txt"), "mine\n").unwrap();
     let setup = |repo: &Path| {
         format!(
             "<plist><dict><key>ProgramArguments</key><array><string>start</string><string>--repo</string><string>{}</string></array></dict></plist>\n",
@@ -3767,8 +4002,11 @@ fn a_background_server_whose_clone_is_gone_takes_its_setup_away_and_says_so_once
     assert!(!out.status.success());
     // Its setup and the folders made for its log are gone, and nothing else under the old place is touched.
     assert!(!plist.exists());
-    assert!(!gone.exists());
-    assert!(remote.place.join("projects").exists());
+    assert!(!gone.join(".git").exists());
+    assert_eq!(
+        fs::read_to_string(gone.join("notes.txt")).unwrap(),
+        "mine\n"
+    );
     let said = fs::read_to_string(&asked).unwrap();
     assert!(
         said.lines()
@@ -3787,6 +4025,48 @@ fn a_background_server_whose_clone_is_gone_takes_its_setup_away_and_says_so_once
     fs::write(&plist, setup(&elsewhere)).unwrap();
     fs::remove_file(&asked).unwrap();
     assert!(!start(&gone).status.success());
+    assert!(plist.exists());
+    assert!(!asked.exists());
+
+    // A worktree whose clone was deleted is gone too, though its own folder stays.
+    let main = remote.place.join("projects/main");
+    fs::create_dir_all(&main).unwrap();
+    git(&main, &["init", "--quiet"]);
+    git(
+        &main,
+        &["commit", "--quiet", "--allow-empty", "-m", "first"],
+    );
+    let worktree = remote.place.join("projects/wt");
+    git(
+        &main,
+        &["worktree", "add", "--quiet", worktree.to_str().unwrap()],
+    );
+    let plist = agents.join("landfall-server.wt.plist");
+    fs::write(&plist, setup(&worktree)).unwrap();
+    fs::remove_dir_all(&main).unwrap();
+    assert!(!start(&worktree).status.success());
+    assert!(!plist.exists());
+    fs::remove_file(&asked).unwrap();
+
+    // A clone still in its place that cannot be opened for now keeps its setup, and says why, so the next start can serve it once that passes.
+    let here = remote.place.join("projects/app");
+    fs::create_dir_all(&here).unwrap();
+    git(&here, &["init", "--quiet"]);
+    let plist = agents.join("landfall-server.app.plist");
+    fs::write(&plist, setup(&here)).unwrap();
+    let config = here.join(".git/config");
+    let written = fs::read_to_string(&config).unwrap();
+    fs::write(&config, format!("{written}[core\n")).unwrap();
+    let out = start(&here);
+    assert!(!out.status.success());
+    assert!(plist.exists());
+    assert!(!asked.exists());
+    fs::write(&config, &written).unwrap();
+    let dot_git = here.join(".git");
+    fs::set_permissions(&dot_git, fs::Permissions::from_mode(0o000)).unwrap();
+    let out = start(&here);
+    fs::set_permissions(&dot_git, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(!out.status.success());
     assert!(plist.exists());
     assert!(!asked.exists());
 }

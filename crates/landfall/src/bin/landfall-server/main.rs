@@ -11,6 +11,8 @@ use std::sync::Arc;
 
 use landfall_core::{CommitId, Flow, FrontDoor, GitWork, Move, Parts};
 
+#[path = "../../flags.rs"]
+mod flags;
 #[path = "../../notice.rs"]
 mod notice;
 mod stay_up;
@@ -105,11 +107,33 @@ fn main() -> ExitCode {
         print!("{flags}");
         return ExitCode::SUCCESS;
     }
+    let in_a_clone = flags::Takes {
+        valued: &["--repo", "--data"],
+        alone: &[],
+        words: 0,
+    };
+    let start = flags::Takes {
+        valued: &[
+            "--repo",
+            "--data",
+            "--remote",
+            "--branch",
+            "--agent-limit",
+            "--ssh-key",
+        ],
+        alone: &["--stay-up", stay_up::IN_BACKGROUND],
+        words: 0,
+    };
+    let given = |command: &str, takes: &flags::Takes| {
+        flags::checked(&format!("landfall-server {command}"), &args[1..], takes)
+    };
     let ended = match args.first().map(String::as_str) {
         // serve is the old name, kept so a launch agent written before 0.2.3 still starts.
-        Some("start" | "serve") => serve(&args[1..]),
-        Some("stop") => place(&args[1..]).and_then(|place| stay_up::stop(&place)),
-        Some("init") => init(&args[1..]),
+        Some("start" | "serve") => given("start", &start).and_then(|args| serve(&args)),
+        Some("stop") => given("stop", &in_a_clone)
+            .and_then(|args| place(&args))
+            .and_then(|place| stay_up::stop(&place)),
+        Some("init") => given("init", &in_a_clone).and_then(|args| init(&args)),
         Some("--version" | "version") => {
             println!("landfall-server {}", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -182,7 +206,7 @@ fn over_ssh(url: &str) -> bool {
     }
 }
 
-/// The value given after `flag`, if any.
+/// The value given after `flag`, if any, in args `flags::checked` has read.
 fn flag(args: &[String], flag: &str) -> Option<String> {
     args.iter()
         .position(|arg| arg == flag)
@@ -247,6 +271,22 @@ fn built_copies(place: &Place) -> Result<PathBuf, String> {
         .join(format!("{name}-{hash:016x}")))
 }
 
+/// Whether `folder` may still hold a repository of its own: a clone's .git, a bare repository's HEAD, or a worktree's .git file whose git folder is still there. Only one where none is there at all holds none, and one that cannot be read for now may.
+fn holds_a_repository(folder: &Path) -> bool {
+    let there =
+        |at: &Path| !std::fs::metadata(at).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    let dot_git = folder.join(".git");
+    if std::fs::metadata(&dot_git).is_ok_and(|meta| meta.is_file()) {
+        // A worktree's .git names its git folder, which goes with the clone it belongs to.
+        return std::fs::read_to_string(&dot_git).map_or(true, |text| {
+            text.lines()
+                .find_map(|line| line.strip_prefix("gitdir: "))
+                .is_none_or(|named| there(&folder.join(named.trim()).join("HEAD")))
+        });
+    }
+    there(&dot_git.join("HEAD")) || there(&folder.join("HEAD"))
+}
+
 fn place(args: &[String]) -> Result<Place, String> {
     let start = match flag(args, "--repo") {
         Some(path) => PathBuf::from(path),
@@ -254,11 +294,19 @@ fn place(args: &[String]) -> Result<Place, String> {
             format!("Could not tell which folder this is ({e}); give --repo the clone's path.")
         })?,
     };
-    let repo = landfall_git::Git::find(&start).map_err(|_| {
-        format!(
-            "{} is not in a git repository; run this in a clone of the repository Landfall serves, or give --repo its path.",
-            start.display()
-        )
+    let repo = landfall_git::Git::find(&start).map_err(|fault| {
+        if holds_a_repository(&start) {
+            format!(
+                "Landfall could not open the clone at {} ({}); fix what git says, then start again.",
+                start.display(),
+                fault.0
+            )
+        } else {
+            format!(
+                "{} is not in a git repository; run this in a clone of the repository Landfall serves, or give --repo its path.",
+                start.display()
+            )
+        }
     })?;
     let data = flag(args, "--data")
         .map(PathBuf::from)
@@ -268,6 +316,22 @@ fn place(args: &[String]) -> Result<Place, String> {
 
 /// Runs git in `folder`, signing in through `ssh` when the server has a key of its own, and hands back what it printed, or what it said was wrong.
 fn git(folder: &Path, args: &[&str], ssh: Option<&str>) -> Result<String, String> {
+    // What reaches the remote is ended when the remote goes silent, so a server starting on a bad network ends and is started again.
+    if let Some(at) = args
+        .iter()
+        .position(|arg| ["ls-remote", "fetch", "push"].contains(arg))
+    {
+        let mut git = Command::new("git");
+        git.arg("-C").arg(folder).args(&args[..=at]);
+        if args[at] != "ls-remote" {
+            git.arg("--progress");
+        }
+        git.args(&args[at + 1..])
+            .envs(ssh.map(|ssh| ("GIT_SSH_COMMAND", ssh)));
+        return landfall_door::remote::watched(git, args[at])
+            .0
+            .map_err(|fault| fault.0);
+    }
     let out = Command::new("git")
         .arg("-C")
         .arg(folder)
@@ -311,6 +375,27 @@ fn fnv(bytes: &[u8]) -> u64 {
     })
 }
 
+/// The host ssh reaches for `host`, which the SSH settings may give a nickname, such as github-work for github.com; `host` itself when ssh does not say.
+fn ssh_host(host: &str) -> String {
+    // A host that reads as a flag is never handed to ssh.
+    if host.starts_with('-') {
+        return host.to_string();
+    }
+    Command::new("ssh")
+        .args(["-G", host])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| {
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .find_map(|line| line.strip_prefix("hostname ").map(str::to_string))
+        })
+        .unwrap_or_else(|| host.to_string())
+}
+
 /// The repository a remote address names, the same however a clone spells it: `git@github.com:owner/repo.git`, `https://github.com/owner/repo` and `ssh://git@github.com/owner/repo/` are all `github.com/owner/repo`. A remote in a folder on this machine is that folder's full path, read from `folder`, the clone.
 fn repository(url: &str, folder: &Path) -> String {
     let local = |path: &str| {
@@ -340,11 +425,40 @@ fn repository(url: &str, folder: &Path) -> String {
     format!("{host}/{path}").to_lowercase()
 }
 
-/// Takes the one lock a repository's server holds while it runs, in the owner's home folder and named for the repository the remote address names, so a second server for the same repository is refused and told how to stop the first: from a worktree, or from another clone of it on this machine. The system lets the lock go when the server ends, however it ends.
-fn one_server(place: &Place, url: &str, background: bool) -> Result<std::fs::File, String> {
+/// `text` as one word a shell reads back as it is, so a command given to be typed works with a path that holds a space.
+fn shell_word(text: &str) -> String {
+    if !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-+:@%,=".contains(c))
+    {
+        return text.to_string();
+    }
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+/// Takes the locks a repository's server holds while it runs, one for each name of the repository the remote address names: as written, and over ssh with the host its SSH settings reach, which may be a nickname such as github-work, so clones that name one host two ways still share a lock.
+fn one_server(place: &Place, url: &str, background: bool) -> Result<Vec<std::fs::File>, String> {
+    let written = repository(url, place.folder());
+    let mut names = vec![written.clone()];
+    if over_ssh(url)
+        && let Some((host, rest)) = written.split_once('/')
+    {
+        let reached = format!("{}/{rest}", ssh_host(host).to_lowercase());
+        if reached != written {
+            names.push(reached);
+        }
+    }
+    names
+        .iter()
+        .map(|repository| lock(place, repository, background))
+        .collect()
+}
+
+/// Takes the one lock a repository's server holds while it runs, in the owner's home folder and named for `repository`, so a second server for the same repository is refused and told how to stop the first: from a worktree, or from another clone of it on this machine. The system lets the lock go when the server ends, however it ends.
+fn lock(place: &Place, repository: &str, background: bool) -> Result<std::fs::File, String> {
     let home = std::env::home_dir()
         .ok_or("Landfall found no home folder to keep its lock in; set HOME.")?;
-    let repository = repository(url, place.folder());
     let name = repository
         .rsplit('/')
         .find(|part| !part.is_empty())
@@ -392,9 +506,16 @@ fn one_server(place: &Place, url: &str, background: bool) -> Result<std::fs::Fil
             let _ = std::io::Read::read_to_string(&mut file, &mut holder);
             let mut lines = holder.lines();
             let (pid, how, folder) = (lines.next(), lines.next(), lines.next());
+            // A background server another clone's setup still starts, from before only one could run for a repository, takes that setup away once another background server holds the lock, or launchd starts it again every ten seconds; one in a terminal is left to end.
+            if let (Some(serving), Some("background")) = (folder, how)
+                && background
+                && std::fs::canonicalize(serving).ok() != std::fs::canonicalize(place.folder()).ok()
+            {
+                stay_up::another_serves(place.folder(), serving);
+            }
             let stop = match (pid, how, folder) {
                 (Some(_), Some("background"), Some(folder)) => {
-                    format!("landfall-server stop --repo {folder}")
+                    format!("landfall-server stop --repo {}", shell_word(folder))
                 }
                 (Some(pid), Some(_), _) => {
                     format!("Ctrl-C in the terminal it runs in, or kill {pid}")
@@ -423,6 +544,15 @@ fn serve(args: &[String]) -> Result<(), String> {
         let same = |at: &Path| std::fs::canonicalize(at).ok();
         let here = found.as_ref().ok().and_then(|place| same(place.folder()));
         if here.is_none() || here != same(Path::new(&repo)) {
+            // A clone still in its place that cannot be opened for now keeps its setup, and launchd starts the server again.
+            if holds_a_repository(Path::new(&repo)) {
+                return Err(match found {
+                    Err(sentence) => sentence,
+                    Ok(_) => format!(
+                        "Landfall could not open the clone at {repo}; check who may read its .git folder, then start again."
+                    ),
+                });
+            }
             stay_up::clone_gone(Path::new(&repo), flag(args, "--data").map(PathBuf::from));
             return Err(format!(
                 "{repo} is no longer a clone of the repository, so its Landfall server stopped and will not start again."
@@ -431,17 +561,10 @@ fn serve(args: &[String]) -> Result<(), String> {
     }
     let place = found?;
     let name = flag(args, "--remote").unwrap_or_else(|| "origin".to_string());
-    let key = match flag(args, "--ssh-key") {
-        Some(given) => Some(ssh_key(&given)?),
-        // A flag left with nothing after it would quietly start the server on the machine's own sign-in.
-        None if args.iter().any(|arg| arg == "--ssh-key") => {
-            return Err(
-                "--ssh-key takes the path of the SSH key file Landfall signs in with; give it one, then start again."
-                    .to_string(),
-            );
-        }
-        None => None,
-    };
+    // A flag left with nothing after it was refused before, since it would quietly start the server on the machine's own sign-in.
+    let key = flag(args, "--ssh-key")
+        .map(|given| ssh_key(&given))
+        .transpose()?;
     let ssh = key.as_deref().map(landfall_door::remote::ssh_command);
     let ssh = ssh.as_deref();
     let url = git(place.folder(), &["remote", "get-url", &name], None).map_err(|_| {
@@ -489,7 +612,6 @@ fn serve(args: &[String]) -> Result<(), String> {
     // A remote out of reach at start is waited for, so a server started at login comes up once the network does.
     let mut reach = landfall_door::remote::Reach::default();
     while let Err(words) = git(place.folder(), &["ls-remote", &url, "HEAD"], ssh) {
-        let words = landfall_door::remote::plain(&words);
         let words = if words.is_empty() {
             "git ls-remote failed".to_string()
         } else {
@@ -583,13 +705,31 @@ fn serve(args: &[String]) -> Result<(), String> {
 /// Every tag of the remote, taken as the remote has it, so the server's copy and each agent's folder have the tags a person's clone has.
 const TAGS: &str = "+refs/tags/*:refs/tags/*";
 
-/// Has git finish its own upkeep before a fetch returns, since upkeep left running in the background can hold the lock on packed refs just as the server moves the shared branch (LAND-87).
-const UPKEEP: [&str; 4] = [
-    "-c",
-    "maintenance.autoDetach=false",
-    "-c",
-    "gc.autoDetach=false",
-];
+/// Fetches into Landfall's copy at `copy` with `args`, then has git do its own upkeep there, in the foreground, since upkeep left running in the background can hold the lock on packed refs just as the server moves the shared branch (LAND-87). Upkeep says nothing while it works, so it runs after the fetch rather than in it, where it would be ended as a remote gone silent.
+fn fetch_into(copy: &Path, args: &[&str], ssh: Option<&str>) -> Result<String, String> {
+    let fetch = [
+        &["-c", "maintenance.auto=false", "-c", "gc.auto=0", "fetch"],
+        args,
+    ]
+    .concat();
+    let fetched = git(copy, &fetch, ssh)?;
+    // Upkeep that fails leaves the copy as it was, as one inside the fetch did.
+    let _ = git(
+        copy,
+        &[
+            "-c",
+            "maintenance.autoDetach=false",
+            "-c",
+            "gc.autoDetach=false",
+            "maintenance",
+            "run",
+            "--auto",
+            "--quiet",
+        ],
+        None,
+    );
+    Ok(fetched)
+}
 
 /// Takes away every lock file under `folder`, and says how many there were.
 fn unlock(folder: &Path) -> usize {
@@ -667,19 +807,9 @@ fn copy(
             },
         )?;
         // The clone's own shared branch may hold commits nobody handed in, so the remote's replaces it.
-        git(
+        fetch_into(
             &new,
-            &[
-                UPKEEP[0],
-                UPKEEP[1],
-                UPKEEP[2],
-                UPKEEP[3],
-                "fetch",
-                "--quiet",
-                url,
-                &format!("+{shared}:{shared}"),
-                TAGS,
-            ],
+            &["--quiet", url, &format!("+{shared}:{shared}"), TAGS],
             ssh,
         )
         .map_err(unreached)?;
@@ -694,32 +824,15 @@ fn copy(
     let repo = open(&copy)?;
     let Ok(tip) = repo.tip() else {
         // A branch the copy has never had is made as a clone would have made it.
-        git(
+        fetch_into(
             &copy,
-            &[
-                UPKEEP[0],
-                UPKEEP[1],
-                UPKEEP[2],
-                UPKEEP[3],
-                "fetch",
-                "--quiet",
-                url,
-                &format!("{shared}:{shared}"),
-                TAGS,
-            ],
+            &["--quiet", url, &format!("{shared}:{shared}"), TAGS],
             ssh,
         )
         .map_err(unreached)?;
         return open(&copy);
     };
-    git(
-        &copy,
-        &[
-            UPKEEP[0], UPKEEP[1], UPKEEP[2], UPKEEP[3], "fetch", "--quiet", url, &shared, TAGS,
-        ],
-        ssh,
-    )
-    .map_err(unreached)?;
+    fetch_into(&copy, &["--quiet", url, &shared, TAGS], ssh).map_err(unreached)?;
     let faulted =
         |f: landfall_core::Fault| format!("Could not read Landfall's copy ({f}); {again}.");
     if repo.holds(&tip, &theirs).map_err(faulted)? {

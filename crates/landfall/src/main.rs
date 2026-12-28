@@ -9,6 +9,7 @@ use std::process::ExitCode;
 use landfall_door::client;
 use landfall_door::wire::{Ask, Back};
 
+mod flags;
 mod notice;
 
 const USAGE: &str = "\
@@ -71,6 +72,41 @@ fn main() -> ExitCode {
         print!("{flags}");
         return ExitCode::SUCCESS;
     }
+    let socket_only = flags::Takes {
+        valued: &["--socket"],
+        alone: &[],
+        words: 0,
+    };
+    let takes = match command.as_str() {
+        "helper" => Some(flags::Takes {
+            valued: &[
+                "--remote",
+                "--branch",
+                "--answer-wait",
+                "--folders",
+                "--socket",
+            ],
+            alone: &[],
+            words: 0,
+        }),
+        "check" | "red" | "claim" | "release" => Some(flags::Takes {
+            words: 1,
+            ..socket_only
+        }),
+        "start" | "done" | "state" | "wait" | "stop" | "mcp" => Some(socket_only),
+        _ => None,
+    };
+    let command = command.clone();
+    let args = match takes
+        .map(|takes| flags::checked(&format!("landfall {command}"), &args[1..], &takes))
+    {
+        Some(Ok(checked)) => [vec![command.clone()], checked].concat(),
+        Some(Err(sentence)) => {
+            eprintln!("{sentence}");
+            return ExitCode::from(2);
+        }
+        None => args,
+    };
     let ended = match command.as_str() {
         "--help" | "help" => {
             print!("{USAGE}");
@@ -85,14 +121,14 @@ fn main() -> ExitCode {
             helper(&args[1..])
         }
         "start" | "check" | "done" | "red" | "claim" | "release" | "state" | "wait" | "stop" => {
-            return request(command, &args[1..]);
+            return request(&command, &args[1..]);
         }
         "mcp" => {
             let stdin = std::io::stdin().lock();
             landfall_door::mcp::serve(&socket(&args[1..]), stdin, std::io::stdout());
             Ok(())
         }
-        _ => Err(server_command(command).unwrap_or_else(|| {
+        _ => Err(server_command(&command).unwrap_or_else(|| {
             format!(
                 "landfall has no command {command:?}.\n\n{}",
                 USAGE.trim_end()

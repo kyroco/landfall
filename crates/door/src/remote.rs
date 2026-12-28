@@ -339,11 +339,7 @@ impl Remote {
     }
 
     /// The same, also handing back what git printed on its standard output when it failed.
-    /// A look still running after `LOOK_LIMIT`, or a fetch or push that sends no
-    /// news of its progress for `QUIET_LIMIT`, is asked to stop, which also stops
-    /// the ssh or https helper it started, and fails.
     fn reach_printed(&self, args: &[&str]) -> (Result<String, Fault>, String) {
-        let ran = |e: std::io::Error| Fault(format!("could not run git {}: {e}", args[0]));
         let look = args[0] == "ls-remote";
         let mut git = Command::new("git");
         git.arg("--git-dir").arg(&self.folder);
@@ -357,77 +353,8 @@ impl Remote {
             git.arg("--progress");
         }
         git.args(&args[1..])
-            .envs(self.ssh.iter().map(|ssh| ("GIT_SSH_COMMAND", ssh)))
-            // A sign-in git cannot make on its own must fail, not wait for a person.
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = match git.spawn() {
-            Ok(child) => child,
-            Err(e) => return (Err(ran(e)), String::new()),
-        };
-        let pid = child.id();
-        let (sent, heard) = mpsc::channel();
-        let news = sent.clone();
-        let stderr = child.stderr.take().map(|mut stderr| {
-            std::thread::spawn(move || {
-                let (mut all, mut chunk) = (vec![], [0; 4096]);
-                while let Ok(read @ 1..) = stderr.read(&mut chunk) {
-                    all.extend_from_slice(&chunk[..read]);
-                    let _ = news.send(None);
-                }
-                all
-            })
-        });
-        std::thread::spawn(move || {
-            let _ = sent.send(Some(child.wait_with_output()));
-        });
-        let limit = if look { LOOK_LIMIT } else { QUIET_LIMIT };
-        let mut until = Instant::now() + limit;
-        let out = loop {
-            match heard.recv_timeout(until.saturating_duration_since(Instant::now())) {
-                Ok(Some(out)) => break out,
-                // A look has 10 seconds in all, since it sends no news until it is done.
-                Ok(None) if look => {}
-                Ok(None) => until = Instant::now() + limit,
-                Err(_) => {
-                    end(pid, &heard);
-                    let fault = Fault(if look {
-                        format!(
-                            "git {} did not finish within {} seconds, so Landfall ended it",
-                            args[0],
-                            limit.as_secs()
-                        )
-                    } else {
-                        format!(
-                            "git {} sent nothing for {} seconds, so Landfall ended it",
-                            args[0],
-                            limit.as_secs()
-                        )
-                    });
-                    return (Err(fault), String::new());
-                }
-            }
-        };
-        let out = match out {
-            Ok(out) => out,
-            Err(e) => return (Err(ran(e)), String::new()),
-        };
-        let printed = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if out.status.success() {
-            return (Ok(printed), String::new());
-        }
-        let said = stderr
-            .and_then(|reading| reading.join().ok())
-            .unwrap_or_default();
-        let words = plain(&without_progress(&String::from_utf8_lossy(&said)));
-        let fault = Fault(if words.is_empty() {
-            format!("git {} failed ({})", args[0], out.status)
-        } else {
-            words
-        });
-        (Err(fault), printed)
+            .envs(self.ssh.iter().map(|ssh| ("GIT_SSH_COMMAND", ssh)));
+        watched(git, args[0])
     }
 
     /// Each ref under `prefix` in the door's folder, by its name after the prefix, with `field`.
@@ -953,6 +880,85 @@ fn red_numbers(numbers: &[u64]) -> String {
         .map(u64::to_string)
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// Runs `git`, a git command that reaches a remote with `verb` (ls-remote, fetch or push), and hands back what it printed, or on failure git's own words in plain text and what it printed on its standard output.
+/// A look still running after `LOOK_LIMIT`, or a fetch or push that sends no
+/// news of its progress for `QUIET_LIMIT` (so it must be given --progress), is
+/// asked to stop, which also stops the ssh or https helper it started, and fails.
+pub fn watched(mut git: Command, verb: &str) -> (Result<String, Fault>, String) {
+    let ran = |e: std::io::Error| Fault(format!("could not run git {verb}: {e}"));
+    let look = verb == "ls-remote";
+    // A sign-in git cannot make on its own must fail, not wait for a person.
+    git.env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = match git.spawn() {
+        Ok(child) => child,
+        Err(e) => return (Err(ran(e)), String::new()),
+    };
+    let pid = child.id();
+    let (sent, heard) = mpsc::channel();
+    let news = sent.clone();
+    let stderr = child.stderr.take().map(|mut stderr| {
+        std::thread::spawn(move || {
+            let (mut all, mut chunk) = (vec![], [0; 4096]);
+            while let Ok(read @ 1..) = stderr.read(&mut chunk) {
+                all.extend_from_slice(&chunk[..read]);
+                let _ = news.send(None);
+            }
+            all
+        })
+    });
+    std::thread::spawn(move || {
+        let _ = sent.send(Some(child.wait_with_output()));
+    });
+    let limit = if look { LOOK_LIMIT } else { QUIET_LIMIT };
+    let mut until = Instant::now() + limit;
+    let out = loop {
+        match heard.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            Ok(Some(out)) => break out,
+            // A look has 10 seconds in all, since it sends no news until it is done.
+            Ok(None) if look => {}
+            Ok(None) => until = Instant::now() + limit,
+            Err(_) => {
+                end(pid, &heard);
+                let fault = Fault(if look {
+                    format!(
+                        "git {} did not finish within {} seconds, so Landfall ended it",
+                        verb,
+                        limit.as_secs()
+                    )
+                } else {
+                    format!(
+                        "git {} sent nothing for {} seconds, so Landfall ended it",
+                        verb,
+                        limit.as_secs()
+                    )
+                });
+                return (Err(fault), String::new());
+            }
+        }
+    };
+    let out = match out {
+        Ok(out) => out,
+        Err(e) => return (Err(ran(e)), String::new()),
+    };
+    let printed = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if out.status.success() {
+        return (Ok(printed), String::new());
+    }
+    let said = stderr
+        .and_then(|reading| reading.join().ok())
+        .unwrap_or_default();
+    let words = plain(&without_progress(&String::from_utf8_lossy(&said)));
+    let fault = Fault(if words.is_empty() {
+        format!("git {} failed ({})", verb, out.status)
+    } else {
+        words
+    });
+    (Err(fault), printed)
 }
 
 /// Asks git at `pid` and every program under it to stop, so git takes away its

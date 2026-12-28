@@ -42,6 +42,29 @@ cover the Rust packages that Landfall is built from.
   remote cannot be reached.
 - On Linux, `landfall stop` now takes away the agent's folder and its
   checkout, as it says.
+- A server started with `--stay-up` whose clone is still in its place, but
+  cannot be opened for now (a bad line in `.git/config`, a `.git` folder it
+  may not read), keeps its setup and says what git found wrong, and starts
+  again once that is fixed. Only a clone that is gone takes its setup away.
+- Two clones of different repositories in folders of the same name, such as
+  `client-a/app` and `client-b/app`, each keep their own `--stay-up` setup,
+  and `landfall-server stop` in one no longer stops the other.
+- A `--stay-up` setup left from before 1.0.2 for a second clone of a
+  repository that another clone already serves takes itself away, tells you
+  once in a notice on the Mac, and stops, rather than failing every ten
+  seconds.
+- Clones that reach one repository through a nickname for the host in your
+  SSH settings, such as `git@github-work:owner/repo.git`, count as the same
+  repository, so only one server runs for it.
+- The command given to stop the first server quotes a clone path that holds
+  a space, so it works as typed.
+- Both programs take `--flag=value` as well as `--flag value`, and refuse a
+  flag they do not know, or one left without its value, instead of passing
+  it over.
+- A remote that takes the connection and then says nothing no longer holds
+  `landfall-server start` or the agent's helper for good: each look at it
+  ends after 10 seconds, and each fetch or push after 2 minutes with no
+  progress.
 
 ## 1.0.3 (December 28, 2026)
 

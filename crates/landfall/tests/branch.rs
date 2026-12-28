@@ -543,11 +543,11 @@ impl Agent {
         }
     }
 
-    /// Asks on the command line with one word after the request, as `landfall claim 1` takes its red number.
+    /// Asks on the command line with one word after the request, as `landfall claim 1` takes its red number, naming the helper's socket as --socket=<path>, which LAND-110 says is the same flag.
     fn ask_with(&self, request: &str, arg: &str) -> Said {
         let out = Command::new(LANDFALL)
-            .args([request, arg, "--socket"])
-            .arg(&self.socket)
+            .args([request, arg])
+            .arg(format!("--socket={}", self.socket.display()))
             .output()
             .unwrap();
         Said {

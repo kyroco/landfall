@@ -204,7 +204,12 @@ impl ResultStore for SqliteResults {
 
     fn take_in(&self, bytes: &[u8]) -> Result<(), Fault> {
         let copy = passing_file();
-        std::fs::write(&copy, bytes)
+        // A new file of its own, so the remote's bytes never go through a name someone else made.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&copy)
+            .and_then(|mut file| std::io::Write::write_all(&mut file, bytes))
             .map_err(|e| Fault(format!("could not write the results to take in: {e}")))?;
         let taken = (|| {
             let copy_text = copy.to_str().ok_or_else(|| {
@@ -212,6 +217,9 @@ impl ResultStore for SqliteResults {
             })?;
             let mut db = self.db();
             let take = |e| fault("take in the results", e);
+            // The file comes from the remote, so nothing in its schema is trusted to run.
+            db.execute_batch("PRAGMA trusted_schema = OFF")
+                .map_err(take)?;
             db.execute("ATTACH DATABASE ?1 AS theirs", params![copy_text])
                 .map_err(take)?;
             // A run both keep on the same inputs keeps this store's own.

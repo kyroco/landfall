@@ -573,8 +573,6 @@ fn serve(args: &[String]) -> Result<(), String> {
         "{TAKING} through {name} and landing it on {branch}. Agents run `landfall helper` in their own clone, on a branch of their own. {stop}."
     );
     let flow = Flow::new(parts).map_err(|f| f.0)?.held_until_published();
-    // A check the server stopped before it finished is found by its landing's note and run again.
-    flow.check_unfinished();
     landfall_door::remote::RemoteDoor::new(remote, results, opening)
         .serve(&flow)
         .map_err(|f| f.0)

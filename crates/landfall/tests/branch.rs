@@ -663,11 +663,13 @@ fn drop_as_start_says(agent: &Agent) -> PathBuf {
 
 #[cfg(target_os = "linux")]
 fn hand_in_and_hear_back(format: &str) {
-    // Two checks read a.txt, so a landing that changes it concerns both; only again lists the top folder.
+    // Two checks read a.txt and café.txt, so a landing that changes café.txt concerns both; only again lists the top folder.
+    // LAND-143: git writes a name such as café.txt in quotes with codes in it unless told not to.
     let mut remote = Remote::with_checks(
         format,
-        "[checks]\nagain = \"cat a.txt; ls\"\ngood = \"cat a.txt\"\n",
+        "[checks]\nagain = \"cat a.txt café.txt; ls\"\ngood = \"cat a.txt café.txt\"\n",
     );
+    remote.others_land("café.txt", "first\n");
 
     // LAND-34 S4: with no server running, done says so and the work waits, handed in, on the agent's branch.
     // Only this agent's helper waits just 2 seconds for an answer, since no server will give one.
@@ -856,14 +858,14 @@ fn hand_in_and_hear_back(format: &str) {
     let waiting = b.command("wait").stdout(Stdio::piped()).spawn().unwrap();
     std::thread::sleep(Duration::from_millis(500));
     let landed = Instant::now();
-    remote.others_land("a.txt", "third\n");
+    remote.others_land("café.txt", "third\n");
     let out = waiting.wait_with_output().unwrap();
     let heard = landed.elapsed();
     let news = String::from_utf8_lossy(&out.stdout);
     // LAND-47 S3: one line names the move and both checks that read the changed file.
     assert_eq!(news.lines().count(), 1, "{news}");
     assert!(
-        news.contains("which changed a.txt, read by checks again, good;"),
+        news.contains("which changed café.txt, read by checks again, good;"),
         "{news}"
     );
     assert!(

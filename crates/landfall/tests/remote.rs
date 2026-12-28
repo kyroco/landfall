@@ -2913,11 +2913,47 @@ fn says_once_why_the_remote_cannot_be_reached_sha256() {
 fn a_stalled_call_to_the_remote_is_ended_and_tried_again(format: &str) {
     let mut remote = Remote::new(format);
     let (_, path) = remote.over_ssh();
-    remote.start_with(&[
-        ("PATH", Path::new(&path)),
-        ("SSH_AUTH_SOCK", Path::new(SSH_AGENT)),
-    ]);
     let log = remote.place.join("server.log");
+
+    // LAND-113: the remote goes silent as the server starts. Naming no branch, the server stops within about 10 seconds and says why, so launchd starts it again.
+    let stall = remote.place.join("stall");
+    fs::write(&stall, "").unwrap();
+    let mut asking = Command::new(SERVER)
+        .arg("start")
+        .current_dir(&remote.server)
+        .env("HOME", remote.place.join("home"))
+        .env("PATH", &path)
+        .env("SSH_AUTH_SOCK", SSH_AGENT)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let since = Instant::now();
+    let ended = loop {
+        if let Some(ended) = asking.try_wait().unwrap() {
+            break Some(ended);
+        }
+        if since.elapsed() > Duration::from_secs(30) {
+            let _ = asking.kill();
+            let _ = asking.wait();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let mut said = String::new();
+    std::io::Read::read_to_string(&mut asking.stderr.take().unwrap(), &mut said).unwrap();
+    assert!(ended.is_some_and(|ended| !ended.success()), "{said}");
+    assert!(!said.trim().is_empty());
+    // Naming the branch, it says why, tries again, and serves once the remote answers.
+    remote.launch(
+        &[
+            ("PATH", Path::new(&path)),
+            ("SSH_AUTH_SOCK", Path::new(SSH_AGENT)),
+        ],
+        &["--branch", "main"],
+    );
+    waited_for(&log, landfall_door::remote::UNREACHED);
+    fs::remove_file(&stall).unwrap();
     waited_for(&log, "Landfall is taking work in");
     let mark = |name: &str| fs::write(remote.place.join(name), "").unwrap();
     let unmark = |name: &str| fs::remove_file(remote.place.join(name)).unwrap();

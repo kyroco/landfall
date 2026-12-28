@@ -1280,7 +1280,7 @@ fn hand_ins_while_stopped(format: &str) {
         check: "other".to_string(),
         ran: Ran {
             passed: true,
-            inputs: vec![("eight.txt".to_string(), Some(eight_txt), false)],
+            inputs: vec![("eight.txt".to_string(), Some(eight_txt.clone()), false)],
             printed_last: String::new(),
         },
     };
@@ -1383,6 +1383,23 @@ fn hand_ins_while_stopped(format: &str) {
         ),
         nine_landed
     );
+    // The result eight reported in the other clone is still kept on the remote.
+    let bytes = Command::new("git")
+        .arg("--git-dir")
+        .arg(&remote.github)
+        .args(["show", "refs/landfall/results:results.sqlite"])
+        .output()
+        .unwrap()
+        .stdout;
+    let file = remote.place.join("kept-again.sqlite");
+    fs::write(&file, bytes).unwrap();
+    let results = landfall_results::SqliteResults::open(&file).unwrap();
+    let known = results
+        .lookup(&CheckName("other".to_string()), &mut |path| {
+            Ok((path == "eight.txt").then(|| eight_txt.clone()))
+        })
+        .unwrap();
+    assert!(matches!(known, Known::Passed { .. }), "{known:?}");
 }
 
 #[test]

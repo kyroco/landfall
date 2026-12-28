@@ -355,7 +355,8 @@ impl Remote {
                     &["log", "-1", "--format=%P%n%s%n%b", &answers],
                 );
                 let mut lines = shown.splitn(3, '\n');
-                let parent = lines.next().unwrap();
+                // The answer's first parent is what it answers; a second is the answer before it.
+                let parent = lines.next().unwrap().split(' ').next().unwrap();
                 let subject = lines.next().unwrap();
                 // A taken commit names the hand-in too, but it is not the answer, so the wait goes on.
                 if parent == hand_in && subject == "landfall: answer" {
@@ -378,7 +379,7 @@ impl Remote {
         loop {
             if self.at(&answers).is_some() {
                 let shown = git(&self.github, &["log", "-1", "--format=%P%n%s", &answers]);
-                if shown == format!("{hand_in}\nlandfall: taken") {
+                if answers_with(&shown, hand_in, "landfall: taken") {
                     return;
                 }
             }
@@ -837,10 +838,8 @@ fn hand_ins_that_clash(format: &str) {
             .lines()
             .filter_map(|line| line.strip_prefix("unreachable commit "))
         {
-            assert_ne!(
-                git(&remote.github, &["log", "-1", "--format=%P %s", id]),
-                format!("{handed} landfall: taken")
-            );
+            let shown = git(&remote.github, &["log", "-1", "--format=%P%n%s", id]);
+            assert!(!answers_with(&shown, &handed, "landfall: taken"), "{shown}");
         }
     }
     // Work that changed the same line as the push that beat it is answered as a clash.
@@ -3244,7 +3243,7 @@ fn a_stalled_call_to_the_remote_is_ended_and_tried_again(format: &str) {
             let shown = remote
                 .at(&answers)
                 .map(|_| git(&remote.github, &["log", "-1", "--format=%P%n%s", &answers]));
-            if shown.as_deref() == Some(format!("{hand_in}\nlandfall: answer").as_str()) {
+            if shown.is_some_and(|shown| answers_with(&shown, &hand_in, "landfall: answer")) {
                 return;
             }
             // A fetch or push may move for more than 2 minutes, or stall for 2 before it is ended, and a stall never ended lasts 10.
@@ -4139,4 +4138,12 @@ fn a_background_server_whose_clone_is_gone_takes_its_setup_away_and_says_so_once
     assert!(!out.status.success());
     assert!(plist.exists());
     assert!(!asked.exists());
+}
+
+/// Whether `shown`, a commit's parents and subject on two lines, is a commit with `subject` whose first parent is `hand_in`;
+/// a second parent is the answer before it.
+fn answers_with(shown: &str, hand_in: &str, subject: &str) -> bool {
+    shown.split_once('\n').is_some_and(|(parents, said)| {
+        parents.split(' ').next() == Some(hand_in) && said == subject
+    })
 }

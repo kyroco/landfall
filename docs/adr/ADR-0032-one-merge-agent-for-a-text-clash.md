@@ -6,6 +6,8 @@ Accepted, December 13, 2026 (LAND-59, split from LAND-51).
 
 Revised December 13, 2026 by ADR-0037 (LAND-61): the agent's side no longer waits up to 21 minutes once it reads the taken commit; done ends there as a success, and state gives the final answer.
 
+Revised December 28, 2026 by ADR-0059 (LAND-105): Decision 10's final answer goes on top of the taken commit instead of replacing it, and a restarted server also lands a taken hand-in with later work on top of it.
+
 Revised December 21, 2026 by ADR-0053 (LAND-94): a merge agent's failed test is run again by the server, listed in the landing's note, and opens a red when the combined work broke it.
 
 ## Principle Alignment

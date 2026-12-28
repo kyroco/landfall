@@ -11,6 +11,13 @@ cover the Rust packages that Landfall is built from.
 
 ## Unreleased
 
+- Work a merge agent took is no longer lost when the agent hands in its next
+  change. If the merge agent cannot land it, `landfall state` now says so and
+  why, and the work stays on the agent's branch. A server restarted during
+  the merge, or started in another clone, lands it too. Work handed in while
+  a merge agent still lands the earlier work is told at once that it is
+  waiting, instead of `done` waiting 2 minutes for no answer.
+
 - A server that is stopped while a merge agent works no longer leaves a full
   copy of the repository in the temporary folder for good. The next server
   ends that merge agent and every command it started, and takes the copy

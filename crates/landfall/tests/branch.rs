@@ -1331,8 +1331,9 @@ fn owner_says(remote: &Remote, branch: &str, subject: &str, body: &str) -> serde
             .output()
             .unwrap();
         let shown = String::from_utf8_lossy(&shown.stdout).into_owned();
-        if let Some((parent, said)) = shown.split_once('\0')
-            && parent == report
+        // The answer's first parent is what it answers; a second is the answer before it.
+        if let Some((parents, said)) = shown.split_once('\0')
+            && parents.split(' ').next() == Some(report.as_str())
         {
             return serde_json::from_str(said.trim()).unwrap();
         }

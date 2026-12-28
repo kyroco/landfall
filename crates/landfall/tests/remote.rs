@@ -3670,6 +3670,26 @@ fn a_second_server_for_one_repository_is_refused_and_told_how_to_stop_the_first(
         said.contains(&format!("Ctrl-C in the terminal it runs in, or kill {pid}")),
         "{said}"
     );
+    // A server in a terminal is no leftover setup, so the other clone's setup stays while it runs.
+    fs::write(
+        &plist,
+        format!(
+            "<plist><array><string>start</string><string>--repo</string><string>{}</string></array></plist>\n",
+            other.display()
+        ),
+    )
+    .unwrap();
+    let out = Command::new(SERVER)
+        .args(["start", "--repo", other.to_str().unwrap()])
+        .args(["--data", other.join(".git/landfall").to_str().unwrap()])
+        .arg("--in-background")
+        .current_dir(&remote.place)
+        .env("HOME", &home)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(plist.exists());
 
     // Once the first has stopped, however it stopped, a new one starts and work lands on it.
     remote.stop();

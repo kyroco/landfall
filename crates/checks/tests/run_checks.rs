@@ -156,6 +156,11 @@ fn check(name: &str) -> CheckName {
 
 /// What the bad check prints, after the line that names the PATH and locale it ran with.
 fn broken() -> String {
+    failed("broken\n")
+}
+
+/// What a failed check that printed `printed` answers with, after the line that names the PATH and locale it ran with.
+fn failed(printed: &str) -> String {
     let named = |name: &str| {
         std::env::var(name).map_or_else(
             |_| format!("{name} is not set"),
@@ -163,7 +168,7 @@ fn broken() -> String {
         )
     };
     format!(
-        "This check ran with the helper's {}, {}, {}.\nbroken\n",
+        "This check ran with the helper's {}, {}, {}.\n{printed}",
         named("PATH"),
         named("LANG"),
         named("LC_ALL")
@@ -244,6 +249,35 @@ fn runs_listed_checks_and_answers_from_what_is_kept(setup: &Setup) {
     assert_eq!(
         setup.run(&ada, "two.sh"),
         answer("two.sh", true, false, "two\n")
+    );
+
+    // LAND-144: the settings file is edited while a check runs, so its pass is kept under the file as it was when the run started.
+    let gate = setup.runs.with_extension("gate");
+    let made = Command::new("mkfifo").arg(&gate).status().unwrap();
+    assert!(made.success());
+    fs::write(
+        folder.join("tests/gate.sh"),
+        format!("cat {} > /dev/null\necho gate\n", gate.display()),
+    )
+    .unwrap();
+    std::thread::scope(|scope| {
+        let running = scope.spawn(|| setup.run(&ada, "gate.sh"));
+        // Opening the pipe waits until the check has opened its other end, so the check is running.
+        let open = fs::OpenOptions::new().write(true).open(&gate).unwrap();
+        let edited = fs::read_to_string(folder.join("landfall.toml"))
+            .unwrap()
+            .replace("sh \"tests/$1\"'", "echo edited; exit 1'");
+        fs::write(folder.join("landfall.toml"), edited).unwrap();
+        drop(open);
+        assert_eq!(
+            running.join().unwrap(),
+            answer("gate.sh", true, false, "gate\n")
+        );
+    });
+    // The edited command has never run, so it runs now.
+    assert_eq!(
+        setup.run(&ada, "gate.sh"),
+        answer("gate.sh", false, false, &failed("edited\n"))
     );
 }
 

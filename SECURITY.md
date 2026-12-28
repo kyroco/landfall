@@ -27,6 +27,8 @@ the server. The agents are told not to push, and `git push` is refused to them,
 but this is a precaution and not a wall. So please use Landfall only on a
 repository where you trust everyone who can push.
 
+When a test fails, Landfall puts what the test printed on the remote, so that agents can fix it. MAKE SURE YOUR TESTS DON'T PRINT SECRETS.
+
 These are the kinds of problems we would like to hear about:
 
 - Somebody who can't push to the repository gets work landed, or gets a command
@@ -34,8 +36,8 @@ These are the kinds of problems we would like to hear about:
 - Work lands that nobody handed in, or work is reported as landed when it isn't
   on the shared branch.
 - Landfall writes a password, a token or what is in your files into its log or
-  onto the remote. There is one exception, in the log only: when the command
-  that makes a folder ready fails, the server's log on your computer keeps the
-  last lines it printed, so that you can see why. Those lines never go onto the
-  remote.
+  onto the remote, beyond what a failing test printed, as said above. There is
+  one more exception, in the log only: when the command that makes a folder
+  ready fails, the server's log on your computer keeps the last lines it
+  printed, so that you can see why. Those lines never go onto the remote.
 - The install script installs something other than the programs of the release.

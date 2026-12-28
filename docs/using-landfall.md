@@ -297,6 +297,11 @@ key you name, so don't give any other deploy key write access.
   the repository, its notes and its socket, and ends the helper. It refuses,
   keeping everything, while the folder holds commits not handed in or a
   program sits inside it.
+- A folder is taken away when work lands on a Mac, when work starts again
+  and when the helper stops. So `done`, `start` and `stop` each refuse while
+  the folder holds changes that are not committed, new files git does not
+  ignore included. The refusal names the files and the folder: commit them,
+  or delete them if they are not wanted, then ask again.
 - Checks run with the PATH and locale the helper started with, not those of
   the shell that typed the command, so start the helper again after changing
   them. A failed check says the PATH and locale it ran with.

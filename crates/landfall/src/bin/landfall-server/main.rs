@@ -356,6 +356,18 @@ fn repository(url: &str, folder: &Path) -> String {
     format!("{host}/{path}").to_lowercase()
 }
 
+/// `text` as one word a shell reads back as it is, so a command given to be typed works with a path that holds a space.
+fn shell_word(text: &str) -> String {
+    if !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-+:@%,=".contains(c))
+    {
+        return text.to_string();
+    }
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
 /// Takes the one lock a repository's server holds while it runs, in the owner's home folder and named for the repository the remote address names, so a second server for the same repository is refused and told how to stop the first: from a worktree, or from another clone of it on this machine. The system lets the lock go when the server ends, however it ends.
 fn one_server(place: &Place, url: &str, background: bool) -> Result<std::fs::File, String> {
     let home = std::env::home_dir()
@@ -417,7 +429,7 @@ fn one_server(place: &Place, url: &str, background: bool) -> Result<std::fs::Fil
             }
             let stop = match (pid, how, folder) {
                 (Some(_), Some("background"), Some(folder)) => {
-                    format!("landfall-server stop --repo {folder}")
+                    format!("landfall-server stop --repo {}", shell_word(folder))
                 }
                 (Some(pid), Some(_), _) => {
                     format!("Ctrl-C in the terminal it runs in, or kill {pid}")

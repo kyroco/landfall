@@ -224,6 +224,11 @@ check` before you add this table: 1.0.0-rc3 and older refuse a file that has it.
 - `--stay-up` (Mac only) starts it in the background now and again after each
   restart, and writes what it says to `.git/landfall/server.log`.
   `landfall-server stop`, in the same clone, stops it for good.
+- Only one server runs for a repository, counting the clone and all its
+  worktrees. Starting a second one stops at once and gives the command that
+  stops the first: `landfall-server stop --repo <clone>` for one started with
+  `--stay-up`, or Ctrl-C (or `kill` and its process number) for one started in
+  a terminal. Stop it, then start the new one.
 - It starts nothing for the repository's tests, such as a database
   (ADR-0055). An older Landfall did: stop the server with
   `landfall-server stop` before you update from one, so it takes that down.

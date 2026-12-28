@@ -305,9 +305,69 @@ fn open_more_files() {
     }
 }
 
+/// Takes the one lock a repository's server holds while it runs, in the git folder the clone and all its worktrees share, so a second server for the same repository is refused and told how to stop the first. The system lets the lock go when the server ends, however it ends.
+fn one_server(place: &Place, background: bool) -> Result<std::fs::File, String> {
+    let at = place.repo.common_folder.join("landfall-server.lock");
+    let unlockable = |e: std::io::Error| {
+        format!(
+            "Could not take Landfall's lock {} ({e}); check who may write there, then start again.",
+            at.display()
+        )
+    };
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&at)
+        .map_err(unlockable)?;
+    match file.try_lock() {
+        Ok(()) => {
+            // Who holds it, read by the next start: the process, how it was started, and the clone it runs in.
+            let how = if background { "background" } else { "terminal" };
+            let holder = format!(
+                "{}\n{how}\n{}\n",
+                std::process::id(),
+                place.folder().display()
+            );
+            file.set_len(0)
+                .and_then(|()| file.write_all(holder.as_bytes()))
+                .map_err(unlockable)?;
+            Ok(file)
+        }
+        Err(std::fs::TryLockError::WouldBlock) => {
+            let mut holder = String::new();
+            let _ = std::io::Read::read_to_string(&mut file, &mut holder);
+            let mut lines = holder.lines();
+            let (pid, how, folder) = (lines.next(), lines.next(), lines.next());
+            let stop = match (pid, how, folder) {
+                (Some(_), Some("background"), Some(folder)) => {
+                    format!("landfall-server stop --repo {folder}")
+                }
+                (Some(pid), Some(_), _) => {
+                    format!("Ctrl-C in the terminal it runs in, or kill {pid}")
+                }
+                // Read in the moment before the other server wrote who it is.
+                _ => "landfall-server stop, or Ctrl-C in the terminal it runs in".to_string(),
+            };
+            let started = match (pid, folder) {
+                (Some(pid), Some(folder)) => format!(" (process {pid}, started in {folder})"),
+                _ => String::new(),
+            };
+            Err(format!(
+                "A Landfall server is already running for this repository{started}, and only one may run for a repository. Stop it first with: {stop}\nThen start this one again."
+            ))
+        }
+        Err(std::fs::TryLockError::Error(e)) => Err(unlockable(e)),
+    }
+}
+
 fn serve(args: &[String]) -> Result<(), String> {
     open_more_files();
     let place = place(args)?;
+    let background = args.iter().any(|arg| arg == stay_up::IN_BACKGROUND);
+    // Held until the server ends; with --stay-up it is only tried, and the server started in the background takes it.
+    let one = one_server(&place, background)?;
     stay_up::retire_old_setup();
     let name = flag(args, "--remote").unwrap_or_else(|| "origin".to_string());
     let key = match flag(args, "--ssh-key") {
@@ -359,6 +419,7 @@ fn serve(args: &[String]) -> Result<(), String> {
         None => None,
     };
     if args.iter().any(|arg| arg == "--stay-up") {
+        drop(one);
         return stay_up::start(&place, &name, &branch, limit.as_deref(), key.as_deref());
     }
     // A remote out of reach at start is waited for, so a server started at login comes up once the network does.

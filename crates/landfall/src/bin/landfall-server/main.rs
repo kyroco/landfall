@@ -506,8 +506,8 @@ fn lock(place: &Place, repository: &str, background: bool) -> Result<std::fs::Fi
             let _ = std::io::Read::read_to_string(&mut file, &mut holder);
             let mut lines = holder.lines();
             let (pid, how, folder) = (lines.next(), lines.next(), lines.next());
-            // A background server another clone's setup still starts, from before only one could run for a repository, takes that setup away, or launchd starts it again every ten seconds.
-            if let Some(serving) = folder
+            // A background server another clone's setup still starts, from before only one could run for a repository, takes that setup away once another background server holds the lock, or launchd starts it again every ten seconds; one in a terminal is left to end.
+            if let (Some(serving), Some("background")) = (folder, how)
                 && background
                 && std::fs::canonicalize(serving).ok() != std::fs::canonicalize(place.folder()).ok()
             {

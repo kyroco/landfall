@@ -1000,7 +1000,8 @@ fn ten_agents_at_once(format: &str) {
     });
     let log = || fs::read_to_string(remote.place.join("server.log")).unwrap_or_default();
     let mut landed = 0;
-    for (said, (_, file, work, branch)) in answers.iter().zip(&agents) {
+    let mut clashed = vec![];
+    for (said, (agent, file, work, branch)) in answers.iter().zip(&agents) {
         let work = work.clone();
         // LAND-50 S1, S2, S3: each agent handed in exactly once, and the helper merged nothing into its folder.
         let pushes = git(
@@ -1048,9 +1049,34 @@ fn ten_agents_at_once(format: &str) {
                 "{}",
                 said.text
             );
+            clashed.push(agent);
         }
     }
     assert_eq!(landed, 8, "{}", log());
+    // LAND-112: a clashing agent drops its commits the way start says, and its next start gives the newest shared branch.
+    for agent in clashed {
+        let kept = agent.ask("start");
+        assert_eq!(kept.code, 0, "{}", kept.text);
+        let folder = PathBuf::from(
+            kept.text
+                .split("Your folder is ")
+                .nth(1)
+                .and_then(|rest| rest.split(". ").next())
+                .unwrap_or_else(|| panic!("no folder: {}", kept.text)),
+        );
+        let drop = kept
+            .text
+            .split("git reset --hard ")
+            .nth(1)
+            .and_then(|rest| rest.split(|c: char| !c.is_ascii_hexdigit()).next())
+            .unwrap_or_else(|| panic!("no way to drop the commits: {}", kept.text));
+        git(&folder, &["reset", "-q", "--hard", drop]);
+        let fresh = agent.start();
+        assert_eq!(
+            git(&fresh, &["rev-parse", "HEAD"]),
+            git(&remote.origin, &["rev-parse", "main"])
+        );
+    }
     // Each landing moved the shared branch once, and it holds every landed file.
     let landings = git(
         &remote.origin,

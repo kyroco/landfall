@@ -92,7 +92,7 @@ const CHECKS_TEMPLATE: &str = r#"# Landfall's settings for this repository. Land
 # run = "for test in \"$@\"; do sh \"$test\" || exit 1; done"
 # runners = 2
 # together = 50
-# helpers = 4
+# helpers = 3
 # [after_landing.checks]
 # lint = "cargo clippy -- -D warnings"
 "#;
@@ -166,6 +166,24 @@ fn say(args: &[String]) -> fn(&str) {
     } else {
         |sentence| eprintln!("{sentence}")
     }
+}
+
+/// What start says when the shared branch, as this clone last fetched it, runs something after a landing and leaves fixing off: that Landfall can fix what breaks, and how to turn it on (LAND-131). Nothing when the clone has no copy of the branch.
+fn fixing_off(place: &Place, remote: &str, branch: &str) -> Option<String> {
+    let settings = git(
+        place.folder(),
+        &[
+            "show",
+            &format!("refs/remotes/{remote}/{branch}:landfall.toml"),
+        ],
+        None,
+    )
+    .ok()?;
+    landfall_merge::fixes_nothing(settings.as_bytes()).then(|| {
+        format!(
+            "Landfall can also fix what breaks after a landing: add `helpers = 3` under [after_landing] in landfall.toml on {branch}, and when nobody has claimed a break, the server starts a Claude agent on it that may bring in up to 3 helpers. Without it, Landfall only says what broke."
+        )
+    })
 }
 
 /// The time `said` gives for --agent-limit: minutes with m or no letter, seconds with s.
@@ -599,6 +617,9 @@ fn serve(args: &[String]) -> Result<(), String> {
     let agents = landfall_merge::ready("claude");
     if let Err(sentence) = &agents {
         say(args)(sentence);
+    }
+    if let Some(sentence) = fixing_off(&place, &name, &branch) {
+        say(args)(&sentence);
     }
     let limit = flag(args, "--agent-limit");
     let limit_time = match &limit {

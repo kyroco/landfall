@@ -71,6 +71,12 @@ const AGENT_ARGS: &[&str] = &[
     r#"{"type":"object","properties":{"tests_run":{"type":"array","items":{"type":"object","properties":{"command":{"type":"string"},"passed":{"type":"boolean"}},"required":["command","passed"]}}},"required":["tests_run"]}"#,
 ];
 
+/// Whether `settings`, the content of a `landfall.toml`, runs something after a landing and leaves fixing what breaks off, as it is until the repository sets `helpers`.
+pub fn fixes_nothing(settings: &[u8]) -> bool {
+    settings::after_landing(settings)
+        .is_ok_and(|after| after.is_some_and(|after| after.helpers.is_none()))
+}
+
 /// Whether `program` can start a merge agent: Ok, or one sentence saying why not and what to do.
 pub fn ready(program: &str) -> Result<(), String> {
     // The sign-in status prints the owner's email, so its output is never read or kept.

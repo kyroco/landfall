@@ -46,22 +46,32 @@ waiting up to 21 minutes ... Not chosen").
 ## Decision
 
 1. The server writes each answer and taken commit with the hand-in as its
-   first parent and, as its second, the answer the branch held before: the
-   server's own, or else the one the remote had. Readers take the first
-   parent only, as before.
+   first parent. When the answer the branch held before (the server's own,
+   or else the one the remote had) is a taken commit or is already in a
+   chain, that answer is its second parent. Readers take the first parent
+   only, as before. A branch whose work no merge agent took keeps answers of
+   one parent, so a helper older than this reads them; on a branch that had
+   one, the helper must be updated along with the server. One answer is
+   written at a time.
 2. A hand-in that comes while its branch's earlier hand-in has a taken commit
    is answered at once with a taken commit whose body is `queued`. The helper
    tells the agent it is waiting, and done ends as a success. The server lands
-   it once the earlier one is done.
+   it from its own commit once the earlier one is done, whatever the branch
+   holds by then.
 3. The helper keeps every hand-in it was told is taken or waiting, oldest
-   first, in a note beside the note of its folder, so a helper started again
-   still has them. At each ask it reads down the chain for the final answer
-   to each. A later answer no longer clears them.
+   first, in a note beside the note of its folder, and keeps each there until
+   state has told how it ended, so a helper started again still has them. At
+   each ask it reads down the chain for the final answer to each; the newest
+   word on a hand-in decides. A later answer no longer clears them.
 4. State gives one line for each such hand-in, by the commit it handed in:
    still with the server, landed with its landing, or not landed with why and
    that its work is still on the agent's branch. A line that state has given
    goes at the next hand-in.
-5. On its first round a server reads down each branch's chain. Every hand-in
+5. A landing that made way for someone else's push (ADR-0054) gets a taken
+   commit whose body is `again` on top of its answer, in place of taking the
+   answer ref away, which would drop the chain. The helper keeps waiting on
+   it, and the work is landed again.
+6. On its first round a server reads down each branch's chain. Every hand-in
    that a taken commit names and no answer on the chain answers, other than
    the branch's newest, is landed again, oldest first. This also holds for a
    server in a new clone, which reads the chain the remote holds.

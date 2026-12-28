@@ -1303,6 +1303,9 @@ fn hand_ins_while_stopped(format: &str) {
         remote.answer("claude/six/tests", &handed_inside),
         Told::Clash { .. }
     ));
+    // Its agent then commits on top, so its branch no longer ends in that hand-in.
+    change(&inside, "later.txt", "later\n");
+    git(&inside, &["push", "-q", "origin", "+HEAD:claude/six/tests"]);
     let inside_answer = remote.at("refs/landfall/answers/claude/six/tests");
     let main = remote.at("main").unwrap();
     remote.stop();
@@ -1314,6 +1317,18 @@ fn hand_ins_while_stopped(format: &str) {
     assert_eq!(
         remote.at("refs/landfall/answers/claude/six/tests"),
         inside_answer
+    );
+    // And work handed in there lands.
+    let nine = remote.agent("claude/nine");
+    change(&nine, "nine.txt", "nine\n");
+    let handed_nine = hand_in(&nine, "claude/nine", vec![]);
+    let nine_landed = landed(remote.answer("claude/nine", &handed_nine));
+    assert_eq!(
+        git(
+            &remote.github,
+            &["rev-list", "--first-parent", &format!("{main}..main")]
+        ),
+        nine_landed
     );
 }
 

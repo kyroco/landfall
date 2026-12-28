@@ -1693,26 +1693,30 @@ fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed(format: &str) {
     assert_ne!(refused.code, 0, "{}", refused.text);
     assert!(refused.text.contains(&draft), "{}", refused.text);
     assert_eq!(git(&remote.origin, &["rev-parse", "claude/bo"]), draft);
-    // Bo keeps them on another branch and takes them off its own, as the refusal says.
-    git(&bo.clone, &["push", "-q", "origin", "claude/bo:refs/heads/claude/bo-draft"]);
-    git(&bo.clone, &["push", "-q", "origin", "--delete", "claude/bo"]);
+    // Bo may push only its own branch, so it takes the way the refusal gives that needs no other: it brings them into its folder and hands them in.
+    let bo_folder = bo.start();
+    git(&bo_folder, &["fetch", "-q", "origin", "claude/bo"]);
+    git(&bo_folder, &["merge", "-q", "--no-edit", "FETCH_HEAD"]);
+    let handed = bo.ask("done");
+    assert_eq!(handed.code, 0, "{}", handed.text);
+    assert_eq!(
+        git(&remote.origin, &["show", "main:draft.txt"]),
+        "work in progress"
+    );
+    let bo_landing = git(&remote.origin, &["rev-parse", "main"]);
 
     // Bo claims red 1 from its older copy, after the fix has landed.
     let late = bo.ask_with("claim", "1");
     assert_eq!(late.code, 1, "{}", late.text);
     assert!(late.text.contains(&landing), "{}", late.text);
-    assert_eq!(
-        git(&remote.origin, &["show", "claude/bo-draft:draft.txt"]),
-        "work in progress"
-    );
 
-    // No second fix is taken: the red keeps Ada's claim and her fix, and main has not moved.
+    // No second fix is taken: the red keeps Ada's claim and her fix, and main has not moved since Bo's landing.
     let kept = kept_reds(&remote);
     let reds = kept.as_array().unwrap();
     assert_eq!(reds.len(), 1, "{kept}");
     assert_eq!(reds[0]["claimed_by"], "claude/ada", "{kept}");
     assert_eq!(reds[0]["fixed"], landing, "{kept}");
-    assert_eq!(git(&remote.origin, &["rev-parse", "main"]), landing);
+    assert_eq!(git(&remote.origin, &["rev-parse", "main"]), bo_landing);
 }
 
 #[test]

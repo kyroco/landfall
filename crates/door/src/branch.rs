@@ -337,7 +337,7 @@ impl Remote {
             return Ok(Some(held));
         }
         Err(format!(
-            "Branch {branch} on the remote holds commits Landfall did not make, up to {held}, and Landfall pushes to that branch, so it would push over them. Keep them on another branch with git push origin {held}:refs/heads/<another name>, take them off this one with git push origin --delete {branch}, then {again}.",
+            "Branch {branch} on the remote holds commits Landfall did not make, up to {held}, and Landfall pushes to that branch, so it would push over them. Keep them first, in one of two ways: bring them into your work in your folder with git fetch origin {branch} and git merge FETCH_HEAD, and hand them in with landfall done; or push them to another branch you may push with git push origin {held}:refs/heads/<another name>, and take them off this one with git push origin --delete {branch}. Then {again}.",
             branch = self.branch
         ))
     }
@@ -381,18 +381,8 @@ impl Remote {
         let Some(id) = self.ids(std::slice::from_ref(&name))?.remove(&name) else {
             return Ok(None);
         };
-        // Kept outside refs/heads, so the folders cloned from the mirror do not carry it.
-        git(
-            &self.mirror,
-            &[
-                "fetch",
-                "--quiet",
-                "--no-tags",
-                &self.url,
-                &format!("+{name}:refs/landfall/own"),
-            ],
-        )
-        .map_err(|e| self.unreached(e))?;
+        // Kept under its own name, so a folder whose origin is the mirror can fetch it too.
+        self.fetch(&name)?;
         Ok(Some(id))
     }
 

@@ -44,6 +44,19 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_string()
 }
 
+/// What keeps a test's program to the test's own place: the folders it makes for agents go in place/tmp, not in the temporary folder of whoever runs the tests, and it asks no one whether a newer Landfall is out.
+fn kept_here(place: &Path) -> [(&'static str, String); 2] {
+    let tmp = place.join("tmp");
+    fs::create_dir_all(&tmp).unwrap();
+    [
+        ("TMPDIR", tmp.display().to_string()),
+        (
+            "LANDFALL_RELEASES",
+            format!("file://{}", place.join("no-releases").display()),
+        ),
+    ]
+}
+
 fn scratch() -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
@@ -145,6 +158,7 @@ impl Remote {
         // The helper gets a PATH of its own, so a failed check is seen to give the helper's PATH and not the asker's.
         let path = format!("bin:{}", std::env::var("PATH").unwrap());
         let mut helper = Command::new(LANDFALL)
+            .envs(kept_here(&self.place))
             .current_dir(&agent.clone)
             .env("PATH", path)
             .args([
@@ -200,6 +214,7 @@ impl Remote {
             .current_dir(self.place.join("server"))
             // A home of its own, so the server's lock is not left in the home of whoever runs the tests.
             .env("HOME", self.place.join("home"))
+            .envs(kept_here(&self.place))
             .env("PATH", &path)
             .stdin(Stdio::null())
             .stdout(log.try_clone().unwrap())
@@ -227,6 +242,7 @@ impl Remote {
             .args(["serve", "--remote", "origin"])
             .current_dir(self.place.join("server"))
             .env("HOME", self.place.join("home"))
+            .envs(kept_here(&self.place))
             .stdin(Stdio::null())
             .stdout(log.try_clone().unwrap())
             .stderr(log)

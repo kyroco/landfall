@@ -257,8 +257,9 @@ impl Remote {
             return Err("Your folder changed while it was handed in; say done again.".to_string());
         }
         let body = serde_json::to_string(&HandIn { results }).expect("plain values");
+        let kept = self.kept_on(work, "say done again")?;
         let hand_in = self
-            .commit_on(work, &format!("{HAND_IN}\n\n{body}\n"))
+            .commit_on(work, kept, &format!("{HAND_IN}\n\n{body}\n"))
             .map_err(|e| could_not("make the hand-in commit", e))?;
         self.push_own(&hand_in).map_err(|e| {
             format!(
@@ -272,8 +273,9 @@ impl Remote {
     /// Claims red `red` on the shared commit `on` as a commit on the agent's branch, which the server answers as it answers a report.
     pub fn claim(&self, on: &CommitId, red: u64) -> Result<CommitId, String> {
         let body = serde_json::to_string(&ClaimReport { red }).expect("plain values");
+        let kept = self.kept_on(on, "claim the red again")?;
         let claim = self
-            .commit_on(on, &format!("{CLAIM}\n\n{body}\n"))
+            .commit_on(on, kept, &format!("{CLAIM}\n\n{body}\n"))
             .map_err(|e| format!("The helper could not make the claim ({e}); check that your folder is a git repository, then claim the red again."))?;
         self.push_own(&claim).map_err(|e| {
             format!(
@@ -290,8 +292,9 @@ impl Remote {
             holder: holder.to_string(),
         })
         .expect("plain values");
+        let kept = self.kept_on(on, "release the claims again")?;
         let release = self
-            .commit_on(on, &format!("{RELEASE}\n\n{body}\n"))
+            .commit_on(on, kept, &format!("{RELEASE}\n\n{body}\n"))
             .map_err(|e| format!("The helper could not make the release ({e}); check that your folder is a git repository, then release the claims again."))?;
         self.push_own(&release).map_err(|e| {
             format!(
@@ -305,8 +308,9 @@ impl Remote {
     /// Reports `red` on the shared commit `on` as a commit on the agent's branch, which the server answers as it answers a hand-in.
     pub fn report(&self, on: &CommitId, red: &RedReport) -> Result<CommitId, String> {
         let body = serde_json::to_string(red).expect("plain values");
+        let kept = self.kept_on(on, "report the red again")?;
         let report = self
-            .commit_on(on, &format!("{RED}\n\n{body}\n"))
+            .commit_on(on, kept, &format!("{RED}\n\n{body}\n"))
             .map_err(|e| format!("The helper could not make the red report ({e}); check that your folder is a git repository, then report the red again."))?;
         self.push_own(&report).map_err(|e| {
             format!(
@@ -317,14 +321,39 @@ impl Remote {
         Ok(report)
     }
 
-    /// Makes a commit with the tree `on` has, `on` as its one parent and `message`, which goes on standard input since Linux refuses one argument over 128 KiB.
-    fn commit_on(&self, on: &CommitId, message: &str) -> Result<CommitId, String> {
+    /// What a commit on `on` must keep of the agent's branch on the remote so that pushing it replaces nothing (LAND-107): `None` when
+    /// the branch is not there or `on` already holds it, and its tip when that is a commit the helper made, such as a hand-in a merge
+    /// agent still has. Commits Landfall did not make are never pushed over: the error says so, names them, and says how to keep them, then `again`.
+    fn kept_on(&self, on: &CommitId, again: &str) -> Result<Option<String>, String> {
+        let Some(held) = self.own_tip()? else {
+            return Ok(None);
+        };
+        if git(&self.mirror, &["merge-base", "--is-ancestor", &held, &on.0]).is_ok() {
+            return Ok(None);
+        }
+        let subject = text(git(&self.mirror, &["log", "-1", "--format=%s", &held]))
+            .map_err(|e| format!("The helper could not read branch {} of the remote ({e}); try again.", self.branch))?;
+        if subject.starts_with("landfall: ") {
+            return Ok(Some(held));
+        }
+        Err(format!(
+            "Branch {branch} on the remote holds commits Landfall did not make, up to {held}, and Landfall pushes to that branch, so it would push over them. Keep them first, in one of two ways: bring them into your work in your folder with git fetch origin {branch} and git merge FETCH_HEAD, and hand them in with landfall done; or push them to another branch you may push with git push origin {held}:refs/heads/<another name>, and take them off this one with git push origin --delete {branch}. Then {again}.",
+            branch = self.branch
+        ))
+    }
+
+    /// Makes a commit with the files of `on`, `on` as its first parent, `kept` from `kept_on` as its second, and `message`, which goes on standard input since Linux refuses one argument over 128 KiB.
+    /// The server reads only the first parent.
+    fn commit_on(&self, on: &CommitId, kept: Option<String>, message: &str) -> Result<CommitId, String> {
+        let mut parents = vec!["-p".to_string(), on.0.clone()];
+        parents.extend(kept.into_iter().flat_map(|held| ["-p".to_string(), held]));
         let made = Command::new("git")
             .arg("-C")
             .arg(&self.mirror)
             .args(["commit-tree", "--no-gpg-sign"])
             .arg(format!("{}^{{tree}}", on.0))
-            .args(["-p", &on.0, "-F", "-"])
+            .args(&parents)
+            .args(["-F", "-"])
             // The commit is never landed, so whose name it carries does not matter.
             .env("GIT_AUTHOR_NAME", "Landfall")
             .env("GIT_AUTHOR_EMAIL", "landfall@localhost")
@@ -346,7 +375,18 @@ impl Remote {
         text(ran(made)).map(CommitId)
     }
 
-    /// Pushes `commit` to the agent's own branch on the remote, which replaces whatever the branch held.
+    /// What the agent's branch on the remote holds, now in the mirror, or `None` when the remote has no such branch.
+    fn own_tip(&self) -> Result<Option<String>, String> {
+        let name = format!("refs/heads/{}", self.branch);
+        let Some(id) = self.ids(std::slice::from_ref(&name))?.remove(&name) else {
+            return Ok(None);
+        };
+        // Kept under its own name, so a folder whose origin is the mirror can fetch it too.
+        self.fetch(&name)?;
+        Ok(Some(id))
+    }
+
+    /// Pushes `commit`, made by `commit_on`, to the agent's own branch on the remote, which it holds whole, so the push replaces nothing.
     fn push_own(&self, commit: &CommitId) -> Result<(), String> {
         git(
             &self.mirror,
@@ -354,7 +394,7 @@ impl Remote {
                 "push",
                 "--quiet",
                 &self.url,
-                &format!("+{}:refs/heads/{}", commit.0, self.branch),
+                &format!("{}:refs/heads/{}", commit.0, self.branch),
             ],
         )
         .map(drop)
@@ -455,9 +495,10 @@ impl Remote {
     }
 
     fn unreached(&self, e: String) -> String {
+        let e = crate::remote::plain(&e);
         format!(
             "The helper could not reach the remote at {} ({e}); check this machine's network and git sign-in, then try again.",
-            self.url
+            crate::remote::plain(&self.url)
         )
     }
 }
@@ -470,8 +511,10 @@ pub fn default_shared(url: &str, ssh: Option<&str>) -> Result<String, String> {
     asked
         .args(["ls-remote", "--symref", url, "HEAD", "refs/heads/landing"])
         .envs(ssh.map(|ssh| ("GIT_SSH_COMMAND", ssh)));
+    // An https address can hold a token, so the address is named without its sign-in.
+    let shown = crate::remote::plain(url);
     let listed = text(ran(asked.output()))
-    .map_err(|e| format!("Landfall could not reach the remote at {url} ({e}); check this machine's network and git sign-in, then start it again."))?;
+    .map_err(|e| format!("Landfall could not reach the remote at {shown} ({}); check this machine's network and git sign-in, then start it again.", crate::remote::plain(&e)))?;
     if listed
         .lines()
         .any(|line| line.ends_with("\trefs/heads/landing"))
@@ -482,7 +525,7 @@ pub fn default_shared(url: &str, ssh: Option<&str>) -> Result<String, String> {
         .lines()
         .find_map(|line| line.strip_prefix("ref: refs/heads/")?.strip_suffix("\tHEAD"))
         .map(str::to_string)
-        .ok_or_else(|| format!("The remote at {url} names no default branch; name the shared branch with --branch, then start it again."))
+        .ok_or_else(|| format!("The remote at {shown} names no default branch; name the shared branch with --branch, then start it again."))
 }
 
 /// The branch's name as a folder's name, which holds no slash.
@@ -681,6 +724,9 @@ impl OnBranch {
         if let Some(problem) = in_use(&self.given) {
             return Err(problem);
         }
+        if let Some(refused) = self.at_risk("start work again")? {
+            return Ok(refused);
+        }
         let tip = self.remote.fetch_shared()?;
         let folder = self.local.files.give(&self.agent, &tip).map_err(|f| {
             format!("The helper could not make your folder: {f}; mend what it names, then start work again.")
@@ -705,7 +751,7 @@ impl OnBranch {
         Ok(Told::Started {
             folder: folder.0,
             checks: checks.into_iter().map(|check| check.0).collect(),
-            kept: false,
+            kept: None,
         })
     }
 
@@ -715,14 +761,14 @@ impl OnBranch {
         {
             let mut work = lock(&self.work);
             work.started = Some(at.clone());
-            work.seen.get_or_insert(at);
+            work.seen.get_or_insert(at.clone());
             work.landed = None;
         }
         let checks = self.listed()?;
         Ok(Told::Started {
             folder: folder.to_string_lossy().into_owned(),
             checks: checks.into_iter().map(|check| check.0).collect(),
-            kept: true,
+            kept: Some((at.0, self.remote.shared.clone())),
         })
     }
 
@@ -889,6 +935,14 @@ impl OnBranch {
         let head = self.local.files.handed_in(&self.agent).map_err(|f| {
             format!("The helper could not read your folder: {f}; check that the folder is a git repository with your commits, then say done again.")
         })?;
+        // Saying done again for work already handed in only reads its answer, so it hands nothing in that could leave files behind.
+        let again = lock(&self.work)
+            .handed
+            .as_ref()
+            .is_some_and(|(work, _)| *work == head);
+        if !again && let Some(refused) = self.at_risk("say done again")? {
+            return Ok(refused);
+        }
         if self.remote.holds(&at, &head) {
             return Err("Your folder has no new commits, so there is nothing to hand in; commit your work in the folder, then say done again.".to_string());
         }
@@ -1010,6 +1064,9 @@ impl OnBranch {
                 why: "a program sits inside your folder, such as a shell; leave the folder, then stop the helper".to_string(),
             });
         }
+        if let Some(refused) = self.at_risk("stop the helper again")? {
+            return Ok(refused);
+        }
         let gone = |what: &str, done: std::io::Result<()>| match done {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!(
                 "The helper could not take away {what} ({e}); mend what it names, then stop it again."
@@ -1037,8 +1094,15 @@ impl OnBranch {
 
     /// Takes the folder away once the work is on the remote, unless a program sits in it (ADR-0018).
     fn put_away(&self) {
-        if in_use(&self.given).is_some() {
+        // Only a Mac takes the folder away at landing (ADR-0038, Decision 7); the folder that sees what a check reads stays until stop or the next start.
+        if self.local.runs_checks || in_use(&self.given).is_some() {
             return;
+        }
+        // Files not committed, or a folder that cannot say, keep the folder; the next start or stop says why.
+        match self.local.files.unsaved(&self.agent) {
+            Ok(None) => {}
+            Ok(Some((_, paths))) if paths.is_empty() => {}
+            _ => return,
         }
         // A folder that stays is replaced at the next start, so a failure here loses nothing.
         let _ = self.local.files.put_away(&self.agent);
@@ -1283,7 +1347,6 @@ impl OnBranch {
         Ok(Told::State {
             shared: shared.0,
             open_work,
-            others: vec![],
             handing_in,
             reds,
             merge,
@@ -1361,6 +1424,35 @@ impl OnBranch {
                 files: files.into_iter().collect(),
             }]
         })
+    }
+
+    /// A refusal naming the files in the agent's folder that are not committed, which taking the folder away would delete, with `then` as the step after saving them; `None` when there are none (LAND-104).
+    fn at_risk(&self, then: &str) -> Result<Option<Told>, String> {
+        let unsaved = self.local.files.unsaved(&self.agent).map_err(|f| {
+            format!("The helper could not see what in your folder is not committed: {f}; mend what it names, then try again.")
+        })?;
+        let Some((folder, paths)) = unsaved else {
+            return Ok(None);
+        };
+        if paths.is_empty() {
+            return Ok(None);
+        }
+        const SHOWN: usize = 20;
+        let mut named = paths
+            .iter()
+            .take(SHOWN)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        if paths.len() > SHOWN {
+            named.push_str(&format!(" and {} more", paths.len() - SHOWN));
+        }
+        Ok(Some(Told::Refused {
+            why: format!(
+                "the folder {} holds changes that are not committed: {named}. They are at risk: Landfall takes this folder away when work starts again, when the helper stops and, on a Mac, when work lands, and changes not committed would be deleted with it. To keep them, commit them in that folder with git add and git commit; if they are not wanted, delete them or undo them with git restore. Then {then}",
+                folder.0
+            ),
+        }))
     }
 
     /// The folder the helper last gave and the shared commit it started from,

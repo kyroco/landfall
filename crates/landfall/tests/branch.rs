@@ -191,7 +191,6 @@ impl Remote {
     }
 
     /// Starts a new helper for the agent, in the same clone, after `stop_helper`.
-    #[cfg(target_os = "linux")]
     fn start_helper(&mut self, agent: &Agent) {
         self.helpers[agent.helper] = self.helper(agent);
     }
@@ -628,6 +627,25 @@ fn commit(folder: &Path, file: &str, text: &str) {
 }
 
 // It runs checks through the helper, which only Linux does (ADR-0038).
+/// LAND-112: drops the commits of the folder start gives back the way start says, and gives the folder the next start makes.
+fn drop_as_start_says(agent: &Agent) -> PathBuf {
+    let kept = agent.ask("start");
+    assert_eq!(kept.code, 0, "{}", kept.text);
+    let after = |words: &str| {
+        kept.text
+            .split(words)
+            .nth(1)
+            .and_then(|rest| rest.split([' ', ',']).next())
+            .unwrap_or_else(|| panic!("no {words:?}: {}", kept.text))
+            .trim_end_matches('.')
+            .to_string()
+    };
+    let folder = PathBuf::from(after("Your folder is "));
+    git(&folder, &["fetch", "-q", "origin", &after("git fetch origin ")]);
+    git(&folder, &["reset", "-q", "--hard", &after("git reset --hard ")]);
+    agent.start()
+}
+
 #[cfg(target_os = "linux")]
 fn hand_in_and_hear_back(format: &str) {
     // Two checks read a.txt, so a landing that changes it concerns both; only again lists the top folder.
@@ -769,6 +787,27 @@ fn hand_in_and_hear_back(format: &str) {
             && asked.elapsed() < Duration::from_secs(10),
         "{}",
         said.text
+    );
+    // LAND-112: the folder stays after the landing; its next work clashes, and dropping it the way start says gives the newest shared branch.
+    commit(&folder, "b.txt", "again from a\n");
+    let answering = {
+        let server = remote.server();
+        std::thread::spawn(move || {
+            let hand_in = server.next_hand_in("claude/agent-a", None);
+            server.answer(
+                "claude/agent-a",
+                &hand_in,
+                r#"{"answer":{"answer":"clash","files":["b.txt"],"with":["claude/agent-z"]},"news":[]}"#,
+            );
+        })
+    };
+    let said = a.ask("done");
+    answering.join().unwrap();
+    assert_eq!(said.code, 1, "{}", said.text);
+    let fresh = drop_as_start_says(&a);
+    assert_eq!(
+        git(&fresh, &["rev-parse", "HEAD"]),
+        git(&remote.origin, &["rev-parse", "main"])
     );
 
     // LAND-34 S2: another agent's check whose exact files already passed is answered from the kept results.
@@ -1000,7 +1039,8 @@ fn ten_agents_at_once(format: &str) {
     });
     let log = || fs::read_to_string(remote.place.join("server.log")).unwrap_or_default();
     let mut landed = 0;
-    for (said, (_, file, work, branch)) in answers.iter().zip(&agents) {
+    let mut clashed = vec![];
+    for (said, (agent, file, work, branch)) in answers.iter().zip(&agents) {
         let work = work.clone();
         // LAND-50 S1, S2, S3: each agent handed in exactly once, and the helper merged nothing into its folder.
         let pushes = git(
@@ -1048,9 +1088,18 @@ fn ten_agents_at_once(format: &str) {
                 "{}",
                 said.text
             );
+            clashed.push(agent);
         }
     }
     assert_eq!(landed, 8, "{}", log());
+    // LAND-112: a clashing agent drops its commits the way start says, and its next start gives the newest shared branch.
+    for agent in clashed {
+        let fresh = drop_as_start_says(agent);
+        assert_eq!(
+            git(&fresh, &["rev-parse", "HEAD"]),
+            git(&remote.origin, &["rev-parse", "main"])
+        );
+    }
     // Each landing moved the shared branch once, and it holds every landed file.
     let landings = git(
         &remote.origin,
@@ -1634,18 +1683,40 @@ fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed(format: &str) {
     let landing = git(&remote.origin, &["rev-parse", "main"]);
     assert!(done.text.contains(&landing), "{}", done.text);
 
+    // Bo has pushed work in progress to its own branch, as a cloud agent does (LAND-107).
+    commit(&bo.clone, "draft.txt", "work in progress\n");
+    git(&bo.clone, &["push", "-q", "origin", "claude/bo"]);
+    let draft = git(&bo.clone, &["rev-parse", "HEAD"]);
+
+    // LAND-107: a claim does not push over commits Landfall did not make; it refuses, names them, and the branch is as it was.
+    let refused = bo.ask_with("claim", "1");
+    assert_ne!(refused.code, 0, "{}", refused.text);
+    assert!(refused.text.contains(&draft), "{}", refused.text);
+    assert_eq!(git(&remote.origin, &["rev-parse", "claude/bo"]), draft);
+    // Bo may push only its own branch, so it takes the way the refusal gives that needs no other: it brings them into its folder and hands them in.
+    let bo_folder = bo.start();
+    git(&bo_folder, &["fetch", "-q", "origin", "claude/bo"]);
+    git(&bo_folder, &["merge", "-q", "--no-edit", "FETCH_HEAD"]);
+    let handed = bo.ask("done");
+    assert_eq!(handed.code, 0, "{}", handed.text);
+    assert_eq!(
+        git(&remote.origin, &["show", "main:draft.txt"]),
+        "work in progress"
+    );
+    let bo_landing = git(&remote.origin, &["rev-parse", "main"]);
+
     // Bo claims red 1 from its older copy, after the fix has landed.
     let late = bo.ask_with("claim", "1");
     assert_eq!(late.code, 1, "{}", late.text);
     assert!(late.text.contains(&landing), "{}", late.text);
 
-    // No second fix is taken: the red keeps Ada's claim and her fix, and main has not moved.
+    // No second fix is taken: the red keeps Ada's claim and her fix, and main has not moved since Bo's landing.
     let kept = kept_reds(&remote);
     let reds = kept.as_array().unwrap();
     assert_eq!(reds.len(), 1, "{kept}");
     assert_eq!(reds[0]["claimed_by"], "claude/ada", "{kept}");
     assert_eq!(reds[0]["fixed"], landing, "{kept}");
-    assert_eq!(git(&remote.origin, &["rev-parse", "main"]), landing);
+    assert_eq!(git(&remote.origin, &["rev-parse", "main"]), bo_landing);
 }
 
 #[test]
@@ -2006,9 +2077,26 @@ fn land66_s4_a_mac_agent_runs_no_check(format: &str) {
     assert_ne!(again.code, 0, "{}", again.text);
     assert!(folder.join("draft.txt").exists(), "{}", again.text);
 
-    // LAND-69: once the work landed, the folder is taken away, unless a program still sits in it.
+    // LAND-104: with no program in it, the draft not committed is at risk, so done and stop refuse, name it and keep it.
+    for ask in ["done", "stop"] {
+        let refused = agent.ask(ask);
+        assert_eq!(refused.code, 1, "{ask}: {}", refused.text);
+        assert!(refused.text.contains("draft.txt"), "{}", refused.text);
+        assert!(folder.join("draft.txt").exists(), "{}", refused.text);
+    }
+    // LAND-104: the same once the helper ends with no word, as at a restart, and a new one is asked to start work.
+    remote.stop_helper(&agent);
+    remote.start_helper(&agent);
+    let refused = agent.ask("start");
+    assert_eq!(refused.code, 1, "{}", refused.text);
+    assert!(refused.text.contains("draft.txt"), "{}", refused.text);
+    assert!(folder.join("draft.txt").exists(), "{}", refused.text);
+    // Committed, the draft is open work: start gives the same folder back, and done lands it.
     git(&folder, &["add", "draft.txt"]);
     git(&folder, &["commit", "-q", "-m", "draft"]);
+    assert_eq!(agent.start(), folder);
+
+    // LAND-69: once the work landed, the folder is taken away, unless a program still sits in it.
     let mut sitting = Command::new("sleep")
         .arg("60")
         .current_dir(&folder)
@@ -2135,6 +2223,19 @@ fn land82_a_late_answer_settles_the_folder(format: &str) {
     let said = ada.ask("stop");
     assert_eq!(said.code, 0, "{}", said.text);
     assert!(!ada_folder.exists(), "{}", said.text);
+    // LAND-121: nothing of Ada's is left under the folders, on Linux its checkout beside the folder too.
+    let mut left = vec![];
+    let mut looking = vec![remote.place.join("folders")];
+    while let Some(dir) = looking.pop() {
+        for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            if entry.file_name().to_string_lossy().contains("claude-ada") {
+                left.push(entry.path());
+            } else if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                looking.push(entry.path());
+            }
+        }
+    }
+    assert!(left.is_empty(), "left behind: {left:?}");
 
     // LAND-82 S2: state reads the late answer and says the work landed, with its own landing commit, and the next start begins from the landing.
     let said = cy.ask("state");
@@ -2170,4 +2271,70 @@ fn land82_a_late_answer_settles_the_folder_sha1() {
 #[test]
 fn land82_a_late_answer_settles_the_folder_sha256() {
     land82_a_late_answer_settles_the_folder("sha256");
+}
+
+/// LAND-118: a remote whose address holds a token is never named with it, by the helper as it starts or by a request it cannot carry.
+#[test]
+fn a_token_in_the_remote_s_address_is_never_printed() {
+    let place = scratch();
+    let clone = place.join("clone");
+    fs::create_dir_all(&clone).unwrap();
+    git(&clone, &["init", "-q", "-b", "claude/one"]);
+    git(
+        &clone,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://someone:ghp_SECRETTOKEN123@127.0.0.1:9/owner/repo.git",
+        ],
+    );
+    let socket = Path::new("/tmp").join(format!(
+        "lf-{}.sock",
+        place.file_name().unwrap().to_string_lossy()
+    ));
+    let helper = |extra: &[&str]| {
+        Command::new(LANDFALL)
+            .current_dir(&clone)
+            .arg("helper")
+            .args(extra)
+            .arg("--folders")
+            .arg(place.join("folders"))
+            .arg("--socket")
+            .arg(&socket)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+
+    // The helper that must ask the remote for its shared branch cannot reach it, and says so without the token.
+    let refused = helper(&[]).wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(!refused.status.success(), "{said}");
+    assert!(said.contains("127.0.0.1"), "{said}");
+    assert!(!said.contains("SECRETTOKEN"), "{said}");
+
+    // A helper told its shared branch starts, and a start it cannot carry says so without the token.
+    let mut serving = helper(&["--branch", "main"]);
+    let mut first = String::new();
+    BufReader::new(serving.stderr.as_mut().unwrap())
+        .read_line(&mut first)
+        .unwrap();
+    assert!(first.contains("serving"), "{first}");
+    let start = Command::new(LANDFALL)
+        .args(["start", "--socket"])
+        .arg(&socket)
+        .output()
+        .unwrap();
+    serving.kill().unwrap();
+    serving.wait().unwrap();
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&start.stdout),
+        String::from_utf8_lossy(&start.stderr)
+    );
+    assert!(!start.status.success(), "{said}");
+    assert!(said.contains("127.0.0.1"), "{said}");
+    assert!(!said.contains("SECRETTOKEN"), "{said}");
 }

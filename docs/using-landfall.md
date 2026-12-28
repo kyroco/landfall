@@ -270,10 +270,16 @@ key you name, so don't give any other deploy key write access.
 
 - The helper runs inside a clone of the repository, on the agent's own work
   branch. The branch's name is the agent's name. It needs to push that one
-  branch, and nothing else.
+  branch, and nothing else. Every push keeps what the branch held. When the
+  branch on the remote holds commits Landfall did not make, `done`, `red`,
+  `claim` and `release` refuse rather than push over them, and say how to
+  keep them on another branch.
 - `start` gives a folder under `~/landfall`, holding the newest shared
   branch. A repository with submodules is refused, since the folder does not
-  hold their files (ADR-0004). `check` runs every check, or the one named, and says for each
+  hold their files (ADR-0004). When the last folder still holds commits not
+  handed in, as after a clash, `start` gives that folder back and names the
+  shared branch to fetch and the commit to reset it to, which drops them;
+  the next `start` then gives the newest shared branch. `check` runs every check, or the one named, and says for each
   whether its result was kept or it ran, then the totals. `done` hands the
   work in once, with the results of the checks you ran, and runs none
   itself. It says when the work is handed in, then gives the one answer:
@@ -294,6 +300,11 @@ key you name, so don't give any other deploy key write access.
   the repository, its notes and its socket, and ends the helper. It refuses,
   keeping everything, while the folder holds commits not handed in or a
   program sits inside it.
+- A folder is taken away when work lands on a Mac, when work starts again
+  and when the helper stops. So `done`, `start` and `stop` each refuse while
+  the folder holds changes that are not committed, new files git does not
+  ignore included. The refusal names the files and the folder: commit them,
+  or delete them if they are not wanted, then ask again.
 - Checks run with the PATH and locale the helper started with, not those of
   the shell that typed the command, so start the helper again after changing
   them. A failed check says the PATH and locale it ran with.

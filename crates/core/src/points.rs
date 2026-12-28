@@ -243,6 +243,11 @@ pub trait AgentFiles: Send + Sync {
         // Only a folder that can see what a command reads can run one.
         Err(Fault(format!("{}'s folder cannot run a command", agent.0)))
     }
+    /// The agent's folder, and every path in it changed or new and not committed that git does not ignore, which taking the folder away would lose; `None` when the agent has no folder.
+    fn unsaved(&self, _agent: &AgentName) -> Result<Option<(Folder, Vec<String>)>, Fault> {
+        // A folder that is not on disk holds nothing to lose.
+        Ok(None)
+    }
     /// Takes away the agent's folder once its work is on the remote.
     fn put_away(&self, _agent: &AgentName) -> Result<(), Fault> {
         // A folder the helper serves goes when the helper stops, so nothing is left behind.

@@ -143,6 +143,32 @@ impl AgentFiles for LinuxFolders {
         self.give_from(agent, at)
     }
 
+    fn unsaved(&self, agent: &AgentName) -> Result<Option<(Folder, Vec<String>)>, Fault> {
+        let (folder, checkout) = self.places(agent)?;
+        // The folder serves the checkout's files, so the checkout says what is not committed, served or not.
+        if !checkout.join(".git").exists() {
+            return Ok(None);
+        }
+        let paths = checkout::unsaved(&checkout)?;
+        Ok(Some((Folder(folder.to_string_lossy().into_owned()), paths)))
+    }
+
+    fn put_away(&self, agent: &AgentName) -> Result<(), Fault> {
+        let (folder, checkout) = self.places(agent)?;
+        if let Some(old) = self.served().remove(agent) {
+            old.stop()?;
+        }
+        // A mount an earlier helper left is taken down too, so nothing below is removed through it.
+        let_go(&folder);
+        for (place, what) in [(&folder, "the folder"), (&checkout, "the checkout")] {
+            if place.exists() {
+                std::fs::remove_dir_all(place)
+                    .map_err(|e| fault(&format!("could not take away {what}"), place, e))?;
+            }
+        }
+        Ok(())
+    }
+
     fn handed_in(&self, agent: &AgentName) -> Result<CommitId, Fault> {
         checkout::head(&self.checkout(agent)?)
     }

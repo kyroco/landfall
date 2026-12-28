@@ -27,6 +27,21 @@ cover the Rust packages that Landfall is built from.
   longer written onto the remote, in the note on a landing or in the red.
   The remote is told only which command failed and how it ended. The last
   lines it printed stay in the server's log on your computer.
+- `landfall done`, `start` and `stop` no longer delete files that are not
+  committed in the agent's folder. They refuse, name the files and the
+  folder, and say to commit them or delete them first.
+- `landfall done`, `red`, `claim` and `release` no longer replace what the
+  agent's branch on the remote held. They keep Landfall's own earlier
+  commits there, and refuse, with a way out, when the branch holds commits
+  Landfall did not make.
+- After a clash, `landfall start` says how to drop the commits that were not
+  landed, so the next start gives a folder with the newest shared branch.
+- `landfall state` no longer says that no other agent has open work, which
+  it cannot know.
+- A password or token in the remote's address is no longer printed when the
+  remote cannot be reached.
+- On Linux, `landfall stop` now takes away the agent's folder and its
+  checkout, as it says.
 
 ## 1.0.3 (December 28, 2026)
 

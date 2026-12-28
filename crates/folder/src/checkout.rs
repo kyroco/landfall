@@ -102,6 +102,34 @@ pub fn clone_at(source: &str, into: &Path, at: &CommitId) -> Result<(), Fault> {
 }
 
 /// The commit the checkout's HEAD points at now.
+/// Every path in the checkout changed or new and not committed, which git does not ignore.
+pub fn unsaved(checkout: &Path) -> Result<Vec<String>, Fault> {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(checkout)
+        .args(["status", "--porcelain=v1", "-z", "--untracked-files=all"])
+        .output()
+        .map_err(|e| failed("run git status", e))?;
+    if !out.status.success() {
+        return Err(Fault(format!(
+            "could not see what in the folder is not committed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
+    }
+    let listed = String::from_utf8_lossy(&out.stdout);
+    let mut paths = vec![];
+    let mut entries = listed.split('\0').filter(|entry| !entry.is_empty());
+    while let Some(entry) = entries.next() {
+        let (state, path) = entry.split_at(entry.len().min(3));
+        paths.push(path.to_string());
+        // A rename or a copy names the path it came from next, which is no change of its own.
+        if state.starts_with(['R', 'C']) {
+            entries.next();
+        }
+    }
+    Ok(paths)
+}
+
 pub fn head(checkout: &Path) -> Result<CommitId, Fault> {
     let repo = gix::open(checkout).map_err(|e| failed("open the folder's repository", e))?;
     let id = repo.head_id().map_err(|e| failed("read HEAD", e))?;

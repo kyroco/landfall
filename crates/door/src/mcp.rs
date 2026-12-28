@@ -100,7 +100,7 @@ fn instructions() -> String {
         "Call start_work to get a folder holding the newest shared branch, and make and commit your change in that folder. ",
         RUN_CHECKS,
         "Call done to hand your work in, and read the answer: it landed; or a merge agent took it and you are finished; or it clashed, and the answer says what to do. ",
-        "state and wait_for_news tell you what other agents are doing. ",
+        "state tells you where your work stands and lists the reds, and wait_for_news tells you of landings that touch your checks and of reds. ",
         "When your session ends, run `landfall stop` with the same `--socket`, which takes away your folder and ends the helper.",
     ]
     .concat()
@@ -140,7 +140,7 @@ fn tools() -> Value {
         },
         {
             "name": "state",
-            "description": "What is the state: the shared branch's newest commit, your open work and how many landings came since, and the other agents with open work and the checks you share.",
+            "description": "What is the state: the shared branch's newest commit, your open work and how many landings came since, whether a hand-in is in flight, what became of work a merge agent took, and every red.",
             "inputSchema": none,
         },
         {

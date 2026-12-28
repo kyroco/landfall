@@ -74,9 +74,9 @@ pub enum Told {
     Started {
         folder: String,
         checks: Vec<String>,
-        /// The folder was kept with its commits not handed in, rather than made afresh.
+        /// When the folder was kept with its commits not handed in, rather than made afresh, the shared commit they started from and the shared branch that holds it, so the agent can fetch it and drop them.
         #[serde(default)]
-        kept: bool,
+        kept: Option<(String, String)>,
     },
     Checks {
         checks: Vec<CheckTold>,
@@ -95,8 +95,6 @@ pub enum Told {
         shared: String,
         /// The shared commit the asker's open work started from, and the landings since.
         open_work: Option<(String, usize)>,
-        /// Every other agent with open work, and the checks the asker shares with it.
-        others: Vec<(String, Vec<String>)>,
         /// Whether "I am done" is carrying the asker's hand-in.
         #[serde(default)]
         handing_in: bool,
@@ -330,7 +328,7 @@ impl From<Answer> for Told {
             Answer::Started { folder } => Told::Started {
                 folder: folder.0,
                 checks: vec![],
-                kept: false,
+                kept: None,
             },
             Answer::Landed { commit } => Told::Landed { commit: commit.0 },
             Answer::Clash { files, with } => Told::Clash {

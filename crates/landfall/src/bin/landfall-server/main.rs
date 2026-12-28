@@ -371,13 +371,6 @@ fn repository(url: &str, folder: &Path) -> String {
         }
         None => return local(url),
     };
-    let named;
-    let host = if over_ssh(url) {
-        named = ssh_host(host);
-        named.as_str()
-    } else {
-        host
-    };
     let path = path.trim_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
     // GitHub and the other hosts take owner and repository in any case.
@@ -396,11 +389,28 @@ fn shell_word(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
-/// Takes the one lock a repository's server holds while it runs, in the owner's home folder and named for the repository the remote address names, so a second server for the same repository is refused and told how to stop the first: from a worktree, or from another clone of it on this machine. The system lets the lock go when the server ends, however it ends.
-fn one_server(place: &Place, url: &str, background: bool) -> Result<std::fs::File, String> {
+/// Takes the locks a repository's server holds while it runs, one for each name of the repository the remote address names: as written, and over ssh with the host its SSH settings reach, which may be a nickname such as github-work, so clones that name one host two ways still share a lock.
+fn one_server(place: &Place, url: &str, background: bool) -> Result<Vec<std::fs::File>, String> {
+    let written = repository(url, place.folder());
+    let mut names = vec![written.clone()];
+    if over_ssh(url)
+        && let Some((host, rest)) = written.split_once('/')
+    {
+        let reached = format!("{}/{rest}", ssh_host(host).to_lowercase());
+        if reached != written {
+            names.push(reached);
+        }
+    }
+    names
+        .iter()
+        .map(|repository| lock(place, repository, background))
+        .collect()
+}
+
+/// Takes the one lock a repository's server holds while it runs, in the owner's home folder and named for `repository`, so a second server for the same repository is refused and told how to stop the first: from a worktree, or from another clone of it on this machine. The system lets the lock go when the server ends, however it ends.
+fn lock(place: &Place, repository: &str, background: bool) -> Result<std::fs::File, String> {
     let home = std::env::home_dir()
         .ok_or("Landfall found no home folder to keep its lock in; set HOME.")?;
-    let repository = repository(url, place.folder());
     let name = repository
         .rsplit('/')
         .find(|part| !part.is_empty())

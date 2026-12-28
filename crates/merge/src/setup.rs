@@ -218,6 +218,7 @@ impl AgentMerge {
 pub(crate) fn run_setup(
     folder: &Path,
     line: &str,
+    store: &Path,
     limit: Duration,
     say: fn(&str),
 ) -> Result<Option<Env>, Attempt> {
@@ -254,12 +255,15 @@ pub(crate) fn run_setup(
     let Ok(mut child) = command.spawn() else {
         return gone(format!("its setup `{line}` could not start"));
     };
+    // Said on disk while it runs, so `landfall-server stop`, or a server that starts after this one was stopped, can end it with what it started.
+    let marker = runners::mark_running(store, folder, child.id());
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if started.elapsed() < limit => std::thread::sleep(POLL),
             _ => {
                 runners::stop_group(&mut child);
+                let _ = std::fs::remove_file(&marker);
                 let _ = std::fs::remove_file(&env_file);
                 let Attempt::Failed(reason) = ran_past(limit) else {
                     unreachable!("ran_past always says why")
@@ -270,6 +274,7 @@ pub(crate) fn run_setup(
     };
     // A setup may leave nothing running (the setup agent is told so, and the server starts no service), so what it left is ended now rather than piling up with each copy.
     runners::stop_group(&mut child);
+    let _ = std::fs::remove_file(&marker);
     let printed = runners::end_of(&printed_file).unwrap_or_default();
     let _ = std::fs::remove_file(&printed_file);
     let env = std::fs::read(&env_file);

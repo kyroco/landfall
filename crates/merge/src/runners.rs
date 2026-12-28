@@ -545,8 +545,8 @@ impl AgentMerge {
     /// A folder at `at`, made ready by `line`, which is tried twice, since a download can fail once.
     fn runner(&self, at: &CommitId, line: &str) -> Result<Runner, Attempt> {
         let folder = self.folder_at("check", at, line)?;
-        let ready = setup::run_setup(&folder, line, self.limit, self.say)
-            .or_else(|_| setup::run_setup(&folder, line, self.limit, self.say));
+        let ready = setup::run_setup(&folder, line, &self.store, self.limit, self.say)
+            .or_else(|_| setup::run_setup(&folder, line, &self.store, self.limit, self.say));
         match ready {
             Ok(env) => Ok(Runner {
                 folder,
@@ -812,7 +812,7 @@ impl AgentMerge {
                 )
             })
             .is_ok();
-        match setup::run_setup(&runner.folder, line, self.limit, self.say) {
+        match setup::run_setup(&runner.folder, line, &self.store, self.limit, self.say) {
             Ok(env) if moved => {
                 runner.env = env;
                 true

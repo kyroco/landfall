@@ -2797,11 +2797,10 @@ fn an_old_setup_is_taken_away_sha256() {
     an_old_setup_is_taken_away("sha256");
 }
 
-/// Starts the server with `releases` as the address of Landfall's newest release, and hands back what it said before it served.
-/// LAND-131: a repository that runs checks after a landing and leaves fixing off is told once, where start was typed, that Landfall can fix what breaks; one that sets helpers is told nothing.
+/// LAND-131: a repository that runs checks after a landing and leaves fixing off is told once, where start was typed, that Landfall can fix what breaks; one that sets helpers is told nothing. Settings land through Landfall, as agents land them, so the owner's clone never fetches them.
 #[test]
 fn says_once_at_start_that_landfall_can_fix_what_breaks() {
-    let remote = Remote::new("sha1");
+    let mut remote = Remote::new("sha1");
     // A stand-in launchctl, so start --stay-up hands the server to nothing.
     let tools = remote.place.join("tools");
     fs::create_dir_all(&tools).unwrap();
@@ -2810,35 +2809,51 @@ fn says_once_at_start_that_landfall_can_fix_what_breaks() {
         std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
     ))
     .unwrap();
-    let told = |settings: &str| {
-        let folder = remote.place.join("settings");
-        if !folder.exists() {
-            git(&remote.place, &["clone", "-q", "github", "settings"]);
-        }
-        fs::write(folder.join("landfall.toml"), settings).unwrap();
-        git(&folder, &["commit", "-q", "-am", "settings"]);
-        git(&folder, &["push", "-q", "origin", "HEAD:main"]);
-        git(&remote.server, &["fetch", "-q"]);
+    let log = remote.place.join("server.log");
+    let told = |said: &str| {
+        said.lines()
+            .filter(|line| line.contains("helpers = 3"))
+            .count()
+    };
+    // Lands `settings` as landfall.toml through the server, then has the owner start it with --stay-up, and hands back how often each start said it.
+    let mut lands = |remote: &mut Remote, branch: &str, settings: &str| {
+        let _ = fs::remove_file(&log);
+        remote.start();
+        let typed = told(&waited_for(&log, "Landfall is taking work in"));
+        let agent = remote.agent(branch);
+        change(&agent, "landfall.toml", settings);
+        landed(remote.answer(branch, &hand_in(&agent, branch, vec![])));
+        remote.stop();
         let out = Command::new(SERVER)
             .args(["start", "--stay-up"])
             .current_dir(&remote.server)
+            .envs(kept_here(&remote.place))
             .env("HOME", remote.place.join("home"))
             .env("PATH", &path)
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");
-        String::from_utf8_lossy(&out.stderr)
-            .lines()
-            .filter(|line| line.contains("helpers = 3"))
-            .count()
+        (typed, told(&String::from_utf8_lossy(&out.stderr)))
     };
-    assert_eq!(told("[after_landing.checks]\ngood = \"exit 0\"\n"), 1);
     assert_eq!(
-        told("[after_landing]\nhelpers = 2\n[after_landing.checks]\ngood = \"exit 0\"\n"),
-        0
+        lands(
+            &mut remote,
+            "claude/checks",
+            "[after_landing.checks]\ngood = \"exit 0\"\n"
+        ),
+        (0, 1)
+    );
+    assert_eq!(
+        lands(
+            &mut remote,
+            "claude/helpers",
+            "[after_landing]\nhelpers = 2\n[after_landing.checks]\ngood = \"exit 0\"\n"
+        ),
+        (1, 0)
     );
 }
 
+/// Starts the server with `releases` as the address of Landfall's newest release, and hands back what it said before it served.
 fn said_at_start(remote: &mut Remote, releases: &str) -> String {
     remote.stop();
     let log = remote.place.join("server.log");

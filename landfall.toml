@@ -6,7 +6,7 @@
 [after_landing]
 list = '''
 [ -n "$1" ] || exec ls crates
-changed=$(git diff --name-only "$1" HEAD) || exit 1
+changed=$(git diff --no-renames --name-only "$1" HEAD) || exit 1
 hit=$(printf '%s\n' "$changed" | while IFS= read -r file; do
   case "$file" in
     ("") ;;

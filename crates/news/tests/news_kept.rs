@@ -7,6 +7,7 @@ use std::sync::Arc;
 use landfall_core::stand_in::StandIns;
 use landfall_core::{AgentName, Answer, Flow, News, Parts, Request};
 use landfall_news::SqliteNews;
+use pluck_rust::checks;
 
 /// A news file of its own for each test, made fresh.
 fn news_file(name: &str) -> PathBuf {
@@ -30,6 +31,7 @@ fn flow(stand_ins: &StandIns, path: &Path) -> Flow {
     .unwrap()
 }
 
+#[checks(<SqliteNews as landfall_core::NewsDesk>::keep, <SqliteNews as landfall_core::NewsDesk>::take)]
 #[test]
 fn scenario_4_news_reaches_the_agent_once_after_a_restart() {
     let path = news_file("scenario_4");

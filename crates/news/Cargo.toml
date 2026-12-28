@@ -11,3 +11,6 @@ exclude.workspace = true
 landfall-core.workspace = true
 # SQLite is built in, so installing Landfall needs no SQLite on the machine.
 rusqlite = { version = "0.44", features = ["bundled"] }
+
+[dev-dependencies]
+pluck-rust.workspace = true

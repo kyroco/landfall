@@ -30,6 +30,7 @@ landfall-folder.workspace = true
 libc = "0.2"
 
 [dev-dependencies]
+pluck-rust.workspace = true
 # The tests lay out a release with its SHA256SUMS, as the release workflow does.
 sha2 = "0.10"
 # The tests read the answers and results the server writes as JSON.

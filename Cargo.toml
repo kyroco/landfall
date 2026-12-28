@@ -22,6 +22,9 @@ landfall-news = { path = "crates/news", version = "=1.0.3" }
 landfall-results = { path = "crates/results", version = "=1.0.3" }
 landfall-work = { path = "crates/work", version = "=1.0.3" }
 
+# Test labels: each test names the function it checks, as CLAUDE.md says. A development dependency only, so nothing of it ships.
+pluck-rust = "0.4.0"
+
 # SQLite is C code that runs far slower unoptimized, so it is optimized even in test builds.
 [profile.dev.package.libsqlite3-sys]
 opt-level = 3

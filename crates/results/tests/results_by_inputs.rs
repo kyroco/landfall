@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use landfall_core::stand_in::StandIns;
 use landfall_core::{CheckName, CheckRun, Fault, GitWork, Input, Known, ResultStore};
 use landfall_results::SqliteResults;
+use pluck_rust::checks;
 
 /// A results file of its own for each test, made fresh.
 fn results_file(name: &str) -> PathBuf {
@@ -61,6 +62,7 @@ fn as_first_ran() -> HashMap<&'static str, &'static str> {
     ])
 }
 
+#[checks(<SqliteResults as ResultStore>::lookup)]
 #[test]
 fn a_passed_check_is_found_again_from_any_commit_and_any_agent() {
     let git = StandIns::new(&[("src/lib.rs", "one"), ("README.md", "hello")]).git;
@@ -86,6 +88,7 @@ fn a_passed_check_is_found_again_from_any_commit_and_any_agent() {
     assert_eq!(known_at(&tip), Known::Unknown);
 }
 
+#[checks(<SqliteResults as ResultStore>::lookup)]
 #[test]
 fn one_input_that_differs_makes_the_result_not_known() {
     let store = SqliteResults::open(&results_file("one_input_differs")).unwrap();
@@ -118,6 +121,7 @@ fn one_input_that_differs_makes_the_result_not_known() {
     );
 }
 
+#[checks(landfall_core::counted)]
 #[test]
 fn a_name_only_looked_at_counts_by_its_content_when_a_file_and_by_its_kind_otherwise() {
     let store = SqliteResults::open(&results_file("looked_at")).unwrap();
@@ -164,6 +168,7 @@ fn a_name_only_looked_at_counts_by_its_content_when_a_file_and_by_its_kind_other
     }
 }
 
+#[checks(<SqliteResults as ResultStore>::keep)]
 #[test]
 fn a_failed_check_is_answered_with_what_it_printed_until_it_passes() {
     let store = SqliteResults::open(&results_file("failed_then_passed")).unwrap();
@@ -197,6 +202,7 @@ fn a_failed_check_is_answered_with_what_it_printed_until_it_passes() {
     ));
 }
 
+#[checks(<SqliteResults as ResultStore>::lookup)]
 #[test]
 fn a_pass_is_found_however_many_runs_come_after_it() {
     let store = SqliteResults::open(&results_file("pass_found_later")).unwrap();
@@ -211,6 +217,7 @@ fn a_pass_is_found_however_many_runs_come_after_it() {
 /// How many runs of each check the tests keep after the one they ask about.
 const LATER_RUNS: usize = 400;
 
+#[checks(<SqliteResults as ResultStore>::lookup)]
 #[test]
 fn every_check_of_a_new_commit_is_answered_in_under_one_second() {
     // Masthead has 57 checks; each reads at most 43 files, plus the folders it lists.
@@ -260,6 +267,7 @@ fn every_check_of_a_new_commit_is_answered_in_under_one_second() {
     eprintln!("57 checks looked up in {took:?}");
 }
 
+#[checks(SqliteResults::open)]
 #[test]
 fn a_result_is_still_there_after_the_server_restarts() {
     let path = results_file("restart");

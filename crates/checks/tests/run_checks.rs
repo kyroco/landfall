@@ -16,6 +16,7 @@ use landfall_core::{
 };
 use landfall_folder::LinuxFolders;
 use landfall_git::Git;
+use pluck_rust::checks;
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -187,6 +188,7 @@ fn answer(name: &str, passed: bool, already_known: bool, printed: &str) -> Check
     }
 }
 
+#[checks(<FolderChecks as CheckRunner>::checks, <FolderChecks as CheckRunner>::run_in_folder)]
 #[test]
 fn checks_run_in_the_folder_and_are_kept_by_their_inputs_on_sha1_and_sha256() {
     for format in ["sha1", "sha256"] {
@@ -244,6 +246,7 @@ fn runs_listed_checks_and_answers_from_what_is_kept(setup: &Setup) {
     );
 }
 
+#[checks(<LinuxFolders as AgentFiles>::run)]
 #[test]
 fn a_check_that_rewrites_what_it_read_runs_again_on_the_rewritten_files() {
     for format in ["sha1", "sha256"] {
@@ -289,6 +292,7 @@ fn land(setup: &Setup, agent: &AgentName, folder: &Path) {
     assert_eq!(setup.git.move_shared(&start, &work).unwrap(), Move::Moved);
 }
 
+#[checks(<LinuxFolders as AgentFiles>::run, landfall_core::counted)]
 #[test]
 fn a_rust_project_built_by_one_agent_is_known_to_another_on_sha1_and_sha256() {
     for format in ["sha1", "sha256"] {

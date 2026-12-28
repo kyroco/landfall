@@ -783,7 +783,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "23347fa4a29a440eebf045d0bc21da465c0dc70434c2a4bcdfcc658f16c9e27e"
 dependencies = [
  "bstr",
- "hashbrown 0.16.1",
+ "hashbrown 0.17.2",
 ]
 
 [[package]]
@@ -1502,6 +1502,7 @@ dependencies = [
  "landfall-results",
  "landfall-work",
  "libc",
+ "pluck-rust",
  "serde_json",
  "sha2 0.10.9",
 ]
@@ -1513,12 +1514,16 @@ dependencies = [
  "landfall-core",
  "landfall-folder",
  "landfall-git",
+ "pluck-rust",
  "toml",
 ]
 
 [[package]]
 name = "landfall-core"
 version = "1.0.3"
+dependencies = [
+ "pluck-rust",
+]
 
 [[package]]
 name = "landfall-door"
@@ -1538,6 +1543,7 @@ dependencies = [
  "gix",
  "landfall-core",
  "libc",
+ "pluck-rust",
 ]
 
 [[package]]
@@ -1547,6 +1553,7 @@ dependencies = [
  "gix",
  "gix-pack",
  "landfall-core",
+ "pluck-rust",
 ]
 
 [[package]]
@@ -1564,6 +1571,7 @@ name = "landfall-news"
 version = "1.0.3"
 dependencies = [
  "landfall-core",
+ "pluck-rust",
  "rusqlite",
 ]
 
@@ -1572,6 +1580,7 @@ name = "landfall-results"
 version = "1.0.3"
 dependencies = [
  "landfall-core",
+ "pluck-rust",
  "rusqlite",
  "sha2 0.10.9",
 ]
@@ -1769,6 +1778,12 @@ name = "pkg-config"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
+
+[[package]]
+name = "pluck-rust"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "90ebe8d028e07e16f2f36fb72896177465e8675c2aa9fb15f6add04d9b4ee489"
 
 [[package]]
 name = "portable-atomic"

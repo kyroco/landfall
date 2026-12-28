@@ -9,3 +9,7 @@ exclude.workspace = true
 
 # The core depends on nothing but Rust's standard library, so it can never name a part (docs/adr/ADR-0001).
 [dependencies]
+
+# What only the core's tests use; none of it is built into the core.
+[dev-dependencies]
+pluck-rust.workspace = true

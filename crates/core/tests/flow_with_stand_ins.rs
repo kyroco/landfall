@@ -9,6 +9,7 @@ use landfall_core::{
     AgentName, Answer, CheckName, CommitId, Fault, Flow, FrontDoor, GitWork, LandingCheck,
     NewsDesk, Parts, Red, Reds, Request,
 };
+use pluck_rust::unlabeled;
 
 /// A landing check the core has never seen: a landing by Bob opens a red, Ada's say that red's test passes, once it is open, and any other runs nothing.
 #[derive(Default)]
@@ -71,6 +72,7 @@ fn ask(flow: &Flow, agent: &AgentName, requests: Vec<Request>) -> Vec<Answer> {
         .collect()
 }
 
+#[unlabeled("Flow::bring_in decides this, and is private, so a test in tests/ cannot name it")]
 #[test]
 fn two_agents_work_is_taken_in_merged_and_landed() {
     let stand_ins = StandIns::new(&[("src/lib.rs", "one"), ("README.md", "hello")]);

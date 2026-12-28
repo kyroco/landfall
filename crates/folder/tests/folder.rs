@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use landfall_core::{AgentFiles, AgentName, CommitId, FolderRun, kind};
 use landfall_folder::LinuxFolders;
+use pluck_rust::checks;
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -201,11 +202,13 @@ fn every_file_reads_as_git_holds_it_and_git_works(format: &str) {
     assert!(git(&folder, &["ls-tree", "HEAD", "a.txt"]).starts_with("100755"));
 }
 
+#[checks(<LinuxFolders as AgentFiles>::give, <LinuxFolders as AgentFiles>::content, <LinuxFolders as AgentFiles>::handed_in)]
 #[test]
 fn a_sha1_folder_reads_as_git_holds_it_and_git_works() {
     every_file_reads_as_git_holds_it_and_git_works("sha1");
 }
 
+#[checks(<LinuxFolders as AgentFiles>::give, <LinuxFolders as AgentFiles>::content, <LinuxFolders as AgentFiles>::handed_in)]
 #[test]
 fn a_sha256_folder_reads_as_git_holds_it_and_git_works() {
     every_file_reads_as_git_holds_it_and_git_works("sha256");
@@ -225,6 +228,7 @@ fn read(ran: &FolderRun) -> BTreeMap<String, Option<String>> {
         .collect()
 }
 
+#[checks(<LinuxFolders as AgentFiles>::run)]
 #[test]
 fn a_run_holds_every_file_opened_folder_listed_and_path_missing() {
     let (folders, agent, folder, _) = serve("sha256");
@@ -263,6 +267,7 @@ fn a_run_holds_every_file_opened_folder_listed_and_path_missing() {
     );
 }
 
+#[checks(<LinuxFolders as AgentFiles>::run)]
 #[test]
 fn runs_at_the_same_time_each_hold_only_their_own_reads() {
     let (folders, agent, _folder, _) = serve("sha1");
@@ -303,6 +308,7 @@ fn looked(ran: &FolderRun) -> BTreeMap<String, Option<String>> {
         .collect()
 }
 
+#[checks(<LinuxFolders as AgentFiles>::run)]
 #[test]
 fn a_run_holds_each_name_it_looked_at_without_opening_with_its_kind() {
     let (folders, agent, folder, _) = serve("sha256");
@@ -405,16 +411,19 @@ fn a_run_holds_what_it_changed_as_it_was_when_the_run_started(format: &str) {
     assert_eq!(read(&ran).get("a.txt"), Some(&Some(edited)));
 }
 
+#[checks(<LinuxFolders as AgentFiles>::run)]
 #[test]
 fn a_sha1_run_holds_what_it_changed_as_it_was_when_the_run_started() {
     a_run_holds_what_it_changed_as_it_was_when_the_run_started("sha1");
 }
 
+#[checks(<LinuxFolders as AgentFiles>::run)]
 #[test]
 fn a_sha256_run_holds_what_it_changed_as_it_was_when_the_run_started() {
     a_run_holds_what_it_changed_as_it_was_when_the_run_started("sha256");
 }
 
+#[checks(<LinuxFolders as AgentFiles>::run)]
 #[test]
 fn a_run_that_looks_at_a_pipe_or_a_socket_in_the_folder_ends() {
     let (folders, agent, _folder, _) = serve("sha1");
@@ -442,6 +451,7 @@ fn a_run_that_looks_at_a_pipe_or_a_socket_in_the_folder_ends() {
     );
 }
 
+#[checks(<LinuxFolders as AgentFiles>::give)]
 #[test]
 fn a_repository_with_submodules_is_refused_in_plain_words() {
     let (source, first, root) = repository("sha1");
@@ -540,11 +550,13 @@ fn a_run_leaves_out_what_git_ignores(format: &str) {
     }
 }
 
+#[checks(<LinuxFolders as AgentFiles>::run)]
 #[test]
 fn a_sha1_run_leaves_out_what_git_ignores() {
     a_run_leaves_out_what_git_ignores("sha1");
 }
 
+#[checks(<LinuxFolders as AgentFiles>::run)]
 #[test]
 fn a_sha256_run_leaves_out_what_git_ignores() {
     a_run_leaves_out_what_git_ignores("sha256");

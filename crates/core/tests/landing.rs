@@ -8,6 +8,7 @@ use landfall_core::stand_in::{StandInGit, StandIns};
 use landfall_core::{
     AgentName, Answer, CommitId, Fault, Flow, GitWork, Merge, Move, News, Parts, Request,
 };
+use pluck_rust::unlabeled;
 
 /// What a held landing waits for.
 type Until = Box<dyn Fn() -> bool + Send>;
@@ -172,6 +173,7 @@ fn done() -> Request {
     Request::Done(vec![])
 }
 
+#[unlabeled("Flow::bring_in and Flow::land decide this, and are private, so a test in tests/ cannot name them")]
 #[test]
 fn scenario_1_work_that_meets_nothing_lands_at_once_with_no_check_and_no_wait() {
     let s = setup();
@@ -207,6 +209,7 @@ fn scenario_1_work_that_meets_nothing_lands_at_once_with_no_check_and_no_wait() 
     assert_eq!(*s.git.landings.lock().unwrap(), 3);
 }
 
+#[unlabeled("Flow::tell_clash decides this, and is private, so a test in tests/ cannot name it")]
 #[test]
 fn scenarios_4_and_7_a_clash_stops_both_and_the_fix_lands() {
     let s = setup();
@@ -244,6 +247,7 @@ fn scenarios_4_and_7_a_clash_stops_both_and_the_fix_lands() {
     assert_eq!(s.stand_ins.git.files(&landed).unwrap()["x.txt"], "both x");
 }
 
+#[unlabeled("Flow::bring_in decides this, and is private, so a test in tests/ cannot name it")]
 #[test]
 fn scenario_6_work_merged_on_a_branch_that_moved_is_merged_again_by_landfall() {
     let s = setup();

@@ -13,3 +13,6 @@ landfall-core.workspace = true
 gix = { version = "0.91", default-features = false, features = ["sha1", "sha256", "merge", "parallel"] }
 # The pack calls that make and read a git pack are in gix-pack's own features.
 gix-pack = { version = "0.78", default-features = false, features = ["generate", "streaming-input"] }
+
+[dev-dependencies]
+pluck-rust.workspace = true

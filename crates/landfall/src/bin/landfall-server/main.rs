@@ -247,6 +247,14 @@ fn built_copies(place: &Place) -> Result<PathBuf, String> {
         .join(format!("{name}-{hash:016x}")))
 }
 
+/// Whether `folder` may still hold a repository of its own, a clone's .git or a bare repository's HEAD: only a folder where both are not there at all holds none, and one that cannot be read for now may.
+fn holds_a_repository(folder: &Path) -> bool {
+    let there = |at: PathBuf| {
+        !std::fs::metadata(at).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    };
+    there(folder.join(".git/HEAD")) || there(folder.join("HEAD"))
+}
+
 fn place(args: &[String]) -> Result<Place, String> {
     let start = match flag(args, "--repo") {
         Some(path) => PathBuf::from(path),
@@ -254,11 +262,19 @@ fn place(args: &[String]) -> Result<Place, String> {
             format!("Could not tell which folder this is ({e}); give --repo the clone's path.")
         })?,
     };
-    let repo = landfall_git::Git::find(&start).map_err(|_| {
-        format!(
-            "{} is not in a git repository; run this in a clone of the repository Landfall serves, or give --repo its path.",
-            start.display()
-        )
+    let repo = landfall_git::Git::find(&start).map_err(|fault| {
+        if holds_a_repository(&start) {
+            format!(
+                "Landfall could not open the clone at {} ({}); fix what git says, then start again.",
+                start.display(),
+                fault.0
+            )
+        } else {
+            format!(
+                "{} is not in a git repository; run this in a clone of the repository Landfall serves, or give --repo its path.",
+                start.display()
+            )
+        }
     })?;
     let data = flag(args, "--data")
         .map(PathBuf::from)
@@ -423,6 +439,15 @@ fn serve(args: &[String]) -> Result<(), String> {
         let same = |at: &Path| std::fs::canonicalize(at).ok();
         let here = found.as_ref().ok().and_then(|place| same(place.folder()));
         if here.is_none() || here != same(Path::new(&repo)) {
+            // A clone still in its place that cannot be opened for now keeps its setup, and launchd starts the server again.
+            if holds_a_repository(Path::new(&repo)) {
+                return Err(match found {
+                    Err(sentence) => sentence,
+                    Ok(_) => format!(
+                        "Landfall could not open the clone at {repo}; check who may read its .git folder, then start again."
+                    ),
+                });
+            }
             stay_up::clone_gone(Path::new(&repo), flag(args, "--data").map(PathBuf::from));
             return Err(format!(
                 "{repo} is no longer a clone of the repository, so its Landfall server stopped and will not start again."

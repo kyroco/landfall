@@ -3605,6 +3605,71 @@ fn a_second_server_for_one_repository_is_refused_and_told_how_to_stop_the_first(
         "claude/after-the-first",
         &hand_in(&one, "claude/after-the-first", vec![]),
     ));
+
+    // LAND-114: a clone that reaches the repository through a nickname for the host in the SSH settings, such as github-work, is the same repository too.
+    remote.stop();
+    let ssh = remote.place.join("tools/ssh");
+    fs::write(
+        &ssh,
+        "#!/bin/sh\n[ \"$1\" = -G ] || exit 255\ncase \"$2\" in github-work) echo 'hostname github.com' ;; *) echo \"hostname $2\" ;; esac\n",
+    )
+    .unwrap();
+    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut first = None;
+    for (name, url) in [
+        ("work-a", "git@github.com:owner/repo.git"),
+        ("work-b", "git@github-work:owner/repo.git"),
+    ] {
+        git(&remote.place, &["clone", "-q", "github", name]);
+        let clone = remote.place.join(name);
+        git(&clone, &["remote", "set-url", "origin", url]);
+        let mut start = Command::new(SERVER);
+        start
+            .args(["start", "--branch", "main"])
+            .current_dir(&clone)
+            .env("HOME", &home)
+            .env("PATH", &path)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        match first {
+            // The first holds the lock while it tries to reach the remote.
+            None => {
+                first = Some(start.spawn().unwrap());
+                let folder = fs::canonicalize(&clone).unwrap().display().to_string();
+                polled(&log, "the lock taken", || {
+                    fs::read_dir(home.join(".landfall/servers"))
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .any(|lock| {
+                            fs::read_to_string(lock.path()).is_ok_and(|held| held.contains(&folder))
+                        })
+                        .then_some(())
+                });
+            }
+            Some(ref mut first) => {
+                // A refused server ends at once; one that is not is stopped, with the first, before the test fails.
+                let mut second = start.spawn().unwrap();
+                let waited = Instant::now();
+                let ended = loop {
+                    match second.try_wait().unwrap() {
+                        Some(ended) => break Some(ended),
+                        None if waited.elapsed() > Duration::from_secs(30) => break None,
+                        None => std::thread::sleep(Duration::from_millis(100)),
+                    }
+                };
+                for server in [&mut second, first] {
+                    let _ = server.kill();
+                    let _ = server.wait();
+                }
+                let mut said = String::new();
+                std::io::Read::read_to_string(&mut second.stderr.take().unwrap(), &mut said)
+                    .unwrap();
+                assert_eq!(ended.and_then(|ended| ended.code()), Some(2), "{said}");
+                assert!(said.contains("already running"), "{said}");
+            }
+        }
+    }
 }
 
 #[test]

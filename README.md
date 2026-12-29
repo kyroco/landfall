@@ -45,7 +45,7 @@ again. By the time those tests pass, another agent has landed something else,
 and it has to start over. The more agents you run, the longer that line gets.
 
 Landfall takes that line away. Each agent pushes its finished work to a branch
-of its own, and Landfall merges that work into your shared branch within a few
+of its own, and Landfall merges that work into your shared branch within
 seconds. When a test breaks afterwards, Landfall finds the change that broke
 it and reports it to your agents.
 

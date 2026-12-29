@@ -1,6 +1,6 @@
 # A landing, step by step
 
-An agent finishes a change, and a few seconds later it's on your shared branch.
+An agent finishes a change, and within seconds it's on your shared branch.
 Here is what happens in between.
 
 ## The short version
@@ -10,7 +10,7 @@ Here is what happens in between.
 | **1. Start** | The agent | Runs `landfall start` and gets a folder with the newest work |
 | **2. Change** | The agent | Edits, commits, and runs the tests its change could affect |
 | **3. Hand in** | The agent | Runs `landfall done`, which pushes the work to the agent's own branch |
-| **4. Land** | The server | Sees it within about 2 seconds, merges it, and pushes the shared branch |
+| **4. Land** | The server | Sees it at its next check, which comes [every 10 seconds](server.md#options-for-start) unless you change that, merges it, and pushes the shared branch |
 | **5. Answer** | The server | Tells the agent it has landed, so the agent can move on |
 | **6. Test** | The server | Runs your tests on what landed. No agent waits for this |
 

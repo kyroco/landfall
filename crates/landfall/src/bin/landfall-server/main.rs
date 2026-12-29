@@ -8,6 +8,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::Arc;
+use std::time::Duration;
 
 use landfall_core::{CommitId, Flow, FrontDoor, GitWork, Move, Parts};
 
@@ -35,11 +36,12 @@ fn flags_of(command: &str) -> Option<&'static str> {
     Some(match command {
         "start" | "serve" => {
             "\
-landfall-server start [--stay-up] [--remote <name>] [--branch <name>] [--agent-limit <time>] [--ssh-key <file>] [--agents-run-tests-without-sandbox] [--repo <path>]
+landfall-server start [--stay-up] [--remote <name>] [--branch <name>] [--check-github-every <time>] [--agent-limit <time>] [--ssh-key <file>] [--agents-run-tests-without-sandbox] [--repo <path>]
   --stay-up  run in the background, now and after each restart
   --agents-run-tests-without-sandbox  on a machine where Claude Code's sandbox can't run, let the merge and fixing agents run the tests and checks anyway (off: they run none, and Landfall runs them after each landing; with the sandbox, this changes nothing)
   --ssh-key  the SSH key file Landfall signs in to the remote with, in place of this machine's own sign-in
   --agent-limit  how long a merge agent, or one command after a landing, may run before it is asked to stop, such as 20m or 90s (10m)
+  --check-github-every  how long to wait between two checks of GitHub for new work, from 2s to 1m (10s)
   --remote   the remote work comes in through (origin)
   --branch   the shared branch (landing when the remote has it, else its default branch)
   --repo     the clone to run in, when it is not this folder
@@ -75,6 +77,9 @@ fn agent_command(command: &str) -> Option<String> {
 
 /// How the server's first line starts, once it has reached the remote and takes work in.
 pub(crate) const TAKING: &str = "Landfall is taking work in";
+
+/// The option for how often the server looks at the remote for new work.
+pub(crate) const CHECK_EVERY: &str = "--check-github-every";
 
 /// What `init` writes into the repository's working folder.
 const CHECKS_TEMPLATE: &str = r#"# Landfall's settings for this repository. Landfall reads this file from the
@@ -130,6 +135,7 @@ fn main() -> ExitCode {
             "--data",
             "--remote",
             "--branch",
+            CHECK_EVERY,
             "--agent-limit",
             "--ssh-key",
         ],
@@ -273,7 +279,7 @@ fn last_seen_settings(
 }
 
 /// The time `said` gives for `flag`: minutes with m or no letter, hours with h, seconds with s.
-fn time(flag: &str, said: &str) -> Result<std::time::Duration, String> {
+fn time(flag: &str, said: &str) -> Result<Duration, String> {
     let (number, unit) = match (said.strip_suffix('s'), said.strip_suffix('h')) {
         (Some(number), _) => (number, 1),
         (_, Some(number)) => (number, 3600),
@@ -284,11 +290,21 @@ fn time(flag: &str, said: &str) -> Result<std::time::Duration, String> {
         .ok()
         .and_then(|count| count.checked_mul(unit))
     {
-        Some(secs) if secs > 0 => Ok(std::time::Duration::from_secs(secs)),
+        Some(secs) if secs > 0 => Ok(Duration::from_secs(secs)),
         _ => Err(format!(
             "{flag} takes a time such as 20m or 90s, not {said:?}."
         )),
     }
+}
+
+/// The time `said` gives for `CHECK_EVERY`. Under 2 seconds is noise, and over a minute comes too near the 2 minutes an agent waits for its answer.
+fn check_every(said: &str) -> Result<Duration, String> {
+    time(CHECK_EVERY, said)
+        .ok()
+        .filter(|every| (Duration::from_secs(2)..=Duration::from_secs(60)).contains(every))
+        .ok_or_else(|| {
+            format!("{CHECK_EVERY} takes a time from 2s to 1m, such as 10s, not {said:?}.")
+        })
 }
 
 /// Shows what this repository's server is doing, whichever clone or worktree of it on this machine the server runs in.
@@ -698,6 +714,10 @@ fn serve(args: &[String]) -> Result<(), String> {
         }
     }
     let place = found?;
+    let given_every = flag(args, CHECK_EVERY)
+        .map(|said| check_every(&said))
+        .transpose()?;
+    let every = given_every.unwrap_or(landfall_door::remote::EVERY);
     let name = flag(args, "--remote").unwrap_or_else(|| "origin".to_string());
     // A flag left with nothing after it was refused before, since it would quietly start the server on the machine's own sign-in.
     let key = flag(args, "--ssh-key")
@@ -762,6 +782,7 @@ fn serve(args: &[String]) -> Result<(), String> {
             &place,
             &name,
             &branch,
+            given_every,
             limit.as_deref(),
             key.as_deref(),
             unsandboxed,
@@ -776,7 +797,7 @@ fn serve(args: &[String]) -> Result<(), String> {
             words
         };
         reach.failed(&format!("{words}{signed_in}"));
-        std::thread::sleep(landfall_door::remote::EVERY);
+        std::thread::sleep(every);
     }
     reach.reached();
     let data = &place.data;
@@ -814,6 +835,7 @@ fn serve(args: &[String]) -> Result<(), String> {
             .or(names.last())
             .map_or("", String::as_str),
         &branch,
+        every,
         news.clone(),
     ));
     // Known from the last run, also where no agent can start now and so nothing is run.
@@ -888,7 +910,7 @@ fn serve(args: &[String]) -> Result<(), String> {
         "{TAKING} through {name} and landing it on {branch}. Agents run `landfall helper` in their own clone, on a branch of their own. {stop}."
     );
     let flow = Flow::new(parts).map_err(|f| f.0)?.held_until_published();
-    landfall_door::remote::RemoteDoor::new(remote, results, opening)
+    landfall_door::remote::RemoteDoor::new(remote, results, every, opening)
         .serve(&flow)
         .map_err(|f| f.0)
 }
@@ -1089,8 +1111,20 @@ fn init(args: &[String]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::repository;
+    use super::{check_every, repository};
     use std::path::Path;
+    use std::time::Duration;
+
+    #[pluck_rust::checks(super::check_every)]
+    #[test]
+    fn land_157_s3_only_a_time_from_two_seconds_to_a_minute_is_taken() {
+        for (said, secs) in [("2s", 2), ("30s", 30), ("60s", 60), ("1m", 60)] {
+            assert_eq!(check_every(said), Ok(Duration::from_secs(secs)), "{said}");
+        }
+        for said in ["5m", "61s", "1s", "0s", "soon", ""] {
+            assert!(check_every(said).is_err(), "{said}");
+        }
+    }
 
     #[pluck_rust::checks(super::repository)]
     #[test]

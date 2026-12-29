@@ -154,14 +154,19 @@ impl Remote {
         self.start_with(&[]);
     }
 
-    /// Starts the server with `envs` set, as the owner types it: no flags.
+    /// Starts the server with `envs` set and no flags of the owner's.
     /// The stand-in claude in place/bin comes first on its PATH, so it never finds the real one.
     fn start_with(&mut self, envs: &[(&str, &Path)]) {
         self.launch(envs, &[]);
     }
 
-    /// Starts the server with `envs` set and the owner's `flags` after start.
+    /// Starts the server with `envs` set and the owner's `flags` after start, looking for work every 2 seconds, so no test waits longer than it must.
     fn launch(&mut self, envs: &[(&str, &Path)], flags: &[&str]) {
+        self.launch_as_typed(envs, &[&["--check-github-every", "2s"], flags].concat());
+    }
+
+    /// Starts the server with `envs` set and only the `flags` given.
+    fn launch_as_typed(&mut self, envs: &[(&str, &Path)], flags: &[&str]) {
         let own = envs.iter().find(|(name, _)| *name == "PATH").map_or_else(
             || std::env::var_os("PATH").unwrap_or_default(),
             |(_, path)| path.as_os_str().to_os_string(),
@@ -532,6 +537,44 @@ fn looks(trace: &Path, from: usize) -> (usize, bool) {
         }
     }
     (looks, false)
+}
+
+/// How many seconds passed between the server's second and third looks at the remote for hand-ins, started with only `flags`, by the times git wrote in its trace. The first look is left out, since it has a whole fetch to do.
+fn between_looks(flags: &[&str]) -> f64 {
+    let mut remote = Remote::new("sha1");
+    let trace = remote.place.join("trace.json");
+    remote.launch_as_typed(&[("GIT_TRACE2_EVENT", &trace)], flags);
+    let looked = polled(&remote.place.join("server.log"), "three looks", || {
+        let events = fs::read_to_string(&trace).unwrap_or_default();
+        let at: Vec<jiff::Timestamp> = events
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|event| {
+                let argv = event["argv"].to_string();
+                event["event"] == "start"
+                    && argv.contains("\"ls-remote\"")
+                    && argv.contains("\"refs/landfall/*\"")
+            })
+            .map(|event| event["time"].as_str().unwrap().parse().unwrap())
+            .collect();
+        (at.len() >= 3).then_some(at)
+    });
+    looked[2].duration_since(looked[1]).as_secs_f64()
+}
+
+#[unlabeled("landfall-server's serve and RemoteDoor::serve decide this in the server, and the test kills it, so Pluck cannot count it")]
+#[test]
+fn land_157_s1_the_server_waits_the_time_its_owner_gave_between_two_looks() {
+    let waited = between_looks(&["--check-github-every", "4s"]);
+    // Without the option it would wait 10 seconds.
+    assert!((4.0..10.0).contains(&waited), "{waited}");
+}
+
+#[unlabeled("landfall-server's serve and RemoteDoor::serve decide this in the server, and the test kills it, so Pluck cannot count it")]
+#[test]
+fn land_157_s2_a_server_given_no_time_waits_ten_seconds_between_two_looks() {
+    let waited = between_looks(&[]);
+    assert!((10.0..20.0).contains(&waited), "{waited}");
 }
 
 fn landed(told: Told) -> String {
@@ -3670,13 +3713,15 @@ fn the_background_server_signs_in_as_the_terminal_does(format: &str) {
 
     // LAND-44 S3: the terminal that starts it has no SSH agent, so the background server cannot reach the remote, and the terminal says so with git's own words.
     // The branch is named, so the terminal itself asks the remote nothing.
-    let out = stay_up(None, &["--branch", "main"]);
+    // LAND-157 S5: it also says how long the server waits before it tries again, which is the time the owner gave.
+    let out = stay_up(None, &["--branch", "main", "--check-github-every", "30s"]);
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{said}");
     assert!(said.contains(REFUSED), "{said}");
+    assert!(said.contains("30 seconds"), "{said}");
 
     // LAND-44 S2: the terminal signs in through an SSH agent, and the background server does too: work lands.
-    // LAND-76 S3 and LAND-78 S5: the time limit and the key the owner gives are kept by the server started at each login, and so is LAND-148's leave for the agents to run tests with no sandbox.
+    // LAND-76 S3 and LAND-78 S5: the time limit and the key the owner gives are kept by the server started at each login, and so are LAND-148's leave for the agents to run tests with no sandbox and how often it checks GitHub (LAND-157 S1).
     let key = remote.place.join("landfall-key");
     fs::write(&key, KEY).unwrap();
     // The server keeps the key's real path, which differs where a folder above it is a link, as /tmp is on a Mac.
@@ -3695,6 +3740,8 @@ fn the_background_server_signs_in_as_the_terminal_does(format: &str) {
         &[
             "--agent-limit",
             "20m",
+            "--check-github-every",
+            "2s",
             "--ssh-key",
             key.as_str(),
             "--agents-run-tests-without-sandbox",
@@ -3712,6 +3759,7 @@ fn the_background_server_signs_in_as_the_terminal_does(format: &str) {
         .map(|entry| fs::read_to_string(entry.path()).unwrap())
         .collect();
     assert!(kept.contains("--agent-limit\n20m\n"), "{kept}");
+    assert!(kept.contains("--check-github-every\n2s\n"), "{kept}");
     assert!(kept.contains(&format!("--ssh-key\n{key}\n")), "{kept}");
     assert!(kept.contains("--agents-run-tests-without-sandbox\n"), "{kept}");
     let one = remote.agent("claude/background");
@@ -3857,7 +3905,14 @@ fn land_155_s3_stay_up_runs_the_server_as_a_service_on_linux() {
     };
 
     owner(&[
-        "start", "--stay-up", "--remote", "upstream", "--branch", "release",
+        "start",
+        "--stay-up",
+        "--remote",
+        "upstream",
+        "--branch",
+        "release",
+        "--check-github-every",
+        "2s",
     ]);
     let one = remote.agent("claude/service");
     change(&one, "b.txt", "new\n");

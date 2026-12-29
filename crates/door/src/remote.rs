@@ -1,6 +1,6 @@
 //! The remote door: the server takes work in through the remote the repository
-//! already has, and writes each answer back there (ADR-0024). Every 2 seconds
-//! it asks the remote for its refs with git, fetches the branches when one
+//! already has, and writes each answer back there (ADR-0024). As often as
+//! its owner set, it asks the remote for its refs with git, fetches the branches when one
 //! changed, and lands each branch whose newest commit is a hand-in. It also
 //! takes each red report and each claim of a red on a branch, and writes every
 //! open red to `refs/landfall/reds` (ADR-0031, ADR-0033). It keeps a bare git folder of its own and
@@ -70,8 +70,8 @@ const THEIR_RESULTS: &str = "refs/landfall/their-results";
 const SEEN_REDS: &str = "refs/landfall/seen-reds";
 /// The remote's kept results as the door last saw them there: taken in, or pushed.
 const SEEN_RESULTS: &str = "refs/landfall/seen-results";
-/// How often the remote is asked for its refs.
-pub const EVERY: Duration = Duration::from_secs(2);
+/// How long the server waits between two looks at the remote's refs, unless its owner says otherwise.
+pub const EVERY: Duration = Duration::from_secs(10);
 /// How long a hand-in's work may run before the agent is told it is taken: a clean landing takes about a second, so only a merge agent's work outlasts this.
 const TAKEN_AFTER: Duration = Duration::from_secs(5);
 
@@ -1117,13 +1117,19 @@ pub struct RemoteDoor {
 }
 
 impl RemoteDoor {
-    /// The door over `remote`, keeping the results agents report in `results`,
-    /// which says `opening` once it has first reached the remote.
-    pub fn new(remote: Arc<Remote>, results: Arc<dyn ResultStore>, opening: String) -> Self {
+    /// The door over `remote`, which it asks for work again `every` so long,
+    /// keeping the results agents report in `results`, and which says `opening`
+    /// once it has first reached the remote.
+    pub fn new(
+        remote: Arc<Remote>,
+        results: Arc<dyn ResultStore>,
+        every: Duration,
+        opening: String,
+    ) -> Self {
         RemoteDoor {
             remote,
             results,
-            every: EVERY,
+            every,
             opening,
             told: Mutex::default(),
             failed: Mutex::default(),

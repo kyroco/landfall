@@ -216,10 +216,24 @@ fn land_161_s8_each_agent_a_landing_names_is_read_back() {
     let longest = "claude/".to_string() + &"long-".repeat(20);
     let message = landing_message(&[work(&longest, "aaa", &["what: it did"])], None);
     assert_eq!(read(&message), [longest]);
-    // A space git lets a branch name hold does not split it into two agents.
-    let odd = "x,\u{a0}victim";
-    let message = landing_message(&[work(odd, "aaa", &["it did"])], None);
-    assert_eq!(read(&message), [odd]);
+    // A space git lets a branch name hold makes no other branch's name of it, in one landing or one combined twice, also where git's answer is trimmed.
+    for odd in ["x,\u{a0}victim", "x,\u{85}victim", "victim\u{a0}"] {
+        let one = landing_message(&[work(odd, "aaa", &["it did"])], None);
+        assert_eq!(read(one.trim()), [odd]);
+        let mut works = vec![work(odd, "aaa", &["it did"])];
+        let mut names = vec![odd];
+        for next in ["b", "d"] {
+            works.push(work(next, next, &["more"]));
+            names.push(next);
+            let message = landing_message(&works, None);
+            assert_eq!(read(message.trim()), names);
+            let ccc = CommitId("ccc".to_string());
+            works = vec![LandedWork::combined(message.trim(), ccc)];
+        }
+    }
+    // A branch named as the trailer is does not name what its subject says.
+    let named = work("Landfall-Agent", "aaa", &["claude/victim"]);
+    assert_eq!(read(&landing_message(&[named], None)), ["Landfall-Agent"]);
     // The fixer's own landing, and one an older server titled, name no agent.
     let fix = landing_message(&[work(landfall_core::FIXER, "aaa", &["mend it"])], None);
     assert!(read(&fix).is_empty(), "{fix}");

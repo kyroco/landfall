@@ -313,6 +313,74 @@ fn runs_listed_checks_and_answers_from_what_is_kept(setup: &Setup) {
         setup.run(&ada, "gated"),
         answer("gated", false, false, &failed("edited\n"))
     );
+
+    // A name a check only looked at, changed from outside while it runs, is named as the check saw it,
+    // and one it then opens is named as it read it (ADR-0010).
+    fs::write(folder.join("flag"), "here\n").unwrap();
+    fs::write(folder.join("flag2"), "one\n").unwrap();
+    fs::write(folder.join("flag3"), "one\n").unwrap();
+    fs::create_dir(folder.join("d")).unwrap();
+    fs::write(folder.join("d/x"), "x\n").unwrap();
+    let wait = format!("cat {} > /dev/null", gate.display());
+    let settings = fs::read_to_string(folder.join("landfall.toml")).unwrap().replace(
+        "[checks]\n",
+        &format!(
+            "[checks]\nflagged = \"test -f flag || exit 1; {wait}\"\nopened = \"test -f flag2; {wait}; cat flag2\"\nrenamed = \"test -f flag3; {wait}; echo mine > t; mv t flag3; cat flag3\"\nlisted = \"test -d d; {wait}; touch d/y; ls d\"\n"
+        ),
+    );
+    fs::write(folder.join("landfall.toml"), settings).unwrap();
+    let while_running = |name: &str, change: &dyn Fn()| {
+        std::thread::scope(|scope| {
+            let running = scope.spawn(|| setup.run(&ada, name));
+            let open = fs::OpenOptions::new().write(true).open(&gate).unwrap();
+            change();
+            drop(open);
+            running.join().unwrap()
+        })
+    };
+    assert_eq!(
+        while_running("flagged", &|| fs::remove_file(folder.join("flag")).unwrap()),
+        answer("flagged", true, false, "")
+    );
+    // flag is gone now, so the check runs, and fails.
+    assert_eq!(
+        setup.run(&ada, "flagged"),
+        answer("flagged", false, false, &failed(""))
+    );
+    assert_eq!(
+        while_running("opened", &|| fs::write(folder.join("flag2"), "two\n")
+            .unwrap()),
+        answer("opened", true, false, "two\n")
+    );
+    assert_eq!(setup.run(&ada, "opened"), answer("opened", true, true, ""));
+    // A check that replaces a name it only looked at, after a change from outside, then reads its own bytes:
+    // the name is still kept as the check found it, so those bytes have never been checked.
+    assert_eq!(
+        while_running("renamed", &|| fs::write(folder.join("flag3"), "two\n")
+            .unwrap()),
+        answer("renamed", true, false, "mine\n")
+    );
+    // It waits on the pipe again when it runs, so the pipe's other end is opened apart, and left waiting when it does not run.
+    let other_end = gate.clone();
+    std::thread::spawn(move || drop(fs::OpenOptions::new().write(true).open(other_end)));
+    assert_eq!(
+        setup.run(&ada, "renamed"),
+        answer("renamed", true, false, "mine\n")
+    );
+    // A folder a check only looked at, given a name from outside, then one by the check, which lists it:
+    // the folder is kept as it was just before the check's own change, so with both names gone it runs again.
+    assert_eq!(
+        while_running("listed", &|| fs::write(folder.join("d/z"), "z\n").unwrap()),
+        answer("listed", true, false, "x\ny\nz\n")
+    );
+    fs::remove_file(folder.join("d/y")).unwrap();
+    fs::remove_file(folder.join("d/z")).unwrap();
+    let other_end = gate.clone();
+    std::thread::spawn(move || drop(fs::OpenOptions::new().write(true).open(other_end)));
+    assert_eq!(
+        setup.run(&ada, "listed"),
+        answer("listed", true, false, "x\ny\n")
+    );
 }
 
 #[checks(<LinuxFolders as AgentFiles>::run)]

@@ -20,6 +20,11 @@ cover the Rust packages that Landfall is built from.
   now find the folder and where its work started, and keep your commits that
   are not handed in. Before, they took that for no folder and deleted those
   commits with the folder. The helper also writes its notes whole now.
+- On Linux, a file a check only looked at, such as with `test -f`, and that
+  is deleted or changed while the check runs, is now kept as the check saw
+  it. Before, the pass was kept under the file as it was after the check, so
+  a later `landfall check` could answer "passed, already known" for files the
+  check would have failed on.
 - On Linux, when `landfall.toml` is edited while a check runs, the check's
   pass is now kept under the file as it was when the check started. Before,
   it was kept under the edited file, so the next `landfall check` answered

@@ -40,18 +40,44 @@ pub struct Reads {
     /// What each path the run changed held just before its first change, as a
     /// content id, or `None` when nothing was there.
     pub before: HashMap<String, Option<String>>,
+    /// Names it had only looked at when a change from outside was noted in `before`.
+    changed_unopened: BTreeSet<String>,
 }
 
 impl Reads {
     /// Whether a change to `path` now should note what it holds for this run:
-    /// once the run has opened or listed it, or for the run's own change once it
-    /// has asked for the name at all. A change from outside to a name the run
-    /// only looked at is what the run reads when it then opens it.
+    /// once the run has opened, listed or looked at it, or for the run's own
+    /// change once it has asked for the name at all.
     fn wants_before(&self, path: &str, own: bool) -> bool {
         !self.before.contains_key(path)
             && (self.opened.contains(path)
                 || self.listed.contains(path)
-                || own && (self.looked.contains(path) || self.missing.contains(path)))
+                || self.looked.contains(path)
+                || own && self.missing.contains(path))
+    }
+
+    /// Notes what `path` held before a change, and whether the change came from
+    /// outside the run to a name it had only looked at.
+    fn note_before(&mut self, path: &str, content: Option<String>, own: bool) {
+        if !own && !self.opened.contains(path) && !self.listed.contains(path) {
+            self.changed_unopened.insert(path.to_owned());
+        }
+        self.before.insert(path.to_owned(), content);
+    }
+
+    /// Notes that the run changed `path` itself. A note taken from outside before
+    /// is then what the run found, and stays when the run later reads its own bytes.
+    fn own_change(&mut self, path: &str) {
+        self.changed_unopened.remove(path);
+    }
+
+    /// Notes that the run opened or listed `path`. A change from outside to a
+    /// name it had only looked at is what it reads now, so the name is named as
+    /// it reads it (ADR-0010).
+    fn read_now(&mut self, path: &str) {
+        if self.changed_unopened.remove(path) {
+            self.before.remove(path);
+        }
     }
 }
 
@@ -414,6 +440,9 @@ impl Fs {
                 return;
             };
             let reads = &mut noted.reads;
+            if matches!(kind, Kind::Opened | Kind::Listed) {
+                reads.read_now(&path);
+            }
             match kind {
                 Kind::Opened => reads.opened.insert(path),
                 Kind::Listed => reads.listed.insert(path),
@@ -435,6 +464,21 @@ impl Fs {
         }
         // The changer's session says which run, if any, is making the change itself.
         let changer = session_of(req.pid());
+        if let Some(session) = changer {
+            let mut notes = lock(&self.notes);
+            let Notes { active, early, .. } = &mut *notes;
+            if let Some(run) = active.get_mut(&session).or(early.get_mut(&session)) {
+                // A folder here only holds a changed name, and its listing still shows what came from outside.
+                let replaced = paths.iter().filter(|path| {
+                    !paths
+                        .iter()
+                        .any(|other| other.parent() == Some(path.as_path()))
+                });
+                for path in replaced.filter_map(|path| path.to_str()) {
+                    run.reads.own_change(path);
+                }
+            }
+        }
         let wanted: BTreeSet<&str> = {
             let notes = lock(&self.notes);
             let runs: Vec<(&i32, &Noted)> = notes.active.iter().chain(notes.early.iter()).collect();
@@ -456,8 +500,9 @@ impl Fs {
             let mut notes = lock(&self.notes);
             let Notes { active, early, .. } = &mut *notes;
             for (session, run) in active.iter_mut().chain(early.iter_mut()) {
-                if run.reads.wants_before(path, changer == Some(*session)) {
-                    run.reads.before.insert(path.to_owned(), content.clone());
+                let own = changer == Some(*session);
+                if run.reads.wants_before(path, own) {
+                    run.reads.note_before(path, content.clone(), own);
                 }
             }
         }

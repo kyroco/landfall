@@ -9,17 +9,17 @@ a release that could break the way you use Landfall gets a new first number.
 That covers the two programs, their commands, and `landfall.toml`. It does not
 cover the Rust packages that Landfall is built from.
 
-## Unreleased
+## 1.2.1 (December 29, 2026)
 
 - `landfall-server watch` names every test that fails, each on a line of its
   own: red when it is on the list of broken tests, with who is fixing it, and
   yellow when it isn't, such as one that failed before Landfall first ran it.
   The row that counts them is now called "Failing tests" in place of "Reds".
-  Restart the server after you update.
   [What the colors mean](https://kyroco.github.io/landfall/monitoring.html#failing-tests).
 - Homebrew installs Landfall, on a Mac and on Linux:
   `brew install kyroco/tap/landfall`. If the curl line installed your copy,
-  Homebrew takes its place, or shows the line that removes it. The curl line still works without Homebrew.
+  Homebrew takes its place, or shows the line that removes it. The curl line
+  still works without Homebrew.
   [Install](https://kyroco.github.io/landfall/install.html).
 - To update, run `brew upgrade landfall`, or the curl line again, and nothing
   else. Each running server sees the new version, finishes the work it has in

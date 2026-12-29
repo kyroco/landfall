@@ -77,6 +77,11 @@ pub fn fixes_nothing(settings: &[u8]) -> bool {
         .is_ok_and(|after| after.is_some_and(|after| after.helpers.is_none()))
 }
 
+/// Whether `settings`, the content of a `landfall.toml` (empty when there is none), names nothing to run after a landing, so that nothing is tested once work lands (LAND-150).
+pub fn tests_nothing(settings: &[u8]) -> bool {
+    settings::after_landing(settings).is_ok_and(|after| after.is_none())
+}
+
 /// Whether `program` can start a merge agent: Ok, or one sentence saying why not and what to do.
 pub fn ready(program: &str) -> Result<(), String> {
     // The sign-in status prints the owner's email, so its output is never read or kept.

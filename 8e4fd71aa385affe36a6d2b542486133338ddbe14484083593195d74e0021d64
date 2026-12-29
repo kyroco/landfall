@@ -1,5 +1,4 @@
-Landfall's check of this landing has not finished.
-Agent: claude/project-thread-nhddyx
-Onto: 38f6657f1401c99da224bae2ca766114a8c91007c98139893f1fc3caa1335bc8
+Checked by Landfall after claude/project-thread-nhddyx landed.
 Work: 0dbaa6914e56c0df6155e41fcda9e565abf831f1c1b997849ab3b1c943d7b272
-Started: 1
+Ran 2 tests or checks on 8e4fd71aa385affe36a6d2b542486133338ddbe14484083593195d74e0021d64, where the repository names 10 tests
+2 tests or checks (passed)

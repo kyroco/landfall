@@ -821,10 +821,12 @@ fn hand_in_and_hear_back(format: &str) {
     // LAND-112: the folder stays after the landing; its next work clashes, and dropping it the way start says gives the newest shared branch.
     // LAND-146: the answer carries clash news as a server before ADR-0069 wrote it, and the helper still reads it.
     commit(&folder, "b.txt", "again from a\n");
+    assert_eq!(a.start(), folder);
+    let old = remote.hand_in("claude/agent-a").map(|(id, _, _)| id);
     let answering = {
         let server = remote.server();
         std::thread::spawn(move || {
-            let hand_in = server.next_hand_in("claude/agent-a", None);
+            let hand_in = server.next_hand_in("claude/agent-a", old.as_deref());
             server.answer(
                 "claude/agent-a",
                 &hand_in,

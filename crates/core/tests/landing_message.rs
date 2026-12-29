@@ -111,6 +111,38 @@ fn combined_work_names_each_agent() {
     );
 }
 
+/// LAND-152: combined work that clashes again and is combined a second time
+/// still names each agent it holds, beside a new agent's work, and the same
+/// work brought in by two agents' threads is named once.
+#[checks(landfall_core::landing_message, landfall_core::LandedWork::combined)]
+#[test]
+fn combined_work_combined_again_names_each_agent() {
+    let again = || {
+        LandedWork::combined(
+            "land-1, land-2: a longer second change",
+            CommitId("ccc".to_string()),
+        )
+    };
+    assert_eq!(
+        landing_message(
+            &[
+                again(),
+                again(),
+                work("land-3", "ddd", &["LAND-3: a third"])
+            ],
+            Some("Combined by Landfall's merge agent."),
+        ),
+        "land-1, land-2, land-3: a longer second change\n\
+         \n\
+         Combined by Landfall's merge agent.\n\
+         \n\
+         - land-3: a third\n\
+         \n\
+         Landfall-Work: ccc\n\
+         Landfall-Work: ddd\n"
+    );
+}
+
 /// LAND-152: a subject cannot break the message's form or fake a trailer: it
 /// stays on one line, and every subject in the body starts with "- ".
 #[checks(landfall_core::landing_message)]

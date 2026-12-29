@@ -91,7 +91,8 @@ remember them" for the options after a stop.
    goes out to another, and a server that goes back to one finds what it left
    there. A repository is told by its host and path, so a new way to sign in,
    such as ssh for https, keeps its data, and one that is renamed starts with
-   new data. Data from an older Landfall names none, so the address git last
+   new data. Two remotes that differ only by account, port or letter case
+   count as one repository, and share it. Data from an older Landfall names none, so the address git last
    fetched it from tells, and data that does not tell is left alone.
 
 ## Rationale

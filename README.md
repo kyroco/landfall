@@ -287,8 +287,9 @@ Claude Code refuses it everything else.
   run or change anything. Landfall runs the setup line it writes.
 - The agent that combines work can change the files in its own folder, look
   at git history, take files away or rename them with git, and run the tests
-  and checks that `landfall.toml` names on the shared branch. It can't run any
-  other command, including the setup line.
+  and checks that `landfall.toml` names on the shared branch, where the sandbox
+  described below runs. It can't run any other command, including the setup
+  line.
 - The agent that fixes a break can do the same, and it can also commit in its
   folder.
 
@@ -304,8 +305,14 @@ it, though it still runs after the landing. A Mac needs nothing for the
 sandbox. On Linux it needs `bubblewrap` and `socat`, and on Ubuntu 24.04 it
 also needs
 [bubblewrap's AppArmor profile](https://code.claude.com/docs/en/sandboxing).
-When the sandbox can't start, the server's log says so. The agents still keep
-to their lists, but then a test an agent changed can do anything you can do.
+
+Where the sandbox can't run, the merge and fixing agents run no tests or
+checks by default, since a test an agent changed could then do anything you
+can do. They combine and fix by reading, Landfall runs the tests after each
+landing as always, and the server says so once when it starts. To let the
+agents run the tests anyway, start the server with
+`landfall-server start --agents-run-tests-without-sandbox`. Where the sandbox
+runs, that flag changes nothing.
 
 The tests Landfall runs after a landing, and the setup line, always run outside
 the sandbox. They can do anything you can do on your computer, including using

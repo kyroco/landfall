@@ -111,9 +111,19 @@ that fixes breaks (ADR-0056), and the setup agent (ADR-0039).
    does not read. So when the merge part starts, Landfall checks for itself:
    on Linux the sandbox needs `socat`, and a `bwrap` that can start with a
    network of its own, which AppArmor on Ubuntu 24.04 refuses by default. When
-   it cannot, the server's log says that the agents run without the sandbox.
-   The lists still hold for the commands an agent runs, but not for what a
-   test it changed does when it runs it.
+   it cannot, the merge and supervising agents get no `list`, `run` or
+   check by default, so their lists hold: they combine and fix by reading, and
+   the runners run the tests after the landing as always. The prompt says
+   why. The owner can give the tests and checks back with `landfall-server
+   start --agents-run-tests-without-sandbox`, which `--stay-up` keeps, and
+   which changes nothing where the sandbox runs. It is a flag on the server's
+   machine and not a setting in `landfall.toml`, since a hand-in can change
+   that file and would then lift its own limit. At start the server says once
+   why there is no sandbox, what is off, how to get the sandbox, and the
+   flag. Robert, December 28, 2026: "I think by default it's no they
+   shouldn't. There should be a setting a user can configure to allow them to
+   let the agent run it as they wish. It must be clearly documented about
+   what the default is, and how to change the default easily."
 7. Landfall's own git in an agent's folder takes its settings and hooks from
    the store, with `GIT_COMMON_DIR`, never from where the folder's `.git` file
    points. A sandboxed command can rewrite that file and the worktree's
@@ -169,8 +179,9 @@ Builds: Linux x86_64 and Mac arm64.
   commits.
 - AC-4: a clash in a repository with no `landfall.toml` is combined.
 - AC-5: the setup agent learns a working line for Landfall and Korium.
-- AC-6: on a machine whose bubblewrap cannot start, the server's log says so,
-  and clashes are still combined.
+- AC-6: on a machine whose bubblewrap cannot start, the server's log says so
+  once with the flag, the merge agent gets no test command, and clashes are
+  still combined. With the flag, it gets them.
 
 ## You Are Done When
 

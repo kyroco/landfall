@@ -57,8 +57,14 @@ network, and hides the places programs keep keys and sign-ins: `~/.ssh`,
 runs can read them, and what the agent writes in its folder lands on your remote
 with its work. A Mac needs nothing for the sandbox. On Linux it needs
 `bubblewrap` and `socat`, and on Ubuntu 24.04 bubblewrap's AppArmor profile too.
-When the sandbox can't start, the server's log says so, and the agents keep to
-their lists, but a test an agent changed can then do anything you can do.
+When the sandbox can't run, the server says so once when it starts, and by
+default the merge and fixing agents get no tests or checks to run, so their
+lists hold: they combine and fix by reading, and Landfall runs the tests after
+the landing. `landfall-server start --agents-run-tests-without-sandbox` gives
+the tests and checks back to them on such a machine, and a test an agent changed
+can then do anything you can do. Where the sandbox runs, the flag changes
+nothing. It is a flag on the server's own machine, not a setting in
+`landfall.toml`, since work handed in can change that file.
 
 If you find a way for an agent to run something outside its list, or for what
 it runs to get past its sandbox, we would like to hear about it.

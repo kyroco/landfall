@@ -113,9 +113,9 @@ impl LinuxFolders {
             if !checkout.join(".git").exists() {
                 return Err(no_folder(agent));
             }
-            // A folder an older helper gave may have its copy as origin (LAND-137).
+            // A folder an older helper gave may have its copy as origin (LAND-137). Landfall needs no origin there, so one the agent took out stays out.
             if let Some(url) = &self.origin {
-                checkout::set_origin(&checkout, url)?;
+                let _ = checkout::set_origin(&checkout, url);
             }
             self.serve(&mut served, agent, &checkout, &folder)?;
         }

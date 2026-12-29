@@ -313,6 +313,43 @@ fn runs_listed_checks_and_answers_from_what_is_kept(setup: &Setup) {
         setup.run(&ada, "gated"),
         answer("gated", false, false, &failed("edited\n"))
     );
+
+    // A name a check only looked at, changed from outside while it runs, is named as the check saw it,
+    // and one it then opens is named as it read it (ADR-0010).
+    fs::write(folder.join("flag"), "here\n").unwrap();
+    fs::write(folder.join("flag2"), "one\n").unwrap();
+    let wait = format!("cat {} > /dev/null", gate.display());
+    let settings = fs::read_to_string(folder.join("landfall.toml")).unwrap().replace(
+        "[checks]\n",
+        &format!(
+            "[checks]\nflagged = \"test -f flag || exit 1; {wait}\"\nopened = \"test -f flag2; {wait}; cat flag2\"\n"
+        ),
+    );
+    fs::write(folder.join("landfall.toml"), settings).unwrap();
+    let while_running = |name: &str, change: &dyn Fn()| {
+        std::thread::scope(|scope| {
+            let running = scope.spawn(|| setup.run(&ada, name));
+            let open = fs::OpenOptions::new().write(true).open(&gate).unwrap();
+            change();
+            drop(open);
+            running.join().unwrap()
+        })
+    };
+    assert_eq!(
+        while_running("flagged", &|| fs::remove_file(folder.join("flag")).unwrap()),
+        answer("flagged", true, false, "")
+    );
+    // flag is gone now, so the check runs, and fails.
+    assert_eq!(
+        setup.run(&ada, "flagged"),
+        answer("flagged", false, false, &failed(""))
+    );
+    assert_eq!(
+        while_running("opened", &|| fs::write(folder.join("flag2"), "two\n")
+            .unwrap()),
+        answer("opened", true, false, "two\n")
+    );
+    assert_eq!(setup.run(&ada, "opened"), answer("opened", true, true, ""));
 }
 
 #[checks(<LinuxFolders as AgentFiles>::run)]

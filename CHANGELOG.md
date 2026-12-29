@@ -19,6 +19,11 @@ cover the Rust packages that Landfall is built from.
 - The server remembers the options you start it with. After a stop, a plain
   `landfall-server start` uses them again, where it used to go back to the
   defaults. To change one, give it again with a new value, or use the screen.
+- An agent whose change broke a test can now take it over from Landfall's fixing
+  agent. `landfall wait` and `landfall state` tell the agent it can, and
+  `landfall claim <red>` does it. Landfall's agent stops and goes on with the
+  other broken tests it had.
+  [Let Landfall fix it](https://kyroco.github.io/landfall/breaks.html#let-landfall-fix-it).
 - You can set how often the server checks GitHub for new work:
   `landfall-server start --check-github-every 30s`. It takes a time from 2
   seconds to 1 minute, and a server started with `--stay-up` keeps it.

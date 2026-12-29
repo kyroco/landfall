@@ -2,7 +2,9 @@
 // in the title, the other subjects below, and the work it landed as a trailer.
 
 use landfall_core::landing_message::TITLE_WIDTH;
-use landfall_core::{AgentName, CommitId, LandedWork, landing_message};
+use landfall_core::{
+    AgentName, CommitId, LandedWork, combined_landing_message, landed_agents, landing_message,
+};
 use pluck_rust::checks;
 
 fn work(agent: &str, work: &str, subjects: &[&str]) -> LandedWork {
@@ -174,4 +176,66 @@ fn a_subject_cannot_fake_a_trailer() {
         .filter(|line| line.starts_with("Landfall-Work:"))
         .collect();
     assert_eq!(trailers, ["Landfall-Work: real"]);
+}
+
+/// LAND-161 S8: each agent whose work a landing brought in is read back from its message, so any of them can take what it broke over from the fixer.
+#[checks(landfall_core::landed_agents)]
+#[test]
+fn land_161_s8_each_agent_a_landing_names_is_read_back() {
+    let read = |message: &str| -> Vec<String> {
+        let agents = landed_agents(message).into_iter();
+        agents.map(|agent| agent.0).collect()
+    };
+    let one = work("land-1", "aaa", &["fix: one change", "and: more"]);
+    let two = work("land-2", "bbb", &["a longer second change"]);
+    assert_eq!(read(&landing_message(&[one], None)), ["land-1"]);
+    let one = work("land-1", "aaa", &["fix: one change"]);
+    let both = landing_message(&[one, two], None);
+    assert_eq!(read(&both), ["land-1", "land-2"]);
+    let title = both.lines().next().unwrap();
+    let again = combined_landing_message(title, &CommitId("ccc".to_string()));
+    assert_eq!(read(&again), ["land-1", "land-2"]);
+    assert_eq!(
+        read(&landing_message(&[work("land-1", "aaa", &[])], None)),
+        ["land-1"]
+    );
+    // Names the title cannot hold whole are read back too, also once the work is merged or combined again.
+    let long =
+        |number: u32| format!("claude/land-{number}-a-branch-with-a-long-name-made-from-its-title");
+    for count in 1..4 {
+        let names: Vec<String> = (1..=count).map(long).collect();
+        let works = names.iter().map(|name| work(name, name, &["what: it did"]));
+        let message = landing_message(&works.collect::<Vec<_>>(), None);
+        assert_eq!(read(&message), names);
+        let ccc = CommitId("ccc".to_string());
+        assert_eq!(read(&combined_landing_message(&message, &ccc)), names);
+        let again = LandedWork::combined(&message, ccc);
+        let more = landing_message(&[again, work("land-9", "ddd", &["more"])], None);
+        assert_eq!(read(&more), [&names[..], &["land-9".to_string()]].concat());
+    }
+    let longest = "claude/".to_string() + &"long-".repeat(20);
+    let message = landing_message(&[work(&longest, "aaa", &["what: it did"])], None);
+    assert_eq!(read(&message), [longest]);
+    // A space git lets a branch name hold makes no other branch's name of it, in one landing or one combined twice, also where git's answer is trimmed.
+    for odd in ["x,\u{a0}victim", "x,\u{85}victim", "victim\u{a0}"] {
+        let one = landing_message(&[work(odd, "aaa", &["it did"])], None);
+        assert_eq!(read(one.trim()), [odd]);
+        let mut works = vec![work(odd, "aaa", &["it did"])];
+        let mut names = vec![odd];
+        for next in ["b", "d"] {
+            works.push(work(next, next, &["more"]));
+            names.push(next);
+            let message = landing_message(&works, None);
+            assert_eq!(read(message.trim()), names);
+            let ccc = CommitId("ccc".to_string());
+            works = vec![LandedWork::combined(message.trim(), ccc)];
+        }
+    }
+    // A branch named as the trailer is does not name what its subject says.
+    let named = work("Landfall-Agent", "aaa", &["claude/victim"]);
+    assert_eq!(read(&landing_message(&[named], None)), ["Landfall-Agent"]);
+    // The fixer's own landing, and one an older server titled, name no agent.
+    let fix = landing_message(&[work(landfall_core::FIXER, "aaa", &["mend it"])], None);
+    assert!(read(&fix).is_empty(), "{fix}");
+    assert!(read("Land 0123abc").is_empty());
 }

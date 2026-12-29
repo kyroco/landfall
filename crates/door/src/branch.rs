@@ -21,8 +21,8 @@ use crate::helper::{
     beside, in_use, lock, read_given, read_taken, taken_at, write_given, write_taken,
 };
 use crate::remote::{
-    ANSWER, ANSWERS, CLAIM, ClaimReport, HAND_IN, HandIn, RED, REDS, REDS_FILE, RELEASE, RESULTS,
-    AGAIN, QUEUED, RESULTS_FILE, RedReport, ReleaseReport, Reported, TAKEN,
+    AGAIN, ANSWER, ANSWERS, CLAIM, ClaimReport, HAND_IN, HandIn, QUEUED, RED, REDS, REDS_FILE,
+    RELEASE, RESULTS, RESULTS_FILE, RedReport, ReleaseReport, Reported, TAKEN,
 };
 use crate::wire::{Ask, Back, CheckTold, Heard, Merge, RedTold, Said, Step, Told};
 
@@ -233,7 +233,9 @@ impl Remote {
     /// The shared commit the work in the folder at `folder`, whose head is `head`, started from: where its history meets the shared branch, or the shared tip when it meets it nowhere.
     pub fn started_from(&self, folder: &Path, head: &CommitId) -> Result<CommitId, String> {
         let could_not = |e: String| {
-            format!("The helper could not find where the work in your folder started ({e}); start work again.")
+            format!(
+                "The helper could not find where the work in your folder started ({e}); start work again."
+            )
         };
         let tip = self.fetch_shared()?;
         git(
@@ -356,8 +358,13 @@ impl Remote {
         if git(&self.mirror, &["merge-base", "--is-ancestor", &held, &on.0]).is_ok() {
             return Ok(None);
         }
-        let subject = text(git(&self.mirror, &["log", "-1", "--format=%s", &held]))
-            .map_err(|e| format!("The helper could not read branch {} of the remote ({e}); try again.", self.branch))?;
+        let subject =
+            text(git(&self.mirror, &["log", "-1", "--format=%s", &held])).map_err(|e| {
+                format!(
+                    "The helper could not read branch {} of the remote ({e}); try again.",
+                    self.branch
+                )
+            })?;
         if subject.starts_with("landfall: ") {
             return Ok(Some(held));
         }
@@ -369,7 +376,12 @@ impl Remote {
 
     /// Makes a commit with the files of `on`, `on` as its first parent, `kept` from `kept_on` as its second, and `message`, which goes on standard input since Linux refuses one argument over 128 KiB.
     /// The server reads only the first parent.
-    fn commit_on(&self, on: &CommitId, kept: Option<String>, message: &str) -> Result<CommitId, String> {
+    fn commit_on(
+        &self,
+        on: &CommitId,
+        kept: Option<String>,
+        message: &str,
+    ) -> Result<CommitId, String> {
         let mut parents = vec!["-p".to_string(), on.0.clone()];
         parents.extend(kept.into_iter().flat_map(|held| ["-p".to_string(), held]));
         let made = Command::new("git")
@@ -434,7 +446,11 @@ impl Remote {
             return Ok(found);
         }
         self.fetch(&name)?;
-        let mut args = vec!["log".to_string(), "--format=%H%x00%P%x00%s".to_string(), name];
+        let mut args = vec![
+            "log".to_string(),
+            "--format=%H%x00%P%x00%s".to_string(),
+            name,
+        ];
         // The shared branch holds none of the answers, so its history is left out of the walk.
         let shared = self.shared_ref();
         if git(&self.mirror, &["rev-parse", "-q", "--verify", &shared]).is_ok() {
@@ -459,7 +475,8 @@ impl Remote {
             {
                 continue;
             }
-            let body = text(git(&self.mirror, &["log", "-1", "--format=%b", id])).map_err(unread)?;
+            let body =
+                text(git(&self.mirror, &["log", "-1", "--format=%b", id])).map_err(unread)?;
             let said = serde_json::from_str(&body).map_err(|_| {
                 "The server's answer came in a form this helper cannot read; check that the helper and the server are the same version of Landfall.".to_string()
             })?;
@@ -537,7 +554,14 @@ impl Remote {
     pub fn changed(&self, from: &CommitId, to: &CommitId) -> Result<Vec<(String, bool)>, String> {
         let listed = text(git(
             &self.mirror,
-            &["diff", "--name-status", "--no-renames", "-z", &from.0, &to.0],
+            &[
+                "diff",
+                "--name-status",
+                "--no-renames",
+                "-z",
+                &from.0,
+                &to.0,
+            ],
         ))
         .map_err(|e| {
             format!("The helper could not compare two shared commits ({e}); wait again.")
@@ -683,8 +707,8 @@ struct Work {
     landed: Option<CommitId>,
     /// The printed output of each check's last failing run here, by check name.
     failed: BTreeMap<String, String>,
-    /// Each red's holder and fix as this helper last told them, by the red's number.
-    told_reds: BTreeMap<u64, (Option<String>, Option<String>)>,
+    /// Each red's holder and fix, and whether the agent could take it over, as this helper last told them, by the red's number.
+    told_reds: BTreeMap<u64, (Option<String>, Option<String>, bool)>,
     /// The open reds as last read, with the id of the reds ref on the remote they were read at.
     reds: Option<(String, Vec<RedTold>)>,
     /// Whether the last hand-in was pushed and its answer is not read yet.
@@ -1276,11 +1300,15 @@ impl OnBranch {
         if let Some(read) = self.remote.reds(listed, known.as_deref())? {
             lock(&self.work).reds = Some(read);
         }
-        let reds = lock(&self.work)
+        let mut reds = lock(&self.work)
             .reds
             .as_ref()
             .map(|(_, reds)| reds.clone())
             .unwrap_or_default();
+        for red in &mut reds {
+            red.can_take_over =
+                red.fixer_on && red.broke_by.iter().any(|by| by == self.remote.branch());
+        }
         Ok(reds)
     }
 
@@ -1293,12 +1321,16 @@ impl OnBranch {
         for red in open {
             // A closed red is kept in the place of its fix, under a mark no commit id can be, so it is told once like a fix.
             let closed = red.closed_by.as_ref().map(|by| format!("closed by {by}"));
-            let now = (red.claimed_by.clone(), red.fixed.clone().or(closed.clone()));
+            let now = (
+                red.claimed_by.clone(),
+                red.fixed.clone().or(closed.clone()),
+                red.can_take_over,
+            );
             match work.told_reds.insert(red.red, now) {
                 // A red fixed or closed before this helper first saw it is not news.
                 None if red.fixed.is_none() && closed.is_none() => news.push(Heard::Red(red)),
                 None => {}
-                Some((told_by, told_fixed)) => {
+                Some((told_by, told_fixed, told_over)) => {
                     if let Some(by) = &red.closed_by {
                         if told_fixed != closed {
                             news.push(Heard::RedClosed {
@@ -1317,12 +1349,13 @@ impl OnBranch {
                             commit: commit.clone(),
                         });
                     } else if let Some(by) = &red.claimed_by
-                        && told_by.as_ref() != Some(by)
+                        && (told_by.as_ref() != Some(by) || red.can_take_over && !told_over)
                     {
                         news.push(Heard::RedClaimed {
                             red: red.red,
                             check: red.check,
                             by: by.clone(),
+                            can_take_over: red.can_take_over,
                         });
                     } else if red.fixed.is_none() && red.claimed_by.is_none() && told_by.is_some() {
                         news.push(Heard::RedReleased {
@@ -1577,7 +1610,8 @@ impl OnBranch {
     /// when the folder holds commits not handed in, which a new start must keep.
     fn not_handed_in(&self) -> Result<Option<(PathBuf, CommitId)>, String> {
         let given = lock(&self.given).clone();
-        let Some((folder, at)) = given.map_or_else(|| self.found(), |given| Ok(Some(given)))? else {
+        let Some((folder, at)) = given.map_or_else(|| self.found(), |given| Ok(Some(given)))?
+        else {
             return Ok(None);
         };
         let head = match self.local.files.handed_in(&self.agent) {
@@ -1601,7 +1635,9 @@ impl OnBranch {
     /// The agent's folder and the shared commit its work started from, found without the note of them, which a crash can cut short (LAND-136); none when there is no folder.
     fn found(&self) -> Result<Option<(PathBuf, CommitId)>, String> {
         let could_not = |f: Fault| {
-            format!("The helper could not read your folder: {f}; mend what it names, then try again.")
+            format!(
+                "The helper could not read your folder: {f}; mend what it names, then try again."
+            )
         };
         let Some((folder, _)) = self.local.files.unsaved(&self.agent).map_err(could_not)? else {
             return Ok(None);

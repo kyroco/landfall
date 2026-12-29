@@ -24,7 +24,8 @@ Decisions are in `docs/adr`. Written December 7, 2026 for LAND-1.
    someone did, Landfall merges onto their work and moves again). The landing
    is a merge commit, so the agent's own commits keep their ids. Its title is
    the agent's branch and the longest subject of its commits, its body lists
-   the other subjects, and a `Landfall-Work` trailer names the work it landed
+   the other subjects, and a `Landfall-Work` trailer names the work it landed,
+   with a `Landfall-Agent` trailer for each agent when the title cannot hold the names
    (`crates/core/src/landing_message.rs`). Work that git cannot merge as text goes to
    the merge step (`MergeStep`), which starts one merge agent to combine it
    (ADR-0032), and a clash on the same files while that agent works is given
@@ -52,7 +53,9 @@ Decisions are in `docs/adr`. Written December 7, 2026 for LAND-1.
 7. When a check ends, the flow claims the open reds nobody holds that the
    fixer (`Fixer`) takes on, hands them to it, and lands the commit it gives back as any
    other work. Only the runners say what that fixed (ADR-0056,
-   `crates/merge/src/fixer.rs`).
+   `crates/merge/src/fixer.rs`). An agent whose landing broke one of them can
+   take it over until there is a fix, and the fixer then stops and starts again
+   on the rest (ADR-0076).
 
 The agent can also ask **what is the state** and **wait for news**. The five
 requests are `Ask` in `crates/door/src/wire.rs`. The helper beside the agent
@@ -114,7 +117,7 @@ core.
 |---|---|---|
 | The repository's files, commits and branches | `GitWork` | Commit ids, content ids, the bytes of a file at a commit, a merge or a clash, a move or "someone moved it", a git pack of commits, a count of landings, the newest commit of Landfall's notes; it takes an agent's commits in as a git pack, writes a note on a commit (ADR-0034), and makes a commit that changes one file, for `landfall-server config` (ADR-0075) |
 | The results of checks | `ResultStore` | Passed or failed with the paths that run read (and for a failure what it printed last), or unknown, for a check and its inputs; every kept result as the bytes of one file (`export`); it takes in such a file (`take_in`) and takes away every file it keeps (`take_away`, LAND-145) |
-| The open reds on the shared branch | `NewsDesk` | A red kept with its number and time, who claimed it, the claims a release lets go of, and the landing that fixed it, and every red (ADR-0031, ADR-0033); it keeps no news for an agent (ADR-0069) |
+| The open reds on the shared branch | `NewsDesk` | A red kept with its number and time, whose landings broke it (ADR-0076), who claimed it, the claims a release lets go of, and the landing that fixed it, and every red (ADR-0031, ADR-0033); it keeps no news for an agent (ADR-0069) |
 | Each agent's open work | `WorkBook` (`crates/work`) | Every agent's open work as last kept: where it started and the landings since |
 | What the server is doing now, and what it did since it started | `Board` (`watch.rs` in the server program) | To the parts, nothing: they only tell it names, steps and times, and why a test has no result, for a skipped test in its command's own words. To `landfall-server watch`, all of it as JSON, on a socket in `~/.landfall/servers` that only the owner can reach (ADR-0072) |
 | The server's own options, as its owner left them (`server.json` in `<git folder>/landfall`, with the data folder it last ran with in `server.data`, and in the data folder the repository it is of in `repository`, with a folder for each other one under `repositories`) | `saved.rs` in the server program | Each option the owner chose, with the path of an SSH key and never the key, that data folder, and the names of those repositories (ADR-0075) |

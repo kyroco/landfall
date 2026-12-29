@@ -42,7 +42,9 @@ If a test fails on the shared branch and your change didn't cause it, run
 `landfall check <test>` first and see it fail), and run
 `landfall wait` to hear about the ones other agents have found. Before you
 fix a red, run `landfall claim <red>`. Only the first claim wins, so only one
-agent works on it. If you start other agents and one of them ends without
+agent works on it. If your own change broke the test, your claim also wins over
+Landfall's own fixing agent, as long as you claim from the branch you landed.
+If you start other agents and one of them ends without
 fixing the red it claimed, run `landfall release <branch>` with that agent's
 branch, so that somebody else can take it.
 ```

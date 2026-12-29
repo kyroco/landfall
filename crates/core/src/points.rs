@@ -105,12 +105,14 @@ pub enum Move {
 }
 
 /// A red on the shared branch: a check that fails there, the end of what it
-/// printed, and the shared commits it was found on.
+/// printed, the shared commits it was found on, and whose landings broke it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Red {
     pub check: CheckName,
     pub printed: String,
     pub landings: Vec<CommitId>,
+    /// Empty when nobody's landing is known to have broken it.
+    pub broke: Vec<AgentName>,
 }
 
 /// A red as the server keeps it: its number, when it was reported in seconds
@@ -300,6 +302,8 @@ pub trait Reds {
     /// hands back whether that fixed the red: a landing that lacks one the red was
     /// seen on, or is one of them, fixes nothing.
     fn passed(&self, number: u64, landed: &CommitId) -> Result<bool, Fault>;
+    /// Whose landings broke the newest red of `check`, even one closed as false, for a failure that goes on after that red ended.
+    fn broke_before(&self, check: &CheckName) -> Vec<AgentName>;
 }
 
 /// Checking, after a landing, what the shared branch does with the work on it.
@@ -328,7 +332,15 @@ pub trait Fixer: Send + Sync {
     /// The numbers of the reds this part takes on, out of `open`, the open reds nobody holds, with the shared branch at `onto`.
     fn takes(&self, open: &[KeptRed], onto: &CommitId) -> Vec<u64>;
     /// Fixes what it can of `reds` on top of the shared commit `onto`, and hands back the commit that holds the fixes, not yet on the shared branch, or `None` when it made none.
-    fn fix(&self, reds: &[KeptRed], onto: &CommitId) -> Result<Option<CommitId>, Fault>;
+    /// `taken` names each of `reds` an agent took over since the fix began, and that agent: once it names one, the fixer stops at once, since the core drops what it made.
+    fn fix(
+        &self,
+        reds: &[KeptRed],
+        onto: &CommitId,
+        taken: &dyn Fn() -> Vec<(u64, AgentName)>,
+    ) -> Result<Option<CommitId>, Fault>;
+    /// The last fix, of `reds`, is dropped since agents took over the ones in `taken`, so it counts as no try at any of them.
+    fn let_off(&self, _reds: &[KeptRed], _taken: &[(u64, AgentName)]) {}
 }
 
 /// Keeping the reds on the shared branch: what fails there, who holds it, and what fixed it.
@@ -344,9 +356,14 @@ pub trait NewsDesk: Send + Sync {
     fn reds(&self) -> Result<Vec<KeptRed>, Fault> {
         Ok(vec![])
     }
-    /// Gives red `number` to `agent` when nobody holds it and it is not fixed, and
+    /// Gives red `number` to `agent` when it is not fixed and nobody holds it, or `over` does, and
     /// hands back the red as it is after that; `None` when no red has that number.
-    fn claim_red(&self, _number: u64, _agent: &AgentName) -> Result<Option<KeptRed>, Fault> {
+    fn claim_red(
+        &self,
+        _number: u64,
+        _agent: &AgentName,
+        _over: Option<&AgentName>,
+    ) -> Result<Option<KeptRed>, Fault> {
         // Only a news desk that keeps reds can hand one out.
         Err(Fault("this news desk keeps no reds".to_string()))
     }

@@ -8,5 +8,5 @@ pub mod points;
 pub mod stand_in;
 
 pub use flow::{Answer, FIXER, Flow, Reply, Request};
-pub use landing_message::{LandedWork, combined_landing_message, landing_message};
+pub use landing_message::{LandedWork, combined_landing_message, landed_agents, landing_message};
 pub use points::*;

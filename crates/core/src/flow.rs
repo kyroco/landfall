@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use crate::points::{
-    AgentName, Board, CommitId, Event, Fault, Folder, GitWork, Input, JobKind, KeptRed, Landing,
-    Merge, Move, NewsDesk, OpenWork, Parts, Red, Reds, Shown, Whose, counted,
+    AgentName, Board, CheckName, CommitId, Event, Fault, Folder, GitWork, Input, JobKind, KeptRed,
+    Landing, Merge, Move, NewsDesk, OpenWork, Parts, Red, Reds, Shown, Whose, counted,
 };
 
 /// What the front door asks of the flow for an agent. An agent's checks, its
@@ -64,15 +64,25 @@ struct Landed {
 pub const FIXER: &str = "Landfall's supervising agent";
 
 /// Where the fixer is. Only one fix is made at a time.
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum Fixing {
     Idle,
-    /// It is at work, and `again` says a check ended meanwhile, so the reds are looked at once more after it.
+    /// It is at work. `again` says a check ended meanwhile, so the reds are looked at once more after it, and `taken` holds each red an agent took over from it meanwhile.
     Working {
         again: bool,
+        taken: Vec<(u64, AgentName)>,
     },
     /// Its fix is on the shared branch, and the check of that landing has not ended.
     Landed,
+}
+
+impl Fixing {
+    /// The fixer sets out, and nothing has happened meanwhile.
+    fn working() -> Self {
+        Fixing::Working {
+            again: false,
+            taken: vec![],
+        }
+    }
 }
 
 /// The core. It holds the parts and which agents have work open. A copy of it is the same flow.
@@ -195,11 +205,39 @@ impl Flow {
     }
 
     /// Gives red `number` to `agent` when nobody holds it and it is not fixed, and hands the red back as it is after, so the asker sees whether it won.
+    /// An agent whose landing broke the red wins it from the fixer too, until the fixer has a fix (ADR-0076).
     pub fn claim_red(&self, agent: &AgentName, number: u64) -> Result<KeptRed, Fault> {
-        self.parts
+        let fixer = AgentName(FIXER.to_string());
+        // Held through the claim, so a fix is in hand either before it or after it, and one of the two wins.
+        let mut fixing = self.fixing();
+        let mut taken = match &mut *fixing {
+            Fixing::Working { taken, .. } => self
+                .reds()?
+                .iter()
+                .any(|kept| {
+                    kept.number == number
+                        && kept.claimed.as_ref() == Some(&fixer)
+                        && kept.red.broke.contains(agent)
+                })
+                .then_some(taken),
+            Fixing::Idle | Fixing::Landed => None,
+        };
+        let kept = self
+            .parts
             .news
-            .claim_red(number, agent)?
-            .ok_or_else(|| Fault(format!("there is no red {number}")))
+            .claim_red(number, agent, taken.as_ref().map(|_| &fixer))?
+            .ok_or_else(|| Fault(format!("there is no red {number}")))?;
+        if let Some(taken) = &mut taken
+            && kept.claimed.as_ref() == Some(agent)
+        {
+            taken.push((number, agent.clone()));
+        }
+        Ok(kept)
+    }
+
+    /// Whether the fixer is at work and has no fix yet, so an agent whose landing broke what it is on can take that over.
+    pub fn fixer_at_work(&self) -> bool {
+        matches!(*self.fixing(), Fixing::Working { .. })
     }
 
     /// Lets go of every red `holder` holds that is not fixed, for whatever started that worker once it ends, so the next claim wins; no timer does this.
@@ -436,10 +474,10 @@ impl Flow {
     fn fix_what_is_left(&self) {
         {
             let mut fixing = self.fixing();
-            match *fixing {
-                Fixing::Idle => *fixing = Fixing::Working { again: false },
-                Fixing::Working { .. } => {
-                    *fixing = Fixing::Working { again: true };
+            match &mut *fixing {
+                Fixing::Idle => *fixing = Fixing::working(),
+                Fixing::Working { again, .. } => {
+                    *again = true;
                     return;
                 }
                 Fixing::Landed => return,
@@ -453,15 +491,23 @@ impl Flow {
                 Ok(None) | Err(_) => {}
             }
             let mut fixing = self.fixing();
-            if *fixing != (Fixing::Working { again: true }) {
+            if !matches!(*fixing, Fixing::Working { again: true, .. }) {
                 *fixing = Fixing::Idle;
                 return;
             }
-            *fixing = Fixing::Working { again: false };
+            *fixing = Fixing::working();
         }
     }
 
-    /// One fix: claims the reds the fixer takes on, has it fix them, and lands what it made. Says whether a fix landed, or `None` when there was nothing to take on.
+    /// The reds agents have taken over from the fixer in the fix it is on.
+    fn taken_over(&self) -> Vec<(u64, AgentName)> {
+        match &*self.fixing() {
+            Fixing::Working { taken, .. } => taken.clone(),
+            Fixing::Idle | Fixing::Landed => vec![],
+        }
+    }
+
+    /// One fix: claims the reds the fixer takes on, has it fix them, and lands what it made, unless an agent took one of them over. Says whether a fix landed, or `None` when there was nothing to take on.
     fn fix_once(&self) -> Result<Option<bool>, Fault> {
         let fixer = AgentName(FIXER.to_string());
         // What an earlier fix left broken is open to anyone again, the fixer included.
@@ -473,6 +519,10 @@ impl Flow {
             .filter(|kept| kept.claimed.is_none() && is_open(kept))
             .collect();
         let mut mine = vec![];
+        // Only what is taken over from here on is out of this fix.
+        if let Fixing::Working { taken, .. } = &mut *self.fixing() {
+            taken.clear();
+        }
         for number in self.parts.fixer.takes(&open, &onto) {
             let kept = self.claim_red(&fixer, number)?;
             // Somebody else can have claimed it first, and the first claim wins.
@@ -484,19 +534,33 @@ impl Flow {
             return Ok(None);
         }
         let since = Instant::now();
-        let made = self.parts.fixer.fix(&mine, &onto);
+        let made = self.parts.fixer.fix(&mine, &onto, &|| self.taken_over());
+        let work = {
+            let mut fixing = self.fixing();
+            let taken = match &mut *fixing {
+                Fixing::Working { taken, .. } => std::mem::take(taken),
+                Fixing::Idle | Fixing::Landed => vec![],
+            };
+            let work = made.ok().flatten().filter(|_| taken.is_empty());
+            if work.is_some() {
+                // Said before it lands, since its check can end before this call does.
+                *fixing = Fixing::Landed;
+            }
+            if !taken.is_empty() {
+                self.parts.fixer.let_off(&mine, &taken);
+            }
+            work
+        };
         self.parts.board.happened(Event::Fixing {
             reds: mine.iter().map(|kept| kept.number).collect(),
-            made: matches!(made, Ok(Some(_))),
+            made: work.is_some(),
             took: since.elapsed(),
         });
-        if let Ok(Some(work)) = made {
-            // Said before it lands, since its check can end before this call does.
-            self.set_fixing(Fixing::Landed);
+        if let Some(work) = work {
             if let Ok(Answer::Landed { .. }) = self.bring_in(&fixer, work) {
                 return Ok(Some(true));
             }
-            self.set_fixing(Fixing::Working { again: false });
+            self.set_fixing(Fixing::working());
         }
         self.release_reds(&fixer)?;
         Ok(Some(false))
@@ -661,6 +725,12 @@ impl Reds for LandingReds {
             check: kept.red.check.clone(),
         });
         Ok(true)
+    }
+
+    fn broke_before(&self, check: &CheckName) -> Vec<AgentName> {
+        let reds = self.news.reds().unwrap_or_default();
+        let last = reds.into_iter().rfind(|kept| kept.red.check == *check);
+        last.map(|kept| kept.red.broke).unwrap_or_default()
     }
 }
 

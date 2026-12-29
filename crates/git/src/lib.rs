@@ -197,14 +197,14 @@ impl GitWork for Git {
         // The next agent reads what landed and why from git alone, so the work's own subjects go in the message.
         let message = match whose {
             Whose::Combined => {
-                let title = repo
+                let commit = repo
                     .find_commit(work)
-                    .map_err(fault("find the work's commit"))?
-                    .message()
+                    .map_err(fault("find the work's commit"))?;
+                let message = commit
+                    .message_raw()
                     .map_err(fault("read the work's commit"))?
-                    .summary()
-                    .to_string();
-                combined_landing_message(&title, &CommitId(work.to_string()))
+                    .to_str_lossy();
+                combined_landing_message(&message, &CommitId(work.to_string()))
             }
             Whose::Agent(agent) => {
                 let new_commits = repo

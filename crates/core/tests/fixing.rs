@@ -1,6 +1,6 @@
 // What a landing broke and nobody took on is handed to the fixer, one fix at a
 // time, and only a passing check says it is fixed (LAND-100, ADR-0056), on the
-// stand-in parts.
+// stand-in parts. An agent whose landing broke a red takes it over from the fixer (LAND-161, ADR-0076).
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,17 +14,19 @@ use landfall_core::{
 };
 use pluck_rust::{checks, unlabeled};
 
-/// A check that fails while `a.txt` says bad and passes once it does not, as the runners do with a test.
-struct LooksAtA {
+/// A check for each file, such as `a` for `a.txt`, that fails while the file says bad and passes once it does not, as the runners do with a test.
+struct LooksForBad {
     git: Arc<StandInGit>,
     /// The landings whose check a stopped server left unfinished.
     unfinished: Mutex<Vec<(AgentName, CommitId, CommitId, CommitId)>>,
+    /// More agents whose work each landing is taken to hold, beside the one that handed it in.
+    also: Mutex<Vec<AgentName>>,
     /// While true, the check of the fixer's own landing waits.
     hold_fixer: AtomicBool,
     ended: Mutex<Vec<AgentName>>,
 }
 
-impl LandingCheck for LooksAtA {
+impl LandingCheck for LooksForBad {
     fn check(
         &self,
         agent: &AgentName,
@@ -36,15 +38,27 @@ impl LandingCheck for LooksAtA {
         while agent.0 == FIXER && self.hold_fixer.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(1));
         }
-        if self.git.files(landed)?["a.txt"].contains("bad") {
-            reds.report(Red {
-                check: CheckName("a".to_string()),
-                printed: "a is bad".to_string(),
-                landings: vec![onto.clone(), landed.clone()],
-            })?;
-        } else {
-            for kept in reds.kept()? {
-                reds.passed(kept.number, landed)?;
+        let before = self.git.files(onto)?;
+        for (path, content) in self.git.files(landed)? {
+            let check = CheckName(path.trim_end_matches(".txt").to_string());
+            if content.contains("bad") {
+                let mut broke = vec![];
+                if !before[&path].contains("bad") {
+                    broke.push(agent.clone());
+                    broke.extend(self.also.lock().unwrap().clone());
+                }
+                reds.report(Red {
+                    printed: format!("{} is bad", check.0),
+                    check,
+                    landings: vec![onto.clone(), landed.clone()],
+                    broke,
+                })?;
+            } else {
+                for kept in reds.kept()? {
+                    if kept.red.check == check {
+                        reds.passed(kept.number, landed)?;
+                    }
+                }
             }
         }
         self.ended.lock().unwrap().push(agent.clone());
@@ -56,7 +70,10 @@ impl LandingCheck for LooksAtA {
     }
 }
 
-/// A fixer that takes on every red it is offered while it has something left to write in `a.txt`; with `None` it fails.
+/// The reds of a fix that counts as no try, and who took which over.
+type LetOff = (Vec<u64>, Vec<(u64, AgentName)>);
+
+/// A fixer that takes on every red it is offered while it has something left to write in their files; with `None` it fails. It hands its fix back even once a red was taken over, as one that ended in the same moment does.
 struct Writes {
     git: Arc<StandInGit>,
     next: Mutex<VecDeque<Option<&'static str>>>,
@@ -64,6 +81,9 @@ struct Writes {
     offered: Mutex<Vec<usize>>,
     /// The numbers of the reds of each fix.
     fixes: Mutex<Vec<Vec<u64>>>,
+    /// While true, a fix goes on until one of its reds is taken over.
+    hold: AtomicBool,
+    let_off: Mutex<Vec<LetOff>>,
 }
 
 impl Fixer for Writes {
@@ -75,29 +95,59 @@ impl Fixer for Writes {
         open.iter().map(|kept| kept.number).collect()
     }
 
-    fn fix(&self, reds: &[KeptRed], onto: &CommitId) -> Result<Option<CommitId>, Fault> {
-        let numbers = reds.iter().map(|kept| kept.number).collect();
-        self.fixes.lock().unwrap().push(numbers);
+    fn fix(
+        &self,
+        reds: &[KeptRed],
+        onto: &CommitId,
+        taken: &dyn Fn() -> Vec<(u64, AgentName)>,
+    ) -> Result<Option<CommitId>, Fault> {
+        self.fixes.lock().unwrap().push(numbers(reds));
+        while self.hold.load(Ordering::SeqCst) && taken().is_empty() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         match self.next.lock().unwrap().pop_front().flatten() {
-            Some(text) => self.git.commit(onto, "a.txt", text).map(Some),
+            Some(text) => {
+                let mut made = onto.clone();
+                for kept in reds {
+                    let path = format!("{}.txt", kept.red.check.0);
+                    made = self.git.commit(&made, &path, text)?;
+                }
+                Ok(Some(made))
+            }
             None => Err(Fault("the agent failed".to_string())),
         }
     }
+
+    fn let_off(&self, reds: &[KeptRed], taken: &[(u64, AgentName)]) {
+        self.let_off
+            .lock()
+            .unwrap()
+            .push((numbers(reds), taken.to_vec()));
+    }
+}
+
+fn numbers(reds: &[KeptRed]) -> Vec<u64> {
+    reds.iter().map(|kept| kept.number).collect()
+}
+
+fn agent(name: &str) -> AgentName {
+    AgentName(name.to_string())
 }
 
 struct Setup {
     stand_ins: StandIns,
-    check: Arc<LooksAtA>,
+    check: Arc<LooksForBad>,
     fixer: Arc<Writes>,
     flow: Flow,
 }
 
-/// `a.txt` says good, and the fixer writes each of `next` in turn.
+/// Every file says good, and the fixer writes each of `next` in turn.
 fn setup(next: &[Option<&'static str>]) -> Setup {
-    let stand_ins = StandIns::new(&[("a.txt", "good"), ("b.txt", "b")]);
-    let check = Arc::new(LooksAtA {
+    let stand_ins = StandIns::new(&[("a.txt", "good"), ("b.txt", "b"), ("c.txt", "c")]);
+    let check = Arc::new(LooksForBad {
         git: stand_ins.git.clone(),
         unfinished: Mutex::default(),
+        also: Mutex::default(),
         hold_fixer: AtomicBool::new(false),
         ended: Mutex::default(),
     });
@@ -106,6 +156,8 @@ fn setup(next: &[Option<&'static str>]) -> Setup {
         next: Mutex::new(next.iter().copied().collect()),
         offered: Mutex::default(),
         fixes: Mutex::default(),
+        hold: AtomicBool::new(false),
+        let_off: Mutex::default(),
     });
     let flow = Flow::new(Parts {
         checker: check.clone(),
@@ -148,6 +200,25 @@ impl Setup {
         self.fixer.fixes.lock().unwrap().clone()
     }
 
+    /// Lands ada's break of `a.txt`, which is red 1, and waits until the fixer is at work on it, where it stays.
+    fn at_work_on_adas_break(&self) -> CommitId {
+        self.fixer.hold.store(true, Ordering::SeqCst);
+        let broke = self.land("ada", "a.txt", "bad");
+        soon("the fixer started", || self.fixes().len() == 1);
+        broke
+    }
+
+    /// Who holds red `number` after `name` claims it.
+    fn claim(&self, name: &str, number: u64) -> Option<AgentName> {
+        let kept = self.flow.claim_red(&agent(name), number).unwrap();
+        assert_eq!(kept.fixed, None);
+        kept.claimed
+    }
+
+    fn let_off(&self) -> Vec<LetOff> {
+        self.fixer.let_off.lock().unwrap().clone()
+    }
+
     fn looks(&self) -> usize {
         self.fixer.offered.lock().unwrap().len()
     }
@@ -173,7 +244,9 @@ fn soon(what: &str, mut look: impl FnMut() -> bool) {
     }
 }
 
-#[unlabeled("Flow::tell_landed decides this, with Flow::fix_once, and is private, so a test in tests/ cannot name it")]
+#[unlabeled(
+    "Flow::tell_landed decides this, with Flow::fix_once, and is private, so a test in tests/ cannot name it"
+)]
 #[test]
 fn a_fix_that_does_not_work_never_marks_the_red_fixed() {
     let setup = setup(&[Some("still bad"), Some("bad too"), Some("good")]);
@@ -279,4 +352,166 @@ fn a_server_that_starts_waits_for_the_check_of_the_last_fix() {
         setup.reds().first().is_some_and(|red| red.fixed.is_some())
     });
     assert_eq!(setup.fixes(), vec![vec![1]]);
+}
+
+#[checks(landfall_core::Flow::claim_red)]
+#[test]
+fn land_161_s1_the_agent_whose_landing_broke_it_takes_it_from_the_fixer() {
+    let setup = setup(&[Some("good")]);
+    let broke = setup.at_work_on_adas_break();
+    assert_eq!(setup.claim("ada", 1), Some(agent("ada")));
+    // The fixer had a fix in the same moment, and it is dropped (scenario 7).
+    soon("the fixer stopped and looked again", || setup.looks() == 2);
+    assert_eq!(setup.let_off(), [(vec![1], vec![(1, agent("ada"))])]);
+    assert_eq!(setup.stand_ins.git.tip().unwrap(), broke);
+    assert_eq!(setup.reds()[0].claimed, Some(agent("ada")));
+    assert_eq!(setup.reds()[0].fixed, None);
+}
+
+#[checks(landfall_core::Flow::claim_red)]
+#[test]
+fn land_161_s2_an_agent_whose_landing_did_not_break_it_is_refused() {
+    let setup = setup(&[Some("good")]);
+    setup.at_work_on_adas_break();
+    assert_eq!(setup.claim("bob", 1), Some(agent(FIXER)));
+    setup.fixer.hold.store(false, Ordering::SeqCst);
+    soon("the fixer went on and fixed it", || {
+        setup.reds()[0].fixed.is_some()
+    });
+    assert!(setup.let_off().is_empty());
+}
+
+#[checks(landfall_core::Flow::claim_red)]
+#[test]
+fn land_161_s4_a_worker_that_claimed_first_keeps_it() {
+    let setup = setup(&[]);
+    setup.land("ada", "a.txt", "bad");
+    soon("the fixer left it", || setup.looks() == 1);
+    assert_eq!(setup.claim("bo", 1), Some(agent("bo")));
+    assert_eq!(setup.claim("ada", 1), Some(agent("bo")));
+}
+
+#[unlabeled("Flow::fix_once decides this, and is private, so a test in tests/ cannot name it")]
+#[test]
+fn land_161_s5_the_fixer_starts_again_on_what_was_not_taken_over() {
+    let setup = setup(&[]);
+    setup.land("ada", "a.txt", "bad");
+    setup.land("bob", "b.txt", "bad");
+    soon("both reds were left", || {
+        setup.reds().len() == 2 && setup.looks() == 2
+    });
+    // The two checks run side by side, so either red can have the lower number.
+    let number = |check: &str| {
+        let reds = setup.reds();
+        let red = reds.iter().find(|kept| kept.red.check.0 == check);
+        red.unwrap().number
+    };
+    let (adas, bobs) = (number("a"), number("b"));
+    setup.fixer.hold.store(true, Ordering::SeqCst);
+    let fixes = [Some("dropped"), Some("good")];
+    setup.fixer.next.lock().unwrap().extend(fixes);
+    setup.land("eve", "c.txt", "eve");
+    soon("the fixer started", || setup.fixes().len() == 1);
+    assert_eq!(setup.claim("ada", adas), Some(agent("ada")));
+    soon("the fixer started again", || setup.fixes().len() == 2);
+    assert_eq!(setup.fixes(), [vec![1, 2], vec![bobs]]);
+    assert_eq!(setup.let_off(), [(vec![1, 2], vec![(adas, agent("ada"))])]);
+    setup.fixer.hold.store(false, Ordering::SeqCst);
+    soon("the other red was fixed", || {
+        setup.reds()[bobs as usize - 1].fixed.is_some()
+    });
+    let files = setup
+        .stand_ins
+        .git
+        .files(&setup.stand_ins.git.tip().unwrap());
+    let files = files.unwrap();
+    assert_eq!((&files["a.txt"][..], &files["b.txt"][..]), ("bad", "good"));
+    assert_eq!(setup.let_off().len(), 1);
+}
+
+#[checks(landfall_core::Flow::claim_red, landfall_core::Flow::fixer_at_work)]
+#[test]
+fn land_161_s6_a_claim_stays_with_the_fixers_fix_until_its_check_ends() {
+    let setup = setup(&[Some("still bad")]);
+    setup.check.hold_fixer.store(true, Ordering::SeqCst);
+    let broke = setup.at_work_on_adas_break();
+    assert!(setup.flow.fixer_at_work());
+    setup.fixer.hold.store(false, Ordering::SeqCst);
+    soon("the fix landed", || {
+        setup.stand_ins.git.tip().unwrap() != broke
+    });
+    assert!(!setup.flow.fixer_at_work());
+    assert_eq!(setup.claim("ada", 1), Some(agent(FIXER)));
+    // The fix does not work, so the red is open again.
+    setup.check.hold_fixer.store(false, Ordering::SeqCst);
+    setup.let_go_after(1);
+    assert_eq!(setup.claim("ada", 1), Some(agent("ada")));
+}
+
+#[checks(landfall_core::Flow::claim_red)]
+#[test]
+fn land_161_s7_a_claim_and_a_fix_in_one_moment_never_both_win() {
+    for _ in 0..200 {
+        let setup = setup(&[Some("good")]);
+        let broke = setup.at_work_on_adas_break();
+        let won = std::thread::scope(|threads| {
+            let claim = threads.spawn(|| setup.flow.claim_red(&agent("ada"), 1).unwrap().claimed);
+            setup.fixer.hold.store(false, Ordering::SeqCst);
+            claim.join().unwrap() == Some(agent("ada"))
+        });
+        if won {
+            soon("the fix was dropped", || setup.looks() == 2);
+            assert_eq!(setup.stand_ins.git.tip().unwrap(), broke);
+            assert_eq!(setup.reds()[0].claimed, Some(agent("ada")));
+        } else {
+            soon("the fix landed and works", || {
+                setup.reds()[0].fixed.is_some()
+            });
+            assert!(setup.let_off().is_empty());
+        }
+    }
+}
+
+#[checks(landfall_core::Flow::claim_red)]
+#[test]
+fn land_161_s8_the_first_of_several_whose_landings_broke_it_wins() {
+    let setup = setup(&[Some("good")]);
+    setup.check.also.lock().unwrap().push(agent("bob"));
+    setup.at_work_on_adas_break();
+    assert_eq!(setup.claim("bob", 1), Some(agent("bob")));
+    assert_eq!(setup.claim("ada", 1), Some(agent("bob")));
+}
+
+#[checks(landfall_core::Flow::claim_red)]
+#[test]
+fn land_161_s10_nobody_takes_over_a_red_nobody_is_known_to_have_broken() {
+    let setup = setup(&[Some("good")]);
+    setup.fixer.hold.store(true, Ordering::SeqCst);
+    let reported = Red {
+        check: CheckName("a".to_string()),
+        printed: String::new(),
+        landings: vec![setup.stand_ins.git.tip().unwrap()],
+        broke: vec![],
+    };
+    setup.flow.report_red(reported).unwrap();
+    setup.flow.check_unfinished();
+    soon("the fixer started", || setup.fixes().len() == 1);
+    assert_eq!(setup.claim("ada", 1), Some(agent(FIXER)));
+    // Nothing waits on a thread for this fix to end.
+    setup.fixer.hold.store(false, Ordering::SeqCst);
+}
+
+#[checks(landfall_core::Flow::release_reds)]
+#[test]
+fn land_161_s11_the_fixer_takes_on_a_red_released_after_it_was_taken_over() {
+    let setup = setup(&[Some("dropped"), Some("good")]);
+    setup.at_work_on_adas_break();
+    setup.claim("ada", 1);
+    soon("the fixer stopped", || setup.looks() == 2);
+    setup.fixer.hold.store(false, Ordering::SeqCst);
+    let released = setup.flow.release_reds(&agent("ada")).unwrap();
+    assert_eq!(released[0].claimed, None);
+    setup.land("eve", "b.txt", "eve");
+    soon("the red was fixed", || setup.reds()[0].fixed.is_some());
+    assert_eq!(setup.fixes(), [vec![1], vec![1]]);
 }

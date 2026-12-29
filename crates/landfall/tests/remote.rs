@@ -549,9 +549,7 @@ fn between_looks(remote: &Remote, trace: &Path, refs: &str) -> f64 {
             .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .filter(|event| {
                 let argv = event["argv"].to_string();
-                event["event"] == "start"
-                    && argv.contains("\"ls-remote\"")
-                    && argv.contains(&refs)
+                event["event"] == "start" && argv.contains("\"ls-remote\"") && argv.contains(&refs)
             })
             .map(|event| event["time"].as_str().unwrap().parse().unwrap())
             .collect();
@@ -560,7 +558,9 @@ fn between_looks(remote: &Remote, trace: &Path, refs: &str) -> f64 {
     looked[2].duration_since(looked[1]).as_secs_f64()
 }
 
-#[unlabeled("landfall-server's serve and RemoteDoor::serve decide this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "landfall-server's serve and RemoteDoor::serve decide this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn land_157_s1_the_server_waits_the_time_its_owner_gave_between_two_looks() {
     let mut remote = Remote::new("sha1");
@@ -584,7 +584,9 @@ fn land_157_s1_the_server_waits_the_time_its_owner_gave_between_two_looks() {
     }
 }
 
-#[unlabeled("landfall-server's serve and RemoteDoor::serve decide this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "landfall-server's serve and RemoteDoor::serve decide this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn land_157_s2_a_server_given_no_time_waits_ten_seconds_between_two_looks() {
     let mut remote = Remote::new("sha1");
@@ -628,7 +630,14 @@ fn lands_and_answers_on_the_remote(format: &str) {
     git(&one, &["switch", "-q", "-"]);
     git(
         &one,
-        &["merge", "-q", "--no-ff", "side", "-m", "Merge branch 'side' into claude/landing"],
+        &[
+            "merge",
+            "-q",
+            "--no-ff",
+            "side",
+            "-m",
+            "Merge branch 'side' into claude/landing",
+        ],
     );
     let work = git(&one, &["rev-parse", "HEAD"]);
     let a_txt = format!("file:{}", git(&one, &["rev-parse", "HEAD:a.txt"]));
@@ -792,7 +801,9 @@ fn lands_and_answers_on_the_remote(format: &str) {
     assert_eq!(remote.at("main"), main);
 }
 
-#[unlabeled("RemoteDoor::round, with Flow::bring_in, decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "RemoteDoor::round, with Flow::bring_in, decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn a_hand_in_lands_and_is_answered_on_the_remote_sha1() {
     lands_and_answers_on_the_remote("sha1");
@@ -1009,7 +1020,9 @@ fn persons(person: &Path, file: &str, text: &str) -> String {
     git(person, &["rev-parse", "HEAD"])
 }
 
-#[unlabeled("Flow::tell_clash, with remote::Remote::make_way, decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "Flow::tell_clash, with remote::Remote::make_way, decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn hand_ins_that_clash_sha1() {
     hand_ins_that_clash("sha1");
@@ -1216,8 +1229,7 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
     let settings: serde_json::Value = serde_json::from_str(after("--settings")).unwrap();
     assert_eq!(settings["sandbox"]["enabled"], true, "{settings}");
     assert_eq!(
-        settings["sandbox"]["allowUnsandboxedCommands"],
-        false,
+        settings["sandbox"]["allowUnsandboxedCommands"], false,
         "{settings}"
     );
     assert!(
@@ -1278,13 +1290,17 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
     assert_eq!(starts, "claude/three\n");
 }
 
-#[unlabeled("AgentMerge::combine decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "AgentMerge::combine decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn a_text_clash_is_combined_by_one_merge_agent_sha1() {
     a_text_clash_is_combined_by_one_merge_agent("sha1");
 }
 
-#[unlabeled("AgentMerge::combine decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "AgentMerge::combine decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn a_text_clash_is_combined_by_one_merge_agent_sha256() {
     a_text_clash_is_combined_by_one_merge_agent("sha256");
@@ -1353,7 +1369,9 @@ fn a_merge_agent_that_fails_twice_needs_a_person(format: &str) {
     );
 }
 
-#[unlabeled("AgentMerge::run_merge decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "AgentMerge::run_merge decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn a_merge_agent_that_fails_twice_needs_a_person_sha1() {
     a_merge_agent_that_fails_twice_needs_a_person("sha1");
@@ -1636,7 +1654,9 @@ fn hand_ins_while_stopped(format: &str) {
     assert!(matches!(known, Known::Passed { .. }), "{known:?}");
 }
 
-#[unlabeled("RemoteDoor::round, with remote::Remote::catch_up, decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "RemoteDoor::round, with remote::Remote::catch_up, decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn hand_ins_while_stopped_are_answered_once_sha1() {
     hand_ins_while_stopped("sha1");
@@ -2248,9 +2268,7 @@ fn a_repository_is_set_up_once_and_every_run_starts_set_up(format: &str) {
 
     // LAND-99: a setup saved by an earlier Landfall may bring a database up, so after a restart a setup agent is asked again.
     remote.stop();
-    let saved = remote
-        .server
-        .join(".git/landfall/merge.setup.json");
+    let saved = remote.server.join(".git/landfall/merge.setup.json");
     let before = fs::read_to_string(&saved).unwrap();
     assert!(before.contains("with_nothing_running"), "{before}");
     fs::write(
@@ -2552,7 +2570,9 @@ fn a_merge_agent_or_a_run_starts_in_a_copy_already_built(format: &str) {
     assert_eq!(left, 0, "{rows:?}");
 }
 
-#[unlabeled("AgentMerge::ready_ahead decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "AgentMerge::ready_ahead decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn a_merge_agent_or_a_run_starts_in_a_copy_already_built_sha1() {
     a_merge_agent_or_a_run_starts_in_a_copy_already_built("sha1");
@@ -2653,10 +2673,7 @@ fn a_check_the_server_stopped_before_it_finished_is_run_again(format: &str) {
         let note = polled(&server_log, "the landing got its finished note", || {
             note_on(&github, landing)
         });
-        assert!(
-            note.starts_with("Checked by Landfall after "),
-            "{note}"
-        );
+        assert!(note.starts_with("Checked by Landfall after "), "{note}");
     }
 
     // A check the server stopped during twice is not started a third time, and its landing's note says it was not checked.
@@ -2727,11 +2744,7 @@ fn a_check_the_server_stopped_before_it_finished_is_run_again(format: &str) {
     );
     landed(remote.answer("claude/six", &hand_in(&six, "claude/six", vec![])));
     remote.stop();
-    let _ = fs::remove_file(
-        remote
-            .server
-            .join(".git/landfall/merge.setup.json"),
-    );
+    let _ = fs::remove_file(remote.server.join(".git/landfall/merge.setup.json"));
     fs::write(
         place.join("setup-answers"),
         "{\"setup\":\"sh ready.sh\",\"read\":[\"landfall.toml\"]}\n",
@@ -2870,11 +2883,7 @@ fn a_command_past_its_limit_is_asked_to_stop_and_cleans_up_first(format: &str) {
     let hold = format!("sleep 120 &\necho $! > '{}'\nwait\n", started.display());
     land(&remote, "claude/third", &[("ready.sh", &hold)]);
     remote.stop();
-    let _ = fs::remove_file(
-        remote
-            .server
-            .join(".git/landfall/merge.setup.json"),
-    );
+    let _ = fs::remove_file(remote.server.join(".git/landfall/merge.setup.json"));
     fs::write(
         remote.place.join("setup-answers"),
         "{\"setup\":\"sh ready.sh\",\"read\":[\"landfall.toml\"]}\n",
@@ -2976,7 +2985,9 @@ fn a_check_that_already_failed_can_be_read(format: &str) {
     remote.stop();
 }
 
-#[unlabeled("The runners' clear decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "The runners' clear decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn a_check_that_already_failed_can_be_read_sha1() {
     a_check_that_already_failed_can_be_read("sha1");
@@ -3267,10 +3278,18 @@ echo '{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"to
     ));
     fs::write(&gate, "").unwrap();
     land(&remote, "claude/later", &[("one.txt", "bad once more\n")]);
-    when(&remote, "the break was taken on", &|reds| {
+    let reds = when(&remote, "the break was taken on", &|reds| {
         reds.iter()
             .any(|red| red["fixed"].is_null() && red["claimed_by"] == by)
     });
+    // LAND-161: only the red it is on can be taken over, and not one it fixed before.
+    for red in &reds {
+        assert_eq!(
+            red["fixer_on"] == true,
+            red["fixed"].is_null() && red["claimed_by"] == by,
+            "{red}"
+        );
+    }
     polled(&server_log, "the agent started", || {
         (started() == 5).then_some(())
     });
@@ -3292,10 +3311,173 @@ echo '{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"to
     remote.stop();
 }
 
-#[unlabeled("Flow::fix_what_is_left, with AgentMerge::fix, decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "Flow::fix_what_is_left, with AgentMerge::fix, decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn what_nobody_took_on_is_fixed_by_one_supervising_agent_sha1() {
     what_nobody_took_on_is_fixed_by_one_supervising_agent("sha1");
+}
+
+fn land_161_s5_the_agent_whose_landing_broke_a_test_takes_it_over(format: &str) {
+    let mut remote = Remote::new(format);
+    let place = remote.place.clone();
+    let starts = place.join("fixes-started");
+    remote.with_tests(&[
+        (
+            "landfall.toml",
+            "[after_landing]\nlist = \"ls t-*.sh\"\nrun = 'for test in \"$@\"; do sh \"$test\" || exit 1; done'\nhelpers = 1\n",
+        ),
+        ("one.txt", "good\n"),
+        ("two.txt", "good\n"),
+        ("t-one.sh", "grep -q good one.txt\n"),
+        ("t-two.sh", "grep -q good two.txt\n"),
+    ]);
+    // The stand-in agent notes its process, commits a fix that works on its second start only, and then waits while the gate of that start is there.
+    let script = place.join("fix.sh");
+    fs::write(
+        &script,
+        format!(
+            "echo $$ >> '{starts}'\nat=$(wc -l < '{starts}' | tr -d ' ')\n\
+             if [ \"$at\" = 2 ]; then echo good > one.txt; git add -A && git commit -q -m 'Mend it' >&2; touch '{place}/committed'; fi\n\
+             while [ -e \"{place}/gate-$at\" ]; do sleep 0.1; done\n\
+             echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"fixed\":[],\"left\":[]}}}}'\n",
+            starts = starts.display(),
+            place = place.display()
+        ),
+    )
+    .unwrap();
+    remote.merge_agent(&format!("exec sh '{}'", script.display()));
+    let gate = |start: u32| place.join(format!("gate-{start}"));
+    fs::write(gate(1), "").unwrap();
+    fs::write(gate(2), "").unwrap();
+    fs::write(
+        place.join("setup-answers"),
+        "{\"setup\":\"true\",\"read\":[]}\n",
+    )
+    .unwrap();
+    remote.start();
+    let server_log = place.join("server.log");
+    let github = remote.github.clone();
+    let pids = || -> Vec<String> {
+        let started = fs::read_to_string(&starts).unwrap_or_default();
+        started.lines().map(str::to_string).collect()
+    };
+    let land = |remote: &Remote, name: &str, file: &str, text: &str| {
+        let folder = remote.agent(name);
+        change(&folder, file, text);
+        let commit = landed(remote.answer(name, &hand_in(&folder, name, vec![])));
+        polled(&server_log, "the landing got its note", || {
+            note_on(&github, &commit)
+        });
+    };
+    let open = |remote: &Remote, number: u64| {
+        reds_on(remote).iter().any(|red| {
+            red["red"] == number && red["fixed"].is_null() && red["claimed_by"].is_null()
+        })
+    };
+    let ran = |count: usize| {
+        polled(&server_log, "the agent started", || {
+            (pids().len() == count).then_some(())
+        });
+    };
+
+    land(&remote, "claude/first", "first.txt", "first\n");
+    // Ada's break is taken on, bob's comes meanwhile, and the next start is on both.
+    land(&remote, "claude/ada", "one.txt", "bad\n");
+    ran(1);
+    land(&remote, "claude/bob", "two.txt", "bad\n");
+    let broken = remote.at("refs/heads/main").unwrap();
+    fs::remove_file(gate(1)).unwrap();
+    polled(&server_log, "the second start committed", || {
+        place.join("committed").exists().then_some(())
+    });
+    // S2: bob's landing did not break red 1.
+    let claim = "{\"red\": 1}";
+    let told = remote.said("claude/bob", "landfall: claim", claim);
+    assert!(matches!(told, Told::Taken { .. }), "{told:?}");
+    // S1: ada's did, so ada holds it and the agent is stopped.
+    let told = remote.said("claude/ada", "landfall: claim", claim);
+    assert!(matches!(told, Told::Claimed { red: 1, .. }), "{told:?}");
+    // S5: the fixer starts again on red 2 alone, twice, since the start that was stopped is no try.
+    ran(4);
+    polled(&server_log, "red 2 was left", || {
+        open(&remote, 2).then_some(())
+    });
+    let stopped = Command::new("kill")
+        .args(["-0", &pids()[1]])
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(!stopped.success(), "the agent that was stopped still runs");
+    assert_eq!(remote.at("refs/heads/main").unwrap(), broken);
+    // S11: once ada lets go, the fixer has the one try at red 1 it had left.
+    let told = remote.said(
+        "claude/ada",
+        "landfall: release",
+        "{\"holder\": \"claude/ada\"}",
+    );
+    assert!(
+        matches!(&told, Told::Released { reds, .. } if *reds == [1]),
+        "{told:?}"
+    );
+    land(&remote, "claude/second", "second.txt", "second\n");
+    ran(5);
+    polled(&server_log, "red 1 was left", || {
+        open(&remote, 1).then_some(())
+    });
+    // Once bob's break is fixed, carol breaks that test again, and a person closes the red as false. When the test still fails, the red that opens is carol's to take over, and not bob's.
+    land(&remote, "claude/mends", "two.txt", "good\n");
+    land(&remote, "claude/carol", "two.txt", "bad again\n");
+    ran(7);
+    polled(&server_log, "red 3 was left", || {
+        open(&remote, 3).then_some(())
+    });
+    let broke = |remote: &Remote, number: usize| reds_on(remote)[number - 1]["broke_by"].clone();
+    assert_eq!(broke(&remote, 2), serde_json::json!(["claude/bob"]));
+    assert_eq!(broke(&remote, 3), serde_json::json!(["claude/carol"]));
+    let told = remote.said(
+        "claude/person",
+        "landfall: close",
+        "{\"red\": 3, \"why\": \"it was no failure\"}",
+    );
+    assert!(matches!(told, Told::Closed { .. }), "{told:?}");
+    land(&remote, "claude/third", "third.txt", "third\n");
+    polled(&server_log, "red 4 opened", || {
+        open(&remote, 4).then_some(())
+    });
+    assert_eq!(broke(&remote, 4), serde_json::json!(["claude/carol"]));
+    remote.stop();
+    let log = fs::read_to_string(&server_log).unwrap();
+    let on: Vec<&str> = log
+        .lines()
+        .filter_map(|line| line.split_once("A supervising agent started on "))
+        .filter_map(|(_, rest)| rest.strip_suffix(", which nobody had taken on."))
+        .collect();
+    assert_eq!(
+        on,
+        [
+            "red 1",
+            "reds 1, 2",
+            "red 2",
+            "red 2",
+            "red 1",
+            "red 3",
+            "red 3"
+        ]
+    );
+    assert!(
+        log.contains("The supervising agent on reds 1, 2 was stopped, and nothing it made lands: claude/ada took over red 1"),
+        "{log}"
+    );
+}
+
+#[unlabeled(
+    "Flow::claim_red, AgentMerge::fix and AgentMerge::let_off decide this in the server, and the test kills it, so Pluck cannot count it"
+)]
+#[test]
+fn land_161_s5_the_agent_whose_landing_broke_a_test_takes_it_over_sha1() {
+    land_161_s5_the_agent_whose_landing_broke_a_test_takes_it_over("sha1");
 }
 
 fn an_old_setup_is_taken_away(format: &str) {
@@ -3459,14 +3641,18 @@ fn an_old_setup_is_taken_away(format: &str) {
     ));
 }
 
-#[unlabeled("stay_up::retire_old_setup, stay_up::start and stay_up::stop decide this in landfall-server, a program, whose functions a test in tests/ cannot name")]
+#[unlabeled(
+    "stay_up::retire_old_setup, stay_up::start and stay_up::stop decide this in landfall-server, a program, whose functions a test in tests/ cannot name"
+)]
 #[test]
 fn an_old_setup_is_taken_away_sha1() {
     an_old_setup_is_taken_away("sha1");
 }
 
 /// What start says once, where it was typed, about how work lands and what tests it. LAND-150: work lands on the default branch, unless the owner chose it with --branch; nothing is tested after a landing, while landfall.toml names nothing to run after one. LAND-131: a repository that runs checks after a landing and leaves fixing off is told that Landfall can fix what breaks; one that sets helpers is told nothing. A start at login says none of it. Settings land through Landfall, as agents land them, so the owner's clone never fetches them.
-#[unlabeled("landfall-server's serve, about_settings and last_seen_settings, with landfall_merge::tests_nothing and fixes_nothing, decide this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "landfall-server's serve, about_settings and last_seen_settings, with landfall_merge::tests_nothing and fixes_nothing, decide this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn says_once_at_start_how_work_lands_and_what_tests_it() {
     let mut remote = Remote::new("sha1");
@@ -3656,7 +3842,9 @@ fn says_when_a_newer_landfall_is_out(format: &str) {
     landed(remote.answer("claude/offline", &hand_in(&two, "claude/offline", vec![])));
 }
 
-#[unlabeled("notice::newer decides this in landfall-server, a program, whose functions a test in tests/ cannot name")]
+#[unlabeled(
+    "notice::newer decides this in landfall-server, a program, whose functions a test in tests/ cannot name"
+)]
 #[test]
 fn says_when_a_newer_landfall_is_out_sha1() {
     says_when_a_newer_landfall_is_out("sha1");
@@ -3884,7 +4072,9 @@ fn says_once_why_the_remote_cannot_be_reached(format: &str) {
     assert_eq!(remote.checked(), ["claude/four"]);
 }
 
-#[unlabeled("Flow::published, with remote::Reach::failed, decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "Flow::published, with remote::Reach::failed, decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn says_once_why_the_remote_cannot_be_reached_sha1() {
     says_once_why_the_remote_cannot_be_reached("sha1");
@@ -4016,7 +4206,9 @@ fn the_background_server_signs_in_as_the_terminal_does(format: &str) {
     ));
 }
 
-#[unlabeled("stay_up::start decides this in landfall-server, a program, whose functions a test in tests/ cannot name")]
+#[unlabeled(
+    "stay_up::start decides this in landfall-server, a program, whose functions a test in tests/ cannot name"
+)]
 #[test]
 fn the_background_server_signs_in_as_the_terminal_does_sha1() {
     the_background_server_signs_in_as_the_terminal_does("sha1");
@@ -4533,13 +4725,17 @@ fn the_server_pushes_with_a_key_of_its_own(format: &str) {
     assert!(!said.contains("landfall-test-secret"), "{said}");
 }
 
-#[unlabeled("landfall-server's ssh_key refuses a bad key and its check_every a bad time, in a program whose functions a test in tests/ cannot name, and remote::Remote::push_all with Flow::published decides the rest in the server, which the test kills")]
+#[unlabeled(
+    "landfall-server's ssh_key refuses a bad key and its check_every a bad time, in a program whose functions a test in tests/ cannot name, and remote::Remote::push_all with Flow::published decides the rest in the server, which the test kills"
+)]
 #[test]
 fn the_server_pushes_with_a_key_of_its_own_sha1() {
     the_server_pushes_with_a_key_of_its_own("sha1");
 }
 
-#[unlabeled("landfall-server's lock, names and serve decide this in landfall-server, a program, whose functions a test in tests/ cannot name")]
+#[unlabeled(
+    "landfall-server's lock, names and serve decide this in landfall-server, a program, whose functions a test in tests/ cannot name"
+)]
 #[test]
 fn a_second_server_for_one_repository_is_refused_and_told_how_to_stop_the_first() {
     let mut remote = Remote::new("sha1");
@@ -4651,10 +4847,7 @@ fn a_second_server_for_one_repository_is_refused_and_told_how_to_stop_the_first(
     polled(&log, "served", serving);
     let pid = remote.serving.as_ref().unwrap().id();
     let said = String::from_utf8_lossy(&second(&worktree).stderr).into_owned();
-    assert!(
-        said.contains(&format!("kill {pid}")),
-        "{said}"
-    );
+    assert!(said.contains(&format!("kill {pid}")), "{said}");
     // A server in a terminal is no leftover setup, so the other clone's setup stays while it runs.
     fs::write(
         &plist,
@@ -4740,7 +4933,9 @@ fn a_second_server_for_one_repository_is_refused_and_told_how_to_stop_the_first(
     }
 }
 
-#[unlabeled("landfall-server's serve, with stay_up::clone_gone, decides this in landfall-server, a program, whose functions a test in tests/ cannot name")]
+#[unlabeled(
+    "landfall-server's serve, with stay_up::clone_gone, decides this in landfall-server, a program, whose functions a test in tests/ cannot name"
+)]
 #[test]
 fn a_background_server_whose_clone_is_gone_takes_its_setup_away_and_says_so_once() {
     use std::os::unix::fs::PermissionsExt;
@@ -4875,7 +5070,9 @@ fn answers_with(shown: &str, hand_in: &str, subject: &str) -> bool {
 }
 
 /// LAND-65 S1, S6, S7 and S8: watch shows a server with nothing to do as all zeros, from a worktree and from another clone of the same repository too, and says that a server that ended is not answering. None of it is in color where it is no terminal.
-#[unlabeled("watch::watch prints this in a program of its own, and the test kills the server that answers it, so Pluck cannot count it")]
+#[unlabeled(
+    "watch::watch prints this in a program of its own, and the test kills the server that answers it, so Pluck cannot count it"
+)]
 #[test]
 fn watch_finds_the_server_of_the_repository_and_says_when_none_answers() {
     let mut remote = Remote::new("sha1");

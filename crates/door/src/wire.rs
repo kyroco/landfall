@@ -200,6 +200,15 @@ pub struct RedTold {
     /// Why it was closed as false.
     #[serde(default)]
     pub closed_why: Option<String>,
+    /// The branches whose landings broke it, as far as they are known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub broke_by: Vec<String>,
+    /// Landfall's own fixer is on it and has no fix yet, so a branch in `broke_by` can take it over.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fixer_on: bool,
+    /// The helper's word to its own agent that it can take this red over now; the server never says it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_take_over: bool,
 }
 
 impl From<KeptRed> for RedTold {
@@ -219,6 +228,9 @@ impl From<KeptRed> for RedTold {
             fixed: kept.fixed.map(|commit| commit.0),
             closed_by: kept.closed.as_ref().map(|(by, _)| by.0.clone()),
             closed_why: kept.closed.map(|(_, why)| why),
+            broke_by: kept.red.broke.into_iter().map(|agent| agent.0).collect(),
+            fixer_on: false,
+            can_take_over: false,
         }
     }
 }
@@ -239,6 +251,7 @@ impl From<RedTold> for KeptRed {
                     .into_iter()
                     .map(landfall_core::CommitId)
                     .collect(),
+                broke: told.broke_by.into_iter().map(AgentName).collect(),
             },
             claimed: told.claimed_by.map(AgentName),
             fixed: told.fixed.map(landfall_core::CommitId),
@@ -320,6 +333,9 @@ pub enum Heard {
         red: u64,
         check: String,
         by: String,
+        /// As `RedTold::can_take_over`.
+        #[serde(default)]
+        can_take_over: bool,
     },
     /// A red told before is now fixed by the landing `commit`.
     RedFixed {

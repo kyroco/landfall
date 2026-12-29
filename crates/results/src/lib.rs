@@ -251,7 +251,8 @@ impl ResultStore for SqliteResults {
 
     fn take_away(&self) -> Result<(), Fault> {
         let mut db = self.db();
-        let empty = Connection::open_in_memory().map_err(|e| fault("let go of the results file", e))?;
+        let empty =
+            Connection::open_in_memory().map_err(|e| fault("let go of the results file", e))?;
         // Closing the file's own connection lets SQLite fold its write-ahead log in, so all of it can go.
         std::mem::replace(&mut *db, empty)
             .close()

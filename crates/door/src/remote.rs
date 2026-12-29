@@ -20,8 +20,8 @@ use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
 use landfall_core::{
-    AgentFiles, AgentName, Answer, CheckName, CheckRun, CommitId, Fault, Flow, Folder, FrontDoor,
-    GitWork, KeptRed, Red, Request, ResultStore,
+    AgentFiles, AgentName, Answer, CheckName, CheckRun, CommitId, FIXER, Fault, Flow, Folder,
+    FrontDoor, GitWork, KeptRed, Red, Request, ResultStore,
 };
 use serde::{Deserialize, Serialize};
 
@@ -896,17 +896,20 @@ impl Remote {
         let chained = held.filter(|held| {
             self.text(&["log", "-1", "--format=%P%x00%s", held])
                 .is_ok_and(|line| {
-                    line.split_once('\0').is_some_and(|(parents, subject)| {
-                        subject == TAKEN || parents.contains(' ')
-                    })
+                    line.split_once('\0')
+                        .is_some_and(|(parents, subject)| subject == TAKEN || parents.contains(' '))
                 })
         });
-        args.extend(chained.into_iter().flat_map(|held| ["-p".to_string(), held]));
+        args.extend(
+            chained
+                .into_iter()
+                .flat_map(|held| ["-p".to_string(), held]),
+        );
         args.extend(["-F".to_string(), "-".to_string()]);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let commit = String::from_utf8_lossy(&self.run(&args, Some(message.as_bytes()))?)
-        .trim()
-        .to_string();
+            .trim()
+            .to_string();
         // The branch hands in now, so an answer whose name clashes with it is of a gone branch, since git keeps no two such branches.
         for stale in self
             .refs(ANSWERS, "objectname")?
@@ -1553,7 +1556,18 @@ impl RemoteDoor {
     /// door's reds ref holds, so a listener sees each new red once.
     fn announce(&self, flow: &Flow) -> Result<(), Fault> {
         let remote = &self.remote;
-        let reds: Vec<RedTold> = flow.reds()?.into_iter().map(RedTold::from).collect();
+        let at_work = flow.fixer_at_work();
+        let reds: Vec<RedTold> = flow
+            .reds()?
+            .into_iter()
+            .map(|kept| RedTold {
+                // A red the fixer fixed keeps the fixer's claim.
+                fixer_on: at_work
+                    && kept.fixed.is_none()
+                    && kept.claimed.as_ref().is_some_and(|by| by.0 == FIXER),
+                ..RedTold::from(kept)
+            })
+            .collect();
         let held = remote
             .run(&["cat-file", "blob", &format!("{REDS}:{REDS_FILE}")], None)
             .ok();
@@ -1749,6 +1763,8 @@ impl RemoteDoor {
             check: CheckName(red.check),
             printed: red.printed,
             landings: red.landings.into_iter().map(CommitId).collect(),
+            // A report says where a check fails, and not whose landing broke it.
+            broke: vec![],
         })?;
         say(&format!(
             "{branch} reported check {check} red on the shared branch, as red {}.",

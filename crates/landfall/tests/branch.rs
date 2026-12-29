@@ -913,14 +913,18 @@ fn hand_in_and_hear_back(format: &str) {
     );
 }
 
-#[unlabeled("OnBranch::done, with OnBranch::check, and for LAND-143 Remote::changed, decide this in the helper, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "OnBranch::done, with OnBranch::check, and for LAND-143 Remote::changed, decide this in the helper, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 #[cfg(target_os = "linux")]
 fn an_agent_hands_in_and_hears_back_through_its_branch_sha1() {
     hand_in_and_hear_back("sha1");
 }
 
-#[unlabeled("OnBranch::done, with OnBranch::check, and for LAND-143 Remote::changed, decide this in the helper, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "OnBranch::done, with OnBranch::check, and for LAND-143 Remote::changed, decide this in the helper, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 #[cfg(target_os = "linux")]
 fn an_agent_hands_in_and_hears_back_through_its_branch_sha256() {
@@ -944,7 +948,10 @@ fn open_work_after_a_helper_restart(format: &str) {
     commit(&folder, "b.txt", "from a\n");
     let work = git(&folder, &["rev-parse", "HEAD"]);
     // LAND-137: a folder an older helper gave has another origin, and a new helper taking it up points it at the remote.
-    git(&folder, &["remote", "set-url", "origin", "an-older-helper-s-copy"]);
+    git(
+        &folder,
+        &["remote", "set-url", "origin", "an-older-helper-s-copy"],
+    );
     // LAND-145: a check run before the stop is not handed in, so the new helper runs it again and hands it in.
     assert!(a.ask("check").text.contains("passed good (ran)\n"));
     remote.stop_helper(&a);
@@ -1014,7 +1021,8 @@ fn open_work_after_a_helper_restart(format: &str) {
     let said = a.ask("state");
     assert!(
         // Its history meets the shared branch at its own landed commit.
-        said.text.contains(&format!("Your work started from commit {work}")),
+        said.text
+            .contains(&format!("Your work started from commit {work}")),
         "{}",
         said.text
     );
@@ -1038,7 +1046,11 @@ fn open_work_after_a_helper_restart(format: &str) {
     cut(&note);
     remote.start_helper(&a);
     let said = a.ask("start");
-    assert!(said.text.contains("It holds the newest shared branch."), "{}", said.text);
+    assert!(
+        said.text.contains("It holds the newest shared branch."),
+        "{}",
+        said.text
+    );
     // LAND-136: with the note cut, a folder whose history shares nothing with the shared branch is still given back with its commits.
     let folder = a.start();
     git(&folder, &["checkout", "-q", "--orphan", "alone"]);
@@ -1079,7 +1091,9 @@ fn open_work_after_a_helper_restart(format: &str) {
     assert_eq!(git(&remote.origin, &["show", "main:c.txt"]), "from b");
 }
 
-#[unlabeled("OnBranch::take_up, with OnBranch::not_handed_in, OnBranch::found and the Linux folders' mounted_at, decides this in the helper, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "OnBranch::take_up, with OnBranch::not_handed_in, OnBranch::found and the Linux folders' mounted_at, decides this in the helper, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 #[cfg(target_os = "linux")]
 fn open_work_is_kept_after_a_helper_restart_sha1() {
@@ -1220,13 +1234,17 @@ fn ten_agents_at_once(format: &str) {
     }
 }
 
-#[unlabeled("RemoteDoor::round, with Flow::bring_in, decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "RemoteDoor::round, with Flow::bring_in, decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn ten_agents_hand_in_at_once_sha1() {
     ten_agents_at_once("sha1");
 }
 
-#[unlabeled("RemoteDoor::round, with Flow::bring_in, decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "RemoteDoor::round, with Flow::bring_in, decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn ten_agents_hand_in_at_once_sha256() {
     ten_agents_at_once("sha256");
@@ -1272,7 +1290,9 @@ fn big_hand_in_and_answer(format: &str) {
     }
 }
 
-#[unlabeled("branch::Remote::commit_on decides this in the helper and remote::Remote::write_answer in the server, and the test kills both, so Pluck cannot count them")]
+#[unlabeled(
+    "branch::Remote::commit_on decides this in the helper and remote::Remote::write_answer in the server, and the test kills both, so Pluck cannot count them"
+)]
 #[test]
 #[cfg(target_os = "linux")]
 fn a_big_hand_in_and_its_answer_go_through_sha1() {
@@ -1360,7 +1380,9 @@ fn land62_s1_a_reported_red_is_announced_to_every_listener(format: &str) {
     assert_eq!(kept_reds(&remote), kept);
 }
 
-#[unlabeled("Flow::report_red decides this in the server, and flags::checked which word names the check in the landfall program; the test runs both as programs and kills the server, so Pluck cannot count them")]
+#[unlabeled(
+    "Flow::report_red decides this in the server, and flags::checked which word names the check in the landfall program; the test runs both as programs and kills the server, so Pluck cannot count them"
+)]
 #[test]
 fn land62_s1_a_reported_red_is_announced_to_every_listener_sha1() {
     land62_s1_a_reported_red_is_announced_to_every_listener("sha1");
@@ -1507,7 +1529,9 @@ fn land62_s2_an_unclaimed_red_shows_open_with_how_long(format: &str) {
     );
 }
 
-#[unlabeled("Flow::report_red keeps when the red opened, in the server, and OnBranch::state reads it in the helper, and the test kills both, so Pluck cannot count them")]
+#[unlabeled(
+    "Flow::report_red keeps when the red opened, in the server, and OnBranch::state reads it in the helper, and the test kills both, so Pluck cannot count them"
+)]
 #[test]
 fn land62_s2_an_unclaimed_red_shows_open_with_how_long_sha1() {
     land62_s2_an_unclaimed_red_shows_open_with_how_long("sha1");
@@ -1626,10 +1650,88 @@ fn land63_s1_the_first_claim_on_a_red_wins(format: &str) {
     assert!(loser_heard.text.contains(winner), "{}", loser_heard.text);
 }
 
-#[unlabeled("Flow::claim_red, through SqliteNews::claim_red, decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "Flow::claim_red, through SqliteNews::claim_red, decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn land63_s1_the_first_claim_on_a_red_wins_sha1() {
     land63_s1_the_first_claim_on_a_red_wins("sha1");
+}
+
+// LAND-161 S3: the agent whose landing broke a test hears from wait and state that it can take the red over from Landfall's fixing agent, and no other agent hears that.
+fn land_161_s3_the_agent_that_broke_it_is_told_it_can_take_it_over(format: &str) {
+    let mut remote = Remote::with_checks(
+        format,
+        "[after_landing]\nhelpers = 1\n[after_landing.checks]\nlooks = \"! grep -q bad a.txt\"\n",
+    );
+    // The fixing agent works until it is stopped; the setup agent, which has no such answer to give, fails.
+    remote.merge_agent("case \"$*\" in *'\"fixed\"'*) exec sleep 600 ;; esac");
+    remote.serve();
+    let ada = remote.agent("claude/ada", 60);
+    let bo = remote.agent("claude/bo", 60);
+    let land = |agent: &Agent, file: &str, text: &str| {
+        commit(&agent.start(), file, text);
+        let done = agent.ask("done");
+        assert_eq!(done.code, 0, "{}", done.text);
+        // The runners blame a landing only from their second run on, so each landing waits for its own.
+        let landing = git(&remote.origin, &["rev-parse", "main"]);
+        let cleared = format!("on {landing} in ");
+        let started = Instant::now();
+        while !fs::read_to_string(remote.place.join("server.log"))
+            .unwrap()
+            .contains(&cleared)
+        {
+            assert!(started.elapsed().as_secs() < 60, "no run on {landing}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    land(&bo, "b.txt", "bo\n");
+    land(&ada, "a.txt", "bad\n");
+    let words = "Your landing broke it. Landfall's fixing agent has started on it; landfall claim 1 takes it over.";
+    let hears = |agent: &Agent, what: &str| {
+        // After a landing each wait answers at once, so it is asked until the server has told of the red.
+        let (mut heard, started) = (String::new(), Instant::now());
+        while !news_of_red(&heard, 1).contains(what) {
+            assert!(started.elapsed().as_secs() < 30, "no {what:?} in {heard}");
+            heard.push_str(&agent.ask("wait").text);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        heard
+    };
+    hears(&ada, words);
+    let heard = hears(&bo, "Landfall's supervising agent");
+    assert!(!heard.contains(words), "{heard}");
+    let state = ada.ask("state");
+    assert!(has_line(&state.text, words), "{}", state.text);
+    let state = bo.ask("state");
+    assert!(
+        line_starting(&state.text, "Red 1: check looks").contains("supervising agent"),
+        "{}",
+        state.text
+    );
+    assert!(!state.text.contains(words), "{}", state.text);
+
+    // Ada does as it was told, and is told nothing of the sort once it holds the red.
+    let claimed = ada.ask_with("claim", "1");
+    assert!(
+        has_line(
+            &claimed.text,
+            "Claimed: red 1 (check looks) is yours to fix"
+        ),
+        "{}",
+        claimed.text
+    );
+    hears(&bo, "is claimed by claude/ada");
+    let state = ada.ask("state");
+    assert!(!state.text.contains(words), "{}", state.text);
+}
+
+#[unlabeled(
+    "OnBranch::open_reds and OnBranch::untold_reds decide this in the helper, and the test kills it, so Pluck cannot count it"
+)]
+#[test]
+fn land_161_s3_the_agent_that_broke_it_is_told_it_can_take_it_over_sha1() {
+    land_161_s3_the_agent_that_broke_it_is_told_it_can_take_it_over("sha1");
 }
 
 // LAND-63 S2: a red whose claimed fix lands shows as fixed with the fix's landing commit, to every listener.
@@ -1692,7 +1794,9 @@ fn land63_s2_a_landed_fix_shows_the_red_fixed(format: &str) {
     assert_eq!(reds[0]["claimed_by"], "claude/ada", "{kept}");
 }
 
-#[unlabeled("Flow::published, through SqliteNews::fix_reds, decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "Flow::published, through SqliteNews::fix_reds, decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn land63_s2_a_landed_fix_shows_the_red_fixed_sha1() {
     land63_s2_a_landed_fix_shows_the_red_fixed("sha1");
@@ -1738,7 +1842,9 @@ fn land63_s3_a_late_listener_is_told_every_open_red_and_who_has_it(format: &str)
     assert!(!second.contains("claude/ada"), "{}", told.text);
 }
 
-#[unlabeled("OnBranch::untold_reds decides this in the helper, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "OnBranch::untold_reds decides this in the helper, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn land63_s3_a_late_listener_is_told_every_open_red_and_who_has_it_sha1() {
     land63_s3_a_late_listener_is_told_every_open_red_and_who_has_it("sha1");
@@ -1788,7 +1894,11 @@ fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed(format: &str) {
     }
     assert_eq!(git(&remote.origin, &["rev-parse", "claude/bo-kept"]), draft);
     let gone = ["rev-parse", "-q", "--verify", "refs/heads/claude/bo"];
-    let looked = Command::new("git").arg("-C").arg(&remote.origin).args(gone).status();
+    let looked = Command::new("git")
+        .arg("-C")
+        .arg(&remote.origin)
+        .args(gone)
+        .status();
     assert_eq!(looked.unwrap().code(), Some(1));
     // Then the first way, with the branch it kept them on: it brings them into its folder and hands them in.
     git(&bo_folder, &["fetch", "-q", "origin", "claude/bo-kept"]);
@@ -1815,7 +1925,9 @@ fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed(format: &str) {
     assert_eq!(git(&remote.origin, &["rev-parse", "main"]), bo_landing);
 }
 
-#[unlabeled("Flow::claim_red answers a claim on a fixed red in the server, and branch::Remote::kept_on refuses unknown commits in the helper, whose main gives the folder the remote as its origin, and the test kills both, so Pluck cannot count them")]
+#[unlabeled(
+    "Flow::claim_red answers a claim on a fixed red in the server, and branch::Remote::kept_on refuses unknown commits in the helper, whose main gives the folder the remote as its origin, and the test kills both, so Pluck cannot count them"
+)]
 #[test]
 fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed_sha1() {
     land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed("sha1");
@@ -1894,7 +2006,9 @@ fn land90_a_red_closed_as_false_is_open_no_more(format: &str) {
     assert!(kept[1]["closed_by"].is_null(), "{kept}");
 }
 
-#[unlabeled("Flow::close_red decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "Flow::close_red decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn land90_a_red_closed_as_false_is_open_no_more_sha1() {
     land90_a_red_closed_as_false_is_open_no_more("sha1");
@@ -1954,7 +2068,9 @@ fn land63_s5_a_released_claim_is_open_again_and_the_next_claim_wins(format: &str
     assert_eq!(reds[0]["claimed_by"], "claude/bo", "{kept}");
 }
 
-#[unlabeled("Flow::release_reds decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "Flow::release_reds decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn land63_s5_a_released_claim_is_open_again_and_the_next_claim_wins_sha1() {
     land63_s5_a_released_claim_is_open_again_and_the_next_claim_wins("sha1");
@@ -2020,7 +2136,9 @@ fn land63_s6_a_release_leaves_the_claim_with_the_handed_in_fix(format: &str) {
     assert_eq!(reds[0]["fixed"], landing, "{kept}");
 }
 
-#[unlabeled("RemoteDoor::release_said decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "RemoteDoor::release_said decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn land63_s6_a_release_leaves_the_claim_with_the_handed_in_fix_sha1() {
     land63_s6_a_release_leaves_the_claim_with_the_handed_in_fix("sha1");
@@ -2236,7 +2354,9 @@ fn land105_taken_work_that_fails_is_told_and_kept(format: &str) {
     );
 }
 
-#[unlabeled("AgentMerge::run_merge decides this in the server, and OnBranch::settle_taken tells it in the helper, and the test kills both, so Pluck cannot count them")]
+#[unlabeled(
+    "AgentMerge::run_merge decides this in the server, and OnBranch::settle_taken tells it in the helper, and the test kills both, so Pluck cannot count them"
+)]
 #[test]
 fn land105_taken_work_that_fails_is_told_and_kept_sha1() {
     land105_taken_work_that_fails_is_told_and_kept("sha1");
@@ -2269,13 +2389,17 @@ fn land105_a_new_server_lands_taken_work_below_later_work(format: &str) {
     );
 }
 
-#[unlabeled("RemoteDoor::take_up_taken decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "RemoteDoor::take_up_taken decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn land105_a_new_server_lands_taken_work_below_later_work_sha1() {
     land105_a_new_server_lands_taken_work_below_later_work("sha1");
 }
 
-#[unlabeled("RemoteDoor::land, with AgentMerge::combine, decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "RemoteDoor::land, with AgentMerge::combine, decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn land61_s1_a_clashing_agent_is_told_taken_and_state_says_landed_sha1() {
     land61_s1_a_clashing_agent_is_told_taken_and_state_says_landed("sha1");
@@ -2294,7 +2418,11 @@ fn land66_s4_a_mac_agent_runs_no_check(format: &str) {
     // LAND-141: the helper never reads the checks here, so start says nothing false about them.
     let started = agent.ask("start");
     assert_eq!(started.code, 0, "{}", started.text);
-    assert!(!started.text.contains("lists no checks"), "{}", started.text);
+    assert!(
+        !started.text.contains("lists no checks"),
+        "{}",
+        started.text
+    );
     let folder = agent.start();
     // LAND-72: the folder's origin is the repository's own remote, so the repository's scripts can fetch any branch from it.
     git(&remote.origin, &["branch", "elsewhere", "HEAD"]);

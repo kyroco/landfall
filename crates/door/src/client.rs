@@ -304,8 +304,19 @@ fn render_reds(reds: &[RedTold], now: u64) -> String {
             ),
         };
         out.push_str(&line);
+        out.push_str(&take_over(red.red, red.can_take_over));
     }
     out
+}
+
+/// The words that tell an agent it can take red `red` over from Landfall's own fixer, when it `can`.
+fn take_over(red: u64, can: bool) -> String {
+    if !can {
+        return String::new();
+    }
+    format!(
+        "Your landing broke it. Landfall's fixing agent has started on it; landfall claim {red} takes it over.\n"
+    )
 }
 
 /// How long a red has been open: whole seconds under two minutes, else whole minutes.
@@ -357,7 +368,10 @@ fn render_news(heard: &Heard) -> String {
         Heard::Landed { commit } => format!("News: your work landed as commit {commit}.\n"),
         Heard::Red(red) => {
             let holder = match &red.claimed_by {
-                Some(by) => format!("{by} has claimed it.\n"),
+                Some(by) => format!(
+                    "{by} has claimed it.\n{}",
+                    take_over(red.red, red.can_take_over)
+                ),
                 None => format!(
                     "Nobody has claimed it; landfall claim {} takes it. Your own harness decides who fixes it, unless Landfall fixes breaks in this repository.\n",
                     red.red
@@ -371,9 +385,15 @@ fn render_news(heard: &Heard) -> String {
                 indent(&red.printed)
             )
         }
-        Heard::RedClaimed { red, check, by } => {
-            format!("News: red {red} (check {check}) is claimed by {by}.\n")
-        }
+        Heard::RedClaimed {
+            red,
+            check,
+            by,
+            can_take_over,
+        } => format!(
+            "News: red {red} (check {check}) is claimed by {by}.\n{}",
+            take_over(*red, *can_take_over)
+        ),
         Heard::RedFixed { red, check, commit } => {
             format!("News: red {red} (check {check}) is fixed by landing {commit}.\n")
         }

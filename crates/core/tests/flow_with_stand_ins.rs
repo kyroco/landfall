@@ -32,6 +32,7 @@ impl LandingCheck for OneRed {
                 check: CheckName("sh test.sh".to_string()),
                 printed: "broke".to_string(),
                 landings: vec![onto.clone(), landed.clone()],
+                broke: vec![],
             })?;
             *self.opened.lock().unwrap() = Some(kept.number);
             return Ok(());

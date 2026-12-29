@@ -157,7 +157,9 @@ pub(crate) fn write_taken(at: &Path, taken: &[(CommitId, CommitId)]) {
 
 /// Where a note at `at` is written before it is moved into place. Its name starts as no agent's note does, so it is never another agent's note.
 pub(crate) fn beside(at: &Path) -> PathBuf {
-    let name = at.file_name().map_or_else(Default::default, |name| name.to_string_lossy().into_owned());
+    let name = at
+        .file_name()
+        .map_or_else(Default::default, |name| name.to_string_lossy().into_owned());
     at.with_file_name(format!(".writing{name}"))
 }
 

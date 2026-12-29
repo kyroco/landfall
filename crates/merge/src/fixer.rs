@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use landfall_core::{CommitId, Fault, Fixer, JobKind, KeptRed, Shown};
+use landfall_core::{AgentName, CommitId, Fault, Fixer, JobKind, KeptRed, Shown};
 use serde_json::Value;
 
 use super::allowed::{self, Agent, Commands};
@@ -57,13 +57,14 @@ impl AgentMerge {
         self.wanted_or_why(onto).ok()?
     }
 
-    /// Runs the supervising agent on `reds` in a folder of its own, and hands back the commit it made, if any.
+    /// Runs the supervising agent on `reds` in a folder of its own, until `unwanted` says one of them was taken over, and hands back the commit it made, if any.
     fn supervise(
         &self,
         reds: &[KeptRed],
         onto: &CommitId,
         after: &AfterLanding,
         helpers: usize,
+        unwanted: &dyn Fn() -> bool,
     ) -> Result<Option<CommitId>, Attempt> {
         let shown = Shown::new(&self.board, JobKind::Fixing, &named(reds), &[]);
         shown.now("making its folder ready");
@@ -79,7 +80,7 @@ impl AgentMerge {
         }
         let line = self.setup_line(onto);
         let folder = self.folder_at("fix", onto, &line)?;
-        let made = self.fix_in(&folder, reds, onto, after, helpers, &line, shown);
+        let made = self.fix_in(&folder, reds, onto, after, helpers, &line, shown, unwanted);
         let _ = std::fs::remove_file(folder.with_extension("taken"));
         // The folder is never kept for another run: what the agent's commands left in it that git ignores would be run later outside the sandbox (ADR-0071).
         self.hand_back(&folder, &line, false);
@@ -96,6 +97,7 @@ impl AgentMerge {
         helpers: usize,
         line: &str,
         shown: Shown,
+        unwanted: &dyn Fn() -> bool,
     ) -> Result<Option<CommitId>, Attempt> {
         let env = match setup::run_setup(folder, line, &self.store, self.limit, self.say) {
             // When the break is that no folder can be made ready, the agent starts in one that is not.
@@ -106,6 +108,9 @@ impl AgentMerge {
             }
             ran => ran?,
         };
+        if unwanted() {
+            return Ok(None);
+        }
         let taken = folder.with_extension("taken");
         std::fs::write(&taken, "")
             .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))?;
@@ -136,9 +141,14 @@ impl AgentMerge {
             env.as_ref(),
             &self.store,
             self.limit,
+            unwanted,
             move |line| steps::show(line, &place, &shown, &mut seen),
         );
         drop(commands);
+        // The core drops what it made once a red was taken over, and says so to `let_off`.
+        if unwanted() {
+            return Ok(None);
+        }
         // What it committed before it failed or ran out of time is as good as the rest, since the runners judge it.
         let made = self.committed(folder, onto)?;
         let ending = match &ran {
@@ -269,7 +279,12 @@ impl Fixer for AgentMerge {
             .collect()
     }
 
-    fn fix(&self, reds: &[KeptRed], onto: &CommitId) -> Result<Option<CommitId>, Fault> {
+    fn fix(
+        &self,
+        reds: &[KeptRed],
+        onto: &CommitId,
+        taken: &dyn Fn() -> Vec<(u64, AgentName)>,
+    ) -> Result<Option<CommitId>, Fault> {
         let Some(after) = self.wanted_at(onto) else {
             return Ok(None);
         };
@@ -282,7 +297,8 @@ impl Fixer for AgentMerge {
             "A supervising agent started on {}, which nobody had taken on.",
             named(reds)
         ));
-        self.supervise(reds, onto, &after, after.helpers.unwrap_or(0))
+        let unwanted = || !taken().is_empty();
+        self.supervise(reds, onto, &after, after.helpers.unwrap_or(0), &unwanted)
             .map_err(|attempt| {
                 let why = match attempt {
                     Attempt::Failed(reason) => reason,
@@ -294,6 +310,24 @@ impl Fixer for AgentMerge {
                 ));
                 Fault(why)
             })
+    }
+
+    fn let_off(&self, reds: &[KeptRed], taken: &[(u64, AgentName)]) {
+        let mut tried = lock(&self.tried);
+        for kept in reds {
+            if let Some(times) = tried.get_mut(&kept.red.check.0) {
+                *times = times.saturating_sub(1);
+            }
+        }
+        let who: Vec<String> = taken
+            .iter()
+            .map(|(number, agent)| format!("{} took over red {number}", agent.0))
+            .collect();
+        (self.say)(&format!(
+            "The supervising agent on {} was stopped, and nothing it made lands: {}, which its own landing broke. That start counts as no try.",
+            named(reds),
+            who.join(", and ")
+        ));
     }
 }
 

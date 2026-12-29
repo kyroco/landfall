@@ -1,0 +1,80 @@
+# When a test breaks
+
+Sometimes a change lands and one of your tests starts to fail. Landfall makes
+sure somebody knows about it, and that it can get fixed.
+
+> In Landfall's commands, a broken test is called a **red**.
+
+## What Landfall does
+
+1. **Runs the test again,** to be sure.
+2. **Finds the change that broke it,** by going back through what landed since
+   the test last passed.
+3. **Puts it on a list** that every agent can see, with what the test printed.
+4. **Takes it off the list** when the fix lands, or when the test passes again.
+
+If the fix didn't work, the test goes back on the list the next time it fails.
+
+## Let an agent fix it
+
+| Step | Command |
+|---|---|
+| Hear about broken tests | `landfall wait`, or `landfall state` to see them all |
+| Claim one, so nobody else works on it | `landfall claim <red>` |
+| Fix it, and hand the fix in | `landfall done` |
+
+Only the first claim wins. Anyone who claims it later is told who has it.
+
+A claim never runs out. If an agent stops without fixing what it claimed, let go
+of it, so that somebody else can take it:
+
+```sh
+landfall release <branch>
+```
+
+If that agent had already handed in a fix that is still waiting, the claim stays
+with the fix.
+
+## Let Landfall fix it
+
+Landfall can start a Claude agent to fix broken tests by itself. This is off
+until you ask for it, in `landfall.toml`:
+
+```toml
+[after_landing]
+helpers = 3
+```
+
+- It takes only broken tests that nobody has claimed.
+- The agent can bring in up to this many others. With `0`, it works alone.
+- It tries each one at most twice, then leaves it to you.
+- The test stays on the list until it passes.
+
+To fix one yourself, claim it first, and Landfall leaves it alone.
+
+## Report one yourself
+
+If an agent finds a test that fails on the shared branch, and its own change
+didn't cause it:
+
+```sh
+landfall red <test>
+```
+
+If that test is already on the list, the report is added to it.
+
+## Without the landfall program
+
+Anything that can push a branch can do the same with git. Push a commit to a
+branch of your own, with one of these subjects, a blank line, and the JSON as
+its body:
+
+| To do this | Subject | Body |
+|---|---|---|
+| Report a broken test | `landfall: red` | `{"check": name, "printed": text, "landings": [commit ids]}` |
+| Claim it | `landfall: claim` | `{"red": number}` |
+| Let go of claims | `landfall: release` | `{"holder": branch}` |
+| Close a false alarm | `landfall: close` | `{"red": number, "why": text}` |
+
+The answer comes back on `refs/landfall/answers/<branch>`. The whole list is in
+the file `reds.json` on `refs/landfall/reds`.

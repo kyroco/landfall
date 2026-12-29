@@ -1,0 +1,14 @@
+/* Links: a light blue on the dark themes, a strong blue on the light ones, always bold. */
+.navy, .coal, .ayu { --links: #8cc8ff; --sidebar-active: #8cc8ff; }
+.light, .rust, html:not(.js) { --links: #0b57d0; }
+.content a:link, .content a:visited { color: var(--links); font-weight: 700; }
+.content a.header:link, .content a.header:visited { color: inherit; font-weight: inherit; }
+.sidebar .chapter li a.active { font-weight: 700; }
+/* Room to breathe, and tables that use the full width. */
+.content h2 { margin-top: 2.6em; padding-top: .9em; border-top: 1px solid var(--table-border-color); }
+.content p, .content li { line-height: 1.65; }
+.content li { margin: .45em 0; }
+.content .table-wrapper { margin: 1.2em 0; overflow-x: auto; }
+.content table { width: 100%; margin: 0; }
+.content table td, .content table th { padding: 10px 14px; text-align: left; vertical-align: top; line-height: 1.5; }
+.content table td:first-child code { white-space: nowrap; }

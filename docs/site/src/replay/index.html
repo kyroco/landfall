@@ -29,6 +29,7 @@ footer{margin-top:22px;color:var(--sub);font-size:15px;max-width:800px}footer a{
 @media (max-width:900px){.stage{grid-template-columns:1fr}.col{min-height:0}.say{flex-direction:column;align-items:flex-start;gap:8px;min-height:140px}.jump{width:100%;margin:4px 0 0}}
 @media (max-width:600px){.two{grid-template-columns:1fr;height:auto}.two section{max-height:180px}h1{font-size:26px}}
 @media (prefers-reduced-motion:reduce){.bar i{animation:none;width:100%}}
+.framed h1,.framed p.lead{display:none}.framed main{padding:18px}
 </style></head><body><main>
 <h1>Watch Landfall work</h1>
 <p class="lead">This is a real afternoon and evening, December 28, 2026, from 12:03 to 20:56. AI agents were changing Landfall itself, and Landfall landed their work. Every change, clash and broken test below happened, at the time shown. Times are US Eastern, and quiet stretches are skipped.</p>
@@ -87,4 +88,4 @@ document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{speed=+b.dataset
 document.querySelectorAll('[data-j]').forEach(b=>b.onclick=()=>{let i=E.findIndex((e,j)=>e.k==b.dataset.j&&j+1>n);if(i<0)i=E.findIndex(e=>e.k==b.dataset.j);n=Math.max(0,i-1);playing=true;draw();clearTimeout(timer);timer=setTimeout(go,1200)});
 $('main').onclick=e=>{const b=e.target.closest('.l');if(b){open=open==b.dataset.h?null:b.dataset.h;draw()}};
 draw();
-</script></body></html>
+</script><script>if(window.parent!==window){document.documentElement.classList.add('framed');const tell=()=>parent.postMessage({replayHeight:Math.ceil(document.querySelector('main').getBoundingClientRect().height)},'*');new ResizeObserver(tell).observe(document.querySelector('main'));tell()}</script></body></html>

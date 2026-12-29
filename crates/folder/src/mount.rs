@@ -468,7 +468,13 @@ impl Fs {
             let mut notes = lock(&self.notes);
             let Notes { active, early, .. } = &mut *notes;
             if let Some(run) = active.get_mut(&session).or(early.get_mut(&session)) {
-                for path in paths.iter().filter_map(|path| path.to_str()) {
+                // A folder here only holds a changed name, and its listing still shows what came from outside.
+                let replaced = paths.iter().filter(|path| {
+                    !paths
+                        .iter()
+                        .any(|other| other.parent() == Some(path.as_path()))
+                });
+                for path in replaced.filter_map(|path| path.to_str()) {
                     run.reads.own_change(path);
                 }
             }

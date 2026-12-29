@@ -951,7 +951,13 @@ impl OnBranch {
         };
         let store = match &work.results {
             Some((_, store)) => store.clone(),
-            None => self.open_results().map_err(could_not)?,
+            None => {
+                // A store an earlier helper left holds runs it never handed in, so this helper starts a fresh one.
+                self.open_results()
+                    .and_then(|left| left.take_away().map_err(|f| f.0))
+                    .map_err(could_not)?;
+                self.open_results().map_err(could_not)?
+            }
         };
         let id = match fetched {
             // What the remote keeps is taken in beside this helper's own runs, which stay.

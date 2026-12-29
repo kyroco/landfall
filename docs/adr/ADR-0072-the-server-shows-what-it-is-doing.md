@@ -44,11 +44,13 @@ the agent ended.
 2. The board holds names, steps and times: branches, paths, the names of tests
    and the numbers of reds. It never holds what a file says, what a test
    printed or what an agent wrote.
+   A run that could not start is shown without its reason when that reason
+   quotes the setup agent's line, which is in the server's log.
 3. The server keeps the board in memory, with the last 5000 things done. It
    starts empty after a restart.
 4. The server answers the whole board as JSON on a Unix socket in
-   `~/.landfall/servers`, named by the repository's address, which only the
-   owner can open. `landfall-server watch` finds it by the address of the
+   `~/.landfall/servers`, a folder only the owner can open, named by the
+   repository's address. `landfall-server watch` finds it by the address of the
    clone's remote, so any clone or worktree on the machine works. The JSON is
    between two programs of one release and is no promise to anybody else.
 5. `watch` asks once a second and draws with the terminal's own color codes. It

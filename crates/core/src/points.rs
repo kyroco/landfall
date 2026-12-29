@@ -455,7 +455,7 @@ pub enum Event {
         unanswered: usize,
         took: Duration,
     },
-    /// The tests could not be run for this many landings, and why.
+    /// The tests could not be run for this many landings, and why, in words that quote no file and no agent.
     NotTested { landings: usize, why: String },
     /// A red opened, found on the landing `on`.
     Broke {
@@ -487,6 +487,8 @@ pub trait Board: Send + Sync {
     fn ended(&self, id: u64);
     /// Adds `event` to what was done.
     fn happened(&self, event: Event);
+    /// Notes how many tests failed when they last ran, whether or not a red is open for them.
+    fn failing(&self, tests: usize);
     /// Notes that the front door has just looked for new work, and reached where it comes from.
     fn looked(&self);
 }

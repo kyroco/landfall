@@ -275,6 +275,7 @@ impl AgentMerge {
 
     /// The same part, whose agents and runners say on `board` what they are doing.
     pub fn with_board(mut self, board: Arc<dyn Board>) -> Self {
+        board.failing(runners::failing(&self.store).len());
         self.board = board;
         self
     }
@@ -996,8 +997,14 @@ impl LandingCheck for AgentMerge {
             for landing in &landings {
                 self.not_checked(&landing.agent, &landing.landed, &why);
             }
-            // A repository that names no tests is not told so again after each landing.
-            if self.wanted_at(&newest.landed).is_some() {
+            // The reason above can quote the line the setup agent wrote, which the board never holds.
+            let shown = match self.wanted_or_why(&newest.landed) {
+                // A repository that names no tests is not told so again after each landing.
+                Ok(None) => None,
+                Ok(Some(_)) => Some("the server's log says why".to_string()),
+                Err(why) => Some(why),
+            };
+            if let Some(why) = shown {
                 self.board.happened(landfall_core::Event::NotTested {
                     landings: landings.len(),
                     why,

@@ -1769,8 +1769,15 @@ impl RemoteDoor {
                 }
             }
         });
+        let landed = matches!(said.answer, Told::Landed { .. });
         if let Some(said) = answer_and_push(remote, branch, hand_in, said) {
             told(branch, &said);
+            if landed && matches!(said.answer, Told::Refused { .. }) {
+                flow.not_landed(
+                    &AgentName(branch.to_string()),
+                    &format!("the remote refused the push to {}", remote.shared),
+                );
+            }
         }
         // The landing is told of only once the remote has it and before its branch stops landing, so a release meanwhile keeps the claims it fixes.
         if let Ok(published) = remote.remote_shared() {

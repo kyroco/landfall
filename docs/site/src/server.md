@@ -40,19 +40,18 @@ The screen updates every second until you press Ctrl-C. Closing it doesn't
 affect the server.
 
 ```text
-github.com/acme/shop   main red   up 3 h 12 min   looked at the remote 1 s ago
+acme/shop   main red   up 3 h 12 min   looked at GitHub 1 s ago
 
 NOW
   Landing        0
   Merge agents   1
-    cart + prices + main   CHANGELOG.md, 1 min 40 s, running tests
+    cart + prices + main  CHANGELOG.md, 1 min 40 s, running tests: totals
   Test runners   1  4 of 10 done, for 2 landings
-    runner 1               checkout, 48 s
+    runner 1        checkout, 48 s
   Fixing agent   1  red 7, 3 min 05 s, waiting for its helpers
-    helper 1               reading prices.rs
+    helper 1        reading prices.rs
   Waiting        1  landing not tested yet
-  Reds           1
-    red 7                  totals, held by the fixing agent
+  Reds           1  red 7, totals, held by the fixing agent
 
 LAST 30 MINUTES
     1:31 PM  search  landed in 3 s

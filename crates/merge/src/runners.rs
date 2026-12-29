@@ -260,11 +260,8 @@ impl AgentMerge {
         let unfilled = |_| Attempt::Failed("its commits could not be brought in".to_string());
         self.ensure_store(at).map_err(unfilled)?;
         self.bring(at, at).map_err(unfilled)?;
-        let bytes = self
-            .git
-            .read(at, settings::FILE)
-            .map_err(|_| Attempt::Failed(format!("{} could not be read", settings::FILE)))?;
-        let after = settings::after_landing(&bytes.unwrap_or_default())
+        let after = self
+            .wanted_or_why(at)
             .map_err(Attempt::Failed)?
             .ok_or_else(|| {
                 Attempt::Failed(format!(
@@ -453,6 +450,7 @@ impl AgentMerge {
                 .filter(|outcome| wanted(outcome))
                 .count()
         };
+        self.board.failing(memory.failing.len());
         self.board.happened(Event::Tested {
             landings: landings.len(),
             passed: of(|outcome| matches!(outcome, Outcome::Passed | Outcome::Flaky(_))),
@@ -1208,6 +1206,11 @@ impl AgentMerge {
             );
         }
         let _ = memory.save(&self.store);
+        self.board.failing(memory.failing.len());
+        self.board.happened(Event::NotTested {
+            landings: landings.len(),
+            why: "no folder could be made ready".to_string(),
+        });
         Ok(())
     }
 

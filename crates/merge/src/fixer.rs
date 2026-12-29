@@ -43,10 +43,18 @@ const FIX_ARGS: &[&str] = &[
 ];
 
 impl AgentMerge {
+    /// What the shared branch at `onto` says to run after a landing, `None` when it names nothing, or why it cannot be read, which quotes nothing from the file.
+    pub(crate) fn wanted_or_why(&self, onto: &CommitId) -> Result<Option<AfterLanding>, String> {
+        let bytes = self
+            .git
+            .read(onto, settings::FILE)
+            .map_err(|_| format!("{} could not be read", settings::FILE))?;
+        settings::after_landing(&bytes.unwrap_or_default())
+    }
+
     /// What the shared branch at `onto` says to run after a landing, when it says so and can be read.
     pub(crate) fn wanted_at(&self, onto: &CommitId) -> Option<AfterLanding> {
-        let bytes = self.git.read(onto, settings::FILE).ok()??;
-        settings::after_landing(&bytes).ok()?
+        self.wanted_or_why(onto).ok()?
     }
 
     /// Runs the supervising agent on `reds` in a folder of its own, and hands back the commit it made, if any.

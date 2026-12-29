@@ -34,7 +34,7 @@ struct Told {
     branch: String,
     up: u64,
     looked: Option<u64>,
-    /// How many tests failed at the last run, with a red or without one.
+    /// How many tests failed when they last ran, with a red or without one.
     failing: usize,
     jobs: Vec<Doing>,
     reds: Vec<Open>,
@@ -190,7 +190,12 @@ impl Showing {
         for repository in repositories {
             let at = socket(repository)?;
             let _ = std::fs::remove_file(&at);
-            let listener = UnixListener::bind(&at)
+            // The folder is closed to others first, since a socket is open to whoever the umask lets in until its own mode is set.
+            let closed = at.parent().map_or(Ok(()), |folder| {
+                std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))
+            });
+            let listener = closed
+                .and_then(|()| UnixListener::bind(&at))
                 .and_then(|listener| {
                     std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o600))?;
                     Ok(listener)
@@ -255,6 +260,10 @@ impl Board for Showing {
         lock(&self.kept).jobs.remove(&id);
     }
 
+    fn failing(&self, tests: usize) {
+        lock(&self.kept).failing = tests;
+    }
+
     fn looked(&self) {
         lock(&self.kept).looked = Some(Instant::now());
     }
@@ -270,9 +279,6 @@ impl Board for Showing {
             if kept.landed.len() > REMEMBERED {
                 kept.landed.pop_front();
             }
-        }
-        if let Event::Tested { failed, .. } = &event {
-            kept.failing = *failed;
         }
         let (who, said, color) = in_words(event, |commit| {
             kept.landed

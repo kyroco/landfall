@@ -230,6 +230,14 @@ impl Flow {
         self.parts.board.looked();
     }
 
+    /// Shows on the board that `agent`'s work did not land, and why, for the front door to call when a landing it had made is refused where it is published.
+    pub fn not_landed(&self, agent: &AgentName, why: &str) {
+        self.parts.board.happened(Event::NotLanded {
+            agent: agent.clone(),
+            why: why.to_string(),
+        });
+    }
+
     fn start_work(&self, agent: &AgentName) -> Result<Answer, Fault> {
         // The tip is read under the lock a landing holds while it moves, so no landing is missed or counted twice.
         let tip = {
@@ -266,10 +274,7 @@ impl Flow {
             Err(fault) => fault.0.clone(),
             Ok(_) => return answer,
         };
-        self.parts.board.happened(Event::NotLanded {
-            agent: agent.clone(),
-            why,
-        });
+        self.not_landed(agent, &why);
         answer
     }
 

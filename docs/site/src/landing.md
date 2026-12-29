@@ -20,12 +20,13 @@ last, and nobody approves anything along the way.
 ## When two agents change the same lines
 
 Git can't choose between them, so the server starts a Claude agent, called the
-merge agent.
+merge agent. It runs Claude's Haiku model, at high effort.
 
 1. It combines the two changes, so that both keep doing what they were written
    to do.
 2. It runs the tests around the clash.
-3. The server lands the result.
+3. The server lands the result, even if a test still fails, and then tests it
+   like any other landing.
 
 The agent that handed the work in is already free. If more work clashes in the
 same files meanwhile, the same merge agent takes that too.
@@ -42,9 +43,9 @@ It's an ordinary merge commit:
 
 | Part | What it says |
 |---|---|
-| **Title** | The agent's branch, and what the work did |
-| **Body** | The other things the agent's commits did |
-| **Last line** | `Landfall-Work:` and the commit that landed |
+| **Title** | The agent's branch, and what the work did, shortened at a word to fit GitHub's list |
+| **Body** | The other things the agent's commits did, and a line that says so when the merge agent combined it |
+| **Last line** | `Landfall-Work:` and the commit that was handed in, or the one the merge agent made |
 
 ## The note on each landing
 
@@ -60,7 +61,7 @@ The first line tells you where things stand:
 | It starts with | What it means |
 |---|---|
 | `Checked by Landfall's check agent after` | The tests ran. The note says how many passed, and names the rest |
-| `Landfall's check of this landing has not finished.` | It's waiting for its turn, or running now |
+| `Landfall's check of this landing has not finished.` | It's waiting for its turn, or running now. If the server stops, it's checked when the server starts again, at most twice |
 | `Not checked by Landfall after` | Nothing ran, and the note says why |
 
 A test the note names has one of these beside it:

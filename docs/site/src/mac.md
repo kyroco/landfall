@@ -21,7 +21,7 @@ Run each of these in your clone:
 |---|---|
 | **A Mac with Apple silicon** | An M1 or anything newer |
 | **git** | The server does its work with git |
-| **[Claude Code](https://code.claude.com)**, signed in | It combines changes that clash, and works out how to build your repository |
+| **[Claude Code](https://code.claude.com)**, signed in | It combines changes that clash, and tests each landing. Without it, work still lands, but untested, and clashes go back to your agents |
 
 There is nothing to install for the sandbox. A Mac has it built in.
 
@@ -142,23 +142,24 @@ landfall-server start --stay-up
 
 ## Move or remove it
 
-**If you move or delete the clone,** the server removes its own setup, shows you
-one notice, and stops. Start it again in the new place.
+**If you move or delete the clone,** the server finds out the next time it
+starts, such as after a restart. It then removes its own setup, shows you one
+notice, and stops. Start it again in the new place.
 
 **To stop it for good,** run `landfall-server stop` in the clone. It stays
 stopped after a restart.
 
-**To free the space it used,** delete the folder named after your clone in
-`~/.landfall/copies`.
+**To free the space it used,** delete the folder in `~/.landfall/copies` whose
+name starts with your clone's folder name.
 
 ## If something is wrong
 
 | What you see | What to do |
 |---|---|
 | It can't reach your repository | Try `git push` in the clone. If git asks you for something, the server can't answer it, so [give it its own key](key.md) |
-| Changes that clash go back to your agents, and no tests run | The server can't use Claude. Run `claude` and check that you're signed in |
+| It says merge agents cannot start | The server can't use Claude, so clashes go back to your agents and no tests run. Run `claude` and check that you're signed in |
 | It says nothing is tested | Add `landfall.toml`, as in step 6 |
-| It says another server is already running | Stop the first one with the command it shows you |
+| It says a server is already running for this repository | Stop the first one the way it tells you |
 | Work stopped landing overnight | The Mac was probably asleep. See [Keep the Mac awake](#keep-the-mac-awake) |
 | Nothing lands after a restart | Log in to the Mac. The server starts then |
 

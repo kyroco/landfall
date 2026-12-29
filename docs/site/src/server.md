@@ -9,7 +9,7 @@ repository, inside a clone of it. To set it up the first time, read
 | Command | What it does |
 |---|---|
 | `landfall-server start` | Runs the server in this terminal |
-| `landfall-server start --stay-up` | Runs it in the background, and again after each restart. Mac only |
+| `landfall-server start --stay-up` | Runs it in the background, starts it again each time you log in, and brings it back if it stops. Mac only |
 | `landfall-server stop` | Stops the server that `--stay-up` started |
 | `landfall-server init` | Writes a `landfall.toml` for you to fill in |
 | `landfall-server --version` | Shows which version you have |
@@ -21,7 +21,8 @@ repository, inside a clone of it. To set it up the first time, read
 | `--branch <name>` | Lands work on this branch |
 | `--remote <name>` | Uses this git remote instead of `origin` |
 | `--repo <clone>` | Uses the clone in this folder instead of the one you're in |
-| `--ssh-key <file>` | Signs in with this SSH key and no other |
+| `--data <folder>` | Keeps the server's copy and data in this folder instead of `.git/landfall` |
+| `--ssh-key <file>` | Signs in with this SSH key and no other. The remote must be an SSH address |
 | `--agent-limit <time>` | How long a merge agent or a test command may run before Landfall stops it, such as `20m`. The default is 10 minutes |
 | `--stay-up` | Keeps the server running in the background. Mac only |
 | `--agents-run-tests-without-sandbox` | Lets Landfall's agents run your tests even where there is no sandbox |
@@ -41,8 +42,8 @@ test the work.
 The server uses the sign-in git already has on that computer. That sign-in
 must be allowed to push to the shared branch.
 
-You can also give the server [a key of its own](key.md), and then block every
-other push to the branch.
+You can also give the server [a key of its own](key.md), and then have your git
+host block every other push to the branch.
 
 If your repository refuses the server's push, nothing lands, and both the agent
 and the log say so.
@@ -77,8 +78,9 @@ its own. Writing to its own places doesn't start any GitHub workflow.
 
 ## If you move or delete the clone
 
-**On a Mac,** a server started with `--stay-up` removes its own setup, shows you
-one notice, and stops. Run `landfall-server start --stay-up` again in the new
+**On a Mac,** a server started with `--stay-up` finds out the next time it starts,
+such as after a restart. It then removes its own setup, shows you one notice,
+and stops. Run `landfall-server start --stay-up` again in the new
 place.
 
 **On Linux,** change the folder in the service file, then run:

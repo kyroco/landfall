@@ -22,7 +22,7 @@ These work once you've done the five steps below.
 |---|---|
 | **Linux on x86_64**, with glibc 2.35 or newer | Ubuntu 22.04, Debian 12, or anything newer |
 | **git** | The server does its work with git |
-| **[Claude Code](https://code.claude.com)**, signed in | It combines changes that clash, and works out how to build your repository |
+| **[Claude Code](https://code.claude.com)**, signed in | It combines changes that clash, and tests each landing. Without it, work still lands, but untested, and clashes go back to your agents |
 | **`bubblewrap` and `socat`** | They make the sandbox Landfall's agents run your tests in |
 
 On Ubuntu and Debian, this installs the last two, and git:
@@ -161,11 +161,11 @@ systemctl --user disable --now landfall-myrepo
 
 | What you see | What to do |
 |---|---|
-| It can't reach your repository | See [Signing in with nobody there](#signing-in-with-nobody-there). It keeps trying by itself |
-| Changes that clash go back to your agents, and no tests run | The server can't use Claude. Check that you're signed in, and that `claude` is in the `PATH` line |
-| It says its agents won't run your tests | The sandbox can't run. Install `bubblewrap` and `socat`, and on Ubuntu 24.04 add the AppArmor profile |
-| It says another server is already running | Stop the first one with the command it shows you |
-| The installer says the machine is too old | Landfall needs glibc 2.35 or newer |
+| It says it could not reach the remote, and stops | See [Signing in with nobody there](#signing-in-with-nobody-there). systemd starts it again 10 seconds later |
+| It says merge agents cannot start | The server can't use Claude, so clashes go back to your agents and no tests run. Check that you're signed in, and that `claude` is in the `PATH` line |
+| It says Claude Code's sandbox can't run here | Its agents run no tests. Install `bubblewrap` and `socat`, and on Ubuntu 24.04 add the AppArmor profile |
+| It says a server is already running for this repository | Stop the first one the way it tells you |
+| The installer says this machine cannot run the programs | Landfall needs glibc 2.35 or newer, and an install folder that lets programs run. Set `LANDFALL_INSTALL_DIR` to another folder, or [build from source](source.md) |
 
 ## If your agents run on Linux too
 

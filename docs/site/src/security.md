@@ -31,8 +31,8 @@ anything that isn't on its list, and **none of them can push**.
 | The agent that... | Can | Can't |
 |---|---|---|
 | **Learns how your repository is built** | Read it, look at its history, list folders and find programs | Change, build or run anything |
-| **Combines work that clashes** | Edit files in its own folder, look at git's history, remove or rename files, and run the tests you named | Commit, or run your setup command |
-| **Fixes a broken test,** if you turned that on | The same, and commit its work | Run your setup command |
+| **Combines work that clashes** | Edit files in its own folder, look at git's history, remove or rename files, and run the tests and checks you named | Commit, or run anything else, such as your setup command |
+| **Fixes a broken test,** if you turned that on | The same, commit its work, and start the helper agents you allowed | Run anything else, such as your setup command |
 
 ## What the sandbox does
 
@@ -56,9 +56,12 @@ it. It still runs normally after the landing.
 
 **The agents then don't run your tests.** That is the default. They combine and
 fix work by reading it, and Landfall still runs your tests after each landing.
+The few other commands on their lists, such as reading git's history, then run
+without the sandbox.
 
-The server tells you when it starts. On Ubuntu 24.04, the usual reason is the
-missing [AppArmor profile](https://code.claude.com/docs/en/sandboxing).
+The server tells you when it starts: "Claude Code's sandbox can't run here", and
+why. On Ubuntu 24.04, the usual reason is the missing
+[AppArmor profile](https://code.claude.com/docs/en/sandboxing).
 
 To let the agents run your tests anyway:
 
@@ -73,7 +76,8 @@ landfall-server start --agents-run-tests-without-sandbox
 
 | Where | What can end up there |
 |---|---|
-| Your repository | What a failing test printed, so that agents can fix it |
+| Your repository | What a newly broken test printed, so that agents can fix it |
+| The server's computer, in `.git/landfall` | What every failing test printed |
 | The server's log, on your computer | The last lines your setup command printed, if it failed |
 
 > **MAKE SURE YOUR TESTS DON'T PRINT SECRETS.**

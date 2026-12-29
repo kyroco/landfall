@@ -38,12 +38,18 @@ with the fix.
 ## Let Landfall fix it
 
 Landfall can start a Claude agent to fix broken tests by itself. This is off
-until you ask for it, in `landfall.toml`:
+until you ask for it, in `landfall.toml`, next to the tests you named:
 
 ```toml
 [after_landing]
 helpers = 3
+
+[after_landing.checks]
+tests = "cargo test --workspace --locked"
 ```
+
+`helpers` does nothing on its own. It needs tests to run, named under
+`[after_landing.checks]` or with `list` and `run`.
 
 - It takes only broken tests that nobody has claimed.
 - The agent can bring in up to this many others. With `0`, it works alone.
@@ -61,6 +67,9 @@ didn't cause it:
 landfall red <test>
 ```
 
+On Linux, the agent first runs `landfall check <test>` and sees it fail in its
+folder. On a Mac, its word is taken.
+
 If that test is already on the list, the report is added to it.
 
 ## Without the landfall program
@@ -71,7 +80,7 @@ its body:
 
 | To do this | Subject | Body |
 |---|---|---|
-| Report a broken test | `landfall: red` | `{"check": name, "printed": text, "landings": [commit ids]}` |
+| Report a broken test | `landfall: red` | `{"check": name, "printed": text, "landings": [commit ids]}`, with at least one commit |
 | Claim it | `landfall: claim` | `{"red": number}` |
 | Let go of claims | `landfall: release` | `{"holder": branch}` |
 | Close a false alarm | `landfall: close` | `{"red": number, "why": text}` |

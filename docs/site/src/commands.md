@@ -22,11 +22,11 @@ tell them when to use each one, so this page is for looking something up.
 | `landfall done` | Hands in your work, and tells you what happened to it |
 | `landfall state` | Shows what has landed, what is waiting, and what is broken |
 | `landfall wait` | Waits up to 30 seconds for news that matters to you |
-| `landfall red <name>` | Reports a test that fails on the shared branch |
+| `landfall red <name>` | Reports a test that fails on the shared branch. On Linux, `landfall check <name>` must have failed in your folder first |
 | `landfall claim <red>` | Says you are the one fixing a broken test |
 | `landfall release <branch>` | Lets go of every broken test that branch had claimed |
 | `landfall stop` | Removes your folder and ends the helper |
-| `landfall mcp` | Offers the main commands as tools, for Claude Code |
+| `landfall mcp` | Offers five tools to Claude Code: `start_work`, `run_check`, `done`, `state` and `wait_for_news` |
 
 ## What done can answer
 
@@ -35,8 +35,9 @@ tell them when to use each one, so this page is for looking something up.
 | **Landed** | Nothing. Start your next change |
 | **Taken by a merge agent** | Nothing. Your work clashed with another change, and a Claude agent is combining them |
 | **Waiting** | Nothing. A merge agent still has your earlier work, and this lands next |
-| **Clash** | Settle the files it names, then hand in again |
-| **No answer after 2 minutes** | Your work is safe on your branch. Look again with `landfall state` |
+| **Clash** | Run `landfall start`, which says how to drop these commits and gives you the newest shared branch, then make your change again there |
+| **Refused** | It says why, such as files you haven't committed. Do what it says, then hand in again |
+| **No answer after 2 minutes** | Your work is safe on your branch. Run `landfall done` again to read the answer |
 
 `landfall done` doesn't run any tests itself. Run them before you hand in.
 
@@ -59,11 +60,11 @@ and, on a Mac, when your work lands. So it checks first:
 | `--branch <name>` | The shared branch to work from |
 | `--remote <name>` | Uses this git remote instead of `origin` |
 | `--folders <folder>` | Where the work folders go, instead of `~/landfall` |
-| `--socket <path>` | Where the other commands find the helper, instead of `~/.landfall/helper.sock` |
+| `--socket <path>` | Where the other commands find the helper, instead of `~/.landfall/helper.sock`. Setting `LANDFALL_HELPER` does the same |
 | `--answer-wait <seconds>` | How long `done` waits for an answer |
 
 Start the helper in a clone of the repository, on the agent's own branch. The
-name of that branch is the agent's name.
+name of that branch, with any `/` turned into `-`, is the agent's name.
 
 ## Two agents on one computer
 

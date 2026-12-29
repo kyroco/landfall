@@ -9,7 +9,7 @@ them all land their finished work on the same branch at the same time.
 |---|---|
 | Merge each change | The server does it, in seconds |
 | Settle clashes with other changes | A Claude agent combines them |
-| Test the result | The server does it after the work lands |
+| Test the result | The server has a Claude agent do it, after the work lands |
 
 Your repository stays an ordinary git repository, and it stays where it is. The
 server runs on Linux (x86_64) or on a Mac with Apple silicon.

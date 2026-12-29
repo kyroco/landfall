@@ -1,6 +1,6 @@
 # Coming from Landfall 0.1
 
-Landfall 0.1 reached the server through a Cloudflare Tunnel. Newer versions don't
+Landfall 0.1.2 to 0.1.4 reached the server through a Cloudflare Tunnel. Newer versions don't
 need one.
 
 ## What happens by itself

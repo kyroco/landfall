@@ -16,7 +16,9 @@ the key. Turn on **Allow write access**.
 
 ## 3. Start the server with it
 
-Put the key's file in place of `<file>`:
+Your clone's remote must use the SSH address, such as
+`git@github.com:owner/repo.git`. On a Mac, put the key's file in place of
+`<file>`:
 
 ```sh
 landfall-server start --stay-up --ssh-key <file>

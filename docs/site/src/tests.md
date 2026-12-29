@@ -58,13 +58,14 @@ counts it as neither passed nor failed.
 
 ## Every setting
 
-These go under `[after_landing]`:
+These go under `[after_landing]`, or are that table's own `checks`:
 
 | Setting | What it does | If you leave it out |
 |---|---|---|
+| `[after_landing.checks]` | Commands that run whole after every landing, each with a name | Nothing |
 | `list` | Lists the tests to run | Only your named checks run |
 | `run` | Runs the tests it's given | Only your named checks run |
-| `runners` | How many runs work at once | 2 |
+| `runners` | How many runners share a run's tests, each in a built folder of its own | 2 |
 | `together` | How many tests one command is given | 50 |
 | `helpers` | Lets Landfall [fix broken tests](breaks.md#let-landfall-fix-it), with up to this many extra agents | Landfall fixes nothing |
 
@@ -79,7 +80,7 @@ On the server's computer, in your clone:
 
 | File | What it holds |
 |---|---|
-| `.git/landfall/merge.failing.txt` | What each failing test printed |
+| `.git/landfall/merge.failing.txt` | What each failing test or check printed |
 | `.git/landfall/merge.unreliable.txt` | Tests that failed once and then passed, from the last run that had any |
 
 > **A broken test's output also goes to your repository,** so that agents can fix
@@ -97,3 +98,9 @@ lint = "cargo clippy -- -D warnings"
 ```
 
 A check that already passed on exactly the same files isn't run again.
+
+Instead of naming each check, a `[checks_from]` table can name two commands:
+`list`, which prints the names of the checks, and `run`, which runs one.
+
+With no `landfall.toml` at all, work still lands, and nothing is checked or
+tested.

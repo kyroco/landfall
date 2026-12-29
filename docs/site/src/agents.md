@@ -31,13 +31,15 @@ To land your work, use Landfall.
    and fix anything that fails.
 5. Run `landfall done` to hand your work in. It tells you that your work has
    landed, or that a merge agent has taken it and you are finished, or that
-   it conflicts with other work and what to do about it.
+   it conflicts with other work or was refused, and what to do about it.
 6. For your next change, go back to step 2.
 7. When your session ends, run `landfall stop`, which removes your folder and
-   ends your helper.
+   ends your helper. It refuses while your folder holds work you haven't
+   handed in.
 
 If a test fails on the shared branch and your change didn't cause it, run
-`landfall red <test>` so that every agent hears about it, and run
+`landfall red <test>` so that every agent hears about it (on Linux, run
+`landfall check <test>` first and see it fail), and run
 `landfall wait` to hear about the ones other agents have found. Before you
 fix a red, run `landfall claim <red>`. Only the first claim wins, so only one
 agent works on it. If you start other agents and one of them ends without
@@ -47,7 +49,8 @@ branch, so that somebody else can take it.
 
 ## Claude Code: use tools instead
 
-Claude Code can have the same steps as tools, with the instructions built in.
+Claude Code can have the main steps as tools, with the instructions built in:
+start, check, done, state and wait. `red`, `claim` and `release` stay commands.
 Run this once where your agents work:
 
 ```sh

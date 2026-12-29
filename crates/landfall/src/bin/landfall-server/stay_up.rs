@@ -87,15 +87,9 @@ impl Keeper {
         }
     }
 
-    /// The setup file's whole text: the server `label` runs `program` with the settings `envs` for the clone at `folder`, and writes to `log`.
-    fn text(
-        self,
-        label: &str,
-        program: &[String],
-        envs: &[(&str, String)],
-        folder: &Path,
-        log: &Path,
-    ) -> String {
+    /// The setup file's whole text: the server `label` runs `program` with the settings `envs`, and writes to `log`.
+    fn text(self, label: &str, program: &[String], envs: &[(&str, String)], log: &Path) -> String {
+        let kept_in = log.parent().unwrap_or(log).display().to_string();
         let log = log.display().to_string();
         match self {
             Keeper::Launchd => {
@@ -143,15 +137,15 @@ impl Keeper {
                     })
                     .collect();
                 // No limit on how often it is started again, as launchd has none, so a server that waits for the network comes back.
-                // systemd cannot open the log of a clone that is gone, so it is told not to start the server then.
+                // systemd cannot open a log whose folder is gone, as with a clone moved or made anew, so it is told not to start the server then.
                 format!(
-                    "[Unit]\nDescription={label}\nConditionPathExists={folder}\nStartLimitIntervalSec=0\n\n\
+                    "[Unit]\nDescription={label}\nConditionPathExists={kept_in}\nStartLimitIntervalSec=0\n\n\
                      [Service]\nExecStart={}\n{settings}\
                      StandardOutput=append:{log}\nStandardError=append:{log}\n\
                      Restart=always\nRestartSec=10\n\n\
                      [Install]\nWantedBy=default.target\n",
                     program.join(" "),
-                    folder = folder.display().to_string().replace('%', "%%"),
+                    kept_in = kept_in.replace('%', "%%"),
                     log = log.replace('%', "%%"),
                 )
             }
@@ -397,7 +391,7 @@ pub fn start(
         // The Mac's own agent socket moves at each restart, and launchd hands the new one to the server itself.
         .filter(|(_, value)| !value.contains("/com.apple.launchd."))
         .collect();
-    let text = keeper.text(&label, &program, &envs, place.folder(), &log);
+    let text = keeper.text(&label, &program, &envs, &log);
     let folder = setup.parent().unwrap_or(&home);
     let wrote = std::fs::create_dir_all(folder)
         .and_then(|()| std::fs::create_dir_all(place.data()))

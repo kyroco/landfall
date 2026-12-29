@@ -194,12 +194,12 @@ pub(crate) fn args(agent: Agent, commands: Option<&Commands>) -> Vec<String> {
             }
         }
     }
-    // Git writes a file anywhere with --output, reads one from anywhere with --no-index, and prints in its errors each line of the file --pathspec-from-file names.
+    // Git writes a file anywhere with --output, reads one from anywhere with --no-index, and prints in its errors each line of the file --pathspec-from-file names; git takes any start of an option's name that is unique, so the rule names the start.
     let refused = [
         "Bash(git push:*)",
         "Bash(git *--output*)",
         "Bash(git *--no-index*)",
-        "Bash(git *--pathspec-from-file*)",
+        "Bash(git *--pathspec*)",
     ];
     let keys: Vec<serde_json::Value> = KEYS
         .iter()

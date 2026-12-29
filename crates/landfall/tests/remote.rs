@@ -1051,7 +1051,7 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
     );
     assert_eq!(
         after("--disallowedTools"),
-        "Bash(git push:*) Bash(git *--output*) Bash(git *--no-index*) Bash(git *--pathspec-from-file*)"
+        "Bash(git push:*) Bash(git *--output*) Bash(git *--no-index*) Bash(git *--pathspec*)"
     );
     let settings: serde_json::Value = serde_json::from_str(after("--settings")).unwrap();
     assert_eq!(settings["sandbox"]["enabled"], true, "{settings}");
@@ -2081,7 +2081,9 @@ fn a_merge_agent_or_a_run_starts_in_a_copy_already_built(format: &str) {
     assert_eq!(rows[3][1], eleven_landed);
     assert_eq!(rows[3][4], "setup");
     assert_eq!(rows[4][1], combined);
-    assert_eq!(built(), 1, "{rows:?}");
+    // LAND-148: the copy the merge agent used is not kept, since what its commands left there would run outside the sandbox, so the next run builds another.
+    assert_ne!(rows[4][0], rows[3][0], "{rows:?}");
+    assert_eq!(built(), 2, "{rows:?}");
     // LAND-102: Claude Code refuses to change a file anywhere under a .git folder, so no agent starts in one.
     assert!(!old_copies.exists());
     assert!(

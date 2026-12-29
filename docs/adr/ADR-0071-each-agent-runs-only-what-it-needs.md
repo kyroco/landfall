@@ -3,7 +3,8 @@
 ## Status
 
 Accepted, December 28, 2026 (LAND-148). Revises ADR-0032 Decision 4, and
-ADR-0039, where the setup agent tried its line itself.
+ADR-0039, where the setup agent tried its line itself. Narrows ADR-0057: a
+copy a merge or supervising agent used is no longer kept (Decision 8).
 
 ## Principle Alignment
 
@@ -57,7 +58,10 @@ that fixes breaks (ADR-0056), and the setup agent (ADR-0039).
 
    `git push` is always refused, and so is git with `--output`,
    `--no-index` or `--pathspec-from-file`, which write a file anywhere, read
-   one, or print its lines in an error. `git diff` and `git blame` are not on
+   one, or print its lines in an error. Git takes any unique start of a long
+   option, so the last is refused as `--pathspec`. Claude Code refuses an
+   option written in quotes, such as `--"output"`, as it refuses the bare
+   one. `git diff` and `git blame` are not on
    the lists: `git diff` reads a file outside the folder as if `--no-index`
    were given, and `git blame --contents` reads any file. `git log -p` and
    `git show` do their work. A commit's message is given with `-m` only,
@@ -115,7 +119,20 @@ that fixes breaks (ADR-0056), and the setup agent (ADR-0039).
    points. A sandboxed command can rewrite that file and the worktree's
    `commondir`, and git would otherwise read settings such as
    `core.fsmonitor` from a repository the command made, and run what they
-   name outside the sandbox.
+   name outside the sandbox. After the agent, Landfall takes the index's path
+   away before it writes the index back, so it writes through no link a
+   command left there.
+8. A folder a merge or supervising agent used is taken away when the agent
+   ends, and is never used again. A kept copy keeps every file git ignores,
+   and a runner later runs the setup line and the tests in it outside the
+   sandbox, so a file an agent's command left there, such as a
+   `sitecustomize.py` in a virtual environment, would run with the network
+   and the owner's keys. Taking away only what the agent added is not sound,
+   since it can change ignored files that were there already, such as build
+   output. An agent still starts in a copy that is already built, as ADR-0057
+   says. What goes is the copy's reuse afterward, at the cost of one build
+   after a clash or a fix, which are rare beside runs. The foreman ruled
+   this, December 28, 2026.
 
 ## Rationale
 
@@ -137,7 +154,7 @@ condition for using Landfall, as ADR-0024 and ADR-0032 said.
   from it.
 - **Simplest thing**: conforms. Claude Code refuses and sandboxes. Landfall
   adds one folder of commands per agent, one check at start, and one
-  variable on its own git calls in a folder.
+  variable on its own git calls in a folder, and keeps no agent's copy.
 
 Builds: Linux x86_64 and Mac arm64.
 

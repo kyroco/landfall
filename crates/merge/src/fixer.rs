@@ -67,15 +67,13 @@ impl AgentMerge {
         }
         let line = self.setup_line(onto);
         let folder = self.folder_at("fix", onto, &line)?;
-        let mut clean = false;
-        let made = self.fix_in(&folder, reds, onto, after, helpers, &line, &mut clean);
+        let made = self.fix_in(&folder, reds, onto, after, helpers, &line);
         let _ = std::fs::remove_file(folder.with_extension("taken"));
-        self.hand_back(&folder, &line, clean);
+        // The folder is never kept for another run: what the agent's commands left in it that git ignores would be run later outside the sandbox (ADR-0071).
+        self.hand_back(&folder, &line, false);
         made
     }
 
-    /// `clean` becomes true when the agent ended by itself, so its folder can be used again.
-    #[allow(clippy::too_many_arguments)]
     fn fix_in(
         &self,
         folder: &Path,
@@ -84,7 +82,6 @@ impl AgentMerge {
         after: &AfterLanding,
         helpers: usize,
         line: &str,
-        clean: &mut bool,
     ) -> Result<Option<CommitId>, Attempt> {
         let env = match setup::run_setup(folder, line, &self.store, self.limit, self.say) {
             // When the break is that no folder can be made ready, the agent starts in one that is not.
@@ -119,7 +116,6 @@ impl AgentMerge {
             self.limit,
         );
         drop(commands);
-        *clean = ran.is_ok();
         // What it committed before it failed or ran out of time is as good as the rest, since the runners judge it.
         let made = self.committed(folder, onto)?;
         let ending = match &ran {

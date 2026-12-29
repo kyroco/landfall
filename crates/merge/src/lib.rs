@@ -345,8 +345,8 @@ impl AgentMerge {
         let line = self.setup_line(&lead.onto);
         let folder = self.folder_at("merge", &lead.onto, &line)?;
         let tried = self.merge_in(&folder, lead, &line);
-        // A folder whose try failed is taken away, so the next try starts clean.
-        self.hand_back(&folder, &line, tried.is_ok());
+        // The folder is never kept for another run: what the agent's commands left in it that git ignores would be run later outside the sandbox (ADR-0071).
+        self.hand_back(&folder, &line, false);
         tried
     }
 
@@ -450,6 +450,8 @@ impl AgentMerge {
         let (tests, tokens, secs) =
             self.run_stream(folder, lead, prompt, env.as_ref(), &commands)?;
         drop(commands);
+        // The agent's commands can write the worktree's git folder, so a link left in the index's place is taken away, not written through.
+        let _ = std::fs::remove_file(&index);
         std::fs::write(&index, merged)
             .map_err(|_| Attempt::Failed("its folder could not be staged".to_string()))?;
         // Git's list of clashed files is read before the add, since the add clears it.

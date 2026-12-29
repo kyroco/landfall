@@ -75,7 +75,7 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0054](ADR-0054-a-landing-beaten-to-the-remote-lands-again.md) | A landing that someone else's push beat to the remote is landed again on top of it | Accepted |
 | [ADR-0055](ADR-0055-runners-clear-landings-with-no-database.md) | Several runners clear the landings that wait, with what the repository names and no database | Accepted |
 | [ADR-0056](ADR-0056-one-supervising-agent-fixes-what-nobody-took-on.md) | One supervising agent, with helpers that divide the work themselves, fixes what a landing broke and nobody took on | Accepted |
-| [ADR-0057](ADR-0057-an-agent-works-in-a-built-copy-outside-git.md) | Built copies are kept outside the .git folder, and a merge agent's folder is set up before the work is merged in | Accepted |
+| [ADR-0057](ADR-0057-an-agent-works-in-a-built-copy-outside-git.md) | Built copies are kept outside the .git folder, and a merge agent's folder is set up before the work is merged in | Accepted, narrowed by ADR-0071 |
 | [ADR-0058](ADR-0058-what-a-failed-setup-printed-stays-in-the-server-s-log.md) | What a failed setup printed stays in the server's log, and the remote is told only which command failed | Accepted |
 | [ADR-0059](ADR-0059-work-a-merge-agent-took-is-answered-down-a-chain.md) | Work a merge agent took is answered down a chain, and no later hand-in or server loses it | Accepted |
 | [ADR-0068](ADR-0068-a-run-ends-with-what-it-left-running.md) | A run in an agent's folder ends with every program it left running | Accepted |

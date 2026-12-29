@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, December 25, 2026 (LAND-102). Revises ADR-0040, Decision 1 (where the copies are kept), and ADR-0039, Decisions 2 and 3 (when a merge agent's folder is set up, what its commit leaves out, and what happens when the setup fails).
+Accepted, December 25, 2026 (LAND-102). Revises ADR-0040, Decision 1 (where the copies are kept), and ADR-0039, Decisions 2 and 3 (when a merge agent's folder is set up, what its commit leaves out, and what happens when the setup fails). Narrowed by ADR-0071 (LAND-148), Decision 8: a copy a merge or supervising agent used is taken away afterward, not kept.
 
 ## Principle Alignment
 

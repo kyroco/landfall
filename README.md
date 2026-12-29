@@ -86,23 +86,61 @@ sign in. The work is done with your own Claude account.
 Landfall still lands work without Claude, but a conflict then goes back to the
 agent that wrote the change, and no tests run after a landing.
 
-### 3. Start the server
+### 3. Choose where work lands, and start the server
 
-Open a terminal in a clone of your repository and run:
+Landfall lands every agent's work on one shared branch, and you choose which
+branch that is before you start it. There are two ways to work:
+
+- **On a branch named `landing`.** Work lands there, and you bring it onto
+  `main` yourself, when you choose to, for example after your full tests have
+  passed. This is the right choice if you deploy from `main`, or if you want a
+  person to decide when agent work reaches it. To make the branch, run this in
+  a clone of your repository:
+
+  ```sh
+  git fetch origin
+  git push origin origin/main:refs/heads/landing
+  ```
+
+- **On your default branch**, which is usually `main`. Work lands there
+  directly, with no step of yours in between. This is the right choice when
+  you run your full tests before you release and nothing deploys from `main`
+  by itself. Landfall's own repository works this way.
+
+Landfall uses `landing` when your repository has it, and the default branch
+when it doesn't. When work lands on the default branch, the server says so
+each time you start it. If that is what you chose, add `--branch main` to the
+start command, and it won't say it again. `--branch` can name any other
+branch, too.
+
+Then open a terminal in a clone of your repository and run:
 
 ```sh
 landfall-server start --stay-up
 ```
 
 On a Mac, the server now runs in the background and comes back by itself after
-a restart. On Linux, leave out `--stay-up` and run the command from whatever
-you use to keep services running, such as systemd.
+a restart. On Linux, leave out `--stay-up` and
+[run the server as a service](#keeping-the-server-running-on-linux).
 
 Landfall signs in to your repository the same way git already does on that
 computer, so there is no account to create and nothing to open to the
-internet. Work lands on a branch named `landing` if your repository has one.
-If it doesn't, work lands on the default branch, which is usually `main`. When
-you want to stop the server, run `landfall-server stop` in the same clone.
+internet. When you want to stop the server, run `landfall-server stop` in the
+same clone.
+
+Nothing is tested after a landing until you name your tests in a file called
+`landfall.toml` on the shared branch, and until then the server says so when
+it starts. For many repositories, this is all the file needs to say:
+
+```toml
+[after_landing.checks]
+tests = "cargo test --workspace --locked"
+```
+
+Put your own test command in place of `cargo test`, commit the file on the
+shared branch, and push it. [Testing the work after it lands](#testing-the-work-after-it-lands)
+explains the rest, and `landfall-server init` writes a longer file for you to
+fill in.
 
 ### 4. Tell your agents about it
 
@@ -141,16 +179,11 @@ Landing the work first is only safe if somebody tests it afterwards, so
 Landfall does that as well. You name your tests in a file called
 `landfall.toml`, and the server runs them after each landing. When several
 pieces of work land while a run is going, the next run covers all of them
-together, so the tests don't become a new line to wait in.
+together, so the tests don't become a new line to wait in. Until the file
+names something to run, nothing is tested after a landing.
 
-For many repositories, this is all the file needs to say:
-
-```toml
-[after_landing.checks]
-tests = "cargo test --workspace --locked"
-```
-
-If your tests take a long time, you can have each run cover only the ones that
+The two lines in [step 3](#3-choose-where-work-lands-and-start-the-server)
+are all that many repositories need. If your tests take a long time, you can have each run cover only the ones that
 the new work might have broken. Landfall does that for its own code, and the
 guide explains
 [how to set that up](https://github.com/kyroco/landfall/blob/main/docs/using-landfall.md#what-runs-after-a-landing).

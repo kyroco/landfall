@@ -223,6 +223,10 @@ check` before you add this table: 1.0.0-rc3 and older refuse a file that has it.
   `origin`, or the one `--remote` names.
 - The shared branch is `landing` when the remote has it, or else the
   remote's default branch. `--branch` names another.
+- When it starts in a terminal, it says once if work lands on the default
+  branch and no `--branch` was given, and once if `landfall.toml` on the
+  shared branch names nothing to run after a landing, so nothing is tested.
+  Each sentence says what to do about it. A start at login says neither.
 - It signs in the way git on the machine already does (its credential
   helper or SSH key), so that sign-in must be able to push to the shared
   branch.

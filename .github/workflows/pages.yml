@@ -1,0 +1,71 @@
+# Pages: builds the documentation site in docs/site with mdBook and publishes it
+# on GitHub Pages, after each release and when started by hand.
+name: Pages
+
+on:
+  # After the Release workflow ends, so the site is built from the released commit
+  # and never races or holds up the release. It runs from main, which the
+  # github-pages environment lets deploy; a run started by a tag push would be refused.
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One publish at a time, and one that started is never cut off.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # By hand, or after a Release run that passed and that a v* tag pushed to this repository started.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      startsWith(github.event.workflow_run.head_branch, 'v') &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    steps:
+      # A plain clone, because actions/checkout makes a SHA-1 repository and this one is SHA-256.
+      # After a release, the released commit; by hand, the commit the run was started on.
+      - name: Check out
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          git clone --quiet --no-checkout --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+          git fetch --quiet --depth=1 origin "$SHA"
+          git checkout --quiet --detach FETCH_HEAD
+          # After a release, only the commit a version tag names is published, never a branch whose name starts with v.
+          if [ "$EVENT" = workflow_run ]; then
+            git fetch --quiet --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"
+            [ "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$SHA" ] || { echo "The tag $TAG does not name $SHA, so nothing is published."; exit 1; }
+          fi
+      # A download that does not match this sum is never run.
+      - name: Install mdBook 0.5.4
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/mdbook.tar.gz" https://github.com/rust-lang/mdBook/releases/download/v0.5.4/mdbook-v0.5.4-x86_64-unknown-linux-gnu.tar.gz
+          echo "3f28de05dafca9d0f2eab99c662116b0e37b89b1d96a08f8f430b9eeae958cd7  $RUNNER_TEMP/mdbook.tar.gz" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/mdbook.tar.gz" -C "$RUNNER_TEMP"
+      - run: '"$RUNNER_TEMP/mdbook" build docs/site'
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: docs/site/book
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

@@ -1,0 +1,10 @@
+[book]
+title = "Landfall"
+description = "Lets many AI coding agents land their finished work on one git branch at the same time."
+language = "en"
+
+[output.html]
+site-url = "/landfall/"
+git-repository-url = "https://github.com/kyroco/landfall"
+no-section-label = true
+additional-css = ["links.css"]

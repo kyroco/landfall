@@ -18,6 +18,9 @@ cover the Rust packages that Landfall is built from.
 - A server that is given no time now checks every 10 seconds, where it used to
   check every 2, so an agent waits a few seconds longer for its answer. To keep
   the old time, start the server with `--check-github-every 2s`.
+- The agent that fixes a break no longer loses its fix. Landfall left `git add`
+  out of the commands it said the agent may run, so the agent often made a fix
+  and could not commit it, and Landfall threw it away.
 
 ## 1.2.1 (December 29, 2026)
 

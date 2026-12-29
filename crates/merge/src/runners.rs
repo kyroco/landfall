@@ -1029,7 +1029,7 @@ impl AgentMerge {
         let passed = of(|outcome| matches!(outcome, Outcome::Passed)).len();
         for landing in landings {
             let mut note = format!(
-                "Checked by Landfall's check agent after {} landed.\nWork: {}\nRan {} on {}, where the repository names {every} tests",
+                "Checked by Landfall after {} landed.\nWork: {}\nRan {} on {}, where the repository names {every} tests",
                 landing.agent.0,
                 landing.work.0,
                 counted(
@@ -1157,7 +1157,7 @@ impl AgentMerge {
                 &landing.agent,
                 &landing.landed,
                 &format!(
-                    "Checked by Landfall's check agent after {} landed.\nWork: {}\nRan no test, since no folder could be made ready\n{SETUP} ({ending})\n",
+                    "Checked by Landfall after {} landed.\nWork: {}\nRan no test, since no folder could be made ready\n{SETUP} ({ending})\n",
                     landing.agent.0, landing.work.0
                 ),
             );

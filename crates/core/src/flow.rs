@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use crate::points::{
-    AgentName, Board, CommitId, Event, Fault, Folder, GitWork, Input, JobKind, KeptRed, Landing,
-    Merge, Move, NewsDesk, OpenWork, Parts, Red, Reds, Shown, Whose, counted,
+    AgentName, Board, CheckName, CommitId, Event, Fault, Folder, GitWork, Input, JobKind, KeptRed,
+    Landing, Merge, Move, NewsDesk, OpenWork, Parts, Red, Reds, Shown, Whose, counted,
 };
 
 /// What the front door asks of the flow for an agent. An agent's checks, its
@@ -725,6 +725,12 @@ impl Reds for LandingReds {
             check: kept.red.check.clone(),
         });
         Ok(true)
+    }
+
+    fn broke_before(&self, check: &CheckName) -> Vec<AgentName> {
+        let reds = self.news.reds().unwrap_or_default();
+        let last = reds.into_iter().rfind(|kept| kept.red.check == *check);
+        last.map(|kept| kept.red.broke).unwrap_or_default()
     }
 }
 

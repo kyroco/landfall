@@ -9,6 +9,9 @@ pub const TITLE_WIDTH: usize = 72;
 /// The trailer that names each piece of work a landing brought in.
 pub const WORK_TRAILER: &str = "Landfall-Work";
 
+/// The trailer that names each agent whose name the title does not hold whole.
+const AGENT_TRAILER: &str = "Landfall-Agent";
+
 /// One agent's work in a landing: who handed it in, the commit it handed in,
 /// and the subjects of its own commits, oldest first.
 pub struct LandedWork {
@@ -18,14 +21,14 @@ pub struct LandedWork {
 }
 
 impl LandedWork {
-    /// `work`, a commit the merge step combined and titled `title`, as the
-    /// agents its title names and the subject it gives, so combining it again
-    /// still names each of them.
-    pub fn combined(title: &str, work: CommitId) -> LandedWork {
-        // A branch name holds no colon, so the first ": " ends the names.
-        let (names, subject) = title.split_once(": ").unwrap_or((title, ""));
+    /// `work`, a commit the merge step combined with the message `message`, as
+    /// the agents it names and the subject its title gives, so combining it
+    /// again still names each of them.
+    pub fn combined(message: &str, work: CommitId) -> LandedWork {
+        let title = message.lines().next().unwrap_or("");
+        let subject = title.split_once(": ").map_or("", |(_, subject)| subject);
         LandedWork {
-            agent: AgentName(names.to_string()),
+            agent: AgentName(names_in(message).join(", ")),
             work,
             subjects: vec![subject.to_string()],
         }
@@ -36,7 +39,8 @@ impl LandedWork {
 /// the longest subject of their own commits, the one most likely to say what
 /// the work did, cut at a word to fit `TITLE_WIDTH`. The other subjects follow
 /// as a list, after `note` when there is one, and each work's commit ends the
-/// message as a `Landfall-Work` trailer.
+/// message as a `Landfall-Work` trailer, with a `Landfall-Agent` trailer for
+/// each agent when the title cannot hold their names.
 pub fn landing_message(works: &[LandedWork], note: Option<&str>) -> String {
     // The same work brought in by two agents' threads is named once.
     let mut seen = vec![];
@@ -106,43 +110,65 @@ pub fn landing_message(works: &[LandedWork], note: Option<&str>) -> String {
         }
     }
     message.push('\n');
+    let mut agents: Vec<String> = vec![];
     for work in works {
         message.push_str(&format!("{WORK_TRAILER}: {}\n", one_line(&work.work.0)));
+        // Combined work names its agents as a title does.
+        agents.extend(work.agent.0.split(", ").map(str::to_string));
     }
+    message.push_str(&agent_trailers(&title, &agents));
     message
 }
 
-/// The agents whose work a landing with this `message` brought in, as its title names them, or its list where the names alone filled the title.
-/// A name that holds a space is no agent's, as in the title of a fix or of a landing an older server made.
+/// The agents whose work a landing with this `message` brought in.
+/// A name that holds a space is no branch's, as in the title of a fix or of a landing an older server made.
 pub fn landed_agents(message: &str) -> Vec<AgentName> {
-    let title = message.lines().next().unwrap_or("");
-    let names: Vec<&str> = match title.split_once(": ") {
-        Some((names, _)) => names.split(", ").collect(),
-        // The list names an agent on each line only when there are several.
-        None if title.ends_with("...") && title.contains(", ") => message
-            .lines()
-            .filter_map(|line| Some(line.strip_prefix("- ")?.split_once(": ")?.0))
-            .collect(),
-        None => title.split(", ").collect(),
-    };
     let mut agents: Vec<AgentName> = vec![];
-    for name in names {
-        let agent = AgentName(name.to_string());
-        if !name.is_empty() && !name.contains(' ') && !agents.contains(&agent) {
+    for name in names_in(message) {
+        let agent = AgentName(name);
+        if !agent.0.is_empty() && !agent.0.contains(' ') && !agents.contains(&agent) {
             agents.push(agent);
         }
     }
     agents
 }
 
-/// The message of a landing of `work`, a commit the merge step combined and
-/// titled `title`: the same title, since it already names each agent, and the
-/// work as a `Landfall-Work` trailer.
-pub fn combined_landing_message(title: &str, work: &CommitId) -> String {
+/// Each agent's name in `message`: from its trailers when it has them, and else from its title.
+fn names_in(message: &str) -> Vec<String> {
+    let trailers: Vec<String> = message
+        .lines()
+        .filter_map(|line| line.strip_prefix(AGENT_TRAILER)?.strip_prefix(": "))
+        .map(str::to_string)
+        .collect();
+    if !trailers.is_empty() {
+        return trailers;
+    }
+    let title = message.lines().next().unwrap_or("");
+    // A branch name holds no colon, so the first ": " ends the names.
+    let names = title.split_once(": ").map_or(title, |(names, _)| names);
+    names.split(", ").map(str::to_string).collect()
+}
+
+/// A trailer for each of `names` when `title` does not give them back as they are, such as when they are too long for it.
+fn agent_trailers(title: &str, names: &[String]) -> String {
+    if names_in(title) == names {
+        return String::new();
+    }
+    names
+        .iter()
+        .map(|name| format!("{AGENT_TRAILER}: {}\n", name.replace(char::is_control, " ")))
+        .collect()
+}
+
+/// The message of a landing of `work`, a commit the merge step combined with
+/// the message `message`: the same title, since it already names each agent,
+/// the work as a `Landfall-Work` trailer, and the names the title cannot hold.
+pub fn combined_landing_message(message: &str, work: &CommitId) -> String {
+    let title = cut(&one_line(message.lines().next().unwrap_or("")), 0);
     format!(
-        "{}\n\n{WORK_TRAILER}: {}\n",
-        cut(&one_line(title), 0),
-        one_line(&work.0)
+        "{title}\n\n{WORK_TRAILER}: {}\n{}",
+        one_line(&work.0),
+        agent_trailers(&title, &names_in(message))
     )
 }
 

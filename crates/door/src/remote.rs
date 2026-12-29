@@ -1561,7 +1561,10 @@ impl RemoteDoor {
             .reds()?
             .into_iter()
             .map(|kept| RedTold {
-                fixer_on: at_work && kept.claimed.as_ref().is_some_and(|by| by.0 == FIXER),
+                // A red the fixer fixed keeps the fixer's claim.
+                fixer_on: at_work
+                    && kept.fixed.is_none()
+                    && kept.claimed.as_ref().is_some_and(|by| by.0 == FIXER),
                 ..RedTold::from(kept)
             })
             .collect();

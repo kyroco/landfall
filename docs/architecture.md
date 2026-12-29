@@ -24,7 +24,8 @@ Decisions are in `docs/adr`. Written December 7, 2026 for LAND-1.
    someone did, Landfall merges onto their work and moves again). The landing
    is a merge commit, so the agent's own commits keep their ids. Its title is
    the agent's branch and the longest subject of its commits, its body lists
-   the other subjects, and a `Landfall-Work` trailer names the work it landed
+   the other subjects, and a `Landfall-Work` trailer names the work it landed,
+   with a `Landfall-Agent` trailer for each agent when the title cannot hold the names
    (`crates/core/src/landing_message.rs`). Work that git cannot merge as text goes to
    the merge step (`MergeStep`), which starts one merge agent to combine it
    (ADR-0032), and a clash on the same files while that agent works is given

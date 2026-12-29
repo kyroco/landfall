@@ -302,6 +302,8 @@ pub trait Reds {
     /// hands back whether that fixed the red: a landing that lacks one the red was
     /// seen on, or is one of them, fixes nothing.
     fn passed(&self, number: u64, landed: &CommitId) -> Result<bool, Fault>;
+    /// Whose landings broke the newest red of `check`, even one closed as false, for a failure that goes on after that red ended.
+    fn broke_before(&self, check: &CheckName) -> Vec<AgentName>;
 }
 
 /// Checking, after a landing, what the shared branch does with the work on it.

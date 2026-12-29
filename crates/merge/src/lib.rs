@@ -607,13 +607,13 @@ impl AgentMerge {
         let mut landed = vec![];
         for work in &lead.works {
             if work.whose == Whose::Combined {
-                // An earlier combined commit's title already names each agent in it, so it is kept, not its agents' subjects under one name.
-                let title = git_text(
+                // An earlier combined commit's message already names each agent in it, so it is kept, not its agents' subjects under one name.
+                let message = git_text(
                     folder_git(&self.store, folder),
-                    &["log", "-1", "--format=%s", work.work.0.as_str()],
+                    &["log", "-1", "--format=%B", work.work.0.as_str()],
                 )?;
                 landed.push(landfall_core::LandedWork::combined(
-                    &title,
+                    &message,
                     work.work.clone(),
                 ));
                 continue;

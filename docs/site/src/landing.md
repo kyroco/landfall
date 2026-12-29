@@ -45,7 +45,7 @@ It's an ordinary merge commit:
 |---|---|
 | **Title** | The agent's branch, and what the work did, shortened at a word to fit GitHub's list |
 | **Body** | The other things the agent's commits did, and a line that says so when the merge agent combined it |
-| **Last line** | `Landfall-Work:` and the commit that was handed in, or the one the merge agent made |
+| **Last lines** | `Landfall-Work:` and the commit that was handed in, or the one the merge agent made. When the title can't hold a branch name whole, a `Landfall-Agent:` line follows for each branch |
 
 ## The note on each landing
 

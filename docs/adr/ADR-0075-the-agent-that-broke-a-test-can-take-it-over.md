@@ -39,8 +39,10 @@ and figure out the ones you're not sure of".
 
 1. **Whose landing broke it.** A red the runners open keeps the branch names
    of the agents whose landings they blame, read from Landfall's own landing
-   messages. A red opened again because its fix did not work keeps the names
-   of the one before it. A red somebody reports names nobody.
+   messages. When the title of such a message cannot hold the names as they
+   are, a `Landfall-Agent` trailer gives each one. A test that goes on failing
+   after its red ended, because the fix did not work or somebody closed it as
+   false, opens a red with the same names. A red somebody reports names nobody.
 2. **Who can take it over.** While the fixing agent works, a claim by any of
    those branches wins over the fixing agent's. The first of them wins, and
    none has priority over a worker that already holds the red. Any other
@@ -52,7 +54,7 @@ and figure out the ones you're not sure of".
    from that run lands. It starts again at once on the reds it had left. The
    run that was stopped counts as no try at any of its reds.
 5. **The agent is told.** In the reds file, `broke_by` lists those branches,
-   and `fixer_on` is true while the red can be taken over. The helper of a
+   and `fixer_on` is true only while the red can be taken over. The helper of a
    listed branch then says in `landfall wait` and `landfall state` that
    `landfall claim` takes the red over.
 

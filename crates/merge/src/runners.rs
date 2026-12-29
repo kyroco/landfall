@@ -1016,7 +1016,7 @@ impl AgentMerge {
                         // An open red takes each later failure of its test (ADR-0048).
                         _ if standing(name) => (
                             vec![newest.onto.clone(), newest.landed.clone()],
-                            broke_before(kept, name),
+                            reds.broke_before(&CheckName(name.clone())),
                         ),
                         _ => continue,
                     };
@@ -1305,7 +1305,7 @@ impl AgentMerge {
             Some(Origin::Broke(blamed)) => (blamed.clone(), self.whose(&blamed[1..])),
             _ => (
                 vec![newest.onto.clone(), newest.landed.clone()],
-                broke_before(&reds.kept().unwrap_or_default(), SETUP),
+                reds.broke_before(&CheckName(name.clone())),
             ),
         };
         self.open_red(SETUP, reason, landed.clone(), agents, reds);
@@ -1345,14 +1345,6 @@ impl AgentMerge {
             ));
         }
     }
-}
-
-/// Whose landings broke the newest red of `name` in `kept`, for one opened when the fix of that red did not work, which nobody else broke.
-fn broke_before(kept: &[KeptRed], name: &str) -> Vec<AgentName> {
-    kept.iter()
-        .rfind(|kept| kept.red.check.0 == name)
-        .map(|kept| kept.red.broke.clone())
-        .unwrap_or_default()
 }
 
 /// The jobs of a run: each check whole, each test with a standing red, each that failed last time and each that could not run here before alone, so none of them makes a group be split again, and the rest in groups.

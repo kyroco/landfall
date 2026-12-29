@@ -3494,7 +3494,7 @@ fn land_162_why_the_agent_left_a_red_is_kept_with_it(format: &str) {
         ("t-one.sh", "grep -q good one.txt\n"),
         ("t-two.sh", "grep -q good two.txt\n"),
     ]);
-    // Its first try leaves both, the second of them without saying why, and its second try never ends. Once the tests broke again, it says it fixed the first and says nothing of the second, and then it cannot start: a link to itself ends the search, so a real claude further down the PATH is never started.
+    // Its first try leaves both, the second of them without saying why, and its second try never ends. Once the tests broke again, it says it fixed the first and says nothing of the second, and then it is gone.
     let long = format!("It is \\u001b[31mwrong\\nin pool.ex. {}", "x".repeat(2000));
     let answer = place.join("answer.json");
     fs::write(
@@ -3504,14 +3504,16 @@ fn land_162_why_the_agent_left_a_red_is_kept_with_it(format: &str) {
     .unwrap();
     remote.merge_agent(&format!(
         "if [ -e '{place}/mended' ]; then\n\
-         rm '{place}/bin/claude'; ln -s claude '{place}/bin/claude'\n\
+         rm '{place}/bin/claude'\n\
          echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"fixed\":[3],\"left\":[]}}}}'; exit\n\
          fi\n\
          [ -e '{place}/again' ] && exec sleep 600; touch '{place}/again'; cat '{}'",
         answer.display(),
         place = place.display()
     ));
-    remote.launch(&[], &["--agent-limit", "8s"]);
+    // No folder that can hold the owner's real claude is on the PATH, so it is never started once the stand-in is gone.
+    let path = [("PATH", Path::new("/usr/bin:/bin"))];
+    remote.launch(&path, &["--agent-limit", "8s"]);
     let server_log = place.join("server.log");
     let github = remote.github.clone();
     let land = |remote: &Remote, name: &str, text: &str| {

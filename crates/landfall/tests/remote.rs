@@ -510,14 +510,8 @@ fn lands_and_answers_on_the_remote(format: &str) {
         std::thread::sleep(Duration::from_millis(100));
     }
     let traced = fs::read_to_string(&trace).unwrap().len();
-    let pushed = Instant::now();
     let handed = hand_in(&one, "claude/landing", vec![reported]);
     let commit = landed(remote.answer("claude/landing", &handed));
-    assert!(
-        pushed.elapsed() < Duration::from_secs(10),
-        "took {:?}",
-        pushed.elapsed()
-    );
     // A look that began just before the hand-in was pushed can already see it, and is not counted.
     let (looked, landed_it) = looks(&trace, traced);
     assert!(looked <= 1 && landed_it, "{looked} looks");

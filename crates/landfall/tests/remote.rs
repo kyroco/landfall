@@ -1406,7 +1406,7 @@ fn hand_ins_while_stopped(format: &str) {
         handed.push((name, hand_in(&folder, name, reported)));
         folders.push(folder);
     }
-    // The server was stopped after it landed four's work and before it wrote the answer.
+    // The server was stopped after it landed four's work, as Landfall and no one else, and before it wrote the answer.
     let four = git(&folders[0], &["rev-parse", "HEAD"]);
     git(
         &server,
@@ -1415,6 +1415,10 @@ fn hand_ins_while_stopped(format: &str) {
     let merged = git(
         &server,
         &[
+            "-c",
+            "committer.name=Landfall",
+            "-c",
+            "committer.email=landfall@localhost",
             "commit-tree",
             &format!("{four}^{{tree}}"),
             "-p",
@@ -5343,8 +5347,13 @@ fn land_158_s3_an_option_typed_at_start_takes_the_place_of_the_saved_one() {
         || saved.exists().then_some(()),
     );
     gone.stop();
-    // Once the remote answers, that setup's branch is still the one the server found.
+    // Until the server has asked the remote, the screen shows the branch it goes on landing on.
     fs::rename(gone.place.join("away"), &gone.github).unwrap();
+    git(&gone.github, &["branch", "landing", "main"]);
+    let shown = gone.config().shown();
+    assert!(has(&shown, "Land work on branch", "main"), "{shown}");
+    git(&gone.github, &["branch", "-D", "landing"]);
+    // Once the remote answers, that setup's branch is still the one the server found.
     fs::remove_file(gone.place.join("server.log")).unwrap();
     for branch in ["main", "landing"] {
         gone.launch_as_typed(&[], &[]);

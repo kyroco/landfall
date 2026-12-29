@@ -998,6 +998,8 @@ fn open_work_after_a_helper_restart(format: &str) {
     let folder = b.start();
     commit(&folder, "c.txt", "from b\n");
     let work = git(&folder, &["rev-parse", "HEAD"]);
+    // An agent may take origin out of its folder, which Landfall does not need, so the new helper still takes the folder up (LAND-137).
+    git(&folder, &["remote", "remove", "origin"]);
     remote.stop_helper(&b);
     remote.others_land("a.txt", "second\n");
     // The real server lands b's work on top of that landing.

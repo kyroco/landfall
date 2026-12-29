@@ -238,4 +238,7 @@ fn land_161_s8_each_agent_a_landing_names_is_read_back() {
     let fix = landing_message(&[work(landfall_core::FIXER, "aaa", &["mend it"])], None);
     assert!(read(&fix).is_empty(), "{fix}");
     assert!(read("Land 0123abc").is_empty());
+    // Neither does a change saved on the settings screen, which "Landfall" commits when the owner has no name in git.
+    let saved = "Change list, run, helpers in landfall.toml\n\nSaved on the screen of landfall-server config.\n";
+    assert!(read(saved).is_empty());
 }

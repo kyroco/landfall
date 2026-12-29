@@ -41,7 +41,7 @@ Claude Code's sandbox.
 
 | The sandbox | |
 |---|---|
-| Keeps what they write inside their own folder | **Yes** |
+| Keeps what they write inside their own folder, its git folder and the temporary folder | **Yes** |
 | Keeps them off the network | **Yes** |
 | Hides the usual places for keys and sign-ins | **Yes** |
 | Hides your other files | **No** |

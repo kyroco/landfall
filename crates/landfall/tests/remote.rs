@@ -5207,11 +5207,11 @@ fn land_158_s2_a_server_started_later_uses_what_was_saved() {
 
     // The clone knows a second remote, which another clone on this machine serves.
     let mut remote = Remote::new("sha1");
-    git(&remote.place, &["clone", "-q", "--bare", "source", "second"]);
     git(
-        &remote.place.join("second"),
-        &["branch", "landing", "main"],
+        &remote.place,
+        &["clone", "-q", "--bare", "source", "second"],
     );
+    git(&remote.place.join("second"), &["branch", "landing", "main"]);
     git(&remote.place, &["clone", "-q", "second", "other"]);
     let second = remote.place.join("second").display().to_string();
     git(&remote.server, &["remote", "add", "second", &second]);
@@ -5234,6 +5234,44 @@ fn land_158_s2_a_server_started_later_uses_what_was_saved() {
     remote.launch_as_typed(&[], &setup);
     let said = waited_for(&log, "taking work in");
     assert!(said.contains("on landing"), "{said}");
+    remote.stop();
+
+    // What landed on one remote, and what its tests printed, never goes out to the other.
+    git(&remote.github, &["branch", "landing", "main"]);
+    remote.launch_as_typed(&[], &["--remote", "origin"]);
+    let landed_there = remote.lands("claude/there");
+    let red = r#"{"check":"unit","printed":"broken there","landings":[]}"#
+        .replace("[]", &format!("[\"{landed_there}\"]"));
+    let told = remote.said("owner/report", RED, &red);
+    assert!(matches!(told, Told::Reported { .. }), "{told:?}");
+    remote.reds();
+    remote.stop();
+    fs::remove_file(&log).unwrap();
+    remote.launch_as_typed(&[], &["--remote", "second"]);
+    waited_for(&log, "taking work in");
+    let other = Path::new(&second);
+    let agent = remote.place.join("agent-of-second");
+    git(
+        &remote.place,
+        &["clone", "-q", "-b", "landing", &second, "agent-of-second"],
+    );
+    git(&agent, &["switch", "-q", "-c", "claude/second"]);
+    change(&agent, "here.txt", "here\n");
+    git(
+        &agent,
+        &["commit", "-q", "--allow-empty", "-m", "landfall: hand in"],
+    );
+    git(&agent, &["push", "-q", "origin", "claude/second"]);
+    polled(&log, "the other remote's branch took the work", || {
+        git(other, &["ls-tree", "--name-only", "landing"])
+            .contains("here.txt")
+            .then_some(())
+    });
+    remote.stop();
+    let files = git(other, &["ls-tree", "--name-only", "landing"]);
+    assert!(!files.contains("claude-there.txt"), "{files}");
+    let kept = git(other, &["log", "-p", "--all", "--format=%s"]);
+    assert!(!kept.contains("broken there"), "{kept}");
 }
 
 #[unlabeled(
@@ -5272,6 +5310,24 @@ fn land_158_s3_an_option_typed_at_start_takes_the_place_of_the_saved_one() {
     found.launch_as_typed(&[], &[]);
     waited_for(&found.place.join("server.log"), "on landing");
     found.stop();
+
+    // The setup of an older Landfall whose branch is gone is refused each time, and nothing of it is saved. One whose remote is out of reach is, so the screen can mend it.
+    let mut gone = Remote::new("sha1");
+    let folder = gone.server.display().to_string();
+    let saved = gone.server.join(".git/landfall/server.json");
+    let mut setup = ["--repo", &folder, "--branch", "gone", "--in-background"];
+    gone.launch_as_typed(&[], &setup);
+    assert!(!gone.serving.take().unwrap().wait().unwrap().success());
+    assert!(!saved.exists());
+    fs::rename(&gone.github, gone.place.join("away")).unwrap();
+    setup[3] = "main";
+    gone.launch_as_typed(&[], &setup);
+    polled(
+        &gone.place.join("server.log"),
+        "the options were saved",
+        || saved.exists().then_some(()),
+    );
+    gone.stop();
 
     // A start that is refused changes nothing.
     let file = remote.place.join("a-file");

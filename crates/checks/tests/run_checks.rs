@@ -318,11 +318,12 @@ fn runs_listed_checks_and_answers_from_what_is_kept(setup: &Setup) {
     // and one it then opens is named as it read it (ADR-0010).
     fs::write(folder.join("flag"), "here\n").unwrap();
     fs::write(folder.join("flag2"), "one\n").unwrap();
+    fs::write(folder.join("flag3"), "one\n").unwrap();
     let wait = format!("cat {} > /dev/null", gate.display());
     let settings = fs::read_to_string(folder.join("landfall.toml")).unwrap().replace(
         "[checks]\n",
         &format!(
-            "[checks]\nflagged = \"test -f flag || exit 1; {wait}\"\nopened = \"test -f flag2; {wait}; cat flag2\"\n"
+            "[checks]\nflagged = \"test -f flag || exit 1; {wait}\"\nopened = \"test -f flag2; {wait}; cat flag2\"\nrenamed = \"test -f flag3; {wait}; echo mine > t; mv t flag3; cat flag3\"\n"
         ),
     );
     fs::write(folder.join("landfall.toml"), settings).unwrap();
@@ -350,6 +351,17 @@ fn runs_listed_checks_and_answers_from_what_is_kept(setup: &Setup) {
         answer("opened", true, false, "two\n")
     );
     assert_eq!(setup.run(&ada, "opened"), answer("opened", true, true, ""));
+    // A check that replaces a name it only looked at, after a change from outside, then reads its own bytes:
+    // the name is still kept as the check found it, so those bytes have never been checked.
+    assert_eq!(
+        while_running("renamed", &|| fs::write(folder.join("flag3"), "two\n")
+            .unwrap()),
+        answer("renamed", true, false, "mine\n")
+    );
+    assert_eq!(
+        setup.run(&ada, "renamed"),
+        answer("renamed", true, false, "mine\n")
+    );
 }
 
 #[checks(<LinuxFolders as AgentFiles>::run)]

@@ -493,6 +493,14 @@ fn lands_and_answers_on_the_remote(format: &str) {
         ),
     );
     change(&one, "b.txt", "new\n");
+    // The agent joined a side branch of its own with a merge, whose subject says nothing of what the work did.
+    git(&one, &["switch", "-q", "-c", "side"]);
+    change(&one, "c.txt", "c\n");
+    git(&one, &["switch", "-q", "-"]);
+    git(
+        &one,
+        &["merge", "-q", "--no-ff", "side", "-m", "Merge branch 'side' into claude/landing"],
+    );
     let work = git(&one, &["rev-parse", "HEAD"]);
     let a_txt = format!("file:{}", git(&one, &["rev-parse", "HEAD:a.txt"]));
     let reported = Reported {
@@ -545,7 +553,9 @@ fn lands_and_answers_on_the_remote(format: &str) {
     let message = git(&remote.github, &["log", "-1", "--format=%B", &commit]);
     assert_eq!(
         message,
-        format!("claude/landing: change landfall.toml\n\n- change b.txt\n\nLandfall-Work: {work}"),
+        format!(
+            "claude/landing: change landfall.toml\n\n- change c.txt\n- change b.txt\n\nLandfall-Work: {work}"
+        ),
         "{message}"
     );
     let kept = remote.place.join("kept.sqlite");

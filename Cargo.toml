@@ -4,7 +4,7 @@ members = ["crates/*"]
 
 # Every package carries Landfall's own version. A release changes it here and in the list below, and nowhere else.
 [workspace.package]
-version = "1.0.3"
+version = "1.1.1"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/kyroco/landfall"
@@ -12,15 +12,15 @@ exclude = ["tests/"]
 
 # Landfall's own parts. Each asks for exactly this version, since what a part offers the others can change in any release.
 [workspace.dependencies]
-landfall-checks = { path = "crates/checks", version = "=1.0.3" }
-landfall-core = { path = "crates/core", version = "=1.0.3" }
-landfall-door = { path = "crates/door", version = "=1.0.3" }
-landfall-folder = { path = "crates/folder", version = "=1.0.3" }
-landfall-git = { path = "crates/git", version = "=1.0.3" }
-landfall-merge = { path = "crates/merge", version = "=1.0.3" }
-landfall-news = { path = "crates/news", version = "=1.0.3" }
-landfall-results = { path = "crates/results", version = "=1.0.3" }
-landfall-work = { path = "crates/work", version = "=1.0.3" }
+landfall-checks = { path = "crates/checks", version = "=1.1.1" }
+landfall-core = { path = "crates/core", version = "=1.1.1" }
+landfall-door = { path = "crates/door", version = "=1.1.1" }
+landfall-folder = { path = "crates/folder", version = "=1.1.1" }
+landfall-git = { path = "crates/git", version = "=1.1.1" }
+landfall-merge = { path = "crates/merge", version = "=1.1.1" }
+landfall-news = { path = "crates/news", version = "=1.1.1" }
+landfall-results = { path = "crates/results", version = "=1.1.1" }
+landfall-work = { path = "crates/work", version = "=1.1.1" }
 
 # Test labels: each test names the function it checks, as CLAUDE.md says. A development dependency only, so nothing of it ships.
 pluck-rust = "0.4.0"

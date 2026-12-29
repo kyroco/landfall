@@ -206,9 +206,10 @@ the server and everything it started, run
 `systemctl --user disable landfall-myrepo` as well if it shouldn't start with
 the machine any more.
 
-We checked these steps on Debian 12, which has systemd 252: the server came
-back after it was killed and after the machine restarted, landed work as its
-owner, and stopped along with what it had started.
+We checked these steps on Debian 12, which has systemd 252, and on Ubuntu
+24.04, which has systemd 255. On both, the server came back after it was
+killed and after the machine restarted, and it stopped along with what it had
+started. On Debian it also landed work, signed in to git as its owner.
 
 ## What happens when an agent finishes its work
 

@@ -2969,7 +2969,11 @@ fn says_once_at_start_how_work_lands_and_what_tests_it() {
         assert!(out.status.success(), "{out:?}");
         told(&String::from_utf8_lossy(&out.stderr))
     };
-    // LAND-150: a start at login, by the launch agent, says nothing, though landfall.toml names nothing to run after a landing yet.
+    // The repository starts with no landfall.toml at all, as one that has never named its tests.
+    git(&remote.server, &["rm", "-q", "landfall.toml"]);
+    git(&remote.server, &["commit", "-q", "-m", "no settings"]);
+    git(&remote.server, &["push", "-q", "origin", "HEAD:main"]);
+    // LAND-150: a start at login, by the launch agent, says nothing, though nothing is tested after a landing yet.
     remote.launch(&[], &["--in-background"]);
     assert_eq!(
         told(&waited_for(&log, "Landfall is taking work in")),

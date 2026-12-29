@@ -390,12 +390,6 @@ fn render_news(heard: &Heard) -> String {
         Heard::RedReleased { red, check } => format!(
             "News: red {red} (check {check}) is open and unclaimed again; landfall claim {red} takes it.\n"
         ),
-        Heard::Clash { files, with } => format!(
-            "News: your work and {} changed the same lines in {}, {}.\n",
-            met(with),
-            files.join(", "),
-            not_landed(with)
-        ),
         Heard::LandedNear {
             commit,
             checks,
@@ -414,24 +408,6 @@ fn whose(with: &[String]) -> String {
         "the shared branch".to_string()
     } else {
         format!("the landed work of {}", with.join(", "))
-    }
-}
-
-/// The other side a piece of news is about, which may not have landed.
-fn met(with: &[String]) -> String {
-    if with.is_empty() {
-        "the shared branch".to_string()
-    } else {
-        format!("the work of {}", with.join(", "))
-    }
-}
-
-/// Which side the news kept off the shared branch.
-fn not_landed(with: &[String]) -> &'static str {
-    if with.is_empty() {
-        "so your work was not landed"
-    } else {
-        "and the later of the two was not landed"
     }
 }
 

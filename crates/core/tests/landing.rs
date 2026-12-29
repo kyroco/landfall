@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use landfall_core::stand_in::{StandInGit, StandIns};
 use landfall_core::{
-    AgentName, Answer, CommitId, Fault, Flow, GitWork, Merge, Move, News, Parts, Request,
+    AgentName, Answer, CommitId, Fault, Flow, GitWork, Merge, Move, Parts, Request,
 };
 use pluck_rust::unlabeled;
 
@@ -228,18 +228,6 @@ fn scenarios_4_and_7_a_clash_stops_both_and_the_fix_lands() {
         }
     );
     assert_eq!(s.tip(), ada_landed);
-    // Ada, whose landed work Bob's met, is told of it with her next request, once.
-    assert_eq!(
-        s.flow.handle(&ada, Request::StartWork).unwrap().news,
-        vec![News::Clash {
-            files: vec!["x.txt".to_string()],
-            with: vec![bob.clone()],
-        }]
-    );
-    assert_eq!(
-        s.flow.handle(&ada, Request::StartWork).unwrap().news,
-        vec![]
-    );
 
     // Scenario 7: Bob merges the shared branch into his folder, settles x.txt, and lands.
     s.stand_ins.files.merge_shared(&bob, "both x").unwrap();

@@ -103,17 +103,6 @@ pub enum Move {
     SomeoneMovedIt,
 }
 
-/// What an agent is told when something happens to its work. `with` names the
-/// agents whose landed work this work met, so each side knows whom to look to.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum News {
-    /// The two pieces of work changed the same lines of these files.
-    Clash {
-        files: Vec<String>,
-        with: Vec<AgentName>,
-    },
-}
-
 /// A red on the shared branch: a check that fails there, the end of what it
 /// printed, and the shared commits it was found on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -331,12 +320,9 @@ pub trait Fixer: Send + Sync {
     fn fix(&self, reds: &[KeptRed], onto: &CommitId) -> Result<Option<CommitId>, Fault>;
 }
 
-/// Keeping each agent's news until the agent next asks for anything.
+/// Keeping the reds on the shared branch: what fails there, who holds it, and what fixed it.
+/// It no longer keeps news for an agent (ADR-0069).
 pub trait NewsDesk: Send + Sync {
-    /// Keeps `news` for `agent`, after the news already kept for it.
-    fn keep(&self, agent: &AgentName, news: News) -> Result<(), Fault>;
-    /// Hands back the news kept for `agent`, oldest first, and keeps it no longer.
-    fn take(&self, agent: &AgentName) -> Result<Vec<News>, Fault>;
     /// Keeps `red`, reported at `since`, and hands it back with its number;
     /// when a red of the same check is already open (not fixed), hands that one back and keeps nothing.
     fn keep_red(&self, _red: Red, _since: u64) -> Result<KeptRed, Fault> {

@@ -96,7 +96,7 @@ them, so `Parts` leaves them out (ADR-0052).
 | Combining work that clashes as text | `MergeStep` | One merge agent, the `claude` program on Haiku at high effort, in a folder of its own, for every clash on the same files: `crates/merge` (ADR-0032, ADR-0036) | LAND-59, LAND-60 |
 | Checking what the landings that wait broke | `LandingCheck` | Runners that run what the repository names, in built folders of their own: `crates/merge` (ADR-0055) | LAND-57, LAND-99 |
 | Fixing what broke and nobody took on | `Fixer` | One supervising agent with helpers of its own, where the repository asks for it: `crates/merge` (ADR-0056) | LAND-100 |
-| Keeping an agent's news | `NewsDesk` | One SQLite file on the server | LAND-8 |
+| Keeping the open reds | `NewsDesk` | One SQLite file on the server | LAND-8 |
 | Keeping each agent's open work | `WorkBook` | One SQLite file on the server: `crates/work` (ADR-0015) | LAND-20 |
 | Taking requests from agents | `FrontDoor` | Hand-ins on agents' branches of the repository's remote, answered there: `RemoteDoor` in `crates/door/src/remote.rs` (ADR-0024, ADR-0026) | LAND-33, LAND-35 |
 
@@ -110,7 +110,7 @@ core.
 |---|---|---|
 | The repository's files, commits and branches | `GitWork` | Commit ids, content ids, the bytes of a file at a commit, a merge or a clash, a move or "someone moved it", a git pack of commits, a count of landings, the newest commit of Landfall's notes; it takes an agent's commits in as a git pack, and writes a note on a commit (ADR-0034) |
 | The results of checks | `ResultStore` | Passed or failed with the paths that run read (and for a failure what it printed last), or unknown, for a check and its inputs; every kept result as the bytes of one file (`export`); it takes in such a file (`take_in`) and takes away every file it keeps (`take_away`, LAND-145) |
-| The news kept for each agent, and the open reds on the shared branch | `NewsDesk` | The agent's news, oldest first, taken once; a red kept with its number and time, who claimed it, the claims a release lets go of, and the landing that fixed it, and every red (ADR-0031, ADR-0033) |
+| The open reds on the shared branch | `NewsDesk` | A red kept with its number and time, who claimed it, the claims a release lets go of, and the landing that fixed it, and every red (ADR-0031, ADR-0033); it keeps no news for an agent (ADR-0069) |
 | Each agent's open work | `WorkBook` (`crates/work`) | Every agent's open work as last kept: where it started and the landings since |
 | An agent's folder and the checkout behind it | `AgentFiles` (`crates/folder`) | The folder's path, the commit handed in, the content id and bytes of a path in it now, and what a run read. The folder is a git repository, so the pack of an agent's new commits comes from the git part (`GitWork`) opened on it, not from here |
 | The door's copy of the remote (`remote.git` and the landing checkouts under `landing/` in the server's data folder) | `crates/door/src/remote.rs` | The work each agent handed in; it fetches hand-ins, writes answers and the results commit, and pushes them and Landfall's notes with the shared branch (ADR-0024, ADR-0034) |

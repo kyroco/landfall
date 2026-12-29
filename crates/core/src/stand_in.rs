@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use crate::flow::{Flow, Reply, Request};
 use crate::points::{
     AgentFiles, AgentName, CheckName, CheckRun, CommitId, Fault, Fixer, Folder, FrontDoor, GitWork,
-    KeptRed, Known, LandingCheck, Merge, MergeStep, Move, News, NewsDesk, OpenWork, Parts, Red,
-    Reds, ResultStore, WorkBook, counted,
+    KeptRed, Known, LandingCheck, Merge, MergeStep, Move, NewsDesk, OpenWork, Parts, Red, Reds,
+    ResultStore, WorkBook, counted,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -406,26 +406,13 @@ impl Fixer for StandInFixer {
     }
 }
 
-/// Keeps each agent's news in a queue in memory, and the reds, open and fixed, in a list.
+/// Keeps the reds, open and fixed, in a list in memory.
 #[derive(Default)]
 pub struct StandInNews {
-    queues: Mutex<HashMap<AgentName, Vec<News>>>,
     reds: Mutex<Vec<KeptRed>>,
 }
 
 impl NewsDesk for StandInNews {
-    fn keep(&self, agent: &AgentName, news: News) -> Result<(), Fault> {
-        lock(&self.queues)
-            .entry(agent.clone())
-            .or_default()
-            .push(news);
-        Ok(())
-    }
-
-    fn take(&self, agent: &AgentName) -> Result<Vec<News>, Fault> {
-        Ok(lock(&self.queues).remove(agent).unwrap_or_default())
-    }
-
     fn keep_red(&self, red: Red, since: u64) -> Result<KeptRed, Fault> {
         let mut reds = lock(&self.reds);
         if let Some(open) = reds.iter_mut().find(|kept| {

@@ -1,32 +1,22 @@
-//! The news part: keeps each agent's news and the reds, open and fixed, in one SQLite file, so
-//! news waiting for an agent outlives a restart of the server. It fills the core's
-//! `NewsDesk` point and is the only part that opens that file (docs/adr/ADR-0009).
+//! The news part: keeps the reds, open and fixed, in one SQLite file, so they outlive a
+//! restart of the server. It fills the core's `NewsDesk` point and is the only part that
+//! opens that file (docs/adr/ADR-0009). It keeps no news for an agent (ADR-0069).
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-use landfall_core::{AgentName, CheckName, CommitId, Fault, KeptRed, News, NewsDesk, Red};
+use landfall_core::{AgentName, CheckName, CommitId, Fault, KeptRed, NewsDesk, Red};
 use rusqlite::{Connection, OptionalExtension, params};
 
-/// Each agent's news, kept in one SQLite file.
+/// The reds, kept in one SQLite file.
 pub struct SqliteNews {
     db: Mutex<Connection>,
 }
 
+// A news file an earlier server made may still hold a news table of news for each agent; nothing reads it now (ADR-0069).
 // Lists are joined with a zero byte, which no path or agent name holds.
 const SCHEMA: &str = "
     PRAGMA journal_mode = WAL;
-    CREATE TABLE IF NOT EXISTS news (
-        id INTEGER PRIMARY KEY,
-        agent TEXT NOT NULL,
-        kind TEXT NOT NULL,
-        commit_id TEXT NOT NULL,
-        check_name TEXT NOT NULL,
-        printed TEXT NOT NULL,
-        files BLOB NOT NULL,
-        with_agents BLOB NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS news_by_agent ON news (agent, id);
     CREATE TABLE IF NOT EXISTS reds (
         number INTEGER PRIMARY KEY,
         check_name TEXT NOT NULL,
@@ -59,9 +49,6 @@ impl SqliteNews {
     }
 }
 
-/// One row of the news table: kind, commit, check, printed, files, agents.
-type Row = (String, String, String, String, Vec<u8>, Vec<u8>);
-
 /// One row of the reds table: number, check, printed, landings, since, the agent
 /// holding it, the landing that fixed it, and who closed it as false and why.
 type RedRow = (
@@ -77,52 +64,6 @@ type RedRow = (
 );
 
 impl NewsDesk for SqliteNews {
-    fn keep(&self, agent: &AgentName, news: News) -> Result<(), Fault> {
-        let (kind, commit, check, printed, files, with) = to_row(news);
-        self.db()
-            .execute(
-                "INSERT INTO news (agent, kind, commit_id, check_name, printed, files, with_agents)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![agent.0, kind, commit, check, printed, files, with],
-            )
-            .map_err(|e| fault("keep news", e))?;
-        Ok(())
-    }
-
-    fn take(&self, agent: &AgentName) -> Result<Vec<News>, Fault> {
-        let mut db = self.db();
-        let tx = db.transaction().map_err(|e| fault("take news", e))?;
-        let rows: Vec<Row> = {
-            let mut query = tx
-                .prepare(
-                    "SELECT kind, commit_id, check_name, printed, files, with_agents
-                     FROM news WHERE agent = ?1 ORDER BY id",
-                )
-                .map_err(|e| fault("take news", e))?;
-            query
-                .query_map(params![agent.0], |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                        row.get(5)?,
-                    ))
-                })
-                .and_then(|rows| rows.collect())
-                .map_err(|e| fault("take news", e))?
-        };
-        tx.execute("DELETE FROM news WHERE agent = ?1", params![agent.0])
-            .map_err(|e| fault("take news", e))?;
-        tx.commit().map_err(|e| fault("take news", e))?;
-        rows.into_iter()
-            // An earlier server also kept news of failed checks and of agents near each other, which no agent now acts on.
-            .filter(|(kind, ..)| !["check_failed", "nearby"].contains(&kind.as_str()))
-            .map(from_row)
-            .collect()
-    }
-
     fn keep_red(&self, red: Red, since: u64) -> Result<KeptRed, Fault> {
         // One transaction, so two reports of the same check cannot both open a red.
         let mut db = self.db();
@@ -383,39 +324,6 @@ fn red_from_row(
         fixed: fixed.map(CommitId),
         closed: closed_by.map(|by| (AgentName(by), closed_why.unwrap_or_default())),
     })
-}
-
-fn to_row(news: News) -> Row {
-    let none = String::new;
-    match news {
-        News::Clash { files, with } => (
-            "clash".into(),
-            none(),
-            none(),
-            none(),
-            join(files),
-            join(names(with)),
-        ),
-    }
-}
-
-fn from_row((kind, _commit, _check, _printed, files, with): Row) -> Result<News, Fault> {
-    let with = split(&with)?.into_iter().map(AgentName).collect();
-    Ok(match kind.as_str() {
-        "clash" => News::Clash {
-            files: split(&files)?,
-            with,
-        },
-        other => {
-            return Err(Fault(format!(
-                "the news file holds news of an unknown kind, {other}"
-            )));
-        }
-    })
-}
-
-fn names(agents: Vec<AgentName>) -> Vec<String> {
-    agents.into_iter().map(|agent| agent.0).collect()
 }
 
 fn join(items: Vec<String>) -> Vec<u8> {

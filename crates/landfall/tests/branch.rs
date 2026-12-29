@@ -676,11 +676,13 @@ fn drop_as_start_says(agent: &Agent) -> PathBuf {
 
 #[cfg(target_os = "linux")]
 fn hand_in_and_hear_back(format: &str) {
-    // Two checks read a.txt, so a landing that changes it concerns both; only again lists the top folder.
+    // Two checks read a.txt and café.txt, so a landing that changes café.txt concerns both; only again lists the top folder.
+    // LAND-143: git writes a name such as café.txt in quotes with codes in it unless told not to.
     let mut remote = Remote::with_checks(
         format,
-        "[checks]\nagain = \"cat a.txt; ls\"\ngood = \"cat a.txt\"\n",
+        "[checks]\nagain = \"cat a.txt café.txt; ls\"\ngood = \"cat a.txt café.txt\"\n",
     );
+    remote.others_land("café.txt", "first\n");
 
     // LAND-34 S4: with no server running, done says so and the work waits, handed in, on the agent's branch.
     // Only this agent's helper waits just 2 seconds for an answer, since no server will give one.
@@ -869,14 +871,14 @@ fn hand_in_and_hear_back(format: &str) {
     let waiting = b.command("wait").stdout(Stdio::piped()).spawn().unwrap();
     std::thread::sleep(Duration::from_millis(500));
     let landed = Instant::now();
-    remote.others_land("a.txt", "third\n");
+    remote.others_land("café.txt", "third\n");
     let out = waiting.wait_with_output().unwrap();
     let heard = landed.elapsed();
     let news = String::from_utf8_lossy(&out.stdout);
     // LAND-47 S3: one line names the move and both checks that read the changed file.
     assert_eq!(news.lines().count(), 1, "{news}");
     assert!(
-        news.contains("which changed a.txt, read by checks again, good;"),
+        news.contains("which changed café.txt, read by checks again, good;"),
         "{news}"
     );
     assert!(
@@ -907,14 +909,14 @@ fn hand_in_and_hear_back(format: &str) {
     );
 }
 
-#[unlabeled("OnBranch::done, with OnBranch::check, decides this in the helper, and the test kills it, so Pluck cannot count it")]
+#[unlabeled("OnBranch::done, with OnBranch::check, and for LAND-143 Remote::changed, decide this in the helper, and the test kills it, so Pluck cannot count it")]
 #[test]
 #[cfg(target_os = "linux")]
 fn an_agent_hands_in_and_hears_back_through_its_branch_sha1() {
     hand_in_and_hear_back("sha1");
 }
 
-#[unlabeled("OnBranch::done, with OnBranch::check, decides this in the helper, and the test kills it, so Pluck cannot count it")]
+#[unlabeled("OnBranch::done, with OnBranch::check, and for LAND-143 Remote::changed, decide this in the helper, and the test kills it, so Pluck cannot count it")]
 #[test]
 #[cfg(target_os = "linux")]
 fn an_agent_hands_in_and_hears_back_through_its_branch_sha256() {
@@ -939,6 +941,8 @@ fn open_work_after_a_helper_restart(format: &str) {
     let work = git(&folder, &["rev-parse", "HEAD"]);
     // LAND-137: a folder an older helper gave has another origin, and a new helper taking it up points it at the remote.
     git(&folder, &["remote", "set-url", "origin", "an-older-helper-s-copy"]);
+    // LAND-145: a check run before the stop is not handed in, so the new helper runs it again and hands it in.
+    assert!(a.ask("check").text.contains("passed good (ran)\n"));
     remote.stop_helper(&a);
     remote.start_helper(&a);
     // LAND-136: a folder the new helper cannot serve again is refused, never taken to hold nothing to lose.
@@ -2233,6 +2237,10 @@ fn land66_s4_a_mac_agent_runs_no_check(format: &str) {
     );
     remote.serve();
     let agent = remote.agent("claude/agent-mac", 60);
+    // LAND-141: the helper never reads the checks here, so start says nothing false about them.
+    let started = agent.ask("start");
+    assert_eq!(started.code, 0, "{}", started.text);
+    assert!(!started.text.contains("lists no checks"), "{}", started.text);
     let folder = agent.start();
     // LAND-72: the folder's origin is the repository's own remote, so the repository's scripts can fetch any branch from it.
     git(&remote.origin, &["branch", "elsewhere", "HEAD"]);
@@ -2309,7 +2317,7 @@ fn land66_s4_a_mac_agent_runs_no_check(format: &str) {
     assert_eq!(agent.ask("state").code, 2, "the helper still answers");
 }
 
-#[unlabeled("OnBranch::check and OnBranch::stop decide this in the helper, and are private, so a test in tests/ cannot name them")]
+#[checks(landfall_door::client::render)]
 #[test]
 #[cfg(not(target_os = "linux"))]
 fn land66_s4_a_mac_agent_runs_no_check_sha1() {
@@ -2358,6 +2366,9 @@ fn land82_a_late_answer_settles_the_folder(format: &str) {
     let [(ada, ada_folder), (cy, _), (di, _)] = &agents[..] else {
         unreachable!()
     };
+    // LAND-145: a check run opens the helper's kept results, which stop must leave nothing of.
+    #[cfg(target_os = "linux")]
+    assert_eq!(ada.ask("check").code, 0);
     remote.stop_server();
     for (agent, _) in &agents {
         let said = agent.ask("done");
@@ -2395,7 +2406,7 @@ fn land82_a_late_answer_settles_the_folder(format: &str) {
     let said = ada.ask("stop");
     assert_eq!(said.code, 0, "{}", said.text);
     assert!(!ada_folder.exists(), "{}", said.text);
-    // LAND-121: nothing of Ada's is left under the folders, on Linux its checkout beside the folder too.
+    // LAND-121: nothing of Ada's is left under the folders, on Linux its checkout beside the folder and, LAND-145, its kept results too.
     let mut left = vec![];
     let mut looking = vec![remote.place.join("folders")];
     while let Some(dir) = looking.pop() {
@@ -2435,7 +2446,7 @@ fn land82_a_late_answer_settles_the_folder(format: &str) {
     );
 }
 
-#[unlabeled("OnBranch::settle_late decides this in the helper, and the test kills it, so Pluck cannot count it")]
+#[checks(<landfall_results::SqliteResults as landfall_core::ResultStore>::take_away)]
 #[test]
 fn land82_a_late_answer_settles_the_folder_sha1() {
     land82_a_late_answer_settles_the_folder("sha1");

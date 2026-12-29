@@ -222,6 +222,11 @@ pub trait ResultStore: Send + Sync {
         // A store that hands out no file has none to take in.
         Ok(())
     }
+    /// Takes away everything the store keeps where it keeps it, so nothing of it is left; it keeps nothing after.
+    fn take_away(&self) -> Result<(), Fault> {
+        // A store that keeps nothing outside itself leaves nothing behind.
+        Ok(())
+    }
 }
 
 /// Giving an agent its files.

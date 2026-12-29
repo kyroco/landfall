@@ -60,9 +60,13 @@ The first line tells you where things stand:
 
 | It starts with | What it means |
 |---|---|
-| `Checked by Landfall's check agent after` | The tests ran. The note says how many passed, and names the rest |
+| `Checked by Landfall after` | The tests ran. The note says how many passed, and names the rest |
 | `Landfall's check of this landing has not finished.` | It's waiting for its turn, or running now. If the server stops, it's checked when the server starts again, at most twice |
 | `Not checked by Landfall after` | Nothing ran, and the note says why |
+
+A landing checked by Landfall 1.0.3 or older has a note that begins
+`Checked by Landfall's check agent after` instead, and means the same. A script
+that reads notes should accept both.
 
 A test the note names has one of these beside it:
 

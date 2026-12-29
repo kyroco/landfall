@@ -55,8 +55,12 @@ network, and hides the places programs keep keys and sign-ins: `~/.ssh`,
 `~/.config/gcloud`, `~/.git-credentials`, `~/.netrc`, `~/.npmrc` and
 `~/.cargo/credentials.toml`. It does not hide your other files. A test an agent
 runs can read them, and what the agent writes in its folder lands on your remote
-with its work. A Mac needs nothing for the sandbox. On Linux it needs
-`bubblewrap` and `socat`, and on Ubuntu 24.04 bubblewrap's AppArmor profile too.
+with its work. Since the sandbox keeps them off the network, a test that needs
+the network fails when an agent runs it, though it still runs after the
+landing. A Mac needs nothing for the sandbox. On Linux it needs `bubblewrap`
+and `socat`, and on Ubuntu 24.04 also
+[bubblewrap's AppArmor profile](https://code.claude.com/docs/en/sandboxing).
+
 When the sandbox can't run, the server says so once when it starts, and by
 default the merge and fixing agents get no tests or checks to run, so their
 lists hold: they combine and fix by reading, and Landfall runs the tests after

@@ -276,50 +276,30 @@ passes. This is off until you ask for it.
 
 ## What Landfall's agents can run
 
-Landfall starts up to three kinds of Claude agent: one that learns how your
-repository is built, one that combines work when two changes clash, and, if
-you ask for it, one that fixes a break. They read files and commit messages
-that other agents wrote, so each one gets a short list of what it may run, and
-Claude Code refuses it everything else.
+Landfall starts Claude agents to learn how your repository is built, to
+combine work when two changes clash and, if you ask for it, to fix a break.
+They read files and commit messages that other agents wrote, so each one may
+run only the few commands its job needs. Claude Code refuses everything else,
+and none of them can push.
 
-- The agent that learns the build can read the repository, look at its git
-  history, and list folders to see which tools are installed. It can't build,
-  run or change anything. Landfall runs the setup line it writes.
-- The agent that combines work can change the files in its own folder, look
-  at git history, take files away or rename them with git, and run the tests
-  and checks that `landfall.toml` names on the shared branch, where the sandbox
-  described below runs. It can't run any other command, including the setup
-  line.
-- The agent that fixes a break can do the same, and it can also commit in its
-  folder.
+A test is code, and an agent can change it before running it. So the agents'
+commands also run in Claude Code's sandbox, which keeps what they write inside
+their own folder, keeps them off the network, and hides the usual places for
+keys, such as `~/.ssh`. A Mac has the sandbox built in. Linux needs
+`bubblewrap` and `socat`.
 
-None of them can push. The tests are the weak spot, because a test is code
-and an agent can change it before it runs it. So, where it can, Claude Code
-runs the agents' commands in its sandbox, which keeps what they write inside
-the agent's folder, keeps them off the network, and hides the places that
-usually hold keys and sign-ins, such as `~/.ssh`, `~/.aws` and `~/.config/gh`.
-It doesn't hide your other files: a test an agent runs can still read them,
-and what the agent writes in its folder goes to your remote with its work.
-Because of the sandbox, a test that needs the network fails when an agent runs
-it, though it still runs after the landing. A Mac needs nothing for the
-sandbox. On Linux it needs `bubblewrap` and `socat`, and on Ubuntu 24.04 it
-also needs
-[bubblewrap's AppArmor profile](https://code.claude.com/docs/en/sandboxing).
+**Without the sandbox, the agents don't run your tests.** They combine and fix
+work by reading it, and Landfall still runs your tests after each landing.
+That is the default. To let the agents run your tests anyway, start the server
+with this flag:
 
-Where the sandbox can't run, the merge and fixing agents run no tests or
-checks by default, since a test an agent changed could then do anything you
-can do. They combine and fix by reading, Landfall runs the tests after each
-landing as always, and the server says so once when it starts. To let the
-agents run the tests anyway, start the server with
-`landfall-server start --agents-run-tests-without-sandbox`. Where the sandbox
-runs, that flag changes nothing.
+    landfall-server start --agents-run-tests-without-sandbox
 
-The tests Landfall runs after a landing, and the setup line, always run outside
-the sandbox. They can do anything you can do on your computer, including using
-your files and your git sign-in. So please use Landfall only on a repository
-where you trust everyone who can push.
-[SECURITY.md](https://github.com/kyroco/landfall/blob/main/SECURITY.md) says
-more, and how to tell us about a problem.
+Landfall itself runs your setup command and your tests outside the sandbox,
+where they can do anything you can do on that computer. So please use Landfall
+only on a repository where you trust everyone who can push.
+[SECURITY.md](https://github.com/kyroco/landfall/blob/main/SECURITY.md) lists
+what each agent may run and what the sandbox doesn't cover.
 
 ## Is Landfall right for you?
 

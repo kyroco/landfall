@@ -1,2 +1,4 @@
 /target
 /.claude/state
+# Coverage files cargo pluck leaves beside a crate.
+*.profraw

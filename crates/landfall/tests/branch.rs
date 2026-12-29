@@ -944,10 +944,6 @@ fn open_work_after_a_helper_restart(format: &str) {
     // LAND-145: a check run before the stop is not handed in, so the new helper runs it again and hands it in.
     assert!(a.ask("check").text.contains("passed good (ran)\n"));
     remote.stop_helper(&a);
-    // LAND-136: the note of the folder is cut short, as a crash in its write leaves it, and the new helper still finds the folder and where its work started.
-    let note = remote.folders.join(".given-claude-agent-a");
-    let kept = fs::read_to_string(&note).unwrap();
-    fs::write(&note, &kept[..10]).unwrap();
     remote.start_helper(&a);
     // LAND-136: a folder the new helper cannot serve again is refused, never taken to hold nothing to lose.
     let unmounted = Command::new("umount").arg("-l").arg(&folder).status();
@@ -999,6 +995,56 @@ fn open_work_after_a_helper_restart(format: &str) {
         "{}",
         said.text
     );
+    // LAND-136: the note of the folder is cut short, as a crash in its write leaves it, and a new helper still finds the folder and where its work started.
+    let note = remote.folders.join(".given-claude-agent-a");
+    let cut = |note: &Path| {
+        let kept = fs::read_to_string(note).unwrap();
+        fs::write(note, &kept[..10]).unwrap();
+    };
+    let more = git(&folder, &["rev-parse", "HEAD"]);
+    remote.stop_helper(&a);
+    cut(&note);
+    remote.start_helper(&a);
+    assert_eq!(a.start(), folder);
+    assert_eq!(git(&folder, &["rev-parse", "HEAD"]), more);
+    let said = a.ask("state");
+    assert!(
+        // Its history meets the shared branch at its own landed commit.
+        said.text.contains(&format!("Your work started from commit {work}")),
+        "{}",
+        said.text
+    );
+    // LAND-136: work the server holds to land later is handed in, so with the note cut again the next start gives a fresh folder.
+    let old = remote.hand_in("claude/agent-a").map(|(id, _, _)| id);
+    let queued = {
+        let server = remote.server();
+        std::thread::spawn(move || {
+            let hand_in = server.next_hand_in("claude/agent-a", old.as_deref());
+            server.answer(
+                "claude/agent-a",
+                &hand_in,
+                r#"{"answer":{"answer":"queued"},"news":[]}"#,
+            );
+        })
+    };
+    let said = a.ask("done");
+    queued.join().unwrap();
+    assert!(said.text.contains("Waiting:"), "{}", said.text);
+    remote.stop_helper(&a);
+    cut(&note);
+    remote.start_helper(&a);
+    let said = a.ask("start");
+    assert!(said.text.contains("It holds the newest shared branch."), "{}", said.text);
+    // LAND-136: with the note cut, a folder whose history shares nothing with the shared branch is still given back with its commits.
+    let folder = a.start();
+    git(&folder, &["checkout", "-q", "--orphan", "alone"]);
+    commit(&folder, "e.txt", "alone\n");
+    let alone = git(&folder, &["rev-parse", "HEAD"]);
+    remote.stop_helper(&a);
+    cut(&note);
+    remote.start_helper(&a);
+    assert_eq!(a.start(), folder);
+    assert_eq!(git(&folder, &["rev-parse", "HEAD"]), alone);
 
     // LAND-46 S2: the shared branch moves while the helper is down, and the commits are kept and land on top of it.
     let base = git(&remote.origin, &["rev-parse", "main"]);

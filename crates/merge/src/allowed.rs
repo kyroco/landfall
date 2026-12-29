@@ -32,6 +32,8 @@ pub(crate) struct Commands {
     tests: Option<(String, String)>,
     /// A file outside the folder that the agent and its helpers share.
     shared: Option<PathBuf>,
+    /// True when the tests and checks were kept from the agent, since this machine has no sandbox.
+    withheld: bool,
 }
 
 /// The folder as the operating system names it, past any link, since Claude Code matches its file rules against that name.
@@ -58,11 +60,12 @@ const KEYS: [&str; 12] = [
 ];
 
 impl Commands {
-    /// Writes the commands for an agent in `folder` into `place`, the server's own folder for them: the tests and checks `after` names. Those of an earlier agent in the same folder are replaced.
+    /// Writes the commands for an agent in `folder` into `place`, the server's own folder for them: the tests and checks `after` names. Those of an earlier agent in the same folder are replaced. `withheld` says the tests and checks were kept from the agent, since this machine has no sandbox.
     pub(crate) fn write(
         place: &Path,
         folder: &Path,
         after: Option<&AfterLanding>,
+        withheld: bool,
     ) -> Result<Commands, Attempt> {
         let failed = |_| Attempt::Failed("its commands could not be written".to_string());
         let private =
@@ -79,6 +82,7 @@ impl Commands {
             checks: vec![],
             tests: None,
             shared: None,
+            withheld,
         };
         let write = |commands: &Commands, name: &str, text: &str| -> Result<String, Attempt> {
             let path = commands.dir.join(name);
@@ -134,7 +138,9 @@ impl Commands {
     /// The paragraph that tells an agent what it may run.
     pub(crate) fn told(&self) -> String {
         let mut told = "Besides the file tools in this folder, looking at git history with git log, git show and git status, and taking files away or renaming them with git rm, git mv and git clean, these are the only commands you can run. Each is refused in any other form, so run each by itself, never joined to another command:\n".to_string();
-        if self.listed.is_empty() {
+        if self.listed.is_empty() && self.withheld {
+            told.push_str("\n- none, since Claude Code's sandbox can't run on this machine, so Landfall runs the tests and checks itself after the landing.\n");
+        } else if self.listed.is_empty() {
             told.push_str("\n- none, since this repository names no tests in landfall.toml.\n");
         }
         for (command, does) in &self.listed {

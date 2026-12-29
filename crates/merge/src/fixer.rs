@@ -95,7 +95,12 @@ impl AgentMerge {
         let taken = folder.with_extension("taken");
         std::fs::write(&taken, "")
             .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))?;
-        let mut commands = Commands::write(&self.commands_place(), folder, Some(after))?;
+        let mut commands = Commands::write(
+            &self.commands_place(),
+            folder,
+            (!self.withheld).then_some(after),
+            self.withheld,
+        )?;
         commands.share(&taken);
         let mut prompt = opening(helpers, &taken, self.limit);
         prompt.push('\n');

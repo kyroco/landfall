@@ -1038,25 +1038,52 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
             .unwrap_or_default()
     };
     let allowed = after("--allowedTools");
-    let run = allowed
-        .split(" Bash(")
-        .find_map(|rule| rule.strip_suffix("/run *)"))
-        .expect("the run command is allowed");
-    assert!(run.contains(".commands/landfall-merge-"), "{run}");
-    assert_eq!(
-        allowed,
-        format!(
-            "Read(./**) Edit(./**) Write(./**) Bash(git log *) Bash(git show *) Bash(git status *) Bash(git rm *) Bash(git mv *) Bash(git clean *) Bash({run}/list *) Bash({run}/run *)"
-        )
-    );
+    let prompt = fs::read_to_string(remote.place.join("prompt.txt")).unwrap();
+    let history = "Read(./**) Edit(./**) Write(./**) Bash(git log *) Bash(git show *) Bash(git status *) Bash(git rm *) Bash(git mv *) Bash(git clean *)";
+    // LAND-148 S6: on a machine where the sandbox can't run, the server says so once, with the flag that allows the tests anyway, and by default the agent gets no command that runs the repository's code.
+    let log = fs::read_to_string(&server_log).unwrap();
+    if log.contains("Claude Code's sandbox can't run here") {
+        assert_eq!(
+            log.matches("--agents-run-tests-without-sandbox").count(),
+            1,
+            "{log}"
+        );
+        assert_eq!(allowed, history);
+        assert!(
+            prompt.contains("- none, since Claude Code's sandbox can't run on this machine"),
+            "{prompt}"
+        );
+        assert!(!ran.exists());
+    } else {
+        let run = allowed
+            .split(" Bash(")
+            .find_map(|rule| rule.strip_suffix("/run *)"))
+            .expect("the run command is allowed");
+        assert!(run.contains(".commands/landfall-merge-"), "{run}");
+        assert_eq!(
+            allowed,
+            format!("{history} Bash({run}/list *) Bash({run}/run *)")
+        );
+        // S2: the run command Landfall wrote runs the tests it is given, and is taken away after the agent.
+        assert!(ran.exists());
+        assert!(!Path::new(run).exists(), "{run}");
+        assert!(prompt.contains(&format!("{run}/run NAME...")), "{prompt}");
+    }
     assert_eq!(
         after("--disallowedTools"),
         "Bash(git push:*) Bash(git *--output*) Bash(git *--no-index*) Bash(git *--pathspec*)"
     );
     let settings: serde_json::Value = serde_json::from_str(after("--settings")).unwrap();
     assert_eq!(settings["sandbox"]["enabled"], true, "{settings}");
-    assert_eq!(settings["sandbox"]["allowUnsandboxedCommands"], false, "{settings}");
-    assert!(settings["sandbox"].get("excludedCommands").is_none(), "{settings}");
+    assert_eq!(
+        settings["sandbox"]["allowUnsandboxedCommands"],
+        false,
+        "{settings}"
+    );
+    assert!(
+        settings["sandbox"].get("excludedCommands").is_none(),
+        "{settings}"
+    );
     assert!(
         settings["sandbox"]["credentials"]["files"]
             .as_array()
@@ -1064,11 +1091,6 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
             .contains(&serde_json::json!({"path": "~/.ssh", "mode": "deny"})),
         "{settings}"
     );
-    // S2: the run command Landfall wrote runs the tests it is given, and is taken away after the agent.
-    assert!(ran.exists());
-    assert!(!Path::new(run).exists(), "{run}");
-    let prompt = fs::read_to_string(remote.place.join("prompt.txt")).unwrap();
-    assert!(prompt.contains(&format!("{run}/run NAME...")), "{prompt}");
     assert!(prompt.contains("Spell two as a word"), "{prompt}");
     assert!(prompt.contains("Why: readers asked for words."), "{prompt}");
     assert!(prompt.contains("Spell two in Roman numerals"), "{prompt}");
@@ -2646,7 +2668,8 @@ fn what_nobody_took_on_is_fixed_by_one_supervising_agent(format: &str) {
     )
     .unwrap();
     let envs = [("GIT_CONFIG_GLOBAL", owner.as_path())];
-    remote.start_with(&envs);
+    // The agent is let run the tests on a machine with no sandbox too, since what it sees run is part of what this checks.
+    remote.launch(&envs, &["--agents-run-tests-without-sandbox"]);
     let server_log = place.join("server.log");
     let github = remote.github.clone();
     let started = || {
@@ -3511,7 +3534,7 @@ fn the_background_server_signs_in_as_the_terminal_does(format: &str) {
     assert!(said.contains(REFUSED), "{said}");
 
     // LAND-44 S2: the terminal signs in through an SSH agent, and the background server does too: work lands.
-    // LAND-76 S3 and LAND-78 S5: the time limit and the key the owner gives are kept by the server started at each login.
+    // LAND-76 S3 and LAND-78 S5: the time limit and the key the owner gives are kept by the server started at each login, and so is LAND-148's leave for the agents to run tests with no sandbox.
     let key = remote.place.join("landfall-key");
     fs::write(&key, KEY).unwrap();
     // The server keeps the key's real path, which differs where a folder above it is a link, as /tmp is on a Mac.
@@ -3527,7 +3550,13 @@ fn the_background_server_signs_in_as_the_terminal_does(format: &str) {
     assert!(stopped.status.success());
     let out = stay_up(
         Some(SSH_AGENT),
-        &["--agent-limit", "20m", "--ssh-key", key.as_str()],
+        &[
+            "--agent-limit",
+            "20m",
+            "--ssh-key",
+            key.as_str(),
+            "--agents-run-tests-without-sandbox",
+        ],
     );
     assert!(
         out.status.success(),
@@ -3542,6 +3571,7 @@ fn the_background_server_signs_in_as_the_terminal_does(format: &str) {
         .collect();
     assert!(kept.contains("--agent-limit\n20m\n"), "{kept}");
     assert!(kept.contains(&format!("--ssh-key\n{key}\n")), "{kept}");
+    assert!(kept.contains("--agents-run-tests-without-sandbox\n"), "{kept}");
     let one = remote.agent("claude/background");
     change(&one, "b.txt", "new\n");
     landed(remote.answer(

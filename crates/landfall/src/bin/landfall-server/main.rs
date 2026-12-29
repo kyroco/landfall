@@ -32,8 +32,9 @@ fn flags_of(command: &str) -> Option<&'static str> {
     Some(match command {
         "start" | "serve" => {
             "\
-landfall-server start [--stay-up] [--remote <name>] [--branch <name>] [--agent-limit <time>] [--ssh-key <file>] [--repo <path>]
+landfall-server start [--stay-up] [--remote <name>] [--branch <name>] [--agent-limit <time>] [--ssh-key <file>] [--agents-run-tests-without-sandbox] [--repo <path>]
   --stay-up  run in the background, now and after each restart (a Mac)
+  --agents-run-tests-without-sandbox  on a machine where Claude Code's sandbox can't run, let the merge and fixing agents run the tests and checks anyway (off: they run none, and Landfall runs them after each landing; with the sandbox, this changes nothing)
   --ssh-key  the SSH key file Landfall signs in to the remote with, in place of this machine's own sign-in
   --agent-limit  how long a merge agent, or one command after a landing, may run before it is asked to stop, such as 20m or 90s (10m)
   --remote   the remote work comes in through (origin)
@@ -121,7 +122,11 @@ fn main() -> ExitCode {
             "--agent-limit",
             "--ssh-key",
         ],
-        alone: &["--stay-up", stay_up::IN_BACKGROUND],
+        alone: &[
+            "--stay-up",
+            landfall_merge::TESTS_WITHOUT_SANDBOX,
+            stay_up::IN_BACKGROUND,
+        ],
         words: 0,
     };
     let given = |command: &str, takes: &flags::Takes| {
@@ -694,6 +699,9 @@ fn serve(args: &[String]) -> Result<(), String> {
         Some(said) => agent_limit(said)?,
         None => None,
     };
+    let unsandboxed = args
+        .iter()
+        .any(|arg| arg == landfall_merge::TESTS_WITHOUT_SANDBOX);
     if args.iter().any(|arg| arg == "--stay-up") {
         // Said here, where it was typed, and not again by the server it hands to, whose last words --stay-up may show.
         if let Some(sentence) = last_seen_settings(&place, &name, &url, ssh, &branch)
@@ -702,7 +710,14 @@ fn serve(args: &[String]) -> Result<(), String> {
             say(args)(&sentence);
         }
         drop(one);
-        return stay_up::start(&place, &name, &branch, limit.as_deref(), key.as_deref());
+        return stay_up::start(
+            &place,
+            &name,
+            &branch,
+            limit.as_deref(),
+            key.as_deref(),
+            unsandboxed,
+        );
     }
     // A remote out of reach at start is waited for, so a server started at login comes up once the network does.
     let mut reach = landfall_door::remote::Reach::default();
@@ -753,7 +768,8 @@ fn serve(args: &[String]) -> Result<(), String> {
             built_copies(&place)?,
             git.clone(),
             landfall_door::remote::say,
-        );
+        )
+        .with_tests_without_sandbox(unsandboxed);
         let agent = Arc::new(match limit_time {
             Some(limit) => agent.with_limit(limit),
             None => agent,

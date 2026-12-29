@@ -36,6 +36,9 @@ pub use runners::end_left_running;
 
 /// How long one merge agent, or one command of a runner, may run before it is asked to stop, unless the owner sets another limit.
 const LIMIT: Duration = Duration::from_secs(600);
+
+/// The flag of `landfall-server start` that lets the merge and supervising agents run the tests and checks on a machine where Claude Code's sandbox cannot run (ADR-0071 Decision 6).
+pub const TESTS_WITHOUT_SANDBOX: &str = "--agents-run-tests-without-sandbox";
 /// How long an agent asked to stop is given to end, so what it started can clean up while its folder is still there.
 const GRACE: Duration = Duration::from_secs(30);
 /// How often a running merge agent is looked at to see whether it has ended.
@@ -107,6 +110,10 @@ pub struct AgentMerge {
     say: fn(&str),
     /// How long one agent may run before it is asked to stop.
     limit: Duration,
+    /// Why Claude Code's sandbox cannot run on this machine, or nothing when it can.
+    unsandboxed: Option<&'static str>,
+    /// True when the merge and supervising agents get no command that runs the repository's code, as on a machine with no sandbox unless its owner allows them.
+    withheld: bool,
     /// Held while commits are brought into the store, so two merges never bring at once.
     bringing: Mutex<()>,
     /// The merges being combined now, so a clash on their files joins the one already running.
@@ -195,17 +202,14 @@ impl AgentMerge {
         git: Arc<dyn GitWork>,
         say: fn(&str),
     ) -> Self {
-        // A machine with no sandbox still merges, and the owner is told why its agents run without one.
-        if let Some(reason) = allowed::no_sandbox() {
-            say(&format!(
-                "Agents run without Claude Code's sandbox here, since {reason}; they can still run only the commands on their lists."
-            ));
-        }
+        let unsandboxed = allowed::no_sandbox();
         AgentMerge {
             program,
             git,
             say,
             limit: LIMIT,
+            unsandboxed,
+            withheld: unsandboxed.is_some(),
             bringing: Mutex::default(),
             open: Mutex::default(),
             setup: Mutex::default(),
@@ -217,6 +221,29 @@ impl AgentMerge {
             store,
             built,
         }
+    }
+
+    /// The same part, whose merge and supervising agents run the tests and checks on a machine with no sandbox only if `allow`; the owner is told once what that machine's agents run.
+    pub fn with_tests_without_sandbox(mut self, allow: bool) -> Self {
+        let Some(reason) = self.unsandboxed else {
+            return self;
+        };
+        self.withheld = !allow;
+        let how = if cfg!(target_os = "linux") {
+            " To have the sandbox, install bubblewrap and socat, and on Ubuntu 24.04 bubblewrap's AppArmor profile too (https://code.claude.com/docs/en/sandboxing), then start the server again."
+        } else {
+            ""
+        };
+        (self.say)(&if allow {
+            format!(
+                "Claude Code's sandbox can't run here, since {reason}. {TESTS_WITHOUT_SANDBOX} lets the merge and fixing agents run the tests and checks anyway, so a test an agent changed can do anything you can do.{how}"
+            )
+        } else {
+            format!(
+                "Claude Code's sandbox can't run here, since {reason}. So the merge and fixing agents run no tests or checks, and Landfall runs them after each landing.{how} To let the agents run them anyway, start the server with {TESTS_WITHOUT_SANDBOX}."
+            )
+        });
+        self
     }
 
     /// The same part, with each agent asked to stop once it has run for `limit`.
@@ -423,10 +450,12 @@ impl AgentMerge {
              What the work being handed in says it did and why:\n{handed}\n",
         );
         // Only what the shared branch names is run, so a hand-in cannot add a command of its own to the list.
+        let after = self.wanted_at(&lead.onto).filter(|_| !self.withheld);
         let commands = allowed::Commands::write(
             &self.commands_place(),
             folder,
-            self.wanted_at(&lead.onto).as_ref(),
+            after.as_ref(),
+            self.withheld,
         )?;
         prompt.push('\n');
         prompt.push_str(&commands.told());

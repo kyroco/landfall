@@ -10,7 +10,7 @@ ADR-0039, where the setup agent tried its line itself.
 - **R1 (the core names no part)**: conforms. Only the merge part changes.
 - **R2 (every job is a declared point with a stand-in)**: conforms. No point changes, and the stand-in merge step is untouched.
 - **R3 (one way in and out of each body of data)**: conforms. The merge part still reads `landfall.toml` through the git part, from the shared branch.
-- **R4 (the simplest thing that meets the results)**: conforms. Claude Code's own permission rules and sandbox do the refusing. Landfall writes the commands an agent may run beside its folder, and names them in the rules.
+- **R4 (the simplest thing that meets the results)**: conforms. Claude Code's own permission rules and sandbox do the refusing. Landfall writes the commands an agent may run into files of its own, and names them in the rules.
 
 ## Context
 
@@ -37,7 +37,7 @@ that fixes breaks (ADR-0056), and the setup agent (ADR-0039).
 - **Allow the test commands by their text.** Not chosen: the commands in
   `landfall.toml` are often several lines of shell, and Claude Code matches a
   rule against one command line.
-- **Write each command into a file beside the folder, and allow only those
+- **Write each command into a file of Landfall's, and allow only those
   files.** Chosen.
 - **Claude Code's sandbox alone.** Not chosen: with `autoAllowBashIfSandboxed`
   it runs any command, and it does not cover the file tools. It is used beside
@@ -51,23 +51,32 @@ that fixes breaks (ADR-0056), and the setup agent (ADR-0039).
 
    | Agent | Tools | May run |
    | -- | -- | -- |
-   | Merge agent | Bash, Read, Edit, Write, Glob, Grep | The file tools in its own folder; `git log`, `git show`, `git diff`, `git status` and `git blame`; the commands beside its folder |
-   | Supervising agent | The same, and Agent | The same, and `git add` and `git commit` |
+   | Merge agent | Bash, Read, Edit, Write, Glob, Grep | The file tools in its own folder; `git log`, `git show` and `git status`; `git rm`, `git mv` and `git clean`; the commands Landfall writes for it |
+   | Supervising agent | The same, and Agent | The same; `git add`, and `git commit -m`; the file it shares with its helpers |
    | Setup agent | Bash, Read, Glob, Grep | Reading in its own folder; `git log`, `git show` and `git status`; `ls`, `which` and `command -v` |
 
-   `git push` is always refused, and so is git with `--output` or
-   `--no-index`, which write or read a file anywhere.
-2. The commands beside the folder. Before a merge or supervising agent
-   starts, Landfall writes a folder named for the agent's folder with
-   `.commands` after it, outside git, where the file tools cannot change it.
-   It holds `list` and `run` when the shared branch's `landfall.toml` names
-   them, `check-1` and on for each check, and `setup` for the setup line. Each
-   holds that command as written, run with `sh`, so `run NAME...` runs the
-   named tests as a runner does, and `list <commit>` names those in doubt
-   since that commit. The prompt names each one. The folder is taken away
-   when the agent ends. Only the shared branch's settings are read, so a
-   hand-in cannot add a command to the list. A repository with no
-   `landfall.toml` gets no test command, and its clashes are still combined.
+   `git push` is always refused, and so is git with `--output`,
+   `--no-index` or `--pathspec-from-file`, which write a file anywhere, read
+   one, or print its lines in an error. `git diff` and `git blame` are not on
+   the lists: `git diff` reads a file outside the folder as if `--no-index`
+   were given, and `git blame --contents` reads any file. `git log -p` and
+   `git show` do their work. A commit's message is given with `-m` only,
+   since git refuses `-F`, which reads a message from any file, beside it.
+   `git rm`, `git mv` and `git clean` refuse a path outside the folder, and
+   the agents need them to take a file away or give it another name.
+2. The commands. Before a merge or supervising agent starts, Landfall writes
+   its commands into a folder of the server's own beside the store,
+   `merge.commands/<the agent's folder's name>`, which only the server's user
+   can reach, and which neither the file tools nor a sandboxed command can
+   change. It holds `list` and `run` when the shared branch's `landfall.toml`
+   names them, and `check-1` and on for each check. Each holds that command
+   as written, run with `sh`, so `run NAME...` runs the named tests as a
+   runner does, and `list <commit>` names those in doubt since that commit.
+   The prompt names each one. They are taken away when the agent ends. Only
+   the shared branch's settings are read, so a hand-in cannot add a command
+   to the list. A repository with no `landfall.toml` gets no test command,
+   and its clashes are still combined. The setup line is on no agent's list
+   (see 5).
 3. The agent starts in its folder as the system names it, past any link,
    since Claude Code matches `Edit(./**)` against that name. On a Mac, the
    temporary folder is reached through a link.
@@ -78,27 +87,47 @@ that fixes breaks (ADR-0056), and the setup agent (ADR-0039).
 5. The sandbox. Each agent's `--settings` turns on Claude Code's sandbox, with
    `allowUnsandboxedCommands` and `autoAllowBashIfSandboxed` off, so a command
    still needs its rule and is never run again outside the sandbox. It keeps
-   writes in the folder and the temporary folder, blocks the network, and
-   hides folders that commonly hold keys, such as `~/.ssh`. Local servers are
-   allowed (`allowLocalBinding`), since tests start them. The `setup` command
-   is left out of the sandbox, since it fetches what the build needs, as it
-   does when Landfall runs it.
+   writes in the folder, the worktree's own git folder and the temporary
+   folder, blocks the network, and hides the places programs keep keys and
+   sign-ins, which Landfall names: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`,
+   `~/.kube`, `~/.docker`, `~/.config/gh`, `~/.config/gcloud`,
+   `~/.git-credentials`, `~/.netrc`, `~/.npmrc` and
+   `~/.cargo/credentials.toml`. Local servers are allowed
+   (`allowLocalBinding`), since tests start them. It cannot write git's
+   shared settings or hooks. The setup line is not offered to the merge or
+   supervising agent: it must fetch what the build needs, so it would have to
+   run outside the sandbox, and an agent could change a build file and then
+   start it. Landfall makes the folder ready before the agent starts, as it
+   did. An agent whose combination needs a new dependency sees its tests
+   fail and says so, and Landfall's own run after the landing decides. The
+   foreman ruled this from Robert's words: the folder is already made ready,
+   so they do not need it.
 6. A machine that cannot sandbox still merges. Claude Code then runs the
    commands without it and says so only on its error output, which Landfall
    does not read. So when the merge part starts, Landfall checks for itself:
    on Linux the sandbox needs `socat`, and a `bwrap` that can start with a
    network of its own, which AppArmor on Ubuntu 24.04 refuses by default. When
-   it cannot, the server's log says that the agents run without the sandbox,
-   and the lists still hold.
+   it cannot, the server's log says that the agents run without the sandbox.
+   The lists still hold for the commands an agent runs, but not for what a
+   test it changed does when it runs it.
+7. Landfall's own git in an agent's folder takes its settings and hooks from
+   the store, with `GIT_COMMON_DIR`, never from where the folder's `.git` file
+   points. A sandboxed command can rewrite that file and the worktree's
+   `commondir`, and git would otherwise read settings such as
+   `core.fsmonitor` from a repository the command made, and run what they
+   name outside the sandbox.
 
 ## Rationale
 
 The lists are what stop a planted instruction: a command that is not on the
 list is refused before it runs, whatever the prompt says. The sandbox limits
-what an allowed command can reach, which matters because a test is code.
-Neither limits the tests the runners run after a landing, which are the
-repository's own code. So trust in everyone who can push stays the condition
-for using Landfall, as ADR-0024 and ADR-0032 said.
+what an allowed command can reach, which matters because a test is code that
+an agent can change before it runs it. Inside the sandbox such a test can
+still read files outside the places named in 5, and what an agent writes in
+its folder lands with its work, so the sandbox narrows that path and does not
+close it. Neither limits the tests the runners run after a landing, which are
+the repository's own code. So trust in everyone who can push stays the
+condition for using Landfall, as ADR-0024 and ADR-0032 said.
 
 ## Architecture Alignment
 
@@ -107,14 +136,16 @@ for using Landfall, as ADR-0024 and ADR-0032 said.
   lists and writes the commands, and the three agents take their arguments
   from it.
 - **Simplest thing**: conforms. Claude Code refuses and sandboxes. Landfall
-  adds one folder of commands per agent, and one check at start.
+  adds one folder of commands per agent, one check at start, and one
+  variable on its own git calls in a folder.
 
 Builds: Linux x86_64 and Mac arm64.
 
 ## Acceptance Criteria
 
 - AC-1: a command not on the merge agent's list, such as reading a file
-  outside its folder or sending one over the network, is refused.
+  outside its folder or sending one over the network, is refused, and so are
+  `git diff` and `git commit -F` with a file outside the folder.
 - AC-2: an ordinary clash is combined, and the agent runs the tests through
   `run`.
 - AC-3: the supervising agent sees a break fail, fixes it, sees it pass and

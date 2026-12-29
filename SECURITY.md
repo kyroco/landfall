@@ -32,26 +32,36 @@ list of what it may run, and Claude Code refuses it everything else:
 
 - The agent that learns how the repository is built can read it, look at its
   git history, and list folders and find programs with `ls`, `which` and
-  `command -v`.
+  `command -v`. It can't build, run or change anything.
 - The agent that combines clashing work can use the file tools in its own
-  folder, run `git log`, `git show`, `git diff`, `git status` and `git blame`,
-  and run the tests and checks that `landfall.toml` names on the shared branch,
-  and the setup line, through commands Landfall writes beside its folder.
+  folder, run `git log`, `git show` and `git status`, take files away or rename
+  them with `git rm`, `git mv` and `git clean`, and run the tests and checks
+  that `landfall.toml` names on the shared branch, through commands Landfall
+  writes in a folder of its own.
 - The agent that fixes a break can do the same, and can also run `git add` and
-  `git commit`.
+  `git commit -m`, and write the file it shares with its helpers.
 
-None of them can push, and git's `--output` and `--no-index` are refused to
-them. Where the machine has it, Claude Code's sandbox also keeps what their
-commands write inside the agent's folder and the temporary folder, keeps them
-off the network, and hides folders that often hold keys, such as `~/.ssh`. The
-setup line runs outside the sandbox, since it fetches what the build needs. A
-Mac needs nothing for the sandbox. On Linux it needs `bubblewrap` and `socat`,
-and on Ubuntu 24.04 bubblewrap's AppArmor profile too. When the sandbox can't
-start, the agents keep to their lists, and the server's log says so.
+No agent can run the setup line, and none can push. Git's `--output`,
+`--no-index` and `--pathspec-from-file` are refused to them, and `git diff`,
+`git blame` and `git commit -F` are not on their lists, since each of these can
+read or write a file outside the agent's folder.
 
-So a commit message that tells an agent to read a key or send a file somewhere
-should get nowhere. If you find a way for an agent to run something outside its
-list, we would like to hear about it.
+The tests are where the lists stop helping, because a test is code and an agent
+can change it before it runs it. So, where the machine has it, Claude Code runs
+the agents' commands in its sandbox. The sandbox keeps what they write inside
+the agent's folder, its git folder and the temporary folder, keeps them off the
+network, and hides the places programs keep keys and sign-ins: `~/.ssh`,
+`~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.config/gh`,
+`~/.config/gcloud`, `~/.git-credentials`, `~/.netrc`, `~/.npmrc` and
+`~/.cargo/credentials.toml`. It does not hide your other files. A test an agent
+runs can read them, and what the agent writes in its folder lands on your remote
+with its work. A Mac needs nothing for the sandbox. On Linux it needs
+`bubblewrap` and `socat`, and on Ubuntu 24.04 bubblewrap's AppArmor profile too.
+When the sandbox can't start, the server's log says so, and the agents keep to
+their lists, but a test an agent changed can then do anything you can do.
+
+If you find a way for an agent to run something outside its list, or for what
+it runs to get past its sandbox, we would like to hear about it.
 
 When a test fails, Landfall puts what the test printed on the remote, so that agents can fix it. MAKE SURE YOUR TESTS DON'T PRINT SECRETS.
 

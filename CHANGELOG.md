@@ -30,15 +30,18 @@ cover the Rust packages that Landfall is built from.
   name your tests.
 - Landfall's Claude agents now run only what each one needs, and Claude Code
   refuses them everything else (ADR-0071). The agent that combines clashing
-  work can change files in its own folder, look at git history, and run the
-  tests and checks that `landfall.toml` names on the shared branch. The agent
-  that fixes a break can also commit. The agent that learns how the repository
-  is built can only read and find programs, and no longer builds to try its
-  line. Before, each could run any command but `git push`. Where the machine
-  has it, Claude Code's sandbox also keeps their commands inside the agent's
-  folder and off the network. On Linux that needs `bubblewrap` and `socat`,
-  and the server's log says when the sandbox can't start. The README has a new
-  section on what the agents can run.
+  work can change files in its own folder, look at git history, take files
+  away or rename them with git, and run the tests and checks that
+  `landfall.toml` names on the shared branch. It no longer runs the setup line.
+  The agent that fixes a break can also commit. The agent that learns how the
+  repository is built can only read and find programs, and no longer builds to
+  try its line. Before, each could run any command but `git push`. Where the
+  machine has it, Claude Code's sandbox also keeps their commands inside the
+  agent's folder, off the network and away from the places that hold keys. On
+  Linux that needs `bubblewrap` and `socat`, and the server's log says when
+  the sandbox can't start. Landfall's own git in an agent's folder no longer
+  reads settings from wherever the folder's `.git` file points. The README has
+  a new section on what the agents can run.
 - Landfall no longer tries to tell an agent that a later agent's work clashed
   with its landed work. That message was kept but never reached the agent, so
   it is removed (ADR-0069). The agent whose hand-in clashed is still told the

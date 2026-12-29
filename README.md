@@ -283,30 +283,34 @@ that other agents wrote, so each one gets a short list of what it may run, and
 Claude Code refuses it everything else.
 
 - The agent that learns the build can read the repository, look at its git
-  history, and list folders to see which tools are installed. It can't build
-  or run anything. Landfall runs the setup line it writes.
+  history, and list folders to see which tools are installed. It can't build,
+  run or change anything. Landfall runs the setup line it writes.
 - The agent that combines work can change the files in its own folder, look
-  at git history, and run the tests and checks that `landfall.toml` names on
-  the shared branch. It can't run any other command, so a commit message that
-  tells it to read a key or send a file somewhere gets nowhere.
+  at git history, take files away or rename them with git, and run the tests
+  and checks that `landfall.toml` names on the shared branch. It can't run any
+  other command, including the setup line.
 - The agent that fixes a break can do the same, and it can also commit in its
   folder.
 
-None of them can push. Where it can, Claude Code also runs their commands in
-its sandbox, which keeps what they write inside the agent's folder, keeps them
-off the network, and hides folders that often hold keys, such as `~/.ssh`.
-Because of that, a test that needs the network fails when an agent runs it,
-though it still runs after the landing. A Mac needs nothing for the sandbox.
-On Linux it needs `bubblewrap` and `socat`, and on Ubuntu 24.04 it also needs
+None of them can push. The tests are the weak spot, because a test is code
+and an agent can change it before it runs it. So, where it can, Claude Code
+runs the agents' commands in its sandbox, which keeps what they write inside
+the agent's folder, keeps them off the network, and hides the places that
+usually hold keys and sign-ins, such as `~/.ssh`, `~/.aws` and `~/.config/gh`.
+It doesn't hide your other files: a test an agent runs can still read them,
+and what the agent writes in its folder goes to your remote with its work.
+Because of the sandbox, a test that needs the network fails when an agent runs
+it, though it still runs after the landing. A Mac needs nothing for the
+sandbox. On Linux it needs `bubblewrap` and `socat`, and on Ubuntu 24.04 it
+also needs
 [bubblewrap's AppArmor profile](https://code.claude.com/docs/en/sandboxing).
-Without the sandbox, the agents still work and still keep to their lists, and
-the server's log says that the sandbox isn't running.
+When the sandbox can't start, the server's log says so. The agents still keep
+to their lists, but then a test an agent changed can do anything you can do.
 
-What is left is your tests. Tests are code, and the work an agent hands in can
-change them. The tests Landfall runs after a landing, and the setup line, run
-outside the sandbox and can do anything you can do on your computer, including
-using your files and your git sign-in. So please use Landfall only on a
-repository where you trust everyone who can push.
+The tests Landfall runs after a landing, and the setup line, always run outside
+the sandbox. They can do anything you can do on your computer, including using
+your files and your git sign-in. So please use Landfall only on a repository
+where you trust everyone who can push.
 [SECURITY.md](https://github.com/kyroco/landfall/blob/main/SECURITY.md) says
 more, and how to tell us about a problem.
 

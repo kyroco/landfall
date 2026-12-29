@@ -228,7 +228,7 @@ impl Remote {
         Ok(Some((id, reds)))
     }
 
-    /// The shared commit the work in the folder at `folder`, whose head is `head`, started from: where its history meets the shared branch.
+    /// The shared commit the work in the folder at `folder`, whose head is `head`, started from: where its history meets the shared branch, or the shared tip when it meets it nowhere.
     pub fn started_from(&self, folder: &Path, head: &CommitId) -> Result<CommitId, String> {
         let could_not = |e: String| {
             format!("The helper could not find where the work in your folder started ({e}); start work again.")
@@ -245,9 +245,10 @@ impl Remote {
             ],
         )
         .map_err(could_not)?;
-        text(git(&self.mirror, &["merge-base", &head.0, &tip.0]))
+        // History that shares nothing with the shared branch started from none of it, so it is all open work, kept against the shared tip.
+        Ok(text(git(&self.mirror, &["merge-base", &head.0, &tip.0]))
             .map(CommitId)
-            .map_err(could_not)
+            .unwrap_or(tip))
     }
 
     /// Hands in `work`, the commit the agent's folder at `folder` holds, with
@@ -1594,7 +1595,13 @@ impl OnBranch {
         };
         let folder = PathBuf::from(folder.0);
         let head = self.local.files.handed_in(&self.agent).map_err(could_not)?;
-        let at = self.remote.started_from(&folder, &head)?;
+        // Work the server took to land later is handed in, so it starts no open work.
+        let taken = lock(&self.work).taken.iter().any(|(held, _)| *held == head);
+        let at = if taken {
+            head
+        } else {
+            self.remote.started_from(&folder, &head)?
+        };
         write_given(&self.local.given_at, &folder, &at);
         *lock(&self.given) = Some((folder.clone(), at.clone()));
         Ok(Some((folder, at)))

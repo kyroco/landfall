@@ -800,13 +800,13 @@ impl AgentMerge {
         // A folder that lost its .git file is not reset, since git run in it could reach a repository around it.
         let moved = runner.folder.join(".git").is_file()
             && git_run(
-                folder_git(&runner.folder),
+                folder_git(&self.store, &runner.folder),
                 &["reset", "-q", "--hard", &at.0],
                 None,
             )
             .and_then(|_| {
                 git_run(
-                    folder_git(&runner.folder),
+                    folder_git(&self.store, &runner.folder),
                     &["clean", "-q", "-f", "-d"],
                     None,
                 )

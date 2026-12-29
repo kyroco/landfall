@@ -15,8 +15,8 @@ use landfall_core::CommitId;
 use serde_json::{Map, Value};
 
 use super::{
-    AgentMerge, Attempt, FOLDERS, POLL, git_raw, git_run, git_text, lock, ran_past, run_agent,
-    runners, store_git,
+    AgentMerge, Attempt, FOLDERS, POLL, allowed, git_raw, git_run, git_text, lock, ran_past,
+    run_agent, runners, store_git,
 };
 
 /// The environment a setup line left, handed to what starts after it.
@@ -31,7 +31,7 @@ const AGAIN: &str = "with_nothing_running";
 /// How many of the last lines a failed setup printed are told to the owner.
 const TAIL_LINES: usize = 5;
 
-/// The arguments of the setup agent: the merge agent's, but with no tool that edits a file, and an answer that is the setup line and the files read.
+/// The arguments of the setup agent: the merge agent's, with an answer that is the setup line and the files read. What it may run, which is only to read and to find programs, is added to them (`allowed.rs`).
 const SETUP_ARGS: &[&str] = &[
     "-p",
     "--model",
@@ -47,10 +47,6 @@ const SETUP_ARGS: &[&str] = &[
     "--strict-mcp-config",
     "--permission-mode",
     "dontAsk",
-    "--allowedTools",
-    "Bash Read Glob Grep",
-    "--disallowedTools",
-    "Bash(git push:*)",
     "--json-schema",
     r#"{"type":"object","properties":{"setup":{"type":"string"},"read":{"type":"array","items":{"type":"string"}}},"required":["setup","read"]}"#,
 ];
@@ -58,7 +54,7 @@ const SETUP_ARGS: &[&str] = &[
 const SETUP_PROMPT: &str = "You are Landfall's setup agent. Landfall builds and tests this repository in folders like this one, a copy of the repository, and each must build and run tests the way this repository expects. A folder starts with nothing built. Landfall keeps the folder, brings it to a newer commit with git reset and git clean, which keep every file git ignores, and runs the setup line again there before it is used again.\n\n\
 Find out from the repository itself how a fresh folder is made ready: read its instructions (such as README, CLAUDE.md, AGENTS.md and CONTRIBUTING), its tool version files, its settings and the scripts they name, for the tool versions it requires and where they are on this machine, the environment it sets, and what it fetches before a build.\n\n\
 Then write one shell line, run with sh, with its commands joined with && so it stops at the first failure. Landfall runs it in a fresh folder and again in a folder it already set up, where it must succeed too and should redo only what changed. It may export environment variables, which what runs after it inherits, fetch what the build needs, and build what the tests run. If the repository needs no setup, it is empty.\n\n\
-Landfall runs only tests that need nothing running, and several folders are used at once. So the line must not start, stop or need a database, a cache, a container or any other service, and must not set an address of one. It may not run the tests, change or commit a tracked file, or push, and it should write only files git ignores. Try it twice in this folder, to see that it also succeeds the second time.\n\n\
+Landfall runs only tests that need nothing running, and several folders are used at once. So the line must not start, stop or need a database, a cache, a container or any other service, and must not set an address of one. It may not run the tests, change or commit a tracked file, or push, and it should write only files git ignores. You cannot build or run anything here, and you need not: read the repository and its git history, and list folders and find programs with ls, which and command -v, to see what is installed on this machine. Landfall runs the line itself once you answer.\n\n\
 Report the line as `setup`, and as `read` the path, from the top of the repository, of each file in the repository you read to decide, since Landfall asks you again when one of them changes.\n";
 
 impl AgentMerge {
@@ -127,9 +123,11 @@ impl AgentMerge {
         )
         .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))
         .and_then(|_| {
+            let mut args: Vec<String> = SETUP_ARGS.iter().map(|arg| arg.to_string()).collect();
+            args.extend(allowed::args(allowed::Agent::Setup, None));
             run_agent(
                 &self.program,
-                SETUP_ARGS,
+                &args,
                 &folder,
                 SETUP_PROMPT.to_string(),
                 None,

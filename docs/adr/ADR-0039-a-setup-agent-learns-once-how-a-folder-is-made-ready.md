@@ -12,6 +12,8 @@ Revised December 25, 2026 by ADR-0057 (LAND-102): a merge agent's folder is set 
 
 Revised December 28, 2026 by ADR-0058 (LAND-119): what a failed setup printed goes only into the server's log, and the remote is told only which command failed.
 
+Revised December 28, 2026 by ADR-0071 (LAND-148): the setup agent no longer builds or tries its line. It may only read, look at git history and find programs, and Landfall runs the line.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core is not touched.

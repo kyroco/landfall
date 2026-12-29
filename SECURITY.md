@@ -20,12 +20,58 @@ Some things that would be a security problem in another program are how Landfall
 is meant to work, and you should know about them before you use it.
 
 Anyone who can push a branch to your repository can hand in work, and Landfall
-lands it. After a landing, the server runs the tests that `landfall.toml` names.
-It also starts Claude agents that read the repository and run commands from it.
-All of that runs on the server's computer, signed in as the person who started
-the server. The agents are told not to push, and `git push` is refused to them,
-but this is a precaution and not a wall. So please use Landfall only on a
-repository where you trust everyone who can push.
+lands it. After a landing, the server runs the tests that `landfall.toml` names,
+and the setup line a Claude agent learned from the repository. Those run on the
+server's computer, signed in as the person who started the server, and they can
+do anything that person can, because tests are code and the work handed in can
+change them. So please use Landfall only on a repository where you trust
+everyone who can push.
+
+The Claude agents that Landfall starts are held to less. Each one gets a short
+list of what it may run, and Claude Code refuses it everything else:
+
+- The agent that learns how the repository is built can read it, look at its
+  git history, and list folders and find programs with `ls`, `which` and
+  `command -v`. It can't build, run or change anything.
+- The agent that combines clashing work can use the file tools in its own
+  folder, run `git log`, `git show` and `git status`, take files away or rename
+  them with `git rm`, `git mv` and `git clean`, and run the tests and checks
+  that `landfall.toml` names on the shared branch, through commands Landfall
+  writes in a folder of its own.
+- The agent that fixes a break can do the same, and can also run `git add` and
+  `git commit -m`, and write the file it shares with its helpers.
+
+No agent can run the setup line, and none can push. Git's `--output`,
+`--no-index` and `--pathspec-from-file` are refused to them, and `git diff`,
+`git blame` and `git commit -F` are not on their lists, since each of these can
+read or write a file outside the agent's folder.
+
+The tests are where the lists stop helping, because a test is code and an agent
+can change it before it runs it. So, where the machine has it, Claude Code runs
+the agents' commands in its sandbox. The sandbox keeps what they write inside
+the agent's folder, its git folder and the temporary folder, keeps them off the
+network, and hides the places programs keep keys and sign-ins: `~/.ssh`,
+`~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.config/gh`,
+`~/.config/gcloud`, `~/.git-credentials`, `~/.netrc`, `~/.npmrc` and
+`~/.cargo/credentials.toml`. It does not hide your other files. A test an agent
+runs can read them, and what the agent writes in its folder lands on your remote
+with its work. Since the sandbox keeps them off the network, a test that needs
+the network fails when an agent runs it, though it still runs after the
+landing. A Mac needs nothing for the sandbox. On Linux it needs `bubblewrap`
+and `socat`, and on Ubuntu 24.04 also
+[bubblewrap's AppArmor profile](https://code.claude.com/docs/en/sandboxing).
+
+When the sandbox can't run, the server says so once when it starts, and by
+default the merge and fixing agents get no tests or checks to run, so their
+lists hold: they combine and fix by reading, and Landfall runs the tests after
+the landing. `landfall-server start --agents-run-tests-without-sandbox` gives
+the tests and checks back to them on such a machine, and a test an agent changed
+can then do anything you can do. Where the sandbox runs, the flag changes
+nothing. It is a flag on the server's own machine, not a setting in
+`landfall.toml`, since work handed in can change that file.
+
+If you find a way for an agent to run something outside its list, or for what
+it runs to get past its sandbox, we would like to hear about it.
 
 When a test fails, Landfall puts what the test printed on the remote, so that agents can fix it. MAKE SURE YOUR TESTS DON'T PRINT SECRETS.
 
@@ -33,6 +79,8 @@ These are the kinds of problems we would like to hear about:
 
 - Somebody who can't push to the repository gets work landed, or gets a command
   to run on the server's computer.
+- A Claude agent that Landfall started runs a command that is not on its list,
+  or writes or reaches something its sandbox should stop.
 - Work lands that nobody handed in, or work is reported as landed when it isn't
   on the shared branch.
 - Landfall writes a password, a token or what is in your files into its log or

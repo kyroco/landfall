@@ -222,7 +222,7 @@ check` before you add this table: 1.0.0-rc3 and older refuse a file that has it.
 
 ## The server
 
-    landfall-server start [--stay-up] [--remote <name>] [--branch <name>] [--ssh-key <file>]
+    landfall-server start [--stay-up] [--remote <name>] [--branch <name>] [--ssh-key <file>] [--agents-run-tests-without-sandbox]
 
 - Run it in a clone of the repository. It talks to the clone's remote
   `origin`, or the one `--remote` names.
@@ -281,6 +281,14 @@ check` before you add this table: 1.0.0-rc3 and older refuse a file that has it.
   `--stay-up`, or else Ctrl-C in its terminal, the service manager that
   started it, or, when nothing starts it again, `kill` and its process
   number. Stop it, then start the new one.
+- Where Claude Code's sandbox can't run, such as on Ubuntu 24.04 without
+  bubblewrap's AppArmor profile, the merge and fixing agents run no tests or
+  checks by default. Landfall still runs them after each landing, and the
+  server says so once when it starts. `--agents-run-tests-without-sandbox`
+  lets the agents run them anyway, and a test an agent changed can then do
+  anything you can do. On a Mac, or wherever the sandbox runs, the flag
+  changes nothing. `--stay-up` keeps it. [What Landfall's agents can
+  run](../README.md#what-landfalls-agents-can-run) says more.
 - It starts nothing for the repository's tests, such as a database
   (ADR-0055). An older Landfall did: stop the server with
   `landfall-server stop` before you update from one, so it takes that down.

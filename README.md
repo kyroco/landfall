@@ -13,6 +13,11 @@ Apple silicon or on a Linux machine (x86_64). If you would rather try Landfall
 first and read about it later, go straight to
 [getting started](#getting-started).
 
+To see what that looks like, [watch a replay of a real afternoon](https://kyroco.github.io/landfall/replay/)
+of Landfall landing its own code: 30 changes from AI agents, the clashes a
+Claude agent combined, and the one test that broke, each at the time it
+happened.
+
 ## Why we built it
 
 Git and the tools around it were designed for people, and AI agents finish
@@ -273,6 +278,33 @@ the list the next time the test runs and fails.
 server then starts a Claude agent to fix it, and that agent can bring in up to
 three others to share the work. These breaks stay on the list until the test
 passes. This is off until you ask for it.
+
+## What Landfall's agents can run
+
+Landfall starts Claude agents to learn how your repository is built, to
+combine work when two changes clash and, if you ask for it, to fix a break.
+They read files and commit messages that other agents wrote, so each one may
+run only the few commands its job needs. Claude Code refuses everything else,
+and none of them can push.
+
+A test is code, and an agent can change it before running it. So the agents'
+commands also run in Claude Code's sandbox, which keeps what they write inside
+their own folder, keeps them off the network, and hides the usual places for
+keys, such as `~/.ssh`. A Mac has the sandbox built in. Linux needs
+`bubblewrap` and `socat`.
+
+**Without the sandbox, the agents don't run your tests.** They combine and fix
+work by reading it, and Landfall still runs your tests after each landing.
+That is the default. To let the agents run your tests anyway, start the server
+with this flag:
+
+    landfall-server start --agents-run-tests-without-sandbox
+
+Landfall itself runs your setup command and your tests outside the sandbox,
+where they can do anything you can do on that computer. So please use Landfall
+only on a repository where you trust everyone who can push.
+[SECURITY.md](https://github.com/kyroco/landfall/blob/main/SECURITY.md) lists
+what each agent may run and what the sandbox doesn't cover.
 
 ## Is Landfall right for you?
 

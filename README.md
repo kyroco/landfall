@@ -126,8 +126,8 @@ a restart. On Linux, leave out `--stay-up` and
 
 Landfall signs in to your repository the same way git already does on that
 computer, so there is no account to create and nothing to open to the
-internet. When you want to stop the server, run `landfall-server stop` in the
-same clone.
+internet. When you want to stop the server on a Mac, run
+`landfall-server stop` in the same clone. On Linux, stop its service.
 
 Nothing is tested after a landing until you name your tests in a file called
 `landfall.toml` on the shared branch, and until then the server says so when

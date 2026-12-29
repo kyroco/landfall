@@ -275,8 +275,9 @@ check` before you add this table: 1.0.0-rc3 and older refuse a file that has it.
   nickname for the host in your SSH settings, such as `git@github-work:owner/repo.git`.
   Starting a second one stops at once and gives the command that
   stops the first: `landfall-server stop --repo <clone>` for one started with
-  `--stay-up`, or Ctrl-C (or `kill` and its process number) for one started in
-  a terminal. Stop it, then start the new one.
+  `--stay-up`, or else Ctrl-C in its terminal, the service manager that
+  started it, or, when nothing starts it again, `kill` and its process
+  number. Stop it, then start the new one.
 - It starts nothing for the repository's tests, such as a database
   (ADR-0055). An older Landfall did: stop the server with
   `landfall-server stop` before you update from one, so it takes that down.

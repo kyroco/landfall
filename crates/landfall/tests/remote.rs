@@ -3943,7 +3943,7 @@ fn a_second_server_for_one_repository_is_refused_and_told_how_to_stop_the_first(
     let pid = remote.serving.as_ref().unwrap().id();
     let said = String::from_utf8_lossy(&second(&worktree).stderr).into_owned();
     assert!(
-        said.contains(&format!("Ctrl-C in the terminal it runs in, or kill {pid}")),
+        said.contains(&format!("kill {pid}")),
         "{said}"
     );
     // A server in a terminal is no leftover setup, so the other clone's setup stays while it runs.

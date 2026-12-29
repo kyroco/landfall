@@ -274,6 +274,42 @@ server then starts a Claude agent to fix it, and that agent can bring in up to
 three others to share the work. These breaks stay on the list until the test
 passes. This is off until you ask for it.
 
+## What Landfall's agents can run
+
+Landfall starts up to three kinds of Claude agent: one that learns how your
+repository is built, one that combines work when two changes clash, and, if
+you ask for it, one that fixes a break. They read files and commit messages
+that other agents wrote, so each one gets a short list of what it may run, and
+Claude Code refuses it everything else.
+
+- The agent that learns the build can read the repository, look at its git
+  history, and list folders to see which tools are installed. It can't build
+  or run anything. Landfall runs the setup line it writes.
+- The agent that combines work can change the files in its own folder, look
+  at git history, and run the tests and checks that `landfall.toml` names on
+  the shared branch. It can't run any other command, so a commit message that
+  tells it to read a key or send a file somewhere gets nowhere.
+- The agent that fixes a break can do the same, and it can also commit in its
+  folder.
+
+None of them can push. Where it can, Claude Code also runs their commands in
+its sandbox, which keeps what they write inside the agent's folder, keeps them
+off the network, and hides folders that often hold keys, such as `~/.ssh`.
+Because of that, a test that needs the network fails when an agent runs it,
+though it still runs after the landing. A Mac needs nothing for the sandbox.
+On Linux it needs `bubblewrap` and `socat`, and on Ubuntu 24.04 it also needs
+[bubblewrap's AppArmor profile](https://code.claude.com/docs/en/sandboxing).
+Without the sandbox, the agents still work and still keep to their lists, and
+the server's log says that the sandbox isn't running.
+
+What is left is your tests. Tests are code, and the work an agent hands in can
+change them. The tests Landfall runs after a landing, and the setup line, run
+outside the sandbox and can do anything you can do on your computer, including
+using your files and your git sign-in. So please use Landfall only on a
+repository where you trust everyone who can push.
+[SECURITY.md](https://github.com/kyroco/landfall/blob/main/SECURITY.md) says
+more, and how to tell us about a problem.
+
 ## Is Landfall right for you?
 
 Landfall makes a choice that you should know about before you use it. A tool

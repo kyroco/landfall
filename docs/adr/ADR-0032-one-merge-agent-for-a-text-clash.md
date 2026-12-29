@@ -8,6 +8,8 @@ Revised December 13, 2026 by ADR-0037 (LAND-61): the agent's side no longer wait
 
 Revised December 28, 2026 by ADR-0059 (LAND-105): Decision 10's final answer goes on top of the taken commit instead of replacing it, and a restarted server also lands a taken hand-in with later work on top of it.
 
+Revised December 28, 2026 by ADR-0071 (LAND-148): Decision 4 no longer holds. The agent runs only the commands on its list, the tests `landfall.toml` names among them, in Claude Code's sandbox where the machine has one.
+
 Revised December 21, 2026 by ADR-0053 (LAND-94): a merge agent's failed test is run again by the server, listed in the landing's note, and opens a red when the combined work broke it.
 
 ## Principle Alignment

@@ -13,6 +13,11 @@ Apple silicon or on a Linux machine (x86_64). If you would rather try Landfall
 first and read about it later, go straight to
 [getting started](#getting-started).
 
+To see what that looks like, [watch a replay of a real afternoon](https://kyroco.github.io/landfall/replay/)
+of Landfall landing its own code: 30 changes from AI agents, the clashes a
+Claude agent combined, and the one test that broke, each at the time it
+happened.
+
 ## Why we built it
 
 Git and the tools around it were designed for people, and AI agents finish

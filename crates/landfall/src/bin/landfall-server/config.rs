@@ -255,7 +255,7 @@ impl<'a> Screen<'a> {
             rows: vec![],
             at: 0,
             shared: None,
-            chosen: place.options.branch.is_some(),
+            chosen: place.options.branch.is_some() && !place.options.branch_from_setup,
             fault: None,
             copy,
             said: vec![],
@@ -870,8 +870,18 @@ impl<'a> Screen<'a> {
                 let unless =
                     |default: String| Some(typed.clone()).filter(|typed| *typed != default);
                 match id {
-                    Id::Branch => options.branch = Some(typed),
-                    Id::Remote => options.remote = Some(typed),
+                    Id::Branch => {
+                        options.branch = Some(typed);
+                        options.branch_from_setup = false;
+                    }
+                    Id::Remote => {
+                        options.remote = Some(typed);
+                        // What the server found on the remote before says nothing of this one.
+                        if options.branch_from_setup {
+                            options.branch = None;
+                            options.branch_from_setup = false;
+                        }
+                    }
                     Id::Every => options.check_github_every = unless(every()),
                     Id::Limit => options.agent_limit = unless(limit()),
                     Id::Key => options.ssh_key = unless(String::new()),

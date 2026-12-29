@@ -58,9 +58,9 @@ If you change the data folder, the server starts with a new copy there. What it
 kept in the old folder isn't moved, so delete that folder when you no longer
 need it, unless it's `.git/landfall`, which also holds your settings.
 
-If you change the Git remote, the server keeps the new one's landings, red tests
-and results apart from the old one's, so nothing goes from one to the other. When
-you change back, it finds what it kept before.
+If you change the Git remote to another repository, the server keeps the new
+one's landings, red tests and results apart from the old one's, so nothing goes
+from one to the other. When you change back, it finds what it kept before.
 
 The screen also works over SSH:
 

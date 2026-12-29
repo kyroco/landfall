@@ -505,13 +505,19 @@ fn place(args: &[String]) -> Result<Place, String> {
     }
     .plain(&own);
     let data = options.data.as_ref().map_or(own, PathBuf::from);
-    let data = saved::data_of(data, options.remote());
-    Ok(Place {
+    let mut place = Place {
         repo,
         data,
         options,
         saved,
-    })
+    };
+    // A remote the clone does not have is refused by whatever needs it.
+    if let Ok(url) = remote_url(&place, place.options.remote()) {
+        place.data = saved::data_of(place.data.clone(), &names(&place, &url), &|from| {
+            names(&place, from)
+        });
+    }
+    Ok(place)
 }
 
 /// Runs git in `folder`, signing in through `ssh` when the server has a key of its own, and hands back what it printed, or what it said was wrong.
@@ -819,7 +825,10 @@ fn serve(args: &[String]) -> Result<(), String> {
         .map(|said| time("--agent-limit", said))
         .transpose()?;
     // Started from the setup of an older Landfall, which saved no options and names a branch whether or not the owner chose it.
-    let older = background && place.saved.is_none();
+    if background && place.saved.is_none() {
+        options.branch_from_setup = options.branch.is_some();
+    }
+    let older = options.branch_from_setup;
     let picked = || {
         landfall_door::branch::default_shared(&url, ssh)
             .map_err(|sentence| format!("{sentence}{signed_in}"))
@@ -904,12 +913,12 @@ fn serve(args: &[String]) -> Result<(), String> {
     reach.reached();
     if options.branch.is_none() {
         branch = pick.unwrap_or(branch);
-    } else if older
-        && pick.as_ref() == Some(&branch)
-        && !again.as_ref().is_some_and(update::Again::changed)
-    {
-        // The very branch Landfall picks by itself, so it goes on being picked.
-        options.branch = None;
+    } else if older && !again.as_ref().is_some_and(update::Again::changed) {
+        // The very branch Landfall picks by itself goes on being picked.
+        options.branch = options
+            .branch
+            .filter(|branch| pick.as_ref() != Some(branch));
+        options.branch_from_setup = false;
         options.keep(&place.own())?;
     }
     if let Some(again) = &mut again {
@@ -922,7 +931,7 @@ fn serve(args: &[String]) -> Result<(), String> {
     }
     saved::runs_with(&place.own(), data)?;
     let git: Arc<dyn GitWork> = Arc::new(copy(&place, &url, &name, &branch, ssh)?);
-    saved::holds(data, options.remote())?;
+    saved::holds(data, &names)?;
     // Read from the copy just brought level with the remote, and said only where start was typed: a start at login needs no word.
     if !background
         && let Some(sentence) = git

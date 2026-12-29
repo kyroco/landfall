@@ -14,6 +14,9 @@ use crate::flag;
 #[serde(default)]
 pub(crate) struct Options {
     pub branch: Option<String>,
+    /// Whether the branch is only the one the setup of an older Landfall names, which the owner may not have chosen, and the remote could not be asked yet.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub branch_from_setup: bool,
     pub remote: Option<String>,
     pub check_github_every: Option<String>,
     pub agent_limit: Option<String>,
@@ -46,27 +49,57 @@ pub(crate) fn runs_with(own: &Path, data: &Path) -> Result<(), String> {
         })
 }
 
-/// The file in a data folder that names the remote the data is of.
-const REMOTE: &str = "remote";
+/// The file in a data folder that names the repository whose work the data is.
+const OF: &str = "repository";
 
-/// Where in the data folder `data` the server keeps what is of `remote`: in the folder itself for the first remote it served, and in a folder of its own for each other one, so no landing and no red of one remote goes out to another.
-pub(crate) fn data_of(data: PathBuf, remote: &str) -> PathBuf {
-    match std::fs::read_to_string(data.join(REMOTE)) {
-        Ok(first) if first != remote => data
-            .join("remotes")
-            .join(format!("{:016x}", crate::fnv(remote.as_bytes()))),
-        // Data that names no remote was kept by a Landfall before this one, or is not there yet.
+/// Where in the data folder `data` the server keeps what is of the repository that `names` names: in the folder itself for the first one it served, and in a folder of its own for each other one, so no landing and no red of one goes out to another. `named` names the repository at an address git fetched from.
+pub(crate) fn data_of(
+    data: PathBuf,
+    names: &[String],
+    named: &dyn Fn(&str) -> Vec<String>,
+) -> PathBuf {
+    let ours = match std::fs::read_to_string(data.join(OF)) {
+        Ok(first) => names.contains(&first),
+        Err(_) if !data.join("repo.git").exists() => true,
+        // Kept by a Landfall that did not write it down, so git's own note of the last fetch says it. Data that does not say is nobody's.
+        Err(_) => ["repo.git", "remote.git"]
+            .iter()
+            .find_map(|copy| fetched_from(&data.join(copy)))
+            .is_some_and(|from| {
+                let from = named(&from);
+                // Git leaves .git off the address there, which only the name of a folder still has.
+                names.iter().any(|name| {
+                    from.contains(name)
+                        || name
+                            .strip_suffix(".git")
+                            .is_some_and(|name| from.iter().any(|from| from == name))
+                })
+            }),
+    };
+    match names.last() {
+        Some(name) if !ours => data
+            .join("repositories")
+            .join(format!("{:016x}", crate::fnv(name.as_bytes()))),
         _ => data,
     }
 }
 
-/// Writes down in `data` that what it holds is of `remote`.
-pub(crate) fn holds(data: &Path, remote: &str) -> Result<(), String> {
-    let at = data.join(REMOTE);
-    if at.exists() {
+/// The address the bare repository `copy` last fetched from.
+fn fetched_from(copy: &Path) -> Option<String> {
+    let fetched = std::fs::read_to_string(copy.join("FETCH_HEAD")).ok()?;
+    let what = fetched.lines().next()?.rsplit('\t').next()?;
+    // A branch or a ref is quoted, and none can hold a quote and a space, so the address is what follows.
+    let from = what.rsplit_once("' of ").map_or(what, |(_, from)| from);
+    (!from.is_empty()).then(|| from.to_string())
+}
+
+/// Writes down in `data` that what it holds is of the repository that `names` names.
+pub(crate) fn holds(data: &Path, names: &[String]) -> Result<(), String> {
+    let at = data.join(OF);
+    let Some(name) = names.last().filter(|_| !at.exists()) else {
         return Ok(());
-    }
-    std::fs::write(&at, remote).map_err(|e| {
+    };
+    std::fs::write(&at, name).map_err(|e| {
         format!(
             "Could not write {} ({e}); check who may write there, then start again.",
             at.display()
@@ -120,6 +153,7 @@ impl Options {
     pub fn typed(args: &[String]) -> Self {
         Options {
             branch: flag(args, "--branch"),
+            branch_from_setup: false,
             remote: flag(args, "--remote"),
             check_github_every: flag(args, crate::CHECK_EVERY),
             agent_limit: flag(args, "--agent-limit"),
@@ -137,6 +171,7 @@ impl Options {
     /// These options, and those of `saved` that these leave out.
     pub fn over(self, saved: Self) -> Self {
         Options {
+            branch_from_setup: self.branch.is_none() && saved.branch_from_setup,
             branch: self.branch.or(saved.branch),
             remote: self.remote.or(saved.remote),
             check_github_every: self.check_github_every.or(saved.check_github_every),
@@ -157,5 +192,46 @@ impl Options {
 
     pub fn remote(&self) -> &str {
         self.remote.as_deref().unwrap_or(crate::ORIGIN)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{data_of, holds};
+    use std::path::Path;
+
+    #[pluck_rust::checks(super::data_of)]
+    #[test]
+    fn land_158_s2_data_is_used_only_for_the_repository_it_is_of() {
+        let named = |url: &str| vec![crate::repository(url, Path::new("/"))];
+        let data = std::env::temp_dir().join(format!("landfall-data-of-{}", std::process::id()));
+        let copy = data.join("repo.git");
+        let kept = |url: &str| data_of(data.clone(), &named(url), &named) == data;
+        let ours = "https://github.com/kyroco/landfall.git";
+        // Nothing is kept yet.
+        assert!(kept(ours));
+        std::fs::create_dir_all(&copy).unwrap();
+        // An older Landfall kept something, and nothing says of what.
+        assert!(!kept(ours));
+        // What git writes down leaves out .git and who signs in.
+        for (fetched, url) in [
+            ("branch 'main' of https://github.com/kyroco/landfall", ours),
+            (
+                "branch 'main' of github.com:kyroco/landfall",
+                "git@github.com:kyroco/landfall.git",
+            ),
+            ("branch 'main' of github.com:kyroco/landfall", ours),
+            ("https://github.com/kyroco/landfall", ours),
+            ("branch 'main' of /srv/landfall", "/srv/landfall.git"),
+        ] {
+            std::fs::write(copy.join("FETCH_HEAD"), format!("1234\t\t{fetched}\n")).unwrap();
+            assert!(kept(url), "{fetched} {url}");
+            assert!(!kept("https://github.com/kyroco/public.git"), "{fetched}");
+        }
+        // Once it is written down, that alone counts.
+        holds(&data, &named(ours)).unwrap();
+        assert!(kept("ssh://git@github.com/kyroco/landfall"));
+        assert!(!kept("/srv/landfall.git"));
+        std::fs::remove_dir_all(&data).unwrap();
     }
 }

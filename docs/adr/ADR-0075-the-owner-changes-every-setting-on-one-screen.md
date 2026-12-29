@@ -84,14 +84,15 @@ remember them" for the options after a stop.
    handed in are never landed (ADR-0026), also when the branch is changed on
    the screen.
 
-9. What the server keeps is of one remote: landings waiting to go out, open
-   reds and what their tests printed, and test results. The data folder names
-   the first remote it served in its file `remote`, and each other remote has
-   a folder of its own under `remotes`. So nothing of one goes out to another,
-   and a server that goes back to a remote finds what it left there. A remote
-   is told by its name in the clone, so an address that changes, such as from
-   https to ssh, keeps its data. Data from an older Landfall names none, and
-   is taken to be of the remote the first start of this version serves.
+9. What the server keeps is of one repository: landings waiting to go out,
+   open reds and what their tests printed, and test results. The data folder
+   names the first repository it served in its file `repository`, and each
+   other one has a folder of its own under `repositories`. So nothing of one
+   goes out to another, and a server that goes back to one finds what it left
+   there. A repository is told by its host and path, so a new way to sign in,
+   such as ssh for https, keeps its data, and one that is renamed starts with
+   new data. Data from an older Landfall names none, so the address git last
+   fetched it from tells, and data that does not tell is left alone.
 
 ## Rationale
 

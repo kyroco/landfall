@@ -130,6 +130,8 @@ struct Job {
     command: String,
     names: Vec<String>,
     whole: bool,
+    /// How many of them the run counts before they end: none that could not run here before.
+    expected: usize,
 }
 
 /// What the repository named: every test, and those in doubt, or what the list command printed when it failed.
@@ -701,9 +703,16 @@ impl AgentMerge {
         jobs: VecDeque<Job>,
         run: &Shown,
     ) -> (Vec<Runner>, Found) {
-        let total: usize = jobs.iter().map(|job| job.names.len()).sum();
-        run.now(&format!("0 of {total} done"));
-        let done = Mutex::new(0);
+        let expected: usize = jobs.iter().map(|job| job.expected).sum();
+        // A test that cannot run here is in neither number, so one found only now makes the second one smaller.
+        let tell = |done: usize, left: usize| {
+            run.now(&match done + left {
+                0 => String::new(),
+                total => format!("{done} of {total} done"),
+            });
+        };
+        tell(0, expected);
+        let progress = Mutex::new((0, expected));
         let jobs = Mutex::new(jobs);
         let found = Mutex::new(Found::default());
         let work = |mut runner: Runner| {
@@ -716,10 +725,13 @@ impl AgentMerge {
                 let mut left = SPLITS;
                 self.sort_out(&mut runner, &job, &job.names, &mut left, &mut mine);
                 {
-                    // Told under the lock, so the count never goes back.
-                    let mut done = lock(&done);
-                    *done += job.names.len();
-                    run.now(&format!("{done} of {total} done"));
+                    let ended = mine.outcomes.values();
+                    let ran = ended.filter(|outcome| !matches!(outcome, Outcome::NotHere(_)));
+                    // Told under the lock, so what is done never goes back.
+                    let mut progress = lock(&progress);
+                    progress.0 += ran.count();
+                    progress.1 -= job.expected;
+                    tell(progress.0, progress.1);
                 }
                 let mut all = lock(&found);
                 all.outcomes.append(&mut mine.outcomes);
@@ -965,6 +977,7 @@ impl AgentMerge {
                     command,
                     names: vec![name.clone()],
                     whole,
+                    expected: 1,
                 };
                 answer(self.run_job(runner, &job, &job.names))
             })
@@ -1310,6 +1323,7 @@ fn jobs(
             command: command.clone(),
             names: vec![name.clone()],
             whole: true,
+            expected: usize::from(!memory.apart.contains(name)),
         })
         .collect();
     let Some((_, run)) = &after.tests else {
@@ -1323,6 +1337,10 @@ fn jobs(
             command: run.clone(),
             names: names.to_vec(),
             whole: false,
+            expected: names
+                .iter()
+                .filter(|name| !memory.apart.contains(*name))
+                .count(),
         });
     }
     jobs

@@ -487,8 +487,8 @@ pub trait Board: Send + Sync {
     fn ended(&self, id: u64);
     /// Adds `event` to what was done.
     fn happened(&self, event: Event);
-    /// Notes how many tests failed when they last ran, whether or not a red is open for them.
-    fn failing(&self, tests: usize);
+    /// Notes the names of the tests that failed when they last ran, whether or not a red is open for them.
+    fn failing(&self, tests: Vec<String>);
     /// Notes that the front door has just looked for new work, and reached where it comes from.
     fn looked(&self);
 }

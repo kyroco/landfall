@@ -86,9 +86,9 @@ pub fn tests_nothing(settings: &[u8]) -> bool {
     settings::after_landing(settings).is_ok_and(|after| after.is_none())
 }
 
-/// How many tests or checks failed when they last ran, by what is remembered in `store`.
-pub fn failing(store: &Path) -> usize {
-    runners::failing(store).len()
+/// The tests and checks that failed when they last ran, by what is remembered in `store`.
+pub fn failing(store: &Path) -> Vec<String> {
+    runners::failing(store).into_iter().collect()
 }
 
 /// Whether `program` can start a merge agent: Ok, or one sentence saying why not and what to do.

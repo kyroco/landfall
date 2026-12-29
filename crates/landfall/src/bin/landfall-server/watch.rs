@@ -34,8 +34,8 @@ struct Told {
     branch: String,
     up: u64,
     looked: Option<u64>,
-    /// How many tests failed when they last ran, with a red or without one.
-    failing: usize,
+    /// The tests that failed when they last ran, with a red or without one.
+    failing: Vec<String>,
     jobs: Vec<Doing>,
     reds: Vec<Open>,
     done: Vec<Done>,
@@ -126,7 +126,7 @@ struct Kept {
     /// Whose work each landing was, so a red can name it.
     landed: VecDeque<(CommitId, String)>,
     looked: Option<Instant>,
-    failing: usize,
+    failing: Vec<String>,
 }
 
 /// One job, since when it is at work, and what it does since when.
@@ -167,7 +167,7 @@ impl Showing {
             branch: self.branch.clone(),
             up: self.began.elapsed().as_secs(),
             looked: kept.looked.map(|at| at.elapsed().as_secs()),
-            failing: kept.failing,
+            failing: kept.failing.clone(),
             jobs: kept
                 .jobs
                 .values()
@@ -260,7 +260,7 @@ impl Board for Showing {
         lock(&self.kept).jobs.remove(&id);
     }
 
-    fn failing(&self, tests: usize) {
+    fn failing(&self, tests: Vec<String>) {
         lock(&self.kept).failing = tests;
     }
 
@@ -460,13 +460,19 @@ pub(crate) fn watch(repositories: &[String], last: Duration, log: &Path) -> Resu
     let terminal = out.is_terminal();
     let color = terminal && std::env::var_os("NO_COLOR").is_none_or(|set| set.is_empty());
     loop {
+        let (columns, rows) = size();
+        // The failing tests get at most a third of the terminal, so that what was done still shows, and every one is listed where the output is no terminal.
+        let tests = if terminal {
+            ROWS.max(rows / 3)
+        } else {
+            usize::MAX
+        };
         let lines = match ask(&sockets)? {
-            Some(told) => screen(&told, last.as_secs()),
+            Some(told) => screen(&told, last.as_secs(), tests),
             None => not_answering(&repositories[0], log),
         };
         let mut drawn = String::new();
         if terminal {
-            let (columns, rows) = size();
             // The screen is written over in place, so it does not flicker, and never past its last row, which would scroll it.
             drawn.push_str("\x1b[H");
             for line in lines.iter().take(rows.saturating_sub(1)) {
@@ -559,10 +565,10 @@ fn plain(text: String) -> Line {
     vec![(Color::Plain, text)]
 }
 
-/// Everything the screen shows of `told`, with what was done in the `last` seconds.
-fn screen(told: &Told, last: u64) -> Vec<Line> {
+/// Everything the screen shows of `told`, with at most `most` failing tests and what was done in the `last` seconds.
+fn screen(told: &Told, last: u64, most: usize) -> Vec<Line> {
     let (repository, host) = title(&told.repository);
-    let (state, color) = match (told.reds.len(), told.failing) {
+    let (state, color) = match (told.reds.len(), told.failing.len()) {
         (0, 0) => ("green".to_string(), Color::Green),
         // No red is opened for a test that failed before Landfall first ran it, since no landing broke it.
         (0, failing) => (
@@ -668,24 +674,31 @@ fn screen(told: &Told, last: u64) -> Vec<Line> {
         what.to_string(),
     );
 
-    let (beside, rows) = shared(
-        told.reds
-            .iter()
-            .map(|red| {
-                let held = match &red.held_by {
-                    Some(agent) if agent == "fixing agent" => "held by the fixing agent".into(),
-                    Some(agent) => format!("held by {agent}"),
-                    None => "nobody has claimed it".to_string(),
-                };
-                (
-                    format!("red {}", red.number),
-                    format!("{}, {held}", red.check),
-                )
-            })
-            .collect(),
+    // Each failing test is on a row of its own, first those with an open red.
+    let reds = told.reds.iter().map(|red| {
+        let held = match &red.held_by {
+            Some(agent) if agent == "fixing agent" => "held by the fixing agent".into(),
+            Some(agent) => format!("held by {agent}"),
+            None => "nobody has claimed it".to_string(),
+        };
+        let said = format!("red {}, {held}", red.number);
+        (Color::Red, red.check.clone(), said)
+    });
+    let others = told
+        .failing
+        .iter()
+        .filter(|test| told.reds.iter().all(|red| red.check != **test))
+        .map(|test| (Color::Yellow, test.clone(), "no open red".to_string()));
+    let tests: Vec<_> = reds.chain(others).collect();
+    let color = tests.first().map_or(Color::Green, |(color, ..)| *color);
+    section(
+        &mut lines,
+        "Failing tests",
+        tests.len(),
+        color,
+        String::new(),
     );
-    section(&mut lines, "Reds", told.reds.len(), Color::Red, beside);
-    below(&mut lines, rows);
+    listed(&mut lines, tests, most);
 
     lines.push(vec![]);
     lines.push(vec![(Color::Bold, format!("LAST {}", heading(last)))]);
@@ -731,18 +744,26 @@ fn section(lines: &mut Vec<Line>, name: &str, count: usize, color: Color, beside
     ]);
 }
 
-/// The rows below a count: a name and what is said of it, the names all as wide as the widest.
+/// The rows below a count of workers: a name and what is said of it.
 fn below(lines: &mut Vec<Line>, rows: Vec<(String, String)>) {
+    let rows = rows
+        .into_iter()
+        .map(|(name, said)| (Color::Dim, name, said));
+    listed(lines, rows.collect(), ROWS);
+}
+
+/// At most `most` rows below a count: a name in its color and what is said of it, the names all as wide as the widest.
+fn listed(lines: &mut Vec<Line>, rows: Vec<(Color, String, String)>, most: usize) {
     let wide = rows
         .iter()
-        .map(|(name, _)| name.chars().count())
+        .map(|(_, name, _)| name.chars().count())
         .max()
         .unwrap_or(0)
         .clamp(14, 40);
-    let more = rows.len().saturating_sub(ROWS);
-    for (name, said) in rows.into_iter().take(ROWS) {
+    let more = rows.len().saturating_sub(most);
+    for (color, name, said) in rows.into_iter().take(most) {
         lines.push(vec![
-            (Color::Dim, format!("    {name:<wide$}")),
+            (color, format!("    {name:<wide$}")),
             (Color::Plain, format!("  {said}")),
         ]);
     }
@@ -776,7 +797,7 @@ fn clock(at: u64, format: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Color, Told, painted, screen};
+    use super::{Color, Open, Told, painted, screen};
 
     #[pluck_rust::checks(super::painted)]
     #[test]
@@ -794,14 +815,39 @@ mod tests {
 
     #[pluck_rust::checks(super::screen)]
     #[test]
-    fn a_branch_whose_tests_fail_is_not_green_when_no_red_is_open() {
+    fn each_failing_test_is_named_once_red_with_an_open_red_and_yellow_without() {
         let mut told = Told {
             branch: "main".to_string(),
             ..Told::default()
         };
-        let heading = |told: &Told| painted(&screen(told, 60)[0], 200, false);
+        let heading = |told: &Told| painted(&screen(told, 60, 8)[0], 200, false);
         assert!(heading(&told).contains("main green"));
-        told.failing = 2;
+        told.failing = vec!["old".to_string(), "totals".to_string()];
         assert!(heading(&told).contains("main has 2 failing tests"));
+        told.reds.push(Open {
+            number: 7,
+            check: "totals".to_string(),
+            held_by: None,
+        });
+        assert!(heading(&told).contains("main red"));
+        let drawn = |most: usize| -> Vec<String> {
+            let lines = screen(&told, 60, most);
+            lines.iter().map(|line| painted(line, 200, true)).collect()
+        };
+        let lines = drawn(8);
+        let at = lines
+            .iter()
+            .position(|line| line.contains("Failing tests"))
+            .unwrap();
+        assert_eq!(
+            lines[at..at + 4],
+            [
+                "  Failing tests\x1b[1;31m  2\x1b[0m  ",
+                "\x1b[1;31m    totals        \x1b[0m  red 7, nobody has claimed it",
+                "\x1b[1;33m    old           \x1b[0m  no open red",
+                "",
+            ]
+        );
+        assert_eq!(drawn(1)[at + 2], "\x1b[2m    and 1 more\x1b[0m");
     }
 }

@@ -463,7 +463,7 @@ impl AgentMerge {
                 .filter(|outcome| wanted(outcome))
                 .count()
         };
-        self.board.failing(memory.failing.len());
+        self.board.failing(memory.failing.iter().cloned().collect());
         self.board.happened(Event::Tested {
             landings: landings.len(),
             passed: of(|outcome| matches!(outcome, Outcome::Passed | Outcome::Flaky(_))),
@@ -1219,7 +1219,7 @@ impl AgentMerge {
             );
         }
         let _ = memory.save(&self.store);
-        self.board.failing(memory.failing.len());
+        self.board.failing(memory.failing.iter().cloned().collect());
         self.board.happened(Event::NotTested {
             landings: landings.len(),
             why: "no folder could be made ready".to_string(),

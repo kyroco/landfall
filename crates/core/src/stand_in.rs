@@ -531,7 +531,7 @@ impl Board for StandInBoard {
     }
     fn now(&self, _id: u64, _doing: &str) {}
     fn renamed(&self, _id: u64, _job: Job) {}
-    fn failing(&self, _tests: usize) {}
+    fn failing(&self, _tests: Vec<String>) {}
     fn ended(&self, _id: u64) {}
     fn happened(&self, _event: Event) {}
     fn looked(&self) {}

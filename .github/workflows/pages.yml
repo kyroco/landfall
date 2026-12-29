@@ -34,11 +34,18 @@ jobs:
       # After a release, the released commit; by hand, the commit the run was started on.
       - name: Check out
         env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.event.workflow_run.head_branch }}
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           git clone --quiet --no-checkout --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
           git fetch --quiet --depth=1 origin "$SHA"
           git checkout --quiet --detach FETCH_HEAD
+          # After a release, only the commit a version tag names is published, never a branch whose name starts with v.
+          if [ "$EVENT" = workflow_run ]; then
+            git fetch --quiet --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"
+            [ "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$SHA" ] || { echo "The tag $TAG does not name $SHA, so nothing is published."; exit 1; }
+          fi
       # A download that does not match this sum is never run.
       - name: Install mdBook 0.5.4
         run: |

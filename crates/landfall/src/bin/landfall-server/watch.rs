@@ -23,8 +23,6 @@ const PATIENCE: Duration = Duration::from_secs(5);
 const REDRAW: Duration = Duration::from_secs(1);
 /// How many rows one kind of worker gets.
 const ROWS: usize = 8;
-/// How many rows the failing tests get, more than a worker's since each is somebody's to fix.
-const TESTS: usize = 20;
 /// How long after the last look for work the screen points out that there was none since.
 const LATE: u64 = 30;
 
@@ -462,13 +460,19 @@ pub(crate) fn watch(repositories: &[String], last: Duration, log: &Path) -> Resu
     let terminal = out.is_terminal();
     let color = terminal && std::env::var_os("NO_COLOR").is_none_or(|set| set.is_empty());
     loop {
+        let (columns, rows) = size();
+        // The failing tests get at most a third of the terminal, so that what was done still shows, and every one is listed where the output is no terminal.
+        let tests = if terminal {
+            ROWS.max(rows / 3)
+        } else {
+            usize::MAX
+        };
         let lines = match ask(&sockets)? {
-            Some(told) => screen(&told, last.as_secs()),
+            Some(told) => screen(&told, last.as_secs(), tests),
             None => not_answering(&repositories[0], log),
         };
         let mut drawn = String::new();
         if terminal {
-            let (columns, rows) = size();
             // The screen is written over in place, so it does not flicker, and never past its last row, which would scroll it.
             drawn.push_str("\x1b[H");
             for line in lines.iter().take(rows.saturating_sub(1)) {
@@ -561,8 +565,8 @@ fn plain(text: String) -> Line {
     vec![(Color::Plain, text)]
 }
 
-/// Everything the screen shows of `told`, with what was done in the `last` seconds.
-fn screen(told: &Told, last: u64) -> Vec<Line> {
+/// Everything the screen shows of `told`, with at most `most` failing tests and what was done in the `last` seconds.
+fn screen(told: &Told, last: u64, most: usize) -> Vec<Line> {
     let (repository, host) = title(&told.repository);
     let (state, color) = match (told.reds.len(), told.failing.len()) {
         (0, 0) => ("green".to_string(), Color::Green),
@@ -694,7 +698,7 @@ fn screen(told: &Told, last: u64) -> Vec<Line> {
         color,
         String::new(),
     );
-    listed(&mut lines, tests, TESTS);
+    listed(&mut lines, tests, most);
 
     lines.push(vec![]);
     lines.push(vec![(Color::Bold, format!("LAST {}", heading(last)))]);
@@ -816,7 +820,7 @@ mod tests {
             branch: "main".to_string(),
             ..Told::default()
         };
-        let heading = |told: &Told| painted(&screen(told, 60)[0], 200, false);
+        let heading = |told: &Told| painted(&screen(told, 60, 8)[0], 200, false);
         assert!(heading(&told).contains("main green"));
         told.failing = vec!["old".to_string(), "totals".to_string()];
         assert!(heading(&told).contains("main has 2 failing tests"));
@@ -826,10 +830,11 @@ mod tests {
             held_by: None,
         });
         assert!(heading(&told).contains("main red"));
-        let lines: Vec<String> = screen(&told, 60)
-            .iter()
-            .map(|line| painted(line, 200, true))
-            .collect();
+        let drawn = |most: usize| -> Vec<String> {
+            let lines = screen(&told, 60, most);
+            lines.iter().map(|line| painted(line, 200, true)).collect()
+        };
+        let lines = drawn(8);
         let at = lines
             .iter()
             .position(|line| line.contains("Failing tests"))
@@ -843,5 +848,6 @@ mod tests {
                 "",
             ]
         );
+        assert_eq!(drawn(1)[at + 2], "\x1b[2m    and 1 more\x1b[0m");
     }
 }

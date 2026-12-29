@@ -1672,6 +1672,7 @@ fn landings_are_cleared_by_runners(format: &str) {
     remote.start();
     remote.shows(&["main has 1 failing test"]);
     remote.shows(&["t-old.sh", "no open red"]);
+    assert!(!remote.watched(&remote.server).contains("old was red"));
     remote.stop();
     remote.merge_agent("exit 1");
     remote.start();

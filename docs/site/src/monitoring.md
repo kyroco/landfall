@@ -78,12 +78,11 @@ Each failing test has a line of its own, and its color tells you what kind it is
 | **Red** | The test is on [the list of broken tests](breaks.md). The line gives its number there, and who is fixing it |
 | **Yellow** | The test fails, but isn't on that list. Most often it already failed when Landfall first ran it, so no landing broke it |
 
-To put a yellow one on the list, so that somebody can take it on, have an agent
-[report it](breaks.md#report-one-yourself). What each failing test printed is in
-`.git/landfall/merge.failing.txt`, on the server's computer.
+What each failing test printed is in `.git/landfall/merge.failing.txt`, on the
+server's computer.
 
-When more than 20 tests fail, the screen lists 20 and says how many more there
-are.
+When many tests fail, the screen lists the first ones and says how many more there
+are. To list them all, run `landfall-server watch | cat`.
 
 ## What got done
 

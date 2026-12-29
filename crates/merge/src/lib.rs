@@ -450,9 +450,15 @@ impl AgentMerge {
         let (tests, tokens, secs) =
             self.run_stream(folder, lead, prompt, env.as_ref(), &commands)?;
         drop(commands);
-        // The agent's commands can write the worktree's git folder, so a link left in the index's place is taken away, not written through.
-        let _ = std::fs::remove_file(&index);
-        std::fs::write(&index, merged)
+        // The agent's commands can write the worktree's git folder, and what they start may outlive the agent, so the index is written to a new file and put in place by a rename, which follows no link.
+        let staged = index.with_extension("landfall");
+        let _ = std::fs::remove_file(&staged);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&staged)
+            .and_then(|mut file| std::io::Write::write_all(&mut file, &merged))
+            .and_then(|_| std::fs::rename(&staged, &index))
             .map_err(|_| Attempt::Failed("its folder could not be staged".to_string()))?;
         // Git's list of clashed files is read before the add, since the add clears it.
         let unmerged = git_text(

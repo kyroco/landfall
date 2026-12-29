@@ -119,9 +119,9 @@ that fixes breaks (ADR-0056), and the setup agent (ADR-0039).
    points. A sandboxed command can rewrite that file and the worktree's
    `commondir`, and git would otherwise read settings such as
    `core.fsmonitor` from a repository the command made, and run what they
-   name outside the sandbox. After the agent, Landfall takes the index's path
-   away before it writes the index back, so it writes through no link a
-   command left there.
+   name outside the sandbox. After the agent, Landfall writes the index back
+   to a new file and renames it into place, so it writes through no link a
+   command left there, even one a process that outlived the agent puts back.
 8. A folder a merge or supervising agent used is taken away when the agent
    ends, and is never used again. A kept copy keeps every file git ignores,
    and a runner later runs the setup line and the tests in it outside the

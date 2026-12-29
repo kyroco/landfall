@@ -817,16 +817,27 @@ fn serve(args: &[String]) -> Result<(), String> {
         .as_deref()
         .map(|said| time("--agent-limit", said))
         .transpose()?;
-    // The setup that --stay-up wrote names the branch it found where the owner named none.
-    let branch = match options.branch.clone().or_else(|| flag(args, "--branch")) {
-        Some(branch) => branch,
-        None => landfall_door::branch::default_shared(&url, ssh)
-            .or_else(|sentence| std::env::var(update::LANDED_ON).map_err(|_| sentence))
-            .map_err(|sentence| format!("{sentence}{signed_in}"))?,
+    // Started from the setup of an older Landfall, which saved no options and names a branch whether or not the owner chose it.
+    let older = background && place.saved.is_none();
+    let picked = || {
+        landfall_door::branch::default_shared(&url, ssh)
+            .map_err(|sentence| format!("{sentence}{signed_in}"))
+    };
+    // Where nobody chose a branch and the remote cannot say which, the one landed on before stands in until it can.
+    let (mut branch, stands_in) = match options.branch.clone() {
+        Some(branch) => (branch, false),
+        None => match picked() {
+            Ok(branch) => (branch, false),
+            Err(sentence) => {
+                let before = std::env::var(update::LANDED_ON).ok();
+                let before = before.or_else(|| flag(args, "--branch"));
+                (before.ok_or(sentence)?, true)
+            }
+        },
     };
     make_data(&place.data)?;
     // Saved before anything waits for the remote, so the screen of landfall-server config can show and mend them from now on, but not when this start is about to be refused, since the next one would be too.
-    if place.saved.as_ref() != Some(&options) {
+    if !older && place.saved.as_ref() != Some(&options) {
         if let Ok(None) = tip_of(&place, &url, &branch, ssh) {
             return Err(unread(&branch, &name, "no such branch"));
         }
@@ -859,14 +870,24 @@ fn serve(args: &[String]) -> Result<(), String> {
     } else {
         vec!["--repo".to_string(), place.folder().display().to_string()]
     };
-    let again = update::Again::new(replaced, again, place.own(), options.clone(), branch.clone());
+    let mut again = update::Again::new(
+        replaced,
+        again,
+        place.own(),
+        options.clone(),
+        branch.clone(),
+    );
     // A remote out of reach at start is waited for, so a server started at login comes up once the network does.
     let mut reach = landfall_door::remote::Reach::default();
-    while let Err(words) = git(place.folder(), &["ls-remote", &url, "HEAD"], ssh) {
-        let words = if words.is_empty() {
-            "git ls-remote failed".to_string()
-        } else {
-            words
+    let pick = loop {
+        let words = match git(place.folder(), &["ls-remote", &url, "HEAD"], ssh) {
+            Ok(_) if !stands_in => break if older { picked().ok() } else { None },
+            Ok(_) => match picked() {
+                Ok(pick) => break Some(pick),
+                Err(sentence) => sentence,
+            },
+            Err(words) if words.is_empty() => "git ls-remote failed".to_string(),
+            Err(words) => words,
         };
         reach.failed(&format!("{words}{signed_in}"));
         std::thread::sleep(every);
@@ -874,8 +895,20 @@ fn serve(args: &[String]) -> Result<(), String> {
         if let Some(again) = again.as_ref().filter(|again| again.changed()) {
             again.go();
         }
-    }
+    };
     reach.reached();
+    if options.branch.is_none() {
+        branch = pick.unwrap_or(branch);
+    } else if older && pick.as_ref() == Some(&branch) {
+        // The very branch Landfall picks by itself, so it goes on being picked.
+        options.branch = None;
+    }
+    if older {
+        options.keep(&place.own())?;
+    }
+    if let Some(again) = &mut again {
+        (again.options, again.branch) = (options.clone(), branch.clone());
+    }
     let data = &place.data;
     // What a server before this one left running is written down in the data folder it had.
     if let Some(before) = saved::ran_with(&place.own()).filter(|before| before != data) {
@@ -1094,9 +1127,6 @@ fn branch_at(
         .ok_or_else(|| unread(branch, name, "no such branch"))
 }
 
-/// The git setting in Landfall's copy that names each branch it has landed work on.
-const LANDS_ON: &str = "landfall.lands-on";
-
 /// The server's own bare copy of the repository in the data folder. It takes
 /// its files from the clone the first time, but its shared branch only from
 /// the remote, so the only commits it holds that the remote lacks are its own
@@ -1117,12 +1147,6 @@ fn copy(
         })
     };
     let unreached = |e: String| unread(branch, name, &e);
-    let unmarked = |e: String| {
-        format!(
-            "Could not write in Landfall's copy {} ({e}); check who may write there, {again}.",
-            copy.display()
-        )
-    };
     // Only this server writes in its copy, so a lock file found there as it starts was left by one ended in the middle of a write, and would refuse every landing and note from now on.
     let left = unlock(&copy.join("refs"))
         + unlock_file(&copy.join("packed-refs.lock"))
@@ -1153,7 +1177,6 @@ fn copy(
             ssh,
         )
         .map_err(unreached)?;
-        git(&new, &["config", "--add", LANDS_ON, branch], None).map_err(unmarked)?;
         std::fs::rename(&new, &copy).map_err(|e| {
             format!(
                 "Could not move Landfall's copy into {} ({e}); check who may write there, {again}.",
@@ -1163,26 +1186,31 @@ fn copy(
         return open(&copy);
     }
     let repo = open(&copy)?;
-    let served = git(&copy, &["config", "--get-all", LANDS_ON], None).unwrap_or_default();
-    // A copy made before branches were marked holds the landings of the one it is started on.
-    let known = served.is_empty() || served.lines().any(|served| served == branch);
-    let tip = repo.tip().ok().filter(|_| known);
-    if served.is_empty() || !known {
-        git(&copy, &["config", "--add", LANDS_ON, branch], None).map_err(unmarked)?;
-    }
-    let Some(tip) = tip else {
-        // A branch Landfall never landed on came from the owner's clone, if the copy has it, and may hold commits nobody handed in, so the remote's replaces it.
+    // The remote's branch in place of the one the copy has, if it has one.
+    let anew = || {
         fetch_into(
             &copy,
             &["--quiet", url, &format!("+{shared}:{shared}"), TAGS],
             ssh,
         )
         .map_err(unreached)?;
-        return open(&copy);
+        open(&copy)
+    };
+    let Ok(tip) = repo.tip() else {
+        return anew();
     };
     fetch_into(&copy, &["--quiet", url, &shared, TAGS], ssh).map_err(unreached)?;
     let faulted =
         |f: landfall_core::Fault| format!("Could not read Landfall's copy ({f}); {again}.");
+    if !repo.holds(&theirs, &tip).map_err(faulted)? {
+        // A landing the remote lacks is a commit Landfall made, and only this copy has it. Any other commit came from the owner's clone, which the copy was made from, and nobody handed it in.
+        let by = git(&copy, &["log", "-1", "--format=%ce", &tip.0], None)
+            .map_err(|e| format!("Could not read Landfall's copy ({e}); {again}."))?;
+        let in_clone = git(place.folder(), &["cat-file", "-e", &tip.0], None).is_ok();
+        if by.trim() != "landfall@localhost" || in_clone {
+            return anew();
+        }
+    }
     if repo.holds(&tip, &theirs).map_err(faulted)? {
         // Landings the remote has not had yet go out with the first push.
         return Ok(repo);

@@ -70,9 +70,9 @@ pub struct Again {
     args: Vec<String>,
     own: PathBuf,
     /// The options this server runs with.
-    options: Options,
+    pub options: Options,
     /// The branch it lands on, which may be one nobody chose.
-    branch: String,
+    pub branch: String,
 }
 
 /// Names, for the server that starts again, the branch it landed on, so it need not ask a remote that is out of reach which one to use.

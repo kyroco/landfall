@@ -5193,12 +5193,6 @@ fn land_158_s2_a_server_started_later_uses_what_was_saved() {
     remote.launch_as_typed(&[], &[]);
     waited_for(&remote.place.join("server.log"), "taking work in");
     remote.stop();
-    let copy = remote.server.join(".git/landfall/repo.git");
-    let _ = Command::new("git")
-        .arg("--git-dir")
-        .arg(&copy)
-        .args(["config", "--unset-all", "landfall.lands-on"])
-        .status();
     let mut screen = remote.config();
     screen.sets("Land work on branch", "release");
     screen.sets("Check GitHub every", "2s");
@@ -5219,7 +5213,8 @@ fn land_158_s2_a_server_started_later_uses_what_was_saved() {
         &["branch", "landing", "main"],
     );
     git(&remote.place, &["clone", "-q", "second", "other"]);
-    git(&remote.server, &["remote", "add", "second", "../second"]);
+    let second = remote.place.join("second").display().to_string();
+    git(&remote.server, &["remote", "add", "second", &second]);
     let other = remote.place.join("other");
     let mine = std::mem::replace(&mut remote.server, other);
     remote.launch_as_typed(&[], &[]);
@@ -5234,8 +5229,11 @@ fn land_158_s2_a_server_started_later_uses_what_was_saved() {
     // A background server lands there too, though its setup names the branch it found on the old remote.
     let folder = remote.server.display().to_string();
     let setup = ["--repo", &folder, "--branch", "main", "--in-background"];
+    let log = remote.place.join("server.log");
+    fs::remove_file(&log).unwrap();
     remote.launch_as_typed(&[], &setup);
-    waited_for(&remote.place.join("server.log"), "on landing");
+    let said = waited_for(&log, "taking work in");
+    assert!(said.contains("on landing"), "{said}");
 }
 
 #[unlabeled(

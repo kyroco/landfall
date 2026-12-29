@@ -108,8 +108,16 @@ pub(crate) fn changed(text: &str, changes: &[Change]) -> Result<String, String> 
 
 fn set(text: &str, change: &Change, to: Item) -> Result<String, String> {
     let mut file: DocumentMut = text.parse().map_err(|_| unlike())?;
-    // A new table goes at the very end, since the library would put it above the comments there.
-    if !text.trim().is_empty() && table(file.as_table(), change.table).is_none() {
+    // A table with no line of its own yet goes at the very end, since the library would put it above comments that are about another.
+    let mut unwritten = Some(file.as_table());
+    for name in change.table {
+        unwritten = unwritten.and_then(|at| at.get(name)?.as_table());
+    }
+    let unwritten = match unwritten {
+        Some(table) => table.is_implicit(),
+        None => table(file.as_table(), change.table).is_none(),
+    };
+    if !text.trim().is_empty() && unwritten {
         let new = set("", change, to.clone())?;
         let longer = format!("{}\n\n{new}", text.trim_end_matches('\n'));
         if longer.parse::<DocumentMut>().is_ok() {

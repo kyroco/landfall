@@ -57,7 +57,10 @@ remember them" for the options after a stop.
 4. The setup that `--stay-up` writes names the clone and the branch, and no
    other option, so an old value there never wins over the saved one. The
    options in the setup of an older Landfall are saved when this version first
-   starts from it, with its branch, so a later plain `start` lands there too.
+   starts from it. Its branch is saved too, unless it is the one Landfall
+   picks by itself, since that setup names a branch either way.
+   Where nobody chose a branch, the setup's is used only while the remote
+   cannot be asked which one to pick.
 5. A running server looks at the file every 2 seconds. Once it differs from
    what the server runs with, the server waits until it is idle, 10 minutes at
    most, and starts again in the same process, as in ADR-0074. The screen
@@ -73,11 +76,13 @@ remember them" for the options after a stop.
 7. The server's background log is always in `<git folder>/landfall`. So is
    `server.data`, which names the data folder the server last ran with, so
    that tests still running are ended when the data folder has changed.
-8. The server's copy of the repository marks each branch Landfall has landed
-   on. A branch it has not landed on came from the owner's clone, and is
-   replaced by the remote's the first time the server lands on it. Commits
-   the owner never pushed are never landed (ADR-0026), also when the branch
-   is changed on the screen.
+8. The server's copy of the repository is made from the owner's clone, with
+   every branch in it. When a server starts on a branch whose newest commit
+   the remote's lacks, that commit is a landing waiting to go out only if
+   Landfall made it and the clone does not have it. Otherwise it came from
+   the clone, and the remote's branch replaces the copy's. So commits nobody
+   handed in are never landed (ADR-0026), also when the branch is changed on
+   the screen.
 
 ## Rationale
 

@@ -45,7 +45,9 @@ December 28, 2026: "remove it".
    - the helper's clash news, and its line in the command line's output.
 3. The answer the server writes still carries a `news` field, which the
    server now always leaves empty. So a helper not yet updated still reads
-   every answer.
+   every answer. The other way round, an updated helper reads news of a kind
+   it does not know and passes it over. So an answer an earlier server left
+   on the remote, with clash news in it, is still read.
 4. The news part no longer makes its `news` table. A news file an earlier
    server made keeps the table and any news in it, but nothing reads it, and
    the server starts on such a file as before. The table is left in place,

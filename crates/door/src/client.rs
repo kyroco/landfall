@@ -390,6 +390,7 @@ fn render_news(heard: &Heard) -> String {
         Heard::RedReleased { red, check } => format!(
             "News: red {red} (check {check}) is open and unclaimed again; landfall claim {red} takes it.\n"
         ),
+        Heard::Unknown => String::new(),
         Heard::LandedNear {
             commit,
             checks,

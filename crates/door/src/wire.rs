@@ -339,6 +339,10 @@ pub enum Heard {
         by: String,
         why: String,
     },
+    /// News of a kind this helper does not tell, such as the clash news a server before ADR-0069
+    /// could leave in an answer on the remote; it is read and passed over.
+    #[serde(other)]
+    Unknown,
 }
 
 fn names(agents: Vec<AgentName>) -> Vec<String> {

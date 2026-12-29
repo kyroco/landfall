@@ -921,6 +921,8 @@ fn open_work_after_a_helper_restart(format: &str) {
     let folder = a.start();
     commit(&folder, "b.txt", "from a\n");
     let work = git(&folder, &["rev-parse", "HEAD"]);
+    // LAND-145: a check run before the stop is not handed in, so the new helper runs it again and hands it in.
+    assert!(a.ask("check").text.contains("passed good (ran)\n"));
     remote.stop_helper(&a);
     remote.start_helper(&a);
     assert_eq!(a.start(), folder);

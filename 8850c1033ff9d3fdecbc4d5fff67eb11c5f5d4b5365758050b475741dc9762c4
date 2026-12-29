@@ -1,5 +1,4 @@
-Landfall's check of this landing has not finished.
-Agent: claude/project-thread-guxrsa
-Onto: 832d16fabdcbb09592bf627d4ba781b93fe2b76226ab1711ffba0bb15129e4e4
+Checked by Landfall after claude/project-thread-guxrsa landed.
 Work: 7dd5820b5166278d3ee6a026be9c73f8882a8a4ac7c89d5b32e6a9ec3b824555
-Started: 1
+Ran 10 tests or checks on 8850c1033ff9d3fdecbc4d5fff67eb11c5f5d4b5365758050b475741dc9762c4, where the repository names 10 tests
+10 tests or checks (passed)

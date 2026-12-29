@@ -148,6 +148,7 @@ pub fn start(
     branch: &str,
     limit: Option<&str>,
     key: Option<&Path>,
+    unsandboxed: bool,
 ) -> Result<(), String> {
     let home = home()?;
     let me = std::env::current_exe().map_err(|e| {
@@ -180,6 +181,7 @@ pub fn start(
     .into_iter()
     .chain(limit.into_iter().flatten())
     .chain(key.into_iter().flatten())
+    .chain(unsandboxed.then(|| landfall_merge::TESTS_WITHOUT_SANDBOX.to_string()))
     .chain([IN_BACKGROUND.to_string()])
     .map(|arg| format!("    <string>{}</string>\n", xml(&arg)))
     .collect();

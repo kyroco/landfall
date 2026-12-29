@@ -101,9 +101,19 @@ impl AgentMerge {
             runners::mark_in_use(&self.store, &copy);
             // Reset and clean keep what git ignores, which is where a build leaves its output.
             let moved = whole
-                && git_run(folder_git(&copy), &["reset", "-q", "--hard", &at.0], None)
-                    .and_then(|_| git_run(folder_git(&copy), &["clean", "-q", "-f", "-d"], None))
-                    .is_ok();
+                && git_run(
+                    folder_git(&self.store, &copy),
+                    &["reset", "-q", "--hard", &at.0],
+                    None,
+                )
+                .and_then(|_| {
+                    git_run(
+                        folder_git(&self.store, &copy),
+                        &["clean", "-q", "-f", "-d"],
+                        None,
+                    )
+                })
+                .is_ok();
             if moved {
                 return Ok(copy);
             }

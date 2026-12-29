@@ -188,6 +188,7 @@ impl Remote {
                  case \"$*\" in\n\
                  *'\"setup\"'*)\n\
                  cat > /dev/null\n\
+                 printf '%s\\n' \"$@\" > '{learned}-args'\n\
                  echo learned >> '{learned}'\n\
                  n=$(wc -l < '{learned}' | tr -d ' ')\n\
                  answer=$(sed -n \"${{n}}p\" '{answers}' 2>/dev/null)\n\
@@ -901,14 +902,18 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
         ("calm.sh", "exit 0\n"),
         (".gitignore", "*.log\n"),
     ]);
-    // The stand-in agent waits for the go file, then writes the combined text into a.txt in its folder and answers that one test passed and two failed, once for each turn it takes.
+    // The stand-in agent waits for the go file, then writes the combined text into a.txt in its folder, runs calm.sh with the run command its message names, and answers that one test passed and two failed, once for each turn it takes.
     let go = remote.place.join("go");
+    let ran = remote.place.join("ran-calm");
     remote.merge_agent(&format!(
         "while [ ! -e '{}' ]; do sleep 0.1; done\n\
          printf 'one\\nTWO and 2 and II\\nthree\\n' > a.txt\n\
+         run=$(grep -o '/[^` ]*/run NAME' \"$lines\" | head -n 1)\n\
+         \"${{run% NAME}}\" calm.sh > /dev/null && touch '{}'\n\
          echo five > five.log; echo five > 13-five.txt\n\
          echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"tests_run\":[{{\"command\":\"good\",\"passed\":true}},{{\"command\":\"sh clash.sh\",\"passed\":false,\"printed\":\"clash.sh broke\"}},{{\"command\":\"sh calm.sh\",\"passed\":false}}]}},\"usage\":{{\"input_tokens\":10,\"output_tokens\":5,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}}}'",
-        go.display()
+        go.display(),
+        ran.display()
     ));
     remote.start();
     // LAND-59 S1, S2: a hand-in that clashes as text with landed work gets one merge agent, which is told the messages of the commits it lacks, and its combined work lands as the answer, even when another landing comes while that agent works.
@@ -1025,7 +1030,67 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
             .any(|pair| pair == ["--permission-mode", "dontAsk"]),
         "{args:?}"
     );
+    // LAND-148 S1: what it is allowed is this list and nothing more: the files in its folder, looking at git history, taking files away or renaming them with git, and the tests the shared branch's landfall.toml names, which Landfall writes in a folder of its own. Git push, and git writing or reading a file elsewhere, are refused, and Claude Code's sandbox is on and hides the files that hold keys.
+    let after = |flag: &str| {
+        args.windows(2)
+            .find(|pair| pair[0] == flag)
+            .map(|pair| pair[1])
+            .unwrap_or_default()
+    };
+    let allowed = after("--allowedTools");
     let prompt = fs::read_to_string(remote.place.join("prompt.txt")).unwrap();
+    let history = "Read(./**) Edit(./**) Write(./**) Bash(git log *) Bash(git show *) Bash(git status *) Bash(git rm *) Bash(git mv *) Bash(git clean *)";
+    // LAND-148 S6: on a machine where the sandbox can't run, the server says so once, with the flag that allows the tests anyway, and by default the agent gets no command that runs the repository's code.
+    let log = fs::read_to_string(&server_log).unwrap();
+    if log.contains("Claude Code's sandbox can't run here") {
+        assert_eq!(
+            log.matches("--agents-run-tests-without-sandbox").count(),
+            1,
+            "{log}"
+        );
+        assert_eq!(allowed, history);
+        assert!(
+            prompt.contains("- none, since Claude Code's sandbox can't run on this machine"),
+            "{prompt}"
+        );
+        assert!(!ran.exists());
+    } else {
+        let run = allowed
+            .split(" Bash(")
+            .find_map(|rule| rule.strip_suffix("/run *)"))
+            .expect("the run command is allowed");
+        assert!(run.contains(".commands/landfall-merge-"), "{run}");
+        assert_eq!(
+            allowed,
+            format!("{history} Bash({run}/list *) Bash({run}/run *)")
+        );
+        // S2: the run command Landfall wrote runs the tests it is given, and is taken away after the agent.
+        assert!(ran.exists());
+        assert!(!Path::new(run).exists(), "{run}");
+        assert!(prompt.contains(&format!("{run}/run NAME...")), "{prompt}");
+    }
+    assert_eq!(
+        after("--disallowedTools"),
+        "Bash(git push:*) Bash(git *--output*) Bash(git *--no-index*) Bash(git *--pathspec*)"
+    );
+    let settings: serde_json::Value = serde_json::from_str(after("--settings")).unwrap();
+    assert_eq!(settings["sandbox"]["enabled"], true, "{settings}");
+    assert_eq!(
+        settings["sandbox"]["allowUnsandboxedCommands"],
+        false,
+        "{settings}"
+    );
+    assert!(
+        settings["sandbox"].get("excludedCommands").is_none(),
+        "{settings}"
+    );
+    assert!(
+        settings["sandbox"]["credentials"]["files"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!({"path": "~/.ssh", "mode": "deny"})),
+        "{settings}"
+    );
     assert!(prompt.contains("Spell two as a word"), "{prompt}");
     assert!(prompt.contains("Why: readers asked for words."), "{prompt}");
     assert!(prompt.contains("Spell two in Roman numerals"), "{prompt}");
@@ -1800,6 +1865,13 @@ fn a_repository_is_set_up_once_and_every_run_starts_set_up(format: &str) {
         fs::read_to_string(&seen).unwrap(),
         "ready setup\n".repeat(2)
     );
+    // LAND-148 S5: the setup agent may only read, look at git history and find programs; it cannot build, run or write anything.
+    let args = fs::read_to_string(remote.place.join("setups-learned-args")).unwrap();
+    assert!(args.contains("--tools\nBash,Read,Glob,Grep\n"), "{args}");
+    assert!(
+        args.contains("--allowedTools\nRead(./**) Bash(git log *) Bash(git show *) Bash(git status *) Bash(ls *) Bash(which *) Bash(command -v *)\n"),
+        "{args}"
+    );
 
     // LAND-74 S3: after a restart, with nothing the setup agent read changed, the setup is kept and no setup agent starts.
     remote.stop();
@@ -2031,7 +2103,9 @@ fn a_merge_agent_or_a_run_starts_in_a_copy_already_built(format: &str) {
     assert_eq!(rows[3][1], eleven_landed);
     assert_eq!(rows[3][4], "setup");
     assert_eq!(rows[4][1], combined);
-    assert_eq!(built(), 1, "{rows:?}");
+    // LAND-148: the copy the merge agent used is not kept, since what its commands left there would run outside the sandbox, so the next run builds another.
+    assert_ne!(rows[4][0], rows[3][0], "{rows:?}");
+    assert_eq!(built(), 2, "{rows:?}");
     // LAND-102: Claude Code refuses to change a file anywhere under a .git folder, so no agent starts in one.
     assert!(!old_copies.exists());
     assert!(
@@ -2564,10 +2638,19 @@ fn what_nobody_took_on_is_fixed_by_one_supervising_agent(format: &str) {
     };
     let mends = "echo good > one.txt; echo good > two.txt";
     let group = place.join("group");
+    // It sees the first break fail and then pass with the command its prompt gives for it.
+    let [failed, passed] = ["saw-fail", "saw-pass"].map(|name| place.join(name));
     agent_does(&format!(
-        "ps -o pgid= -p $$ > '{}'; pwd > '{}'; {mends}",
+        "ps -o pgid= -p $$ > '{}'; pwd > '{}'\n\
+         see=$(grep \"/run 't-one.sh'$\" '{}' | head -n 1)\n\
+         sh -c \"$see\" > /dev/null 2>&1 || touch '{}'\n\
+         {mends}\n\
+         sh -c \"$see\" > /dev/null 2>&1 && touch '{}'",
         group.display(),
-        place.join("fixed-in").display()
+        place.join("fixed-in").display(),
+        place.join("prompt.txt").display(),
+        failed.display(),
+        passed.display()
     ));
     // Run in the stand-in's own place, since the real agent is one program too.
     remote.merge_agent(&format!("exec sh '{}'", script.display()));
@@ -2585,7 +2668,8 @@ fn what_nobody_took_on_is_fixed_by_one_supervising_agent(format: &str) {
     )
     .unwrap();
     let envs = [("GIT_CONFIG_GLOBAL", owner.as_path())];
-    remote.start_with(&envs);
+    // The agent is let run the tests on a machine with no sandbox too, since what it sees run is part of what this checks.
+    remote.launch(&envs, &["--agents-run-tests-without-sandbox"]);
     let server_log = place.join("server.log");
     let github = remote.github.clone();
     let started = || {
@@ -2686,7 +2770,14 @@ fn what_nobody_took_on_is_fixed_by_one_supervising_agent(format: &str) {
         assert!(prompt.contains(said), "no {said:?} in {prompt}");
     }
     let args = fs::read_to_string(place.join("args.txt")).unwrap();
-    assert!(args.contains("Agent Bash"), "{args}");
+    // LAND-148 S3: it may also start helpers, write the file they share, and commit with a message given on the line, and it saw the break fail and pass with the command it was given.
+    assert!(args.contains("Agent,Bash"), "{args}");
+    assert!(args.contains("Bash(git commit -m *)"), "{args}");
+    // Its prompt tells it to commit in the one form that rule allows.
+    assert!(prompt.contains("`git commit -m '<message>'"), "{prompt}");
+    assert!(!args.contains("Bash(git commit *)"), "{args}");
+    assert!(args.contains(".taken) Write(//"), "{args}");
+    assert!(failed.exists() && passed.exists());
     assert!(args.contains("Bash(git push:*)"), "{args}");
     assert!(args.contains("--permission-mode\ndontAsk\n"), "{args}");
     // LAND-102: it works in a built copy, and in no folder under .git, where Claude Code lets no agent change a file.
@@ -3443,7 +3534,7 @@ fn the_background_server_signs_in_as_the_terminal_does(format: &str) {
     assert!(said.contains(REFUSED), "{said}");
 
     // LAND-44 S2: the terminal signs in through an SSH agent, and the background server does too: work lands.
-    // LAND-76 S3 and LAND-78 S5: the time limit and the key the owner gives are kept by the server started at each login.
+    // LAND-76 S3 and LAND-78 S5: the time limit and the key the owner gives are kept by the server started at each login, and so is LAND-148's leave for the agents to run tests with no sandbox.
     let key = remote.place.join("landfall-key");
     fs::write(&key, KEY).unwrap();
     // The server keeps the key's real path, which differs where a folder above it is a link, as /tmp is on a Mac.
@@ -3459,7 +3550,13 @@ fn the_background_server_signs_in_as_the_terminal_does(format: &str) {
     assert!(stopped.status.success());
     let out = stay_up(
         Some(SSH_AGENT),
-        &["--agent-limit", "20m", "--ssh-key", key.as_str()],
+        &[
+            "--agent-limit",
+            "20m",
+            "--ssh-key",
+            key.as_str(),
+            "--agents-run-tests-without-sandbox",
+        ],
     );
     assert!(
         out.status.success(),
@@ -3474,6 +3571,7 @@ fn the_background_server_signs_in_as_the_terminal_does(format: &str) {
         .collect();
     assert!(kept.contains("--agent-limit\n20m\n"), "{kept}");
     assert!(kept.contains(&format!("--ssh-key\n{key}\n")), "{kept}");
+    assert!(kept.contains("--agents-run-tests-without-sandbox\n"), "{kept}");
     let one = remote.agent("claude/background");
     change(&one, "b.txt", "new\n");
     landed(remote.answer(

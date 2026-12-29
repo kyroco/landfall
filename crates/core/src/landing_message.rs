@@ -121,9 +121,17 @@ pub fn landing_message(works: &[LandedWork], note: Option<&str>) -> String {
 }
 
 /// The agents whose work a landing with this `message` brought in.
-/// A name that holds a space is no branch's, as in the title of a fix or of a landing an older server made.
+/// A message with no `Landfall-Work` trailer is no landing's, such as that of a change saved on the settings screen.
+/// A name that holds a space is no branch's, as in the title of a fix.
 pub fn landed_agents(message: &str) -> Vec<AgentName> {
     let mut agents: Vec<AgentName> = vec![];
+    let lands = |line: &str| {
+        line.strip_prefix(WORK_TRAILER)
+            .is_some_and(|rest| rest.starts_with(": "))
+    };
+    if !message.lines().skip(1).any(lands) {
+        return agents;
+    }
     for name in names_in(message) {
         let agent = AgentName(name);
         if !agent.0.is_empty() && !agent.0.contains(' ') && !agents.contains(&agent) {

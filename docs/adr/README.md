@@ -79,3 +79,4 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0058](ADR-0058-what-a-failed-setup-printed-stays-in-the-server-s-log.md) | What a failed setup printed stays in the server's log, and the remote is told only which command failed | Accepted |
 | [ADR-0059](ADR-0059-work-a-merge-agent-took-is-answered-down-a-chain.md) | Work a merge agent took is answered down a chain, and no later hand-in or server loses it | Accepted |
 | [ADR-0068](ADR-0068-a-run-ends-with-what-it-left-running.md) | A run in an agent's folder ends with every program it left running | Accepted |
+| [ADR-0069](ADR-0069-an-agent-is-not-told-of-a-later-clash-with-its-landed-work.md) | An agent is not told when later work clashes with its landed work | Accepted |

@@ -1,7 +1,7 @@
 //! The shapes requests and answers take as JSON between the command line,
 //! the helper and the remote, and how each turns into the core's values.
 
-use landfall_core::{AgentName, Answer, CheckRun, Input, KeptRed, News, Reply};
+use landfall_core::{AgentName, Answer, CheckRun, Input, KeptRed, Reply};
 use serde::{Deserialize, Serialize};
 
 /// One of the five requests, as the command line hands it to the helper.
@@ -51,7 +51,8 @@ pub enum Step {
     HandedIn,
 }
 
-/// The server's reply to one request: the answer, and the news kept for the agent.
+/// The server's reply to one request: the answer, and news for the agent. The server sends no news
+/// now (ADR-0069), but the field stays so a helper not yet updated still reads every answer.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Said {
     pub answer: Told,
@@ -62,7 +63,7 @@ impl From<Reply> for Said {
     fn from(reply: Reply) -> Self {
         Said {
             answer: reply.answer.into(),
-            news: reply.news.into_iter().map(Heard::from).collect(),
+            news: vec![],
         }
     }
 }
@@ -306,10 +307,6 @@ pub enum Heard {
     Landed {
         commit: String,
     },
-    Clash {
-        files: Vec<String>,
-        with: Vec<String>,
-    },
     /// The shared branch moved to `commit` with a change to `files`, which `checks` read.
     LandedNear {
         commit: String,
@@ -342,6 +339,10 @@ pub enum Heard {
         by: String,
         why: String,
     },
+    /// News of a kind this helper does not tell, such as the clash news a server before ADR-0069
+    /// could leave in an answer on the remote; it is read and passed over.
+    #[serde(other)]
+    Unknown,
 }
 
 fn names(agents: Vec<AgentName>) -> Vec<String> {
@@ -362,17 +363,6 @@ impl From<Answer> for Told {
                 with: names(with),
             },
             Answer::Refused(why) => Told::Refused { why },
-        }
-    }
-}
-
-impl From<News> for Heard {
-    fn from(news: News) -> Self {
-        match news {
-            News::Clash { files, with } => Heard::Clash {
-                files,
-                with: names(with),
-            },
         }
     }
 }

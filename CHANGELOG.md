@@ -11,6 +11,10 @@ cover the Rust packages that Landfall is built from.
 
 ## Unreleased
 
+- Landfall no longer tries to tell an agent that a later agent's work clashed
+  with its landed work. That message was kept but never reached the agent, so
+  it is removed (ADR-0069). The agent whose hand-in clashed is still told the
+  files and whom it met. A news file kept by an earlier server still opens.
 - When the helper's note of the folder it gave is missing or cut short, as a
   crash while it was written leaves it, `landfall start` and `landfall stop`
   now find the folder and where its work started, and keep your commits that

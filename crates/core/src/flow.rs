@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::points::{
-    AgentName, CommitId, Fault, Folder, GitWork, Input, KeptRed, Landing, Merge, Move, News,
-    NewsDesk, OpenWork, Parts, Red, Reds, counted,
+    AgentName, CommitId, Fault, Folder, GitWork, Input, KeptRed, Landing, Merge, Move, NewsDesk,
+    OpenWork, Parts, Red, Reds, counted,
 };
 
 /// What the front door asks of the flow for an agent. An agent's checks, its
@@ -37,12 +37,10 @@ pub enum Answer {
     Refused(String),
 }
 
-/// The answer to one request, and the news kept for the agent until then, so
-/// news reaches an agent with whatever it asks next.
+/// The answer to one request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reply {
     pub answer: Answer,
-    pub news: Vec<News>,
 }
 
 /// A landing on the shared branch: whose work it was, the shared commit it
@@ -153,15 +151,13 @@ impl Flow {
         Ok(())
     }
 
-    /// Answers one request from `agent`, with every piece of news kept for it.
+    /// Answers one request from `agent`.
     pub fn handle(&self, agent: &AgentName, request: Request) -> Result<Reply, Fault> {
         let answer = match request {
             Request::StartWork => self.start_work(agent)?,
             Request::Done(pack) => self.done(agent, &pack)?,
         };
-        // The news is taken after the answer is made, so news this request made comes with it.
-        let news = self.parts.news.take(agent)?;
-        Ok(Reply { answer, news })
+        Ok(Reply { answer })
     }
 
     /// Keeps a red reported on the shared branch, by Landfall's own check agent
@@ -463,8 +459,8 @@ impl Flow {
         self.parts.work.keep(open)
     }
 
-    /// Answers the agent that said it was done with the clash, and keeps the
-    /// same news, with that agent's name, for every agent whose landed work it met.
+    /// Answers the agent that said it was done with the clash and the agents whose landed work it met.
+    /// Those agents are told nothing: their work has landed (ADR-0069).
     fn tell_clash(
         &self,
         agent: &AgentName,
@@ -480,13 +476,6 @@ impl Flow {
             })
             .collect();
         let with = self.met(agent, tip, &read)?;
-        for other in &with {
-            let news = News::Clash {
-                files: files.clone(),
-                with: vec![agent.clone()],
-            };
-            self.parts.news.keep(other, news)?;
-        }
         Ok(Answer::Clash { files, with })
     }
 

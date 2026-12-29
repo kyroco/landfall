@@ -1,82 +1,49 @@
-// News for an agent reaches it with its next request, once,
-// even when the server was restarted in between (LAND-8, scenario 4).
+// A news file an earlier server left, still holding news for an agent, opens, and the server
+// answers on it as before: that news is no longer told (LAND-146, ADR-0069).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use landfall_core::stand_in::StandIns;
-use landfall_core::{AgentName, Answer, Flow, News, Parts, Request};
+use landfall_core::{AgentName, Answer, Flow, Parts, Request};
 use landfall_news::SqliteNews;
 use pluck_rust::checks;
 
-/// A news file of its own for each test, made fresh.
-fn news_file(name: &str) -> PathBuf {
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}.sqlite"));
+#[checks(SqliteNews::open)]
+#[test]
+fn a_news_file_with_clash_news_still_opens() {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("clash_news.sqlite");
     for end in ["", "-wal", "-shm"] {
         let _ = std::fs::remove_file(format!("{}{end}", path.display()));
     }
-    path
-}
-
-fn agent(name: &str) -> AgentName {
-    AgentName(name.to_string())
-}
-
-/// A flow with the stand-ins and the news kept in the file at `path`.
-fn flow(stand_ins: &StandIns, path: &Path) -> Flow {
-    Flow::new(Parts {
-        news: Arc::new(SqliteNews::open(path).unwrap()),
+    // The news table as an earlier server made it, with one piece of clash news kept for ada.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE news (
+                id INTEGER PRIMARY KEY,
+                agent TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                commit_id TEXT NOT NULL,
+                check_name TEXT NOT NULL,
+                printed TEXT NOT NULL,
+                files BLOB NOT NULL,
+                with_agents BLOB NOT NULL
+            );
+            INSERT INTO news (agent, kind, commit_id, check_name, printed, files, with_agents)
+            VALUES ('ada', 'clash', '', '', '', CAST('x.txt' AS BLOB), CAST('bob' AS BLOB));",
+        )
+        .unwrap();
+    let stand_ins = StandIns::new(&[("x.txt", "x")]);
+    let flow = Flow::new(Parts {
+        news: Arc::new(SqliteNews::open(&path).unwrap()),
         ..stand_ins.parts.clone()
     })
-    .unwrap()
-}
+    .unwrap();
 
-#[checks(<SqliteNews as landfall_core::NewsDesk>::keep, <SqliteNews as landfall_core::NewsDesk>::take)]
-#[test]
-fn scenario_4_news_reaches_the_agent_once_after_a_restart() {
-    let path = news_file("scenario_4");
-    let stand_ins = StandIns::new(&[("a.txt", "a"), ("x.txt", "x")]);
-    let (ada, bob, cy) = (agent("ada"), agent("bob"), agent("cy"));
-    let before = flow(&stand_ins, &path);
-    for (who, path, content) in [
-        (&ada, "a.txt", "a2"),
-        (&bob, "x.txt", "bob's x"),
-        (&cy, "a.txt", "cy's a"),
-    ] {
-        before.handle(who, Request::StartWork).unwrap();
-        stand_ins.files.edit_and_commit(who, path, content).unwrap();
-    }
-    stand_ins
-        .files
-        .edit_and_commit(&ada, "x.txt", "ada's x")
-        .unwrap();
+    let ada = AgentName("ada".to_string());
     assert!(matches!(
-        before.handle(&ada, Request::Done(vec![])).unwrap().answer,
-        Answer::Landed { .. }
+        flow.handle(&ada, Request::StartWork).unwrap().answer,
+        Answer::Started { .. }
     ));
-    before.handle(&bob, Request::Done(vec![])).unwrap();
-    before.handle(&cy, Request::Done(vec![])).unwrap();
-
-    // The server stops and starts again on the same news file.
-    drop(before);
-    let after = flow(&stand_ins, &path);
-
-    assert_eq!(
-        after.handle(&ada, Request::StartWork).unwrap().news,
-        vec![
-            News::Clash {
-                files: vec!["x.txt".to_string()],
-                with: vec![bob.clone()],
-            },
-            News::Clash {
-                files: vec!["a.txt".to_string()],
-                with: vec![cy.clone()],
-            },
-        ]
-    );
-    assert_eq!(
-        after.handle(&ada, Request::StartWork).unwrap().news,
-        vec![],
-        "told once"
-    );
 }

@@ -3,6 +3,8 @@
 ## Status
 
 Accepted, December 21, 2026 (LAND-94). Revises ADR-0009 and ADR-0015.
+Decision 4 revised by ADR-0069: an agent is no longer told of a later clash
+with its landed work.
 
 ## Principle Alignment
 
@@ -42,7 +44,8 @@ so, if its own check is good enough, then delete."
    book.
 3. The flow holds no results part and no check runner. The server's stand-in
    runner, which ran nothing, is gone.
-4. News of a clash still comes with the agent's next hand-in, once.
+4. News of a clash still comes with the agent's next hand-in, once. (Revised
+   by ADR-0069: that news is no longer kept or told.)
 
 ## Rationale
 

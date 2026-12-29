@@ -118,6 +118,11 @@ impl Again {
     }
 }
 
+/// Whether a server that is `idle` or not goes on waiting before it starts again, having waited for `waited`.
+fn waits(idle: bool, waited: Duration) -> bool {
+    !idle && waited < PATIENCE
+}
+
 /// Watches for as long as the server runs, and starts it again once `idle` says nothing is in hand, as the program put in its place or with the options saved since.
 pub fn follow(mut again: Again, idle: impl Fn() -> bool + Send + 'static, say: fn(&str)) {
     std::thread::spawn(move || {
@@ -143,7 +148,7 @@ pub fn follow(mut again: Again, idle: impl Fn() -> bool + Send + 'static, say: f
                     ),
                     None => "The settings of this server changed; it goes on with them once the work in hand is done.".to_string(),
                 });
-                while !idle() && found.elapsed() < PATIENCE {
+                while waits(idle(), found.elapsed()) {
                     std::thread::sleep(Duration::from_millis(200));
                 }
             }
@@ -173,4 +178,23 @@ pub fn follow(mut again: Again, idle: impl Fn() -> bool + Send + 'static, say: f
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::waits;
+    use std::time::Duration;
+
+    #[pluck_rust::checks(super::waits)]
+    #[test]
+    fn land_158_s1_a_server_never_idle_starts_again_after_ten_minutes() {
+        for (idle, secs, still) in [
+            (false, 0, true),
+            (false, 599, true),
+            (false, 600, false),
+            (true, 0, false),
+        ] {
+            assert_eq!(waits(idle, Duration::from_secs(secs)), still, "{secs}s");
+        }
+    }
 }

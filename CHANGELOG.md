@@ -11,6 +11,10 @@ cover the Rust packages that Landfall is built from.
 
 ## Unreleased
 
+- On Linux, a file or folder an agent makes in its folder is always itself.
+  Before, one could stand for a file that git had just replaced in the
+  checkout: git then failed with "Not a directory", and a new file could read
+  back, or write into, that other file.
 - Landfall no longer tries to tell an agent that a later agent's work clashed
   with its landed work. That message was kept but never reached the agent, so
   it is removed (ADR-0069). The agent whose hand-in clashed is still told the

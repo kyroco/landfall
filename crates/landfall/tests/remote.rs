@@ -1666,10 +1666,12 @@ fn landings_are_cleared_by_runners(format: &str) {
 
     // LAND-65: a test that failed before Landfall first ran it has no red, and the branch is not shown green for that, nor after a restart where claude is signed out and no test can run.
     remote.shows(&["main has 1 failing test"]);
+    remote.shows(&["t-old.sh", "no open red"]);
     remote.stop();
     tool(&place.join("bin/claude"), "#!/bin/sh\nexit 1\n");
     remote.start();
     remote.shows(&["main has 1 failing test"]);
+    remote.shows(&["t-old.sh", "no open red"]);
     remote.stop();
     remote.merge_agent("exit 1");
     remote.start();
@@ -2827,7 +2829,7 @@ echo '{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"to
         "waiting for its helpers",
     ]);
     remote.shows(&["helper 1", "reading one.txt"]);
-    remote.shows(&["red 1", "t-one.sh, held by the fixing agent"]);
+    remote.shows(&["t-one.sh", "red 1, held by the fixing agent"]);
     let shown = remote.watched(&remote.server);
     assert!(
         !shown.contains("helper 2") && !shown.contains("private words"),
@@ -4405,7 +4407,7 @@ fn watch_finds_the_server_of_the_repository_and_says_when_none_answers() {
             "Test runners",
             "Fixing agent",
             "Waiting",
-            "Reds",
+            "Failing tests",
         ] {
             assert!(
                 shown

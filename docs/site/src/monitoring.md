@@ -27,7 +27,9 @@ Press Ctrl-C to close it. Closing it doesn't affect the server.
 <span class="dim">    helper 1      </span>  reading prices.rs
 <span class="dim">    helper 2      </span>  searching the files
   Waiting      <span class="blue">  1</span>  landing not tested yet
-  Reds         <span class="red">  1</span>  red 7, totals, held by the fixing agent
+  Failing tests<span class="red">  2</span>
+<span class="red">    totals        </span>  red 7, held by the fixing agent
+<span class="yellow">    old-import    </span>  no open red
 
 <span class="b">LAST 30 MINUTES</span>
 <span class="dim">    1:31 PM</span>  search    <span class="green">landed in 3 s</span>
@@ -44,7 +46,7 @@ server has been running, and when it last looked for new work.
 | It says | What it means |
 |---|---|
 | `main green` | No broken test is open, and none failed in the last run |
-| `main red` | At least one broken test is open. The **Reds** row lists them |
+| `main red` | At least one broken test is open. The **Failing tests** row names it |
 | `main has 2 failing tests` | Tests failed that no landing broke, such as those that already failed when Landfall first ran them |
 | `last reached GitHub 2 min 10 s ago`, in yellow | The server hasn't reached your git host for a while, so new work isn't being picked up |
 | `not answering` | [No server answered](#if-it-says-not-answering) |
@@ -60,12 +62,28 @@ Each row starts with a count. A count of 0 is green.
 | **Test runners** | Runners [testing what landed](tests.md), and the test each is on |
 | **Fixing agent** | The Claude agent [fixing broken tests](breaks.md#let-landfall-fix-it) nobody took on, and its helpers |
 | **Waiting** | Landings that no test run has started on yet |
-| **Reds** | [Broken tests](breaks.md), and who is on each |
+| **Failing tests** | Every test that fails, [each on its own line](#failing-tests) |
 
 For an agent, you see its latest step, such as the file it's reading. You never
 see what's in a file, what a test printed, or what an agent wrote.
 
 An agent working on another computer shows up once it hands its work in.
+
+## Failing tests
+
+Each failing test has a line of its own, and its color tells you what kind it is:
+
+| Color | What it means |
+|---|---|
+| **Red** | The test is on [the list of broken tests](breaks.md). The line gives its number there, and who is fixing it |
+| **Yellow** | The test fails, but isn't on that list. Most often it already failed when Landfall first ran it, so no landing broke it |
+
+To put a yellow one on the list, so that somebody can take it on, have an agent
+[report it](breaks.md#report-one-yourself). What each failing test printed is in
+`.git/landfall/merge.failing.txt`, on the server's computer.
+
+When more than 20 tests fail, the screen lists 20 and says how many more there
+are.
 
 ## What got done
 

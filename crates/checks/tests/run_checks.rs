@@ -358,6 +358,9 @@ fn runs_listed_checks_and_answers_from_what_is_kept(setup: &Setup) {
             .unwrap()),
         answer("renamed", true, false, "mine\n")
     );
+    // It waits on the pipe again when it runs, so the pipe's other end is opened apart, and left waiting when it does not run.
+    let other_end = gate.clone();
+    std::thread::spawn(move || drop(fs::OpenOptions::new().write(true).open(other_end)));
     assert_eq!(
         setup.run(&ada, "renamed"),
         answer("renamed", true, false, "mine\n")

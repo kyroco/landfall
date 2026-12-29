@@ -496,7 +496,7 @@ impl AgentMerge {
             self.withheld,
         )?;
         prompt.push('\n');
-        prompt.push_str(&commands.told());
+        prompt.push_str(&commands.told(allowed::Agent::Merge));
         if let Some(reason) = not_ready {
             (self.say)(&format!(
                 "{agent}: {reason}; its merge agent starts in a folder that is not made ready."

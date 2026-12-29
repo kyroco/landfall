@@ -154,9 +154,16 @@ impl Commands {
             .map(|(list, run)| (list.as_str(), run.as_str()))
     }
 
-    /// The paragraph that tells an agent what it may run.
-    pub(crate) fn told(&self) -> String {
-        let mut told = "Besides the file tools in this folder, looking at git history with git log, git show and git status, and taking files away or renaming them with git rm, git mv and git clean, these are the only commands you can run. Each is refused in any other form, so run each by itself, never joined to another command:\n".to_string();
+    /// The paragraph that tells `agent` what it may run. It names all the git commands `args` allows, since an agent takes one that is left out as refused: a fixing agent that was not told of git add could not save its fix (LAND-159).
+    pub(crate) fn told(&self, agent: Agent) -> String {
+        let saving = if agent == Agent::Fix {
+            ", and saving a fix with git add and then git commit -m"
+        } else {
+            ""
+        };
+        let mut told = format!(
+            "Besides the file tools in this folder, looking at git history with git log, git show and git status, taking files away or renaming them with git rm, git mv and git clean{saving}, these are the only commands you can run. Each is refused in any other form, so run each by itself, never joined to another command:\n"
+        );
         if self.listed.is_empty() && self.withheld {
             told.push_str("\n- none, since Claude Code's sandbox can't run on this machine, so Landfall runs the tests and checks itself after the landing.\n");
         } else if self.listed.is_empty() {

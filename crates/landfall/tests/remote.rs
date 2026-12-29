@@ -1176,6 +1176,9 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
     };
     let allowed = after("--allowedTools");
     let prompt = fs::read_to_string(remote.place.join("prompt.txt")).unwrap();
+    // LAND-159 S2: it may not commit, and is not told that it may.
+    assert!(!prompt.contains("git add"), "{prompt}");
+    assert!(!prompt.contains("git commit"), "{prompt}");
     let history = "Read(./**) Edit(./**) Write(./**) Bash(git log *) Bash(git show *) Bash(git status *) Bash(git rm *) Bash(git mv *) Bash(git clean *)";
     // LAND-148 S6: on a machine where the sandbox can't run, the server says so once, with the flag that allows the tests anyway, and by default the agent gets no command that runs the repository's code.
     let log = fs::read_to_string(&server_log).unwrap();
@@ -2972,13 +2975,36 @@ echo '{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"to
         assert!(prompt.contains(said), "no {said:?} in {prompt}");
     }
     let args = fs::read_to_string(place.join("args.txt")).unwrap();
-    // LAND-148 S3: it may also start helpers, write the file they share, and commit with a message given on the line, and it saw the break fail and pass with the command it was given.
+    // LAND-148 S3: beside what a merge agent may run, it may start helpers, write the file they share, and commit with a message given on the line, and nothing more, and it saw the break fail and pass with the command it was given.
     assert!(args.contains("Agent,Bash"), "{args}");
-    assert!(args.contains("Bash(git commit -m *)"), "{args}");
-    // Its prompt tells it to commit in the one form that rule allows.
+    let allowed = args
+        .lines()
+        .skip_while(|arg| *arg != "--allowedTools")
+        .nth(1)
+        .expect("it is given a list");
+    let between = |start: &str, end: &str| {
+        let from = allowed.find(start).expect("the rule is there") + start.len();
+        let to = allowed[from..].find(end).expect("the rule ends") + from;
+        &allowed[from..to]
+    };
+    let shared = between(" Read(//", ")");
+    assert!(shared.ends_with(".taken"), "{allowed}");
+    let commands = between(" Bash(/", "/list *)");
+    assert_eq!(
+        allowed,
+        format!(
+            "Read(./**) Edit(./**) Write(./**) Bash(git log *) Bash(git show *) Bash(git status *) Bash(git rm *) Bash(git mv *) Bash(git clean *) Bash(git add *) Bash(git commit -m *) Agent Read(//{shared}) Edit(//{shared}) Write(//{shared}) Bash(/{commands}/list *) Bash(/{commands}/run *)"
+        )
+    );
+    // Its prompt tells it to commit in the one form that rule allows, and the list of the only commands it may run names both commands that save a fix (LAND-159 S1).
     assert!(prompt.contains("`git commit -m '<message>'"), "{prompt}");
-    assert!(!args.contains("Bash(git commit *)"), "{args}");
-    assert!(args.contains(".taken) Write(//"), "{args}");
+    let only = prompt
+        .lines()
+        .find(|line| line.contains("the only commands you can run"))
+        .expect("the prompt lists what it may run");
+    for saves in ["git add", "git commit -m"] {
+        assert!(only.contains(saves), "no {saves:?} in {only}");
+    }
     assert!(failed.exists() && passed.exists());
     assert!(args.contains("Bash(git push:*)"), "{args}");
     assert!(args.contains("--permission-mode\ndontAsk\n"), "{args}");

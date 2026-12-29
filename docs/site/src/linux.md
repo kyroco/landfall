@@ -114,7 +114,7 @@ stopped after a restart.
 
 ## If you wrote a service file yourself
 
-Before 1.3.0, this page had you write one. It still works, and that server updates
+Before 1.2.1, this page had you write one. It still works, and that server updates
 itself too. To let Landfall look after it instead, turn yours off, then start the
 server in your clone:
 

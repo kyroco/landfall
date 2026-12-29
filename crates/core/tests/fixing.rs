@@ -165,7 +165,12 @@ struct Setup {
 
 /// Every file says good, and the fixer writes each of `next` in turn.
 fn setup(next: &[Option<&'static str>]) -> Setup {
-    let stand_ins = StandIns::new(&[("a.txt", "good"), ("b.txt", "b"), ("c.txt", "c")]);
+    let stand_ins = StandIns::new(&[
+        ("a.txt", "good"),
+        ("b.txt", "b"),
+        ("c.txt", "c"),
+        ("odd\u{1b}\n.txt", "good"),
+    ]);
     let check = Arc::new(LooksForBad {
         git: stand_ins.git.clone(),
         unfinished: Mutex::default(),
@@ -568,8 +573,13 @@ fn land_162_s5_what_it_committed_before_it_ran_out_of_time_still_lands() {
     setup.fixer.late.store(true, Ordering::SeqCst);
     let broke = setup.land("ada", "a.txt", "bad");
     setup.let_go_after(1);
-    assert_ne!(setup.stand_ins.git.tip().unwrap(), broke);
-    assert_eq!(setup.reds()[0].why_left, [CUT_SHORT]);
+    let fix = setup.stand_ins.git.tip().unwrap();
+    assert_ne!(fix, broke);
+    let landed = format!(
+        "Its fix landed as commit {}, and the test still failed.",
+        fix.0
+    );
+    assert_eq!(setup.reds()[0].why_left, [format!("{CUT_SHORT} {landed}")]);
 }
 
 #[unlabeled("Flow::fix_once decides this, and is private, so a test in tests/ cannot name it")]
@@ -608,11 +618,15 @@ fn land_162_s7_s10_only_the_red_it_left_keeps_a_reason_and_a_later_break_has_non
 #[test]
 fn land_162_a_fix_that_cannot_land_leaves_why() {
     let setup = setup(&[Some("good")]);
-    setup.at_work_on_adas_break();
-    setup.land("eve", "a.txt", "bad too");
+    setup.fixer.hold.store(true, Ordering::SeqCst);
+    // A file can have any name git takes, and the reason is shown in a terminal.
+    let odd = "odd\u{1b}\n.txt";
+    setup.land("ada", odd, "bad");
+    soon("the fixer started", || setup.fixes().len() == 1);
+    setup.land("eve", odd, "bad too");
     setup.fixer.hold.store(false, Ordering::SeqCst);
     setup.let_go_after(1);
-    let why = "Its fix did not land: it clashes in a.txt.";
+    let why = "Its fix did not land: it clashes in odd .txt.";
     assert_eq!(setup.reds()[0].why_left, [why]);
 }
 
@@ -623,10 +637,12 @@ fn land_162_s6_a_server_that_starts_still_says_the_last_fix_did_not_work() {
     let git = &setup.stand_ins.git;
     let first = git.tip().unwrap();
     let broke = git.commit(&first, "a.txt", "bad").unwrap();
+    let broke = git.commit(&broke, "b.txt", "bad").unwrap();
     let fix = git.commit(&broke, "a.txt", "bad still").unwrap();
     git.move_shared(&first, &fix).unwrap();
-    // The check of the fix has no result for the second test.
-    for check in ["a", "gone"] {
+    // The fixer had left the second red with a reason, and the check of the fix has no result for the third test.
+    let why = "It needs a choice.";
+    for check in ["a", "b", "gone"] {
         let red = Red {
             check: CheckName(check.to_string()),
             printed: String::new(),
@@ -636,6 +652,7 @@ fn land_162_s6_a_server_that_starts_still_says_the_last_fix_did_not_work() {
         let kept = setup.flow.report_red(red).unwrap();
         setup.claim(FIXER, kept.number);
     }
+    setup.stand_ins.parts.news.leave_red(2, why).unwrap();
     *setup.check.unfinished.lock().unwrap() = vec![(agent(FIXER), broke, fix.clone(), fix.clone())];
     setup.flow.check_unfinished();
     soon("the check ended", || setup.looks() == 1);
@@ -645,5 +662,6 @@ fn land_162_s6_a_server_that_starts_still_says_the_last_fix_did_not_work() {
     );
     let reds = setup.reds();
     assert_eq!(reds[0].why_left, [landed]);
-    assert!(reds[1].why_left.is_empty());
+    assert_eq!(reds[1].why_left, [why]);
+    assert!(reds[2].why_left.is_empty());
 }

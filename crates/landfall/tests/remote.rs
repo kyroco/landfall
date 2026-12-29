@@ -3494,7 +3494,7 @@ fn land_162_why_the_agent_left_a_red_is_kept_with_it(format: &str) {
         ("t-one.sh", "grep -q good one.txt\n"),
         ("t-two.sh", "grep -q good two.txt\n"),
     ]);
-    // Its first try leaves both, the second of them without saying why, and its second try never ends.
+    // Its first try leaves both, the second of them without saying why, and its second try never ends. Once the tests broke again, it says it fixed the first and says nothing of the second, and then it is gone.
     let long = format!("It is \\u001b[31mwrong\\nin pool.ex. {}", "x".repeat(2000));
     let answer = place.join("answer.json");
     fs::write(
@@ -3503,7 +3503,11 @@ fn land_162_why_the_agent_left_a_red_is_kept_with_it(format: &str) {
     )
     .unwrap();
     remote.merge_agent(&format!(
-        "[ -e '{place}/again' ] && exec sleep 600; touch '{place}/again'; cat '{}'",
+        "if [ -e '{place}/mended' ]; then\n\
+         printf '#!/no/such/program\\n' > '{place}/gone'; chmod +x '{place}/gone'; mv '{place}/gone' '{place}/bin/claude'\n\
+         echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"fixed\":[3],\"left\":[]}}}}'; exit\n\
+         fi\n\
+         [ -e '{place}/again' ] && exec sleep 600; touch '{place}/again'; cat '{}'",
         answer.display(),
         place = place.display()
     ));
@@ -3564,14 +3568,21 @@ fn land_162_why_the_agent_left_a_red_is_kept_with_it(format: &str) {
     let kept = "Why the supervising agent did not fix red 1 is kept with the red.";
     assert_eq!(log.matches(kept).count(), 2, "{log}");
 
-    // S10 and the other half of S5: the tests are fixed and break again, and now the agent cannot start.
+    // S10, S4 and the other half of S5: the tests are fixed and break again, and the reds that open hold only what comes now.
     land(&remote, "claude/mends", "good\n");
-    fs::write(place.join("bin/claude"), "").unwrap();
+    fs::write(place.join("mended"), "").unwrap();
     land(&remote, "claude/again", "worse\n");
     let never = "It could not start.";
-    for why in left(&remote, 2) {
-        assert_eq!(why, serde_json::json!([never, never]));
-    }
+    let saved_none = "It said it fixed this, but saved no commit.";
+    let whys = left(&remote, 2);
+    assert_eq!(whys[0], serde_json::json!([saved_none, never]));
+    assert_eq!(whys[1], serde_json::json!(["It gave no reason.", never]));
+    // A server takes in the reds it finds on the remote, where anyone who can push can have written, and cleans their reasons too.
+    let mut told = remote.reds().remove(0);
+    told.why_left = vec![format!("two\n\u{1b}lines {}", "x".repeat(2000))];
+    let taken = landfall_core::KeptRed::from(told);
+    assert!(taken.why_left[0].starts_with("two lines xxx"));
+    assert_eq!(taken.why_left[0].len(), 1000);
     remote.stop();
 }
 

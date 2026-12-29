@@ -9,7 +9,7 @@ a release that could break the way you use Landfall gets a new first number.
 That covers the two programs, their commands, and `landfall.toml`. It does not
 cover the Rust packages that Landfall is built from.
 
-## Unreleased
+## 1.2.0 (December 29, 2026)
 
 - An agent's tests can no longer change the commits, the setup command or the
   list of passed tests that Landfall keeps for the agents, and four more files

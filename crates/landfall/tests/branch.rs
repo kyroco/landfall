@@ -1693,7 +1693,7 @@ fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed(format: &str) {
     let ada = remote.agent("claude/ada", 60);
     let bo = remote.agent("claude/bo", 60);
     // Bo starts work before the fix lands, so its copy is the older one.
-    bo.start();
+    let bo_folder = bo.start();
 
     let claimed = ada.ask_with("claim", "1");
     assert_eq!(claimed.code, 0, "{}", claimed.text);
@@ -1708,17 +1708,24 @@ fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed(format: &str) {
     commit(&bo.clone, "draft.txt", "work in progress\n");
     git(&bo.clone, &["push", "-q", "origin", "claude/bo"]);
     let draft = git(&bo.clone, &["rev-parse", "HEAD"]);
+    // Bo has open work in its older folder too, so start gives that folder back, which never had the draft.
+    commit(&bo_folder, "own.txt", "from bo\n");
 
     // LAND-107: a claim does not push over commits Landfall did not make; it refuses, names them, and the branch is as it was.
     let refused = bo.ask_with("claim", "1");
     assert_ne!(refused.code, 0, "{}", refused.text);
     assert!(refused.text.contains(&draft), "{}", refused.text);
     assert_eq!(git(&remote.origin, &["rev-parse", "claude/bo"]), draft);
-    // LAND-137: in its folder, Bo takes the refusal's second way, which reaches the remote itself on both machines.
-    let bo_folder = bo.start();
-    let kept = format!("{draft}:refs/heads/claude/bo-kept");
-    git(&bo_folder, &["push", "-q", "origin", &kept]);
-    git(&bo_folder, &["push", "-q", "origin", "--delete", "claude/bo"]);
+    // LAND-137: in its folder, Bo runs the refusal's second way as it is given, which reaches the remote itself on both machines.
+    assert_eq!(bo.start(), bo_folder);
+    let second = refused.text.split("; or ").nth(1).unwrap();
+    let second = &second[..second.find(". Then").unwrap()];
+    for command in second.split("git ").skip(1) {
+        let command = command.split([',']).next().unwrap();
+        let command = command.split(" and ").next().unwrap().trim_end();
+        let command = command.replace("<another name>", "claude/bo-kept");
+        git(&bo_folder, &command.split(' ').collect::<Vec<_>>());
+    }
     assert_eq!(git(&remote.origin, &["rev-parse", "claude/bo-kept"]), draft);
     let gone = ["rev-parse", "-q", "--verify", "refs/heads/claude/bo"];
     let looked = Command::new("git").arg("-C").arg(&remote.origin).args(gone).status();

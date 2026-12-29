@@ -13,7 +13,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use landfall_core::{AgentName, CheckName, CommitId, KeptRed, Red, Reds};
+use landfall_core::{AgentName, CheckName, CommitId, Event, JobKind, KeptRed, Red, Reds, Shown};
 use serde_json::{Value, json};
 
 use super::settings::{self, AfterLanding};
@@ -49,6 +49,8 @@ pub(crate) struct Waiting {
     pub landed: CommitId,
     /// How many times a run had started on it before the server stopped.
     pub started: u32,
+    /// Its place on the board while it waits.
+    pub shown: Option<Shown>,
 }
 
 /// What Landfall remembers between runs.
@@ -114,6 +116,8 @@ struct Runner {
     env: Option<setup::Env>,
     /// Whether everything it ran ended by itself, so nothing is left in the folder.
     clean: bool,
+    /// Its place on the board.
+    shown: Shown,
 }
 
 /// What the runners found.
@@ -256,11 +260,8 @@ impl AgentMerge {
         let unfilled = |_| Attempt::Failed("its commits could not be brought in".to_string());
         self.ensure_store(at).map_err(unfilled)?;
         self.bring(at, at).map_err(unfilled)?;
-        let bytes = self
-            .git
-            .read(at, settings::FILE)
-            .map_err(|_| Attempt::Failed(format!("{} could not be read", settings::FILE)))?;
-        let after = settings::after_landing(&bytes.unwrap_or_default())
+        let after = self
+            .wanted_or_why(at)
             .map_err(Attempt::Failed)?
             .ok_or_else(|| {
                 Attempt::Failed(format!(
@@ -279,11 +280,18 @@ impl AgentMerge {
         let mut line = self.setup_line(at);
         // The landings before one that changed how a folder is made ready still need the line known before it.
         let before = line.clone();
-        let mut ready = self.runner(at, &line);
+        // Shown for as long as this run goes on.
+        let run = Shown::new(
+            &self.board,
+            JobKind::Testing,
+            &counted(landings.len(), "landing"),
+            &[],
+        );
+        let mut ready = self.runner(at, &line, 1);
         if matches!(ready, Err(Attempt::Failed(_))) && memory.passed.contains_key(SETUP) {
             // A landing may have changed how a folder is made ready, so that is learned again before anything is blamed.
             line = self.learn_again(at);
-            ready = self.runner(at, &line);
+            ready = self.runner(at, &line, 1);
         }
         let mut first = match ready {
             Ok(runner) => runner,
@@ -329,7 +337,7 @@ impl AgentMerge {
             every.len(),
             after.checks.len()
         ));
-        let (mut runners, mut found) = self.share_out(first, count, at, &line, jobs);
+        let (mut runners, mut found) = self.share_out(first, count, at, &line, jobs, &run);
         if let Err(printed) = &named {
             found
                 .outcomes
@@ -376,6 +384,7 @@ impl AgentMerge {
             origins.insert(name, origin);
         }
         if !traced.is_empty() {
+            first.shown.now("looking for the landing that broke a test");
             (self.say)(&format!(
                 "Looking for the landing that broke {}.",
                 listed(traced.keys())
@@ -441,6 +450,14 @@ impl AgentMerge {
                 .filter(|outcome| wanted(outcome))
                 .count()
         };
+        self.board.failing(memory.failing.len());
+        self.board.happened(Event::Tested {
+            landings: landings.len(),
+            passed: of(|outcome| matches!(outcome, Outcome::Passed | Outcome::Flaky(_))),
+            failed: of(|outcome| matches!(outcome, Outcome::Failed(_))),
+            unanswered: of(|outcome| matches!(outcome, Outcome::NotHere | Outcome::Unfinished)),
+            took: begun.elapsed(),
+        });
         (self.say)(&format!(
             "The runners cleared {} on {} in {} seconds: {} passed, {} failed, {} could not run here, {} without an answer.",
             counted(landings.len(), "landing"),
@@ -542,8 +559,15 @@ impl AgentMerge {
         (chain.len() - 1).saturating_sub(since)
     }
 
-    /// A folder at `at`, made ready by `line`, which is tried twice, since a download can fail once.
-    fn runner(&self, at: &CommitId, line: &str) -> Result<Runner, Attempt> {
+    /// Runner `number`, with a folder at `at`, made ready by `line`, which is tried twice, since a download can fail once.
+    fn runner(&self, at: &CommitId, line: &str, number: usize) -> Result<Runner, Attempt> {
+        let shown = Shown::new(
+            &self.board,
+            JobKind::Runner,
+            &format!("runner {number}"),
+            &[],
+        );
+        shown.now("making its folder ready");
         let folder = self.folder_at("check", at, line)?;
         let ready = setup::run_setup(&folder, line, &self.store, self.limit, self.say)
             .or_else(|_| setup::run_setup(&folder, line, &self.store, self.limit, self.say));
@@ -552,6 +576,7 @@ impl AgentMerge {
                 folder,
                 env,
                 clean: true,
+                shown,
             }),
             Err(why) => {
                 self.hand_back(&folder, line, false);
@@ -565,6 +590,7 @@ impl AgentMerge {
         let Some((list, _)) = &after.tests else {
             return Ok((vec![], vec![]));
         };
+        runner.shown.now("listing the tests");
         let mut ask = |since: &str| {
             let file = beside(&runner.folder, "names");
             let args = [since.to_string()];
@@ -616,17 +642,28 @@ impl AgentMerge {
         at: &CommitId,
         line: &str,
         jobs: VecDeque<Job>,
+        run: &Shown,
     ) -> (Vec<Runner>, Found) {
+        let total: usize = jobs.iter().map(|job| job.names.len()).sum();
+        run.now(&format!("0 of {total} done"));
+        let done = Mutex::new(0);
         let jobs = Mutex::new(jobs);
         let found = Mutex::new(Found::default());
         let work = |mut runner: Runner| {
             loop {
                 let Some(job) = lock(&jobs).pop_front() else {
+                    runner.shown.now("done");
                     return runner;
                 };
                 let mut mine = Found::default();
                 let mut left = SPLITS;
                 self.sort_out(&mut runner, &job, &job.names, &mut left, &mut mine);
+                {
+                    // Told under the lock, so the count never goes back.
+                    let mut done = lock(&done);
+                    *done += job.names.len();
+                    run.now(&format!("{done} of {total} done"));
+                }
                 let mut all = lock(&found);
                 all.outcomes.append(&mut mine.outcomes);
                 all.together.append(&mut mine.together);
@@ -634,8 +671,9 @@ impl AgentMerge {
         };
         let runners = std::thread::scope(|scope| {
             let more: Vec<_> = (1..count)
-                .map(|_| {
-                    scope.spawn(|| match self.runner(at, line) {
+                .map(|number| {
+                    let work = &work;
+                    scope.spawn(move || match self.runner(at, line, number + 1) {
                         Ok(runner) => Some(work(runner)),
                         // The others do its share.
                         Err(_) => {
@@ -729,6 +767,11 @@ impl AgentMerge {
     }
 
     fn run_job(&self, runner: &mut Runner, job: &Job, names: &[String]) -> Ended {
+        runner.shown.now(&match names {
+            [name] => cut(name),
+            [name, ..] => format!("{} and {} more", cut(name), names.len() - 1),
+            [] => String::new(),
+        });
         let file = beside(&runner.folder, "printed");
         let args = if job.whole { &[] } else { names };
         let ended = self.run(runner, &job.command, args, &file, true);
@@ -1115,7 +1158,7 @@ impl AgentMerge {
                 .get(SETUP)
                 .map_or(0, |passed| self.place(chain, passed));
             let mut test = |at: &CommitId, _: &[String]| {
-                let ready = lines.iter().any(|line| match self.runner(at, line) {
+                let ready = lines.iter().any(|line| match self.runner(at, line, 1) {
                     Ok(runner) => {
                         self.hand_back(&runner.folder, line, true);
                         true
@@ -1163,6 +1206,11 @@ impl AgentMerge {
             );
         }
         let _ = memory.save(&self.store);
+        self.board.failing(memory.failing.len());
+        self.board.happened(Event::NotTested {
+            landings: landings.len(),
+            why: "no folder could be made ready".to_string(),
+        });
         Ok(())
     }
 

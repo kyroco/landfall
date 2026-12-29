@@ -100,10 +100,12 @@ them, so `Parts` leaves them out (ADR-0052).
 | Fixing what broke and nobody took on | `Fixer` | One supervising agent with helpers of its own, where the repository asks for it: `crates/merge` (ADR-0056) | LAND-100 |
 | Keeping the open reds | `NewsDesk` | One SQLite file on the server | LAND-8 |
 | Keeping each agent's open work | `WorkBook` | One SQLite file on the server: `crates/work` (ADR-0015) | LAND-20 |
+| Showing the owner what is going on | `Board` | Kept in the server's memory and answered to `landfall-server watch`: `Showing` in `crates/landfall/src/bin/landfall-server/watch.rs` (ADR-0072) | LAND-65 |
 | Taking requests from agents | `FrontDoor` | Hand-ins on agents' branches of the repository's remote, answered there: `RemoteDoor` in `crates/door/src/remote.rs` (ADR-0024, ADR-0026) | LAND-33, LAND-35 |
 
-A real part is a crate of its own under `crates/`. It depends on the core and
-fills one point. Adding, removing or swapping a part changes no line of the
+A real part is a crate of its own under `crates/`, except the `Board`, which is
+a module of the server program (ADR-0072). It depends on the core and fills
+one point. Adding, removing or swapping a part changes no line of the
 core.
 
 ## One way in and out of each body of data
@@ -114,6 +116,7 @@ core.
 | The results of checks | `ResultStore` | Passed or failed with the paths that run read (and for a failure what it printed last), or unknown, for a check and its inputs; every kept result as the bytes of one file (`export`); it takes in such a file (`take_in`) and takes away every file it keeps (`take_away`, LAND-145) |
 | The open reds on the shared branch | `NewsDesk` | A red kept with its number and time, who claimed it, the claims a release lets go of, and the landing that fixed it, and every red (ADR-0031, ADR-0033); it keeps no news for an agent (ADR-0069) |
 | Each agent's open work | `WorkBook` (`crates/work`) | Every agent's open work as last kept: where it started and the landings since |
+| What the server is doing now, and what it did since it started | `Board` (`watch.rs` in the server program) | To the parts, nothing: they only tell it names, steps and times. To `landfall-server watch`, all of it as JSON, on a socket in `~/.landfall/servers` that only the owner can reach (ADR-0072) |
 | An agent's folder and the checkout behind it | `AgentFiles` (`crates/folder`) | The folder's path, the commit handed in, the content id and bytes of a path in it now, and what a run read. The folder is a git repository, so the pack of an agent's new commits comes from the git part (`GitWork`) opened on it, not from here |
 | The door's copy of the remote (`remote.git` and the landing checkouts under `landing/` in the server's data folder) | `crates/door/src/remote.rs` | The work each agent handed in; it fetches hand-ins, writes answers and the results commit, and pushes them and Landfall's notes with the shared branch (ADR-0024, ADR-0034) |
 | The merge part's copy (`merge.git` in the server's data folder), the copies kept built for it (`~/.landfall/copies`), where each test last passed, and, for a repository with no setup line, the folder of each try in the system's temporary folder | `crates/merge` | A combined commit, handed to the git part as a git pack, or why the merge agent failed; the record of a run, as text; it takes commits in as packs from the git part, and keeps the setup line a setup agent learned in `merge.git` (ADR-0032, ADR-0039, ADR-0040, ADR-0055, ADR-0057) |
@@ -195,8 +198,9 @@ content of a path in the merged commit.
   every check. The server reads its `[after_landing]` table from each landing. The server has no settings file: `--remote` and `--branch`
   name what the clone does not say.
 - The owner's commands are on `landfall-server`: `start`, `start --stay-up`
-  and `stop`, which run it from a Mac launch agent at each login, and `init`,
-  which writes `landfall.toml` (ADR-0026).
+  and `stop`, which run it from a Mac launch agent at each login, `init`,
+  which writes `landfall.toml` (ADR-0026), and `watch`, which shows what the
+  server is doing (ADR-0072).
 - On the agent's machine, `landfall helper` runs in the agent's clone on its
   work branch, keeps the mirror, and gives folders cloned from it (ADR-0025).
 - Each agent's open work outlives a restart of the server (ADR-0015).

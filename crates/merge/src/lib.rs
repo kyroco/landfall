@@ -9,7 +9,7 @@
 //! through the git part.
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::atomic::AtomicUsize;
@@ -19,7 +19,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use landfall_core::{
-    AgentName, CommitId, Fault, GitWork, LandingCheck, Merge, MergeStep, Reds, Whose,
+    AgentName, Board, CommitId, Fault, GitWork, Job, JobKind, LandingCheck, Merge, MergeStep, Reds,
+    Shown, Whose,
 };
 use serde_json::Value;
 
@@ -29,6 +30,7 @@ mod fixer;
 mod runners;
 mod settings;
 mod setup;
+mod steps;
 
 use runners::Waiting;
 
@@ -84,6 +86,11 @@ pub fn tests_nothing(settings: &[u8]) -> bool {
     settings::after_landing(settings).is_ok_and(|after| after.is_none())
 }
 
+/// How many tests or checks failed when they last ran, by what is remembered in `store`.
+pub fn failing(store: &Path) -> usize {
+    runners::failing(store).len()
+}
+
 /// Whether `program` can start a merge agent: Ok, or one sentence saying why not and what to do.
 pub fn ready(program: &str) -> Result<(), String> {
     // The sign-in status prints the owner's email, so its output is never read or kept.
@@ -130,6 +137,8 @@ pub struct AgentMerge {
     started: Mutex<HashMap<String, u32>>,
     /// How many times the supervising agent took each broken check on since it last passed.
     tried: Mutex<HashMap<String, u32>>,
+    /// Where each agent and runner says what it is doing, for the owner to see.
+    board: Arc<dyn Board>,
 }
 
 /// One test a merge agent ran, and whether it passed there.
@@ -191,6 +200,22 @@ struct Lead {
     outcome: Arc<Outcome>,
     /// Agent lines read out of the inbox during a drain, kept in order for the next read.
     parked: VecDeque<Event>,
+    /// The merge agent's place on the board.
+    shown: Shown,
+}
+
+impl Lead {
+    /// Shows every work this merge has or will take in, once one more has come.
+    fn show_works(&self) {
+        let works = || self.works.iter().chain(&self.waiting);
+        let agents: Vec<&str> = works().map(|work| work.agent.0.as_str()).collect();
+        let files: BTreeSet<&String> = works().flat_map(|work| &work.files).collect();
+        self.shown.renamed(Job {
+            kind: JobKind::Merging,
+            name: agents.join(" + "),
+            files: files.into_iter().cloned().collect(),
+        });
+    }
 }
 
 impl AgentMerge {
@@ -218,6 +243,7 @@ impl AgentMerge {
             running: Mutex::default(),
             started: Mutex::default(),
             tried: Mutex::default(),
+            board: Arc::new(landfall_core::stand_in::StandInBoard),
             store,
             built,
         }
@@ -249,6 +275,12 @@ impl AgentMerge {
     /// The same part, with each agent asked to stop once it has run for `limit`.
     pub fn with_limit(mut self, limit: Duration) -> Self {
         self.limit = limit;
+        self
+    }
+
+    /// The same part, whose agents and runners say on `board` what they are doing.
+    pub fn with_board(mut self, board: Arc<dyn Board>) -> Self {
+        self.board = board;
         self
     }
 
@@ -369,6 +401,7 @@ impl AgentMerge {
 
     /// Makes a folder of its own, runs the merge in it, and takes the folder away again whatever happened.
     fn attempt(&self, lead: &mut Lead) -> Result<CommitId, Attempt> {
+        lead.shown.now("making its folder ready");
         let line = self.setup_line(&lead.onto);
         let folder = self.folder_at("merge", &lead.onto, &line)?;
         let tried = self.merge_in(&folder, lead, &line);
@@ -742,6 +775,8 @@ impl AgentMerge {
         let mut answered = 0;
         let mut tests: Vec<Ran> = Vec::new();
         let mut tokens = 0;
+        lead.shown.now("thinking");
+        let mut helpers = steps::Helpers::new(&self.board);
         loop {
             let left = self
                 .limit
@@ -761,12 +796,16 @@ impl AgentMerge {
                     return Err(Attempt::Failed("it ended before it answered".to_string()));
                 }
                 // A message sent during a turn gets the turn's one result, so a clash waits for the turn to end.
-                Event::Fold(work) => lead.waiting.push(work),
+                Event::Fold(work) => {
+                    lead.waiting.push(work);
+                    lead.show_works();
+                }
                 Event::Line(text) => {
                     let Ok(answer) = serde_json::from_str::<Value>(&text) else {
                         continue;
                     };
                     if answer.get("type").and_then(Value::as_str) != Some("result") {
+                        steps::show(&answer, folder, &lead.shown, &mut helpers);
                         continue;
                     }
                     let errored = answer
@@ -792,6 +831,7 @@ impl AgentMerge {
                                 other => lead.parked.push_back(other),
                             }
                         }
+                        lead.show_works();
                         if lead.waiting.is_empty() {
                             open.retain(|merge| !Arc::ptr_eq(&merge.outcome, &lead.outcome));
                             drop(open);
@@ -868,6 +908,7 @@ impl MergeStep for AgentMerge {
             outcome: Arc::clone(&outcome),
             waiting: Vec::new(),
             parked: VecDeque::new(),
+            shown: Shown::new(&self.board, JobKind::Merging, &agent.0, files),
         };
         let result = self.run_merge(&mut lead);
         lock(&self.open).retain(|merge| !Arc::ptr_eq(&merge.outcome, &outcome));
@@ -929,11 +970,16 @@ impl LandingCheck for AgentMerge {
             work: work.clone(),
             landed: landed.clone(),
             started,
+            shown: Some(Shown::new(&self.board, JobKind::Waiting, &agent.0, &[])),
         };
         unfinished(&landing, started);
         lock(&self.waiting).push(landing);
         let _running = lock(&self.running);
-        let landings = std::mem::take(&mut *lock(&self.waiting));
+        let mut landings = std::mem::take(&mut *lock(&self.waiting));
+        for landing in &mut landings {
+            // It waits no longer, since this run takes it.
+            landing.shown = None;
+        }
         let Some(mut newest) = landings.first() else {
             return Ok(());
         };
@@ -954,6 +1000,19 @@ impl LandingCheck for AgentMerge {
             };
             for landing in &landings {
                 self.not_checked(&landing.agent, &landing.landed, &why);
+            }
+            // The reason above can quote the line the setup agent wrote, which the board never holds.
+            let shown = match self.wanted_or_why(&newest.landed) {
+                // A repository that names no tests is not told so again after each landing.
+                Ok(None) => None,
+                Ok(Some(_)) => Some("the server's log says why".to_string()),
+                Err(why) => Some(why),
+            };
+            if let Some(why) = shown {
+                self.board.happened(landfall_core::Event::NotTested {
+                    landings: landings.len(),
+                    why,
+                });
             }
         }
         Ok(())
@@ -1062,7 +1121,8 @@ fn not_checked_note(agent: &AgentName, why: &str) -> String {
     format!("Not checked by Landfall after {} landed: {why}.\n", agent.0)
 }
 
-/// Starts the agent program with `args` in `folder` and `prompt` on its standard input, and hands back its answer and the seconds it ran, or why it failed.
+/// Starts the agent program with `args` in `folder` and `prompt` on its standard input, and hands back its answer and the seconds it ran, or why it failed. Each JSON line it prints before its answer is handed to `heard` as it comes.
+#[allow(clippy::too_many_arguments)]
 fn run_agent(
     program: &str,
     args: &[String],
@@ -1071,6 +1131,7 @@ fn run_agent(
     env: Option<&setup::Env>,
     store: &Path,
     limit: Duration,
+    mut heard: impl FnMut(&Value) + Send + 'static,
 ) -> Result<(Value, u64), Attempt> {
     let started = Instant::now();
     let mut command = Command::new(program);
@@ -1094,11 +1155,20 @@ fn run_agent(
         });
     }
     // The answer is read on its own thread, so a full pipe never holds the agent still.
-    let reader: Option<JoinHandle<Vec<u8>>> = child.stdout.take().map(|mut out| {
+    let reader: Option<JoinHandle<Option<Value>>> = child.stdout.take().map(|out| {
         std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = out.read_to_end(&mut bytes);
-            bytes
+            let mut answer = None;
+            for line in BufReader::new(out).split(b'\n').map_while(Result::ok) {
+                let Ok(said) = serde_json::from_slice::<Value>(&line) else {
+                    continue;
+                };
+                if said.get("type").and_then(Value::as_str) == Some("result") {
+                    answer = Some(said);
+                } else {
+                    heard(&said);
+                }
+            }
+            answer
         })
     });
     let status = loop {
@@ -1118,9 +1188,7 @@ fn run_agent(
         }
     };
     let _ = std::fs::remove_file(&marker);
-    let printed = reader
-        .and_then(|reader| reader.join().ok())
-        .unwrap_or_default();
+    let answer = reader.and_then(|reader| reader.join().ok()).flatten();
     let secs = started.elapsed().as_secs();
     if !status.success() {
         return Err(Attempt::Failed(match status.code() {
@@ -1128,8 +1196,7 @@ fn run_agent(
             None => "it was stopped by a signal".to_string(),
         }));
     }
-    let answer: Value = serde_json::from_slice(&printed)
-        .map_err(|_| Attempt::Failed("its answer was not JSON".to_string()))?;
+    let answer = answer.ok_or_else(|| Attempt::Failed("it gave no answer".to_string()))?;
     if answer
         .get("is_error")
         .and_then(Value::as_bool)

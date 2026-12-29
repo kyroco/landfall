@@ -133,6 +133,7 @@ impl AgentMerge {
                 None,
                 &self.store,
                 self.limit,
+                |_| {},
             )
         });
         let _ = git_raw(

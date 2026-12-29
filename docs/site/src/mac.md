@@ -12,7 +12,8 @@ Run each of these in your clone:
 |---|---|
 | Start it, and keep it running | `landfall-server start --stay-up` |
 | Stop it for good | `landfall-server stop` |
-| Watch what it says | `tail -f .git/landfall/server.log` |
+| See what it's doing | `landfall-server watch` |
+| Read what it says | `tail -f .git/landfall/server.log` |
 | See which version you have | `landfall-server --version` |
 
 ## What you need
@@ -90,6 +91,9 @@ tail -f .git/landfall/server.log
 
 You see what the server says as it says it. Press Ctrl-C to stop watching. The
 server keeps running.
+
+To see what it's working on, run `landfall-server watch` in the clone.
+[Watch what it's doing](server.md#watch-what-its-doing) explains the screen.
 
 ## 6. Name your tests
 

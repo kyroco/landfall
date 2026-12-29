@@ -4,10 +4,11 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use crate::points::{
-    AgentName, CommitId, Fault, Folder, GitWork, Input, KeptRed, Landing, Merge, Move, NewsDesk,
-    OpenWork, Parts, Red, Reds, Whose, counted,
+    AgentName, Board, CommitId, Event, Fault, Folder, GitWork, Input, JobKind, KeptRed, Landing,
+    Merge, Move, NewsDesk, OpenWork, Parts, Red, Reds, Shown, Whose, counted,
 };
 
 /// What the front door asks of the flow for an agent. An agent's checks, its
@@ -52,6 +53,11 @@ struct Landed {
     work: CommitId,
     landed: CommitId,
     by_agent: bool,
+    /// When its work was taken in, and how much of the time since a merge spent on it.
+    began: Instant,
+    combined: Option<Duration>,
+    /// Its place on the board, which it keeps until it is told of or taken back.
+    _shown: Shown,
 }
 
 /// The name the fixer holds reds and lands under. No branch can have it, since a branch name holds no space.
@@ -103,12 +109,13 @@ impl Flow {
     /// Says the published shared branch is at `published`. Each held landing it
     /// holds is told of now, in the order they landed; each the shared branch no
     /// longer holds was taken back, so it is told of never and other open works
-    /// stop counting it; the rest wait for a later call.
-    pub fn published(&self, published: &CommitId) -> Result<(), Fault> {
+    /// stop counting it; the rest wait for a later call. Hands back each one
+    /// taken back, with whose it was, for the front door knows why.
+    pub fn published(&self, published: &CommitId) -> Result<Vec<(AgentName, CommitId)>, Fault> {
         let Some(held) = &self.held else {
-            return Ok(());
+            return Ok(vec![]);
         };
-        let mut taken_back = vec![];
+        let mut taken_back: Vec<(AgentName, CommitId)> = vec![];
         let mut fix_lost = false;
         {
             let mut ready = vec![];
@@ -123,7 +130,7 @@ impl Flow {
                     (Ok(true), _) => ready.push(landing),
                     (Ok(false), Ok(false)) => {
                         fix_lost |= landing.agent.0 == FIXER;
-                        taken_back.push(landing.landed);
+                        taken_back.push((landing.agent, landing.landed));
                     }
                     // A landing whose place cannot be read now is kept, so it is not lost.
                     _ => held.push(landing),
@@ -144,11 +151,11 @@ impl Flow {
             let mut open = self.open_work();
             for work in open.values_mut() {
                 work.landed_since
-                    .retain(|landing| !taken_back.contains(&landing.after));
+                    .retain(|landing| !taken_back.iter().any(|(_, lost)| *lost == landing.after));
             }
             self.parts.work.keep(&open)?;
         }
-        Ok(())
+        Ok(taken_back)
     }
 
     /// Answers one request from `agent`.
@@ -163,15 +170,28 @@ impl Flow {
     /// Keeps a red reported on the shared branch, by Landfall's own check agent
     /// inside the server or through the remote, and hands it back with its number.
     pub fn report_red(&self, red: Red) -> Result<KeptRed, Fault> {
-        keep_red(&*self.parts.news, red)
+        keep_red(&*self.parts.news, &*self.parts.board, red)
     }
 
     /// Closes red `number` as false for `by`, with the reason `why`, and hands the red back as it is after, so the asker sees whether it was open.
     pub fn close_red(&self, by: &AgentName, number: u64, why: &str) -> Result<KeptRed, Fault> {
-        self.parts
+        let was_open = self
+            .reds()
+            .unwrap_or_default()
+            .iter()
+            .any(|kept| kept.number == number && is_open(kept));
+        let kept = self
+            .parts
             .news
             .close_red(number, by, why)?
-            .ok_or_else(|| Fault(format!("there is no red {number}")))
+            .ok_or_else(|| Fault(format!("there is no red {number}")))?;
+        if was_open && kept.closed.is_some() {
+            self.parts.board.happened(Event::Closed {
+                number,
+                check: kept.red.check.clone(),
+            });
+        }
+        Ok(kept)
     }
 
     /// Gives red `number` to `agent` when nobody holds it and it is not fixed, and hands the red back as it is after, so the asker sees whether it won.
@@ -206,6 +226,19 @@ impl Flow {
         self.parts.news.take_reds(reds)
     }
 
+    /// Notes on the board that the front door has just looked for new work, for the front door to call each time it reached where work comes from.
+    pub fn looked(&self) {
+        self.parts.board.looked();
+    }
+
+    /// Shows on the board that `agent`'s work did not land, and why, for the front door to call when a landing it had made is refused where it is published.
+    pub fn not_landed(&self, agent: &AgentName, why: &str) {
+        self.parts.board.happened(Event::NotLanded {
+            agent: agent.clone(),
+            why: why.to_string(),
+        });
+    }
+
     fn start_work(&self, agent: &AgentName) -> Result<Answer, Fault> {
         // The tip is read under the lock a landing holds while it moves, so no landing is missed or counted twice.
         let tip = {
@@ -234,8 +267,24 @@ impl Flow {
         self.bring_in(agent, work)
     }
 
+    /// Lands `work` as `land_or_tell` does, and shows on the board when it could not land.
+    fn bring_in(&self, agent: &AgentName, work: CommitId) -> Result<Answer, Fault> {
+        let answer = self.land_or_tell(agent, work);
+        let why = match &answer {
+            Ok(Answer::Clash { files, .. }) => format!("it clashes in {}", files.join(", ")),
+            Err(fault) => fault.0.clone(),
+            Ok(_) => return answer,
+        };
+        self.not_landed(agent, &why);
+        answer
+    }
+
     /// Lands `work`, which the git part holds, on the shared branch as `agent`'s, or says with whose work it clashes.
-    fn bring_in(&self, agent: &AgentName, mut work: CommitId) -> Result<Answer, Fault> {
+    fn land_or_tell(&self, agent: &AgentName, mut work: CommitId) -> Result<Answer, Fault> {
+        let began = Instant::now();
+        let mut combined_in: Option<Duration> = None;
+        let show = || Shown::new(&self.parts.board, JobKind::Landing, &agent.0, &[]);
+        let mut shown = show();
         let mut by_agent = false;
         let (landed, tip) = loop {
             let tip = self.parts.git.tip()?;
@@ -254,11 +303,16 @@ impl Flow {
                 Merge::Merged(merged) => merged,
                 // Only work git cannot merge as text goes to the merge step, so clean work never waits on it.
                 Merge::Clash(files) => {
-                    match self
+                    // The merge step shows the work while it has it.
+                    drop(shown);
+                    let since = Instant::now();
+                    let merge = self
                         .parts
                         .merger
-                        .combine(agent, &tip, &work, &whose, &files)?
-                    {
+                        .combine(agent, &tip, &work, &whose, &files)?;
+                    shown = show();
+                    *combined_in.get_or_insert_default() += since.elapsed();
+                    match merge {
                         Merge::Merged(combined) => {
                             // A retry must merge the combined commit, or a landing made meanwhile sends the same clash to another merge agent.
                             work = combined.clone();
@@ -284,6 +338,9 @@ impl Flow {
             work,
             landed: landed.clone(),
             by_agent,
+            began,
+            combined: combined_in,
+            _shown: shown,
         };
         match &self.held {
             Some(held) => held
@@ -303,11 +360,31 @@ impl Flow {
             work,
             landed,
             by_agent,
+            began,
+            combined,
+            _shown,
         } = landing;
+        self.parts.board.happened(Event::Landed {
+            agent: agent.clone(),
+            landed: landed.clone(),
+            took: began.elapsed(),
+            combined,
+        });
         // The fixer's own reds are marked fixed only by a check on which their test passes, since nobody else read the fix.
         if agent.0 != FIXER {
             // The landing stands even when the news desk cannot mark the red it fixed.
-            let _ = self.parts.news.fix_reds(&agent, &landed);
+            let held: Vec<KeptRed> = self.reds().unwrap_or_default();
+            if self.parts.news.fix_reds(&agent, &landed).is_ok() {
+                for kept in held
+                    .into_iter()
+                    .filter(|kept| kept.claimed.as_ref() == Some(&agent) && is_open(kept))
+                {
+                    self.parts.board.happened(Event::Fixed {
+                        number: kept.number,
+                        check: kept.red.check,
+                    });
+                }
+            }
         }
         self.start_check(agent, onto, work, landed, by_agent);
     }
@@ -332,6 +409,7 @@ impl Flow {
         let reds = LandingReds {
             news: self.parts.news.clone(),
             git: self.parts.git.clone(),
+            board: self.parts.board.clone(),
         };
         let flow = self.clone();
         std::thread::spawn(move || {
@@ -392,7 +470,7 @@ impl Flow {
         let open: Vec<KeptRed> = self
             .reds()?
             .into_iter()
-            .filter(|kept| kept.claimed.is_none() && kept.fixed.is_none() && kept.closed.is_none())
+            .filter(|kept| kept.claimed.is_none() && is_open(kept))
             .collect();
         let mut mine = vec![];
         for number in self.parts.fixer.takes(&open, &onto) {
@@ -405,7 +483,13 @@ impl Flow {
         if mine.is_empty() {
             return Ok(None);
         }
+        let since = Instant::now();
         let made = self.parts.fixer.fix(&mine, &onto);
+        self.parts.board.happened(Event::Fixing {
+            reds: mine.iter().map(|kept| kept.number).collect(),
+            made: matches!(made, Ok(Some(_))),
+            took: since.elapsed(),
+        });
         if let Ok(Some(work)) = made {
             // Said before it lands, since its check can end before this call does.
             self.set_fixing(Fixing::Landed);
@@ -543,6 +627,7 @@ fn refused_without_work() -> Answer {
 struct LandingReds {
     news: Arc<dyn NewsDesk>,
     git: Arc<dyn GitWork>,
+    board: Arc<dyn Board>,
 }
 
 impl Reds for LandingReds {
@@ -553,7 +638,7 @@ impl Reds for LandingReds {
     }
 
     fn report(&self, red: Red) -> Result<KeptRed, Fault> {
-        keep_red(&*self.news, red)
+        keep_red(&*self.news, &*self.board, red)
     }
 
     fn passed(&self, number: u64, landed: &CommitId) -> Result<bool, Fault> {
@@ -571,15 +656,39 @@ impl Reds for LandingReds {
             }
         }
         self.news.fix_red(number, landed)?;
+        self.board.happened(Event::Fixed {
+            number,
+            check: kept.red.check.clone(),
+        });
         Ok(true)
     }
 }
 
 /// This is the one way a red is kept, whether it came through the remote or from the check agent.
-fn keep_red(news: &dyn NewsDesk, red: Red) -> Result<KeptRed, Fault> {
+fn keep_red(news: &dyn NewsDesk, board: &dyn Board, red: Red) -> Result<KeptRed, Fault> {
     // A clock set before 1970 counts as 0, so the red is still kept.
     let since = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs());
-    news.keep_red(red, since)
+    // A red already open for the same check takes this one in, so nothing new broke.
+    let known = news
+        .reds()
+        .unwrap_or_default()
+        .iter()
+        .any(|kept| kept.red.check == red.check && is_open(kept));
+    let on = red.landings.last().cloned();
+    let kept = news.keep_red(red, since)?;
+    if !known {
+        board.happened(Event::Broke {
+            number: kept.number,
+            check: kept.red.check.clone(),
+            on,
+        });
+    }
+    Ok(kept)
+}
+
+/// Whether nothing has ended this red yet.
+fn is_open(kept: &KeptRed) -> bool {
+    kept.fixed.is_none() && kept.closed.is_none()
 }

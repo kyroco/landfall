@@ -28,10 +28,12 @@ landfall-work.workspace = true
 landfall-folder.workspace = true
 # The server raises how many files it, and what it runs, may open at once.
 libc = "0.2"
+# What `landfall-server watch` shows goes from the server to the screen as JSON, with the local time of each thing done.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+jiff = "1"
 
 [dev-dependencies]
 pluck-rust.workspace = true
 # The tests lay out a release with its SHA256SUMS, as the release workflow does.
 sha2 = "0.10"
-# The tests read the answers and results the server writes as JSON.
-serde_json = "1"

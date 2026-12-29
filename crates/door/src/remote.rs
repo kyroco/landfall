@@ -623,6 +623,22 @@ impl Remote {
         Ok(true)
     }
 
+    /// Tells `flow` where the remote's shared branch is, and shows each landing the remote refused as not landed. One that made way for someone else's push is landed again, so it is not shown.
+    fn tell_published(&self, flow: &Flow) {
+        let taken_back = self
+            .remote_shared()
+            .and_then(|published| flow.published(&published))
+            .unwrap_or_default();
+        for (agent, lost) in taken_back {
+            if !lock(&self.displaced).contains(&lost.0) {
+                flow.not_landed(
+                    &agent,
+                    &format!("the remote refused the push to {}", self.shared),
+                );
+            }
+        }
+    }
+
     /// Has the next round land the hand-in commit `hand_in` of `branch` again.
     fn land_again(&self, branch: &str, hand_in: &str) {
         let mut again = lock(&self.again);
@@ -1135,6 +1151,7 @@ impl FrontDoor for RemoteDoor {
             loop {
                 match self.round(flow, &mut seen, &landing) {
                     Ok(handed_in) => {
+                        flow.looked();
                         if opened {
                             reach.reached();
                         } else {
@@ -1404,9 +1421,7 @@ impl RemoteDoor {
             }
         }
         // A landing whose push failed before is told of once a later push gets it to the remote.
-        if let Ok(published) = remote.remote_shared() {
-            let _ = flow.published(&published);
-        }
+        remote.tell_published(flow);
         Ok(to_land)
     }
 
@@ -1772,9 +1787,7 @@ impl RemoteDoor {
             told(branch, &said);
         }
         // The landing is told of only once the remote has it and before its branch stops landing, so a release meanwhile keeps the claims it fixes.
-        if let Ok(published) = remote.remote_shared() {
-            let _ = flow.published(&published);
-        }
+        remote.tell_published(flow);
     }
 
     fn hand_in(&self, flow: &Flow, agent: &AgentName) -> Result<Said, Fault> {

@@ -11,6 +11,7 @@ repository, inside a clone of it. To set it up the first time, read
 | `landfall-server start` | Runs the server in this terminal |
 | `landfall-server start --stay-up` | Runs it in the background, starts it again each time you log in, and brings it back if it stops. Mac only |
 | `landfall-server stop` | Stops the server that `--stay-up` started |
+| `landfall-server watch` | [Shows what the server is doing](#watch-what-its-doing), live |
 | `landfall-server init` | Writes a `landfall.toml` for you to fill in |
 | `landfall-server --version` | Shows which version you have |
 
@@ -26,6 +27,79 @@ repository, inside a clone of it. To set it up the first time, read
 | `--agent-limit <time>` | How long a merge agent or a test command may run before Landfall stops it, such as `20m`. The default is 10 minutes |
 | `--stay-up` | Keeps the server running in the background. Mac only |
 | `--agents-run-tests-without-sandbox` | Lets Landfall's agents run your tests even where there is no sandbox |
+
+## Watch what it's doing
+
+On the computer the server runs on, in any clone of the repository, run:
+
+```sh
+landfall-server watch
+```
+
+The screen updates every second until you press Ctrl-C. Closing it doesn't
+affect the server.
+
+```text
+acme/shop   main red   up 3 h 12 min   looked at GitHub 1 s ago
+
+NOW
+  Landing        0
+  Merge agents   1
+    cart + prices + main  CHANGELOG.md, 1 min 40 s, running tests: totals
+  Test runners   1  4 of 10 done, for 2 landings
+    runner 1        checkout, 48 s
+  Fixing agent   1  red 7, 3 min 05 s, waiting for its helpers
+    helper 1        reading prices.rs
+  Waiting        1  landing not tested yet
+  Reds           1  red 7, totals, held by the fixing agent
+
+LAST 30 MINUTES
+    1:31 PM  search  landed in 3 s
+    1:21 PM  red 7   totals failed on banner
+```
+
+| Row | What it counts |
+|---|---|
+| **Landing** | Work being merged into the shared branch right now |
+| **Merge agents** | Claude agents combining work that clashed, with the files that clashed |
+| **Test runners** | Runners testing what landed, and the test each is on |
+| **Fixing agent** | The Claude agent fixing broken tests nobody took on, and its helpers |
+| **Waiting** | Landings that no test run has started on yet |
+| **Reds** | Broken tests, and who is on each |
+
+Beside the repository's name, the branch is **green**, or **red** while a broken
+test is open. **Has failing tests** means tests failed that no landing broke, such
+as those that already failed when Landfall first ran them.
+
+For an agent, you see its latest step, such as the file it's reading. You never
+see what's in a file, what a test printed, or what an agent wrote.
+
+| Option | What it does |
+|---|---|
+| `--last <time>` | How far back the list goes, such as `2h`. The default is 30 minutes |
+| `--remote <name>` | Uses this git remote instead of `origin` |
+| `--repo <clone>` | Uses the clone in this folder instead of the one you're in |
+
+- **From another computer,** go through SSH. The `-t` is what makes the screen
+  live:
+
+  ```sh
+  ssh -t my-server 'cd src/myrepo && landfall-server watch'
+  ```
+
+  If it says `command not found`, write out where the program is, such as
+  `~/.local/bin/landfall-server`.
+- **Times are in the computer's own time zone.** To see yours, put it in front:
+  `TZ=America/New_York landfall-server watch`.
+- **After a restart,** the list of what was done starts empty.
+- **Sent to a file or another program,** it prints once, with no color, and ends.
+  To turn color off on the screen too, set `NO_COLOR=1`.
+- **Run it as the same user** as the server. Nobody else can see the screen, and
+  it opens no port.
+- **An agent on another computer** shows up once it hands its work in.
+
+If the screen says **not answering**, no server is running for that repository
+on this computer, or the one running is older than this command.
 
 ## Which branch work lands on
 
@@ -62,6 +136,7 @@ Landfall never moves your own branches or files.
 |---|---|
 | `.git/landfall`, in your clone | The server's own copy of the repository, and its data |
 | `.git/landfall/server.log` | What the server says, when `--stay-up` started it |
+| `~/.landfall/servers` | Where `landfall-server watch` reaches the server |
 | `~/.landfall/copies` | The built folders its agents and tests work in. These can take gigabytes |
 
 > **If you delete the clone,** delete its folder in `~/.landfall/copies` too.

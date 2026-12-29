@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::flow::{Flow, Reply, Request};
 use crate::points::{
-    AgentFiles, AgentName, CheckName, CheckRun, CommitId, Fault, Fixer, Folder, FrontDoor, GitWork,
-    KeptRed, Known, LandingCheck, Merge, MergeStep, Move, NewsDesk, OpenWork, Parts, Red, Reds,
-    ResultStore, Whose, WorkBook, counted,
+    AgentFiles, AgentName, Board, CheckName, CheckRun, CommitId, Event, Fault, Fixer, Folder,
+    FrontDoor, GitWork, Job, KeptRed, Known, LandingCheck, Merge, MergeStep, Move, NewsDesk,
+    OpenWork, Parts, Red, Reds, ResultStore, Whose, WorkBook, counted,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -40,6 +40,7 @@ impl StandIns {
             fixer: Arc::new(StandInFixer),
             news: news.clone(),
             work: Arc::new(StandInWork::default()),
+            board: Arc::new(StandInBoard),
         };
         StandIns {
             parts,
@@ -519,6 +520,21 @@ impl WorkBook for StandInWork {
         *lock(&self.open) = open.clone();
         Ok(())
     }
+}
+
+/// Shows nobody anything.
+pub struct StandInBoard;
+
+impl Board for StandInBoard {
+    fn began(&self, _job: Job) -> u64 {
+        0
+    }
+    fn now(&self, _id: u64, _doing: &str) {}
+    fn renamed(&self, _id: u64, _job: Job) {}
+    fn failing(&self, _tests: usize) {}
+    fn ended(&self, _id: u64) {}
+    fn happened(&self, _event: Event) {}
+    fn looked(&self) {}
 }
 
 /// A front door that plays a list of requests and keeps every reply.

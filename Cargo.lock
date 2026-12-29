@@ -1492,6 +1492,7 @@ dependencies = [
 name = "landfall"
 version = "1.1.1"
 dependencies = [
+ "jiff",
  "landfall-checks",
  "landfall-core",
  "landfall-door",
@@ -1503,6 +1504,7 @@ dependencies = [
  "landfall-work",
  "libc",
  "pluck-rust",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
 ]

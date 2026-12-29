@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::flow::Flow;
 
@@ -405,6 +406,127 @@ pub trait WorkBook: Send + Sync {
     fn keep(&self, open: &BTreeMap<AgentName, OpenWork>) -> Result<(), Fault>;
 }
 
+/// What a worker of the server is there for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum JobKind {
+    /// Putting one agent's work on the shared branch.
+    Landing,
+    /// An agent combining work that clashed.
+    Merging,
+    /// A landing whose check has not started.
+    Waiting,
+    /// One run of the tests, for every landing it clears.
+    Testing,
+    /// One of the runners that share out such a run.
+    Runner,
+    /// The agent that fixes what nobody took on.
+    Fixing,
+    /// A helper that agent started.
+    Helper,
+}
+
+/// One worker, or one landing that waits for one, as the owner is shown it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Job {
+    pub kind: JobKind,
+    /// Whose work it is on, or what it is called.
+    pub name: String,
+    /// The files that clashed, for a merge.
+    pub files: Vec<String>,
+}
+
+/// One thing the server finished, as the owner is shown it. Like a fault, no word in it holds a token, the content of a file or what a test printed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// `agent`'s work landed as `landed`, `took` after it was taken in, of which a merge spent `combined`, when it clashed.
+    Landed {
+        agent: AgentName,
+        landed: CommitId,
+        took: Duration,
+        combined: Option<Duration>,
+    },
+    /// `agent`'s work did not land, and why.
+    NotLanded { agent: AgentName, why: String },
+    /// One run of the tests ended for this many landings.
+    Tested {
+        landings: usize,
+        passed: usize,
+        failed: usize,
+        unanswered: usize,
+        took: Duration,
+    },
+    /// The tests could not be run for this many landings, and why, in words that quote no file and no agent.
+    NotTested { landings: usize, why: String },
+    /// A red opened, found on the landing `on`.
+    Broke {
+        number: u64,
+        check: CheckName,
+        on: Option<CommitId>,
+    },
+    /// A red was fixed.
+    Fixed { number: u64, check: CheckName },
+    /// A red was closed as false.
+    Closed { number: u64, check: CheckName },
+    /// The fixer ended its work on these reds, and whether it made a fix.
+    Fixing {
+        reds: Vec<u64>,
+        made: bool,
+        took: Duration,
+    },
+}
+
+/// Showing the owner what the server is doing and what it has done. Nothing here changes how work lands, so no call can fail.
+pub trait Board: Send + Sync {
+    /// Shows `job` as at work, and hands back the number `now`, `renamed` and `ended` know it by.
+    fn began(&self, job: Job) -> u64;
+    /// Shows what job `id` is doing from now on, in a few words.
+    fn now(&self, id: u64, doing: &str);
+    /// Shows job `id` as `job`, as when a merge takes one more agent's work in.
+    fn renamed(&self, id: u64, job: Job);
+    /// Takes job `id` away.
+    fn ended(&self, id: u64);
+    /// Adds `event` to what was done.
+    fn happened(&self, event: Event);
+    /// Notes how many tests failed when they last ran, whether or not a red is open for them.
+    fn failing(&self, tests: usize);
+    /// Notes that the front door has just looked for new work, and reached where it comes from.
+    fn looked(&self);
+}
+
+/// A job on the board, taken away when this is dropped, so one that fails is never left there.
+pub struct Shown {
+    board: Arc<dyn Board>,
+    id: u64,
+}
+
+impl Shown {
+    pub fn new(board: &Arc<dyn Board>, kind: JobKind, name: &str, files: &[String]) -> Self {
+        let id = board.began(Job {
+            kind,
+            name: name.to_string(),
+            files: files.to_vec(),
+        });
+        Shown {
+            board: board.clone(),
+            id,
+        }
+    }
+
+    pub fn now(&self, doing: &str) {
+        self.board.now(self.id, doing);
+    }
+
+    pub fn renamed(&self, job: Job) {
+        self.board.renamed(self.id, job);
+    }
+}
+
+impl Drop for Shown {
+    fn drop(&mut self) {
+        self.board.ended(self.id);
+    }
+}
+
 /// Taking requests from agents. A front door hands each request to the flow
 /// and the answer back to the agent.
 pub trait FrontDoor: Send + Sync {
@@ -423,4 +545,5 @@ pub struct Parts {
     pub fixer: Arc<dyn Fixer>,
     pub news: Arc<dyn NewsDesk>,
     pub work: Arc<dyn WorkBook>,
+    pub board: Arc<dyn Board>,
 }

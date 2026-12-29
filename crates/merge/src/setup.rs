@@ -236,8 +236,10 @@ pub(crate) fn run_setup(
         return gone(format!("its setup `{line}` could not start"));
     };
     // The environment is written only when the line's last command succeeded, so a failed line leaves none.
+    // A setup leads a group of its own, which Ctrl-C at the server's terminal and the end of a background server do not reach, so a watcher in the group ends it once the server is gone, started from a subshell so a `wait` in the line does not wait for it.
+    let server = std::process::id();
     let script = format!(
-        "landfall_env=$1\nexec 2>&1\n{line}\nlandfall_status=$?\n[ \"$landfall_status\" = 0 ] || exit \"$landfall_status\"\nenv -0 > \"$landfall_env\"\n"
+        "landfall_env=$1\n((while kill -0 {server} 2>/dev/null; do sleep 1; done; kill -TERM 0) >/dev/null 2>&1 &)\nexec 2>&1\n{line}\nlandfall_status=$?\n[ \"$landfall_status\" = 0 ] || exit \"$landfall_status\"\nenv -0 > \"$landfall_env\"\n"
     );
     let started = Instant::now();
     let mut command = Command::new("sh");

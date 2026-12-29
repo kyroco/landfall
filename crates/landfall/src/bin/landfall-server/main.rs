@@ -505,6 +505,7 @@ fn place(args: &[String]) -> Result<Place, String> {
     }
     .plain(&own);
     let data = options.data.as_ref().map_or(own, PathBuf::from);
+    let data = saved::data_of(data, options.remote());
     Ok(Place {
         repo,
         data,
@@ -837,7 +838,7 @@ fn serve(args: &[String]) -> Result<(), String> {
     };
     make_data(&place.data)?;
     // Saved before anything waits for the remote, so the screen of landfall-server config can show and mend them from now on, but not when this start is about to be refused, since the next one would be too.
-    if !older && place.saved.as_ref() != Some(&options) {
+    if place.saved.as_ref() != Some(&options) {
         if let Ok(None) = tip_of(&place, &url, &branch, ssh) {
             return Err(unread(&branch, &name, "no such branch"));
         }
@@ -881,9 +882,13 @@ fn serve(args: &[String]) -> Result<(), String> {
     let mut reach = landfall_door::remote::Reach::default();
     let pick = loop {
         let words = match git(place.folder(), &["ls-remote", &url, "HEAD"], ssh) {
-            Ok(_) if !stands_in => break if older { picked().ok() } else { None },
-            Ok(_) => match picked() {
-                Ok(pick) => break Some(pick),
+            Ok(_) if !older && !stands_in => break None,
+            Ok(_) => match landfall_door::branch::picked(&url, ssh) {
+                // A branch the owner chose stays, also where the remote names none.
+                Ok(pick) if pick.is_some() || !stands_in => break pick,
+                Ok(_) => format!(
+                    "{name} names no default branch; choose one with landfall-server config"
+                ),
                 Err(sentence) => sentence,
             },
             Err(words) if words.is_empty() => "git ls-remote failed".to_string(),
@@ -899,11 +904,12 @@ fn serve(args: &[String]) -> Result<(), String> {
     reach.reached();
     if options.branch.is_none() {
         branch = pick.unwrap_or(branch);
-    } else if older && pick.as_ref() == Some(&branch) {
+    } else if older
+        && pick.as_ref() == Some(&branch)
+        && !again.as_ref().is_some_and(update::Again::changed)
+    {
         // The very branch Landfall picks by itself, so it goes on being picked.
         options.branch = None;
-    }
-    if older {
         options.keep(&place.own())?;
     }
     if let Some(again) = &mut again {
@@ -916,6 +922,7 @@ fn serve(args: &[String]) -> Result<(), String> {
     }
     saved::runs_with(&place.own(), data)?;
     let git: Arc<dyn GitWork> = Arc::new(copy(&place, &url, &name, &branch, ssh)?);
+    saved::holds(data, options.remote())?;
     // Read from the copy just brought level with the remote, and said only where start was typed: a start at login needs no word.
     if !background
         && let Some(sentence) = git

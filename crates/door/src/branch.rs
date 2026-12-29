@@ -583,6 +583,14 @@ impl Remote {
 /// the server picks the shared branch the same way, signing in through `ssh`
 /// when it has a key of its own. The error is one sentence.
 pub fn default_shared(url: &str, ssh: Option<&str>) -> Result<String, String> {
+    picked(url, ssh)?.ok_or_else(|| {
+        let shown = crate::remote::plain(url);
+        format!("The remote at {shown} names no default branch; name the shared branch with --branch, then start it again.")
+    })
+}
+
+/// The branch `default_shared` picks, or None when the remote answered and names none.
+pub fn picked(url: &str, ssh: Option<&str>) -> Result<Option<String>, String> {
     let mut asked = Command::new("git");
     asked
         .args(["ls-remote", "--symref", url, "HEAD", "refs/heads/landing"])
@@ -595,13 +603,12 @@ pub fn default_shared(url: &str, ssh: Option<&str>) -> Result<String, String> {
         .lines()
         .any(|line| line.ends_with("\trefs/heads/landing"))
     {
-        return Ok("landing".to_string());
+        return Ok(Some("landing".to_string()));
     }
-    listed
+    Ok(listed
         .lines()
         .find_map(|line| line.strip_prefix("ref: refs/heads/")?.strip_suffix("\tHEAD"))
-        .map(str::to_string)
-        .ok_or_else(|| format!("The remote at {shown} names no default branch; name the shared branch with --branch, then start it again."))
+        .map(str::to_string))
 }
 
 /// The branch's name as a folder's name, which holds no slash.

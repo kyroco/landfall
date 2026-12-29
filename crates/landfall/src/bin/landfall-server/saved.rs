@@ -46,6 +46,34 @@ pub(crate) fn runs_with(own: &Path, data: &Path) -> Result<(), String> {
         })
 }
 
+/// The file in a data folder that names the remote the data is of.
+const REMOTE: &str = "remote";
+
+/// Where in the data folder `data` the server keeps what is of `remote`: in the folder itself for the first remote it served, and in a folder of its own for each other one, so no landing and no red of one remote goes out to another.
+pub(crate) fn data_of(data: PathBuf, remote: &str) -> PathBuf {
+    match std::fs::read_to_string(data.join(REMOTE)) {
+        Ok(first) if first != remote => data
+            .join("remotes")
+            .join(format!("{:016x}", crate::fnv(remote.as_bytes()))),
+        // Data that names no remote was kept by a Landfall before this one, or is not there yet.
+        _ => data,
+    }
+}
+
+/// Writes down in `data` that what it holds is of `remote`.
+pub(crate) fn holds(data: &Path, remote: &str) -> Result<(), String> {
+    let at = data.join(REMOTE);
+    if at.exists() {
+        return Ok(());
+    }
+    std::fs::write(&at, remote).map_err(|e| {
+        format!(
+            "Could not write {} ({e}); check who may write there, then start again.",
+            at.display()
+        )
+    })
+}
+
 /// Whether two folders are one, though a link or a relative path can spell it two ways.
 fn same(one: &Path, other: &Path) -> bool {
     let whole = |at: &Path| std::fs::canonicalize(at).or_else(|_| std::path::absolute(at));

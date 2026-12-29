@@ -3804,7 +3804,8 @@ fn land_155_s2_a_server_testing_a_landing_finishes_before_it_goes_on_as_the_new_
 fn land_155_s3_stay_up_runs_the_server_as_a_service_on_linux() {
     let remote = Remote::new("sha1");
     git(&remote.github, &["branch", "release", "main"]);
-    // Stand-ins for loginctl, and for systemctl, which runs the command its service file names with only the settings it names.
+    git(&remote.server, &["remote", "rename", "origin", "upstream"]);
+    // Stand-ins for loginctl, and for systemctl, which is not reached unless told where the person's systemd is, and runs the command its service file names with only the settings it names.
     let pid = remote.place.join("background.pid");
     let _background = Background(pid.clone());
     let tools = remote.place.join("tools");
@@ -3814,6 +3815,7 @@ fn land_155_s3_stay_up_runs_the_server_as_a_service_on_linux() {
         &tools.join("systemctl"),
         &format!(
             "#!/bin/bash\n\
+             [ -n \"$XDG_RUNTIME_DIR\" ] || exit 1\n\
              pid='{pid}'\n\
              file=\"$HOME/.config/systemd/user/$3\"\n\
              case \"$2\" in\n\
@@ -3840,6 +3842,7 @@ fn land_155_s3_stay_up_runs_the_server_as_a_service_on_linux() {
             .envs(kept_here(&remote.place))
             .env("HOME", remote.home())
             .env_remove("XDG_CONFIG_HOME")
+            .env_remove("XDG_RUNTIME_DIR")
             .env("PATH", &path)
             .output()
             .unwrap();
@@ -3850,7 +3853,9 @@ fn land_155_s3_stay_up_runs_the_server_as_a_service_on_linux() {
         );
     };
 
-    owner(&["start", "--stay-up", "--branch", "release"]);
+    owner(&[
+        "start", "--stay-up", "--remote", "upstream", "--branch", "release",
+    ]);
     let one = remote.agent("claude/service");
     change(&one, "b.txt", "new\n");
     let landing = landed(remote.answer("claude/service", &hand_in(&one, "claude/service", vec![])));

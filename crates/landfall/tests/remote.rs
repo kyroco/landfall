@@ -1659,9 +1659,13 @@ fn landings_are_cleared_by_runners(format: &str) {
         "[ -e '{once}' ] || {{ touch '{once}'; echo t-one.sh; exit 1; }}\n{LIST}",
         once = place.join("listed-once").display()
     );
+    // types.sh waits for one more file of its own, so the first run's tests end before it does.
+    let slow = place.join("slow-types");
+    fs::write(&slow, "").unwrap();
     let types = format!(
-        "while [ -e '{}' ]; do sleep 0.1; done\n! grep -q untyped *.txt\n",
-        hold.display()
+        "while [ -e '{}' ] || [ -e '{}' ]; do sleep 0.1; done\n! grep -q untyped *.txt\n",
+        hold.display(),
+        slow.display()
     );
     let flaky = format!(
         "echo run >> '{f}'; [ $(wc -l < '{f}') -gt 4 ] || {{ echo flaky run $(wc -l < '{f}'); exit 1; }}\n",
@@ -1718,6 +1722,9 @@ fn landings_are_cleared_by_runners(format: &str) {
 
     // LAND-99 S1, S4, S5 and S6: the first run ever runs every test, starts no agent, and blames no landing: a test that failed when Landfall first saw it was failing before, one that passes when run again is no break, and one that needs what the machine lacks is neither passed nor failed.
     let one = land(&remote, "claude/one", "one.txt", "one\n");
+    // LAND-160: while the run goes on, a test that said it cannot run here is out of its count too: of 6 tests and a check, 5 are done and 1 is left.
+    remote.shows(&["5 of 6 done, for 1 landing"]);
+    fs::remove_file(&slow).unwrap();
     let note = noted(&one);
     assert!(
         note.starts_with("Checked by Landfall after claude/one landed."),
@@ -2072,6 +2079,37 @@ fn land_160_each_test_with_no_result_is_named_with_why() {
     });
     remote.shows(&["nothing to run on 1 landing"]);
     remote.shows(&["t-mute.sh", "the test command gave no reason"]);
+
+    // S8: a run that picks only one of them still lists the others, each with its reason. One known to be unable to run here is in the count at no time.
+    let [hold, long] = ["hold", "hold-long"].map(|name| place.join(name));
+    let wait = |on: &Path| format!("while [ -e '{}' ]; do sleep 0.1; done\n", on.display());
+    for held in [&hold, &long] {
+        fs::write(held, "").unwrap();
+    }
+    let waits = format!("{}! grep -q broken a.txt\n", wait(&hold));
+    land(&remote, "claude/other", &|folder| {
+        fs::write(folder.join("t-long.sh"), format!("{}{needs}", wait(&long))).unwrap();
+        change(folder, "t-10.sh", &waits);
+    });
+    // Neither has ended yet, and then only t-long.sh has.
+    remote.shows(&["0 of 1 done, for 1 landing"]);
+    fs::remove_file(&long).unwrap();
+    remote.shows(&["    runner", "  done"]);
+    remote.shows(&["0 of 1 done, for 1 landing"]);
+    fs::remove_file(&hold).unwrap();
+    let drawn = polled(&place.join("server.log"), "that run ended", || {
+        Some(remote.watched(&remote.server))
+            .filter(|drawn| drawn.matches(" passed on 1 landing").count() == 2)
+    });
+    let listed = |name: &str, why: &str| {
+        let mut lines = drawn.lines();
+        lines.any(|line| line.contains(name) && line.contains(why))
+    };
+    assert!(
+        without.iter().all(|name| listed(name, "needs a cache"))
+            && listed("t-mute.sh", "the test command gave no reason"),
+        "{drawn}"
+    );
 
     // One that fails where it last passed too is broken by no landing.
     fs::write(&gone, "").unwrap();

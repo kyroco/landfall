@@ -102,7 +102,9 @@ A test can have no result for two different reasons, and each has its own list:
 | **No result**, in yellow | The test failed, or ran with others that failed, and the run ended before Landfall knew which test or which landing was at fault. The line says which | Nothing. The next run takes it again |
 | **Can't run here**, dimmed | Your own test command said the test can't run on this computer, such as one that needs a database. The line gives [the reason it printed](tests.md#if-your-tests-take-a-long-time) | Nothing, if you test it somewhere else |
 
-A test that can't run here isn't counted in a test run. If it says `the test command
+A test that can't run here isn't counted in a test run. While a run goes on,
+Landfall learns that about a new test only once your command says so, so the total
+can get smaller. If it says `the test command
 gave no reason`, your command ended with exit code 77 and printed no reason.
 
 ## What got done

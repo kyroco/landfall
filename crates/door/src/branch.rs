@@ -707,8 +707,8 @@ struct Work {
     landed: Option<CommitId>,
     /// The printed output of each check's last failing run here, by check name.
     failed: BTreeMap<String, String>,
-    /// Each red's holder and fix as this helper last told them, by the red's number.
-    told_reds: BTreeMap<u64, (Option<String>, Option<String>)>,
+    /// Each red's holder and fix, and whether the agent could take it over, as this helper last told them, by the red's number.
+    told_reds: BTreeMap<u64, (Option<String>, Option<String>, bool)>,
     /// The open reds as last read, with the id of the reds ref on the remote they were read at.
     reds: Option<(String, Vec<RedTold>)>,
     /// Whether the last hand-in was pushed and its answer is not read yet.
@@ -1300,11 +1300,15 @@ impl OnBranch {
         if let Some(read) = self.remote.reds(listed, known.as_deref())? {
             lock(&self.work).reds = Some(read);
         }
-        let reds = lock(&self.work)
+        let mut reds = lock(&self.work)
             .reds
             .as_ref()
             .map(|(_, reds)| reds.clone())
             .unwrap_or_default();
+        for red in &mut reds {
+            red.can_take_over =
+                red.fixer_on && red.broke_by.iter().any(|by| by == self.remote.branch());
+        }
         Ok(reds)
     }
 
@@ -1317,12 +1321,16 @@ impl OnBranch {
         for red in open {
             // A closed red is kept in the place of its fix, under a mark no commit id can be, so it is told once like a fix.
             let closed = red.closed_by.as_ref().map(|by| format!("closed by {by}"));
-            let now = (red.claimed_by.clone(), red.fixed.clone().or(closed.clone()));
+            let now = (
+                red.claimed_by.clone(),
+                red.fixed.clone().or(closed.clone()),
+                red.can_take_over,
+            );
             match work.told_reds.insert(red.red, now) {
                 // A red fixed or closed before this helper first saw it is not news.
                 None if red.fixed.is_none() && closed.is_none() => news.push(Heard::Red(red)),
                 None => {}
-                Some((told_by, told_fixed)) => {
+                Some((told_by, told_fixed, told_over)) => {
                     if let Some(by) = &red.closed_by {
                         if told_fixed != closed {
                             news.push(Heard::RedClosed {
@@ -1341,12 +1349,13 @@ impl OnBranch {
                             commit: commit.clone(),
                         });
                     } else if let Some(by) = &red.claimed_by
-                        && told_by.as_ref() != Some(by)
+                        && (told_by.as_ref() != Some(by) || red.can_take_over && !told_over)
                     {
                         news.push(Heard::RedClaimed {
                             red: red.red,
                             check: red.check,
                             by: by.clone(),
+                            can_take_over: red.can_take_over,
                         });
                     } else if red.fixed.is_none() && red.claimed_by.is_none() && told_by.is_some() {
                         news.push(Heard::RedReleased {

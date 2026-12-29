@@ -112,6 +112,29 @@ pub fn landing_message(works: &[LandedWork], note: Option<&str>) -> String {
     message
 }
 
+/// The agents whose work a landing with this `message` brought in, as its title names them, or its list where the names alone filled the title.
+/// A name that holds a space is no agent's, as in the title of a fix or of a landing an older server made.
+pub fn landed_agents(message: &str) -> Vec<AgentName> {
+    let title = message.lines().next().unwrap_or("");
+    let names: Vec<&str> = match title.split_once(": ") {
+        Some((names, _)) => names.split(", ").collect(),
+        // The list names an agent on each line only when there are several.
+        None if title.ends_with("...") && title.contains(", ") => message
+            .lines()
+            .filter_map(|line| Some(line.strip_prefix("- ")?.split_once(": ")?.0))
+            .collect(),
+        None => title.split(", ").collect(),
+    };
+    let mut agents: Vec<AgentName> = vec![];
+    for name in names {
+        let agent = AgentName(name.to_string());
+        if !name.is_empty() && !name.contains(' ') && !agents.contains(&agent) {
+            agents.push(agent);
+        }
+    }
+    agents
+}
+
 /// The message of a landing of `work`, a commit the merge step combined and
 /// titled `title`: the same title, since it already names each agent, and the
 /// work as a `Landfall-Work` trailer.

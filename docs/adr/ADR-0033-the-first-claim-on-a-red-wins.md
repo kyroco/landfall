@@ -10,6 +10,8 @@ Revised December 21, 2026 by ADR-0053 (LAND-94): a red is also fixed, whoever ho
 
 Revised December 25, 2026 by ADR-0056 (LAND-100): where the repository asks for it, Landfall starts one agent that claims and fixes the reds nobody holds, and only a passing test ends those.
 
+Revised December 29, 2026 by ADR-0075 (LAND-161): a claim by an agent whose landing broke the red also wins over the fixing agent's claim.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core gains `Flow::claim_red`, and `KeptRed` gains who holds it and the landing that fixed it; it names no part and uses Rust's standard library alone.

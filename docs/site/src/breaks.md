@@ -23,7 +23,9 @@ If the fix didn't work, the test goes back on the list the next time it fails.
 | Claim one, so nobody else works on it | `landfall claim <red>` |
 | Fix it, and hand the fix in | `landfall done` |
 
-Only the first claim wins. Anyone who claims it later is told who has it.
+Only the first claim wins. Anyone who claims it later is told who has it. There
+is one exception: if Landfall's own fixing agent has it, the agent whose change
+broke the test can still [take it over](#let-landfall-fix-it).
 
 A claim never runs out. If an agent stops without fixing what it claimed, let go
 of it, so that somebody else can take it:
@@ -57,6 +59,13 @@ tests = "cargo test --workspace --locked"
 - The test stays on the list until it passes.
 
 To fix one yourself, claim it first, and Landfall leaves it alone.
+
+The agent whose change broke the test can take it over even after Landfall's
+agent has started. `landfall wait` and `landfall state` tell it so, and
+`landfall claim <red>`, run from the branch it landed, does it. Landfall's agent
+stops, nothing it was working on lands, and it starts again on any other broken
+tests it had. Once Landfall's agent has handed in a fix, the claim stays with
+that fix until its test has run.
 
 ## Report one yourself
 

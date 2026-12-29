@@ -1138,7 +1138,7 @@ fn not_checked_note(agent: &AgentName, why: &str) -> String {
     format!("Not checked by Landfall after {} landed: {why}.\n", agent.0)
 }
 
-/// Starts the agent program with `args` in `folder` and `prompt` on its standard input, and hands back its answer and the seconds it ran, or why it failed. Each JSON line it prints before its answer is handed to `heard` as it comes.
+/// Starts the agent program with `args` in `folder` and `prompt` on its standard input, and hands back its answer and the seconds it ran, or why it failed. Each JSON line it prints before its answer is handed to `heard` as it comes. It is stopped once it runs past `limit`, or once `unwanted` says nobody needs its answer.
 #[allow(clippy::too_many_arguments)]
 fn run_agent(
     program: &str,
@@ -1148,6 +1148,7 @@ fn run_agent(
     env: Option<&setup::Env>,
     store: &Path,
     limit: Duration,
+    unwanted: &dyn Fn() -> bool,
     mut heard: impl FnMut(&Value) + Send + 'static,
 ) -> Result<(Value, u64), Attempt> {
     let started = Instant::now();
@@ -1192,7 +1193,7 @@ fn run_agent(
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < limit => std::thread::sleep(POLL),
+            Ok(None) if started.elapsed() < limit && !unwanted() => std::thread::sleep(POLL),
             Ok(None) => {
                 stop(&mut child);
                 let _ = std::fs::remove_file(&marker);

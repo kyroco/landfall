@@ -403,7 +403,12 @@ impl Fixer for StandInFixer {
         vec![]
     }
 
-    fn fix(&self, _reds: &[KeptRed], _onto: &CommitId) -> Result<Option<CommitId>, Fault> {
+    fn fix(
+        &self,
+        _reds: &[KeptRed],
+        _onto: &CommitId,
+        _taken: &dyn Fn() -> Vec<(u64, AgentName)>,
+    ) -> Result<Option<CommitId>, Fault> {
         Ok(None)
     }
 }
@@ -420,10 +425,15 @@ impl NewsDesk for StandInNews {
         if let Some(open) = reds.iter_mut().find(|kept| {
             kept.red.check == red.check && kept.fixed.is_none() && kept.closed.is_none()
         }) {
-            // A later failure of the same check adds its landings and what it printed to the open red.
+            // A later failure of the same check adds its landings, whose they were and what it printed to the open red.
             for landing in red.landings {
                 if !open.red.landings.contains(&landing) {
                     open.red.landings.push(landing);
+                }
+            }
+            for agent in red.broke {
+                if !open.red.broke.contains(&agent) {
+                    open.red.broke.push(agent);
                 }
             }
             if !red.printed.is_empty() {
@@ -452,12 +462,18 @@ impl NewsDesk for StandInNews {
         Ok(())
     }
 
-    fn claim_red(&self, number: u64, agent: &AgentName) -> Result<Option<KeptRed>, Fault> {
+    fn claim_red(
+        &self,
+        number: u64,
+        agent: &AgentName,
+        over: Option<&AgentName>,
+    ) -> Result<Option<KeptRed>, Fault> {
         let mut reds = lock(&self.reds);
         let Some(kept) = reds.iter_mut().find(|kept| kept.number == number) else {
             return Ok(None);
         };
-        if kept.claimed.is_none() && kept.fixed.is_none() && kept.closed.is_none() {
+        let free = kept.claimed.is_none() || kept.claimed.as_ref() == over;
+        if free && kept.fixed.is_none() && kept.closed.is_none() {
             kept.claimed = Some(agent.clone());
         }
         Ok(Some(kept.clone()))

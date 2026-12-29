@@ -4,6 +4,8 @@
 
 Accepted, December 25, 2026 (LAND-100). Builds on ADR-0055, and revises ADR-0033: Landfall now starts an agent that fixes reds.
 
+Revised December 29, 2026 by ADR-0075 (LAND-161): the agent whose landing broke a red can take it over from the fixing agent.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core claims the reds, hands them to a point and lands the commit that comes back. It knows of no agent, model or prompt.

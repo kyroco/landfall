@@ -3311,6 +3311,136 @@ fn what_nobody_took_on_is_fixed_by_one_supervising_agent_sha1() {
     what_nobody_took_on_is_fixed_by_one_supervising_agent("sha1");
 }
 
+fn land_161_s5_the_agent_whose_landing_broke_a_test_takes_it_over(format: &str) {
+    let mut remote = Remote::new(format);
+    let place = remote.place.clone();
+    let starts = place.join("fixes-started");
+    remote.with_tests(&[
+        (
+            "landfall.toml",
+            "[after_landing]\nlist = \"ls t-*.sh\"\nrun = 'for test in \"$@\"; do sh \"$test\" || exit 1; done'\nhelpers = 1\n",
+        ),
+        ("one.txt", "good\n"),
+        ("two.txt", "good\n"),
+        ("t-one.sh", "grep -q good one.txt\n"),
+        ("t-two.sh", "grep -q good two.txt\n"),
+    ]);
+    // The stand-in agent notes its process, commits a fix that works on its second start only, and then waits while the gate of that start is there.
+    let script = place.join("fix.sh");
+    fs::write(
+        &script,
+        format!(
+            "echo $$ >> '{starts}'\nat=$(wc -l < '{starts}' | tr -d ' ')\n\
+             if [ \"$at\" = 2 ]; then echo good > one.txt; git add -A && git commit -q -m 'Mend it' >&2; touch '{place}/committed'; fi\n\
+             while [ -e \"{place}/gate-$at\" ]; do sleep 0.1; done\n\
+             echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"fixed\":[],\"left\":[]}}}}'\n",
+            starts = starts.display(),
+            place = place.display()
+        ),
+    )
+    .unwrap();
+    remote.merge_agent(&format!("exec sh '{}'", script.display()));
+    let gate = |start: u32| place.join(format!("gate-{start}"));
+    fs::write(gate(1), "").unwrap();
+    fs::write(gate(2), "").unwrap();
+    fs::write(
+        place.join("setup-answers"),
+        "{\"setup\":\"true\",\"read\":[]}\n",
+    )
+    .unwrap();
+    remote.start();
+    let server_log = place.join("server.log");
+    let github = remote.github.clone();
+    let pids = || -> Vec<String> {
+        let started = fs::read_to_string(&starts).unwrap_or_default();
+        started.lines().map(str::to_string).collect()
+    };
+    let land = |remote: &Remote, name: &str, file: &str, text: &str| {
+        let folder = remote.agent(name);
+        change(&folder, file, text);
+        let commit = landed(remote.answer(name, &hand_in(&folder, name, vec![])));
+        polled(&server_log, "the landing got its note", || {
+            note_on(&github, &commit)
+        });
+    };
+    let open = |remote: &Remote, number: u64| {
+        reds_on(remote).iter().any(|red| {
+            red["red"] == number && red["fixed"].is_null() && red["claimed_by"].is_null()
+        })
+    };
+    let ran = |count: usize| {
+        polled(&server_log, "the agent started", || {
+            (pids().len() == count).then_some(())
+        });
+    };
+
+    land(&remote, "claude/first", "first.txt", "first\n");
+    // Ada's break is taken on, bob's comes meanwhile, and the next start is on both.
+    land(&remote, "claude/ada", "one.txt", "bad\n");
+    ran(1);
+    land(&remote, "claude/bob", "two.txt", "bad\n");
+    let broken = remote.at("refs/heads/main").unwrap();
+    fs::remove_file(gate(1)).unwrap();
+    polled(&server_log, "the second start committed", || {
+        place.join("committed").exists().then_some(())
+    });
+    // S2: bob's landing did not break red 1.
+    let claim = "{\"red\": 1}";
+    let told = remote.said("claude/bob", "landfall: claim", claim);
+    assert!(matches!(told, Told::Taken { .. }), "{told:?}");
+    // S1: ada's did, so ada holds it and the agent is stopped.
+    let told = remote.said("claude/ada", "landfall: claim", claim);
+    assert!(matches!(told, Told::Claimed { red: 1, .. }), "{told:?}");
+    // S5: the fixer starts again on red 2 alone, twice, since the start that was stopped is no try.
+    ran(4);
+    polled(&server_log, "red 2 was left", || {
+        open(&remote, 2).then_some(())
+    });
+    let stopped = Command::new("kill")
+        .args(["-0", &pids()[1]])
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(!stopped.success(), "the agent that was stopped still runs");
+    assert_eq!(remote.at("refs/heads/main").unwrap(), broken);
+    // S11: once ada lets go, the fixer has the one try at red 1 it had left.
+    let told = remote.said(
+        "claude/ada",
+        "landfall: release",
+        "{\"holder\": \"claude/ada\"}",
+    );
+    assert!(
+        matches!(&told, Told::Released { reds, .. } if *reds == [1]),
+        "{told:?}"
+    );
+    land(&remote, "claude/second", "second.txt", "second\n");
+    ran(5);
+    polled(&server_log, "red 1 was left", || {
+        open(&remote, 1).then_some(())
+    });
+    land(&remote, "claude/third", "third.txt", "third\n");
+    remote.stop();
+    let log = fs::read_to_string(&server_log).unwrap();
+    let on: Vec<&str> = log
+        .lines()
+        .filter_map(|line| line.split_once("A supervising agent started on "))
+        .filter_map(|(_, rest)| rest.strip_suffix(", which nobody had taken on."))
+        .collect();
+    assert_eq!(on, ["red 1", "reds 1, 2", "red 2", "red 2", "red 1"]);
+    assert!(
+        log.contains("The supervising agent on reds 1, 2 was stopped, and nothing it made lands: claude/ada took over red 1"),
+        "{log}"
+    );
+}
+
+#[unlabeled(
+    "Flow::claim_red, AgentMerge::fix and AgentMerge::let_off decide this in the server, and the test kills it, so Pluck cannot count it"
+)]
+#[test]
+fn land_161_s5_the_agent_whose_landing_broke_a_test_takes_it_over_sha1() {
+    land_161_s5_the_agent_whose_landing_broke_a_test_takes_it_over("sha1");
+}
+
 fn an_old_setup_is_taken_away(format: &str) {
     let mut remote = Remote::new(format);
     // LAND-35 S2: a Mac that ran the setup of 0.1.2 to 0.1.4 has its server and tunnel launch agents, one of them turned off by stop.

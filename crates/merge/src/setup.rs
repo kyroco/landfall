@@ -135,6 +135,7 @@ impl AgentMerge {
                 None,
                 &self.store,
                 self.limit,
+                &|| false,
                 |_| {},
             )
         });

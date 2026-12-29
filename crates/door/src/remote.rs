@@ -20,8 +20,8 @@ use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
 use landfall_core::{
-    AgentFiles, AgentName, Answer, CheckName, CheckRun, CommitId, Fault, Flow, Folder, FrontDoor,
-    GitWork, KeptRed, Red, Request, ResultStore,
+    AgentFiles, AgentName, Answer, CheckName, CheckRun, CommitId, FIXER, Fault, Flow, Folder,
+    FrontDoor, GitWork, KeptRed, Red, Request, ResultStore,
 };
 use serde::{Deserialize, Serialize};
 
@@ -1556,7 +1556,15 @@ impl RemoteDoor {
     /// door's reds ref holds, so a listener sees each new red once.
     fn announce(&self, flow: &Flow) -> Result<(), Fault> {
         let remote = &self.remote;
-        let reds: Vec<RedTold> = flow.reds()?.into_iter().map(RedTold::from).collect();
+        let at_work = flow.fixer_at_work();
+        let reds: Vec<RedTold> = flow
+            .reds()?
+            .into_iter()
+            .map(|kept| RedTold {
+                fixer_on: at_work && kept.claimed.as_ref().is_some_and(|by| by.0 == FIXER),
+                ..RedTold::from(kept)
+            })
+            .collect();
         let held = remote
             .run(&["cat-file", "blob", &format!("{REDS}:{REDS_FILE}")], None)
             .ok();
@@ -1752,6 +1760,8 @@ impl RemoteDoor {
             check: CheckName(red.check),
             printed: red.printed,
             landings: red.landings.into_iter().map(CommitId).collect(),
+            // A report says where a check fails, and not whose landing broke it.
+            broke: vec![],
         })?;
         say(&format!(
             "{branch} reported check {check} red on the shared branch, as red {}.",

@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use landfall_core::{
     AgentName, CheckName, CommitId, Event, JobKind, KeptRed, Red, Reds, Shown, Untested,
+    landed_agents,
 };
 use serde_json::{Value, json};
 
@@ -1008,13 +1009,18 @@ impl AgentMerge {
         for (name, outcome) in outcomes {
             match outcome {
                 Outcome::Failed(printed) => {
-                    let landings = match origins.get(name) {
-                        Some(Origin::Broke(landings)) => landings.clone(),
+                    let (landings, broke) = match origins.get(name) {
+                        Some(Origin::Broke(landings)) => {
+                            (landings.clone(), self.whose(&landings[1..]))
+                        }
                         // An open red takes each later failure of its test (ADR-0048).
-                        _ if standing(name) => vec![newest.onto.clone(), newest.landed.clone()],
+                        _ if standing(name) => (
+                            vec![newest.onto.clone(), newest.landed.clone()],
+                            broke_before(kept, name),
+                        ),
                         _ => continue,
                     };
-                    self.open_red(name, printed, landings, reds);
+                    self.open_red(name, printed, landings, broke, reds);
                     reported.insert(name.clone());
                 }
                 Outcome::Passed => {
@@ -1036,12 +1042,41 @@ impl AgentMerge {
         reported
     }
 
-    fn open_red(&self, name: &str, printed: &str, landings: Vec<CommitId>, reds: &dyn Reds) {
+    /// The agents whose work `landings` brought in, as Landfall's own messages on them say, so a commit a person pushed names nobody.
+    fn whose(&self, landings: &[CommitId]) -> Vec<AgentName> {
+        let mut agents: Vec<AgentName> = vec![];
+        for landing in landings {
+            let said = git_text(
+                store_git(&self.store),
+                &["log", "-1", "--format=%an%n%B", &landing.0],
+            )
+            .unwrap_or_default();
+            let Some(("Landfall", message)) = said.split_once('\n') else {
+                continue;
+            };
+            for agent in landed_agents(message) {
+                if !agents.contains(&agent) {
+                    agents.push(agent);
+                }
+            }
+        }
+        agents
+    }
+
+    fn open_red(
+        &self,
+        name: &str,
+        printed: &str,
+        landings: Vec<CommitId>,
+        broke: Vec<AgentName>,
+        reds: &dyn Reds,
+    ) {
         let last = landings.last().map_or("", |at| at.0.as_str()).to_string();
         let red = Red {
             check: CheckName(name.to_string()),
             printed: printed.to_string(),
             landings,
+            broke,
         };
         match reds.report(red) {
             Ok(kept) => (self.say)(&format!(
@@ -1266,11 +1301,14 @@ impl AgentMerge {
                 return Err(Attempt::Failed(reason.to_string()));
             }
         }
-        let landed = match origins.get(SETUP) {
-            Some(Origin::Broke(blamed)) => blamed.clone(),
-            _ => vec![newest.onto.clone(), newest.landed.clone()],
+        let (landed, agents) = match origins.get(SETUP) {
+            Some(Origin::Broke(blamed)) => (blamed.clone(), self.whose(&blamed[1..])),
+            _ => (
+                vec![newest.onto.clone(), newest.landed.clone()],
+                broke_before(&reds.kept().unwrap_or_default(), SETUP),
+            ),
         };
-        self.open_red(SETUP, reason, landed.clone(), reds);
+        self.open_red(SETUP, reason, landed.clone(), agents, reds);
         let broke = !memory.failing.contains(SETUP);
         memory.failing.insert(name.clone());
         memory.printed.insert(name.clone(), reason.to_string());
@@ -1307,6 +1345,14 @@ impl AgentMerge {
             ));
         }
     }
+}
+
+/// Whose landings broke the newest red of `name` in `kept`, for one opened when the fix of that red did not work, which nobody else broke.
+fn broke_before(kept: &[KeptRed], name: &str) -> Vec<AgentName> {
+    kept.iter()
+        .rfind(|kept| kept.red.check.0 == name)
+        .map(|kept| kept.red.broke.clone())
+        .unwrap_or_default()
 }
 
 /// The jobs of a run: each check whole, each test with a standing red, each that failed last time and each that could not run here before alone, so none of them makes a group be split again, and the rest in groups.

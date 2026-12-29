@@ -6,11 +6,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use landfall_core::stand_in::StandIns;
-use landfall_core::{AgentName, Answer, CommitId, Flow, Parts, Request};
+use landfall_core::{AgentName, Answer, CheckName, CommitId, Flow, NewsDesk, Parts, Red, Request};
 use landfall_news::SqliteNews;
 use pluck_rust::checks;
 
-#[checks(SqliteNews::open)]
+#[checks(
+    SqliteNews::open,
+    SqliteNews::keep_red,
+    SqliteNews::take_reds,
+    SqliteNews::claim_red
+)]
 #[test]
 fn a_news_file_with_clash_news_still_opens() {
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("clash_news.sqlite");
@@ -66,4 +71,34 @@ fn a_news_file_with_clash_news_still_opens() {
     );
     assert_eq!(reds[0].red.landings, [CommitId("c1".to_string())]);
     assert_eq!(reds[0].claimed, Some(AgentName("bob".to_string())));
+    assert!(reds[0].red.broke.is_empty());
+
+    // Whose landings broke a red is kept from now on, each once, and is there after another start (LAND-161).
+    let eve = AgentName("eve".to_string());
+    for broke in [vec![ada.clone()], vec![ada.clone(), eve.clone()]] {
+        flow.report_red(Red {
+            check: CheckName("lint".to_string()),
+            printed: "it failed".to_string(),
+            landings: vec![],
+            broke,
+        })
+        .unwrap();
+    }
+    let kept = flow.reds().unwrap();
+    drop(flow);
+    drop(stand_ins);
+    let news = SqliteNews::open(&path).unwrap();
+    assert_eq!(news.reds().unwrap(), kept);
+    assert_eq!(kept[1].red.broke, [ada.clone(), eve.clone()]);
+    news.take_reds(&kept).unwrap();
+    assert_eq!(news.reds().unwrap(), kept);
+    // A claim goes over the one holder it names, and over no other.
+    let holder = |agent: &AgentName, over: Option<&AgentName>| {
+        let kept = news.claim_red(18, agent, over).unwrap().unwrap();
+        kept.claimed.unwrap()
+    };
+    assert_eq!(holder(&ada, None), ada);
+    assert_eq!(holder(&eve, None), ada);
+    assert_eq!(holder(&eve, Some(&eve)), ada);
+    assert_eq!(holder(&eve, Some(&ada)), eve);
 }

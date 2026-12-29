@@ -715,6 +715,8 @@ fn serve(args: &[String]) -> Result<(), String> {
     } else {
         let merger: Arc<dyn landfall_core::MergeStep> =
             Arc::new(landfall_core::stand_in::StandInMergeStep);
+        // What a stopped server left running is ended here too, since no agent part starts to end it.
+        landfall_merge::end_left_running(&data.join("merge.git"));
         // With no agent to start, each landing's note still says it was not checked, so no reader waits for a check.
         let checker: Arc<dyn landfall_core::LandingCheck> = Arc::new(landfall_merge::NoAgent::new(
             git.clone(),

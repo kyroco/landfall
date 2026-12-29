@@ -2748,6 +2748,8 @@ fn what_nobody_took_on_is_fixed_by_one_supervising_agent(format: &str) {
     // LAND-148 S3: it may also start helpers, write the file they share, and commit with a message given on the line, and it saw the break fail and pass with the command it was given.
     assert!(args.contains("Agent,Bash"), "{args}");
     assert!(args.contains("Bash(git commit -m *)"), "{args}");
+    // Its prompt tells it to commit in the one form that rule allows.
+    assert!(prompt.contains("`git commit -m '<message>'"), "{prompt}");
     assert!(!args.contains("Bash(git commit *)"), "{args}");
     assert!(args.contains(".taken) Write(//"), "{args}");
     assert!(failed.exists() && passed.exists());

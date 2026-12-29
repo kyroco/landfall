@@ -22,7 +22,7 @@ These work once you've done the five steps below.
 |---|---|
 | **Linux on x86_64**, with glibc 2.35 or newer | Ubuntu 22.04, Debian 12, or anything newer |
 | **git** | The server does its work with git |
-| **[Claude Code](https://code.claude.com)**, signed in | It combines changes that clash, and tests each landing. Without it, work still lands, but untested, and clashes go back to your agents |
+| **[Claude Code](https://code.claude.com)**, signed in | It combines changes that clash, and works out how to build your repository, so that the server can test each landing. Without it, work still lands, but untested, and clashes go back to your agents |
 | **`bubblewrap` and `socat`** | They make the sandbox Landfall's agents run your tests in |
 
 On Ubuntu and Debian, this installs the last two, and git:

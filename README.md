@@ -71,8 +71,9 @@ agent that works on that repository, wherever the agent runs.
    ```
 
 2. **Sign in to Claude.** Install [Claude Code](https://code.claude.com), run
-   `claude`, and sign in. Landfall uses it to combine work that clashes and to
-   test each landing. Without it, work still lands, but untested.
+   `claude`, and sign in. Landfall uses it to combine work that clashes, and to
+   work out how your repository is built so that it can test each landing.
+   Without it, work still lands, but untested.
 
 3. **Choose where work lands.** Make a branch named `landing` and move its work
    to `main` when you choose, or land straight on `main` with `--branch main`.

@@ -21,7 +21,7 @@ Run each of these in your clone:
 |---|---|
 | **A Mac with Apple silicon** | An M1 or anything newer |
 | **git** | The server does its work with git |
-| **[Claude Code](https://code.claude.com)**, signed in | It combines changes that clash, and tests each landing. Without it, work still lands, but untested, and clashes go back to your agents |
+| **[Claude Code](https://code.claude.com)**, signed in | It combines changes that clash, and works out how to build your repository, so that the server can test each landing. Without it, work still lands, but untested, and clashes go back to your agents |
 
 There is nothing to install for the sandbox. A Mac has it built in.
 

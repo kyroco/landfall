@@ -92,7 +92,7 @@ impl AgentMerge {
         line: &str,
         clean: &mut bool,
     ) -> Result<Option<CommitId>, Attempt> {
-        let env = match setup::run_setup(folder, line, self.limit, self.say) {
+        let env = match setup::run_setup(folder, line, &self.store, self.limit, self.say) {
             // When the break is that no folder can be made ready, the agent starts in one that is not.
             Err(Attempt::Failed(_))
                 if reds.iter().any(|kept| kept.red.check.0 == runners::SETUP) =>

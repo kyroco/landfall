@@ -4,11 +4,11 @@
 //! works in it, which then inherits the environment the line left.
 
 use std::ffi::OsString;
-use std::io::Read;
+use std::fs::File;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::Ordering;
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use landfall_core::CommitId;
@@ -16,7 +16,7 @@ use serde_json::{Map, Value};
 
 use super::{
     AgentMerge, Attempt, FOLDERS, POLL, git_raw, git_run, git_text, lock, ran_past, run_agent,
-    stop, store_git,
+    runners, store_git,
 };
 
 /// The environment a setup line left, handed to what starts after it.
@@ -218,6 +218,7 @@ impl AgentMerge {
 pub(crate) fn run_setup(
     folder: &Path,
     line: &str,
+    store: &Path,
     limit: Duration,
     say: fn(&str),
 ) -> Result<Option<Env>, Attempt> {
@@ -225,9 +226,20 @@ pub(crate) fn run_setup(
         return Ok(None);
     }
     let env_file = folder.with_extension("env");
+    let printed_file = folder.with_extension("said");
+    // What it prints goes to a file, since a program it leaves running, such as a build server, would hold a pipe open for good.
+    let gone = |reason: String| {
+        let _ = std::fs::remove_file(&printed_file);
+        Err(Attempt::Failed(reason))
+    };
+    let Ok(out) = File::create(&printed_file) else {
+        return gone(format!("its setup `{line}` could not start"));
+    };
     // The environment is written only when the line's last command succeeded, so a failed line leaves none.
+    // A setup leads a group of its own, which Ctrl-C at the server's terminal and the end of a background server do not reach, so a watcher in the group ends it once the server is gone, started from a subshell so a `wait` in the line does not wait for it.
+    let server = std::process::id();
     let script = format!(
-        "landfall_env=$1\nexec 2>&1\n{line}\nlandfall_status=$?\n[ \"$landfall_status\" = 0 ] || exit \"$landfall_status\"\nenv -0 > \"$landfall_env\"\n"
+        "landfall_env=$1\n((while kill -0 {server} 2>/dev/null; do sleep 1; done; kill -TERM 0) >/dev/null 2>&1 &)\nexec 2>&1\n{line}\nlandfall_status=$?\n[ \"$landfall_status\" = 0 ] || exit \"$landfall_status\"\nenv -0 > \"$landfall_env\"\n"
     );
     let started = Instant::now();
     let mut command = Command::new("sh");
@@ -238,38 +250,35 @@ pub(crate) fn run_setup(
         .arg(&env_file)
         .current_dir(folder)
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let mut child = command
-        .spawn()
-        .map_err(|_| Attempt::Failed(format!("its setup `{line}` could not start")))?;
-    // What the line prints is read on its own thread, so a full pipe never holds it still.
-    let reader: Option<JoinHandle<Vec<u8>>> = child.stdout.take().map(|mut out| {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = out.read_to_end(&mut bytes);
-            bytes
-        })
-    });
+        .stdout(out)
+        .stderr(Stdio::null())
+        // A group of its own, so a setup past its limit is stopped with everything it started.
+        .process_group(0);
+    let Ok(mut child) = command.spawn() else {
+        return gone(format!("its setup `{line}` could not start"));
+    };
+    // Said on disk while it runs, so `landfall-server stop`, or a server that starts after this one was stopped, can end it with what it started.
+    let marker = runners::mark_running(store, folder, child.id());
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if started.elapsed() < limit => std::thread::sleep(POLL),
             _ => {
-                stop(&mut child);
+                runners::stop_group(&mut child);
+                let _ = std::fs::remove_file(&marker);
                 let _ = std::fs::remove_file(&env_file);
                 let Attempt::Failed(reason) = ran_past(limit) else {
                     unreachable!("ran_past always says why")
                 };
-                return Err(Attempt::Failed(format!(
-                    "its setup `{line}` did not finish: {reason}"
-                )));
+                return gone(format!("its setup `{line}` did not finish: {reason}"));
             }
         }
     };
-    let printed = reader
-        .and_then(|reader| reader.join().ok())
-        .unwrap_or_default();
+    // A setup may leave nothing running (the setup agent is told so, and the server starts no service), so what it left is ended now rather than piling up with each copy.
+    runners::stop_group(&mut child);
+    let _ = std::fs::remove_file(&marker);
+    let printed = runners::end_of(&printed_file).unwrap_or_default();
+    let _ = std::fs::remove_file(&printed_file);
     let env = std::fs::read(&env_file);
     let _ = std::fs::remove_file(&env_file);
     match (status.success(), env) {

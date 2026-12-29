@@ -342,11 +342,12 @@ impl AgentMerge {
     fn merge_in(&self, folder: &Path, lead: &mut Lead, line: &str) -> Result<CommitId, Attempt> {
         // The setup builds the shared branch before the work is merged in, since nothing builds with conflict markers in it.
         // An agent can combine text in a folder that does not build, and the work may be what mends the setup.
-        let (env, not_ready) = match setup::run_setup(folder, line, self.limit, self.say) {
-            Ok(env) => (env, None),
-            Err(Attempt::Failed(reason)) => (None, Some(reason)),
-            Err(stop) => return Err(stop),
-        };
+        let (env, not_ready) =
+            match setup::run_setup(folder, line, &self.store, self.limit, self.say) {
+                Ok(env) => (env, None),
+                Err(Attempt::Failed(reason)) => (None, Some(reason)),
+                Err(stop) => return Err(stop),
+            };
         // Git merges nothing at all over a file the setup wrote or changed, so what the work brings is cleared away, and what the shared branch has is put back.
         let brought = self.brought(&lead.onto, &lead.works[..1])?;
         if !brought.is_empty() {
@@ -924,6 +925,18 @@ impl LandingCheck for NoAgent {
             ));
         }
         Ok(())
+    }
+
+    /// A check a stopped server cut off cannot run here either, so each is handed back to be noted as not checked.
+    fn unfinished(&self) -> Vec<(AgentName, CommitId, CommitId, CommitId)> {
+        let noted = self.git.noted().unwrap_or_default();
+        noted
+            .into_iter()
+            .filter_map(|(landed, note)| {
+                let (agent, onto, work, _) = unfinished_of(&note)?;
+                Some((agent, onto, work, landed))
+            })
+            .collect()
     }
 }
 

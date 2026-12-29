@@ -1724,9 +1724,17 @@ fn a_repository_is_set_up_once_and_every_run_starts_set_up(format: &str) {
             seen.display()
         )
     };
+    // LAND-138 S1: the setup leaves a program running that still holds what it printed, as a build server does.
+    let held = remote.place.join("held");
     remote.with_tests(&[
         ("landfall.toml", &ready("")),
-        ("ready.sh", "touch ready.txt\n"),
+        (
+            "ready.sh",
+            &format!(
+                "touch ready.txt\nsleep 120 &\necho $! >> '{}'\n",
+                held.display()
+            ),
+        ),
     ]);
     remote.merge_agent("exit 1");
     // The stand-in setup agent reads landfall.toml and answers a working setup.
@@ -1758,6 +1766,16 @@ fn a_repository_is_set_up_once_and_every_run_starts_set_up(format: &str) {
     remote.start();
     checked(&remote, "claude/one", "one.txt", "one\n");
     checked(&remote, "claude/two", "two.txt", "two\n");
+    // LAND-138 S1: and what it left running is ended, since a setup may start nothing that stays.
+    for pid in fs::read_to_string(&held).unwrap().lines() {
+        let alive = Command::new("kill")
+            .args(["-0", pid])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success();
+        assert!(!alive, "what the setup left running is still running");
+    }
     assert_eq!(learned(), 1, "{}", log());
     assert_eq!(
         fs::read_to_string(&seen).unwrap(),
@@ -1878,9 +1896,14 @@ fn a_repository_is_set_up_once_and_every_run_starts_set_up(format: &str) {
         serde_json::json!([landing, broke]),
         "{red}"
     );
+    for pid in fs::read_to_string(&held).unwrap().lines() {
+        let _ = Command::new("kill").arg(pid).status();
+    }
 }
 
-#[unlabeled("The merge part's learn_setup and run_setup decide this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "The merge part's learn_setup and run_setup decide this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn a_repository_is_set_up_once_and_every_run_starts_set_up_sha1() {
     a_repository_is_set_up_once_and_every_run_starts_set_up("sha1");
@@ -2224,9 +2247,79 @@ fn a_check_the_server_stopped_before_it_finished_is_run_again(format: &str) {
     );
     // The merge agents of five's hand-in are let go, so none outlives the test.
     fs::remove_file(&merging).unwrap();
+
+    // LAND-138: a setup the server was stopped during is ended with what it started, though no server starts again, as after Ctrl-C.
+    let setting_up = place.join("setting-up");
+    let set_up = place.join("set-up");
+    fs::write(&setting_up, "").unwrap();
+    let six = remote.agent("claude/six");
+    change(
+        &six,
+        "ready.sh",
+        &format!(
+            "sleep 120 &\necho $! >> '{}'\nwhile [ -e '{}' ]; do sleep 0.1; done\n",
+            set_up.display(),
+            setting_up.display()
+        ),
+    );
+    landed(remote.answer("claude/six", &hand_in(&six, "claude/six", vec![])));
+    remote.stop();
+    let _ = fs::remove_file(
+        remote
+            .server
+            .join(".git/landfall/merge.git/landfall-setup.json"),
+    );
+    fs::write(
+        place.join("setup-answers"),
+        "{\"setup\":\"sh ready.sh\",\"read\":[\"landfall.toml\"]}\n",
+    )
+    .unwrap();
+    remote.start();
+    land(&remote, "claude/seven");
+    let held = polled(&server_log, "the setup started", || {
+        let said = fs::read_to_string(&set_up).ok()?;
+        said.lines().next().map(str::to_string)
+    });
+    remote.stop();
+    polled(&server_log, "what the setup started was ended", || {
+        (!alive(&held)).then_some(())
+    });
+    remote.start();
+    // The setups the later server runs are let go, and what they started ended, so none outlives the test.
+    fs::remove_file(&setting_up).unwrap();
+
+    // LAND-140: a check cut off by a stop, with no working claude when the server starts again, is noted as not checked, and why.
+    fs::write(&hold, "").unwrap();
+    let before = fs::read_to_string(&ran).unwrap().lines().count();
+    let eight_landed = land(&remote, "claude/eight");
+    started(before + 1);
+    unfinished(&eight_landed);
+    remote.stop();
+    tool(&place.join("bin/claude"), "#!/bin/sh\nexit 1\n");
+    remote.start();
+    let note = polled(&server_log, "eight's note said it was not checked", || {
+        note_on(&github, &eight_landed)
+    });
+    assert!(
+        note.starts_with(NOT_CHECKED) && note.contains("claude"),
+        "{note}"
+    );
+    // And the command the stopped server left running is ended, though no agent can start.
+    let left = fs::read_to_string(&ran).unwrap();
+    let left = left.lines().last().unwrap();
+    polled(&server_log, "the command left running was ended", || {
+        (!alive(left)).then_some(())
+    });
+    fs::remove_file(&hold).unwrap();
+    remote.stop();
+    for pid in fs::read_to_string(&set_up).unwrap().lines() {
+        let _ = Command::new("kill").arg(pid).status();
+    }
 }
 
-#[unlabeled("Flow::check_unfinished, with landfall_merge::end_left_running, decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "Flow::check_unfinished, with landfall_merge::end_left_running, run_setup's record of a running setup and NoAgent::unfinished, decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn a_check_the_server_stopped_before_it_finished_is_run_again_sha1() {
     a_check_the_server_stopped_before_it_finished_is_run_again("sha1");
@@ -2308,15 +2401,47 @@ fn a_command_past_its_limit_is_asked_to_stop_and_cleans_up_first(format: &str) {
     let at = fs::read_to_string(&cleaned).unwrap_or_default();
     assert!(at.contains("landfall-check-"), "{at}");
     assert!(!Path::new(at.trim()).exists(), "{at}");
+
+    // LAND-138 S2: a setup past its limit is stopped with what it started.
+    let started = remote.place.join("started");
+    let hold = format!("sleep 120 &\necho $! > '{}'\nwait\n", started.display());
+    land(&remote, "claude/third", &[("ready.sh", &hold)]);
+    remote.stop();
+    let _ = fs::remove_file(
+        remote
+            .server
+            .join(".git/landfall/merge.git/landfall-setup.json"),
+    );
+    fs::write(
+        remote.place.join("setup-answers"),
+        "{\"setup\":\"sh ready.sh\",\"read\":[\"landfall.toml\"]}\n",
+    )
+    .unwrap();
+    remote.launch(&[], &["--agent-limit", "2s"]);
+    let (_, note) = land(&remote, "claude/fourth", &[("fourth.txt", "fourth\n")]);
+    assert!(note.contains("did not finish"), "{note}");
+    let pid = fs::read_to_string(&started).unwrap();
+    let alive = Command::new("kill")
+        .args(["-0", pid.trim()])
+        .stderr(Stdio::null())
+        .status()
+        .unwrap()
+        .success();
+    let _ = Command::new("kill").arg(pid.trim()).status();
+    assert!(!alive, "what the setup started is still running");
 }
 
-#[unlabeled("The runners' run, under AgentMerge::with_limit, decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "The runners' run and the merge part's run_setup, under AgentMerge::with_limit, decide this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn a_command_past_its_limit_is_asked_to_stop_and_cleans_up_first_sha1() {
     a_command_past_its_limit_is_asked_to_stop_and_cleans_up_first("sha1");
 }
 
-#[unlabeled("AgentMerge::check, through the runners' clear, decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled(
+    "AgentMerge::check, through the runners' clear, decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
 #[test]
 fn landings_are_cleared_by_runners_sha1() {
     landings_are_cleared_by_runners("sha1");

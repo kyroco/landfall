@@ -1681,7 +1681,10 @@ fn landings_are_cleared_by_runners(format: &str) {
         ),
         ("t-old.sh", "echo old was red before; exit 1\n"),
         ("t-flaky.sh", &flaky),
-        ("t-db.sh", "exit 77\n"),
+        (
+            "t-db.sh",
+            "echo no route to the shop database\necho 'landfall: cannot run here: needs a database'\nexit 77\n",
+        ),
         ("t-one.sh", "exit 0\n"),
         ("t-two.sh", "exit 0\n"),
     ]);
@@ -1760,6 +1763,14 @@ fn landings_are_cleared_by_runners(format: &str) {
     remote.shows(&["main has 1 failing test"]);
     remote.shows(&["t-old.sh", "no open red"]);
     assert!(!remote.watched(&remote.server).contains("old was red"));
+    // LAND-160: nor does the screen, the log or the note hold what a skipped test printed, and the note does not hold its reason either.
+    assert!(!remote.watched(&remote.server).contains("no route"));
+    let log = fs::read_to_string(&server_log).unwrap();
+    assert!(!log.contains("no route"), "{log}");
+    assert!(
+        !note.contains("no route") && !note.contains("needs a database"),
+        "{note}"
+    );
     remote.stop();
     remote.merge_agent("exit 1");
     remote.start();

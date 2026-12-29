@@ -13,8 +13,8 @@ use serde_json::Value;
 use super::allowed::{self, Agent, Commands};
 use super::settings::AfterLanding;
 use super::{
-    AgentMerge, Attempt, TRIES, folder_git, git_run, git_text, lock, run_agent, runners, settings,
-    setup, steps, store_git, tokens_of,
+    AgentMerge, Attempt, TRIES, folder_git, git_run, git_text, lock, own_objects, run_agent,
+    runners, settings, setup, steps, store_git, tokens_of,
 };
 
 /// How much of what landed since a break the supervising agent is told, in characters, so many old breaks still fit in one prompt.
@@ -123,7 +123,7 @@ impl AgentMerge {
             prompt.push_str(&self.told(folder, kept, onto, &commands));
         }
         let mut args: Vec<String> = FIX_ARGS.iter().map(|arg| arg.to_string()).collect();
-        args.extend(allowed::args(Agent::Fix, Some(&commands)));
+        args.extend(allowed::args(Agent::Fix, Some(&commands), &self.store));
         shown.now("thinking");
         let mut seen = steps::Helpers::new(&self.board);
         let place = folder.to_path_buf();
@@ -172,9 +172,13 @@ impl AgentMerge {
             folder_git(&self.store, folder),
             &["rev-parse", "HEAD"],
         )?);
+        // The agent's commits are in its folder's own objects, which git reads beside the store's.
+        let own = own_objects(&self.store, folder).unwrap_or_default();
         // Only commits on top of the landing it was given are taken, so it can undo no history.
+        let mut ancestry = folder_git(&self.store, folder);
+        ancestry.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &own);
         let on_top = git_run(
-            folder_git(&self.store, folder),
+            ancestry,
             &["merge-base", "--is-ancestor", &onto.0, &made.0],
             None,
         )
@@ -182,8 +186,11 @@ impl AgentMerge {
         if !on_top || made == *onto {
             return Ok(None);
         }
+        let mut packing = store_git(&self.store);
+        packing.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &own);
+        // Taking the pack in works out each object's id from what it holds, so an object planted there under another's id is not taken.
         let pack = git_run(
-            store_git(&self.store),
+            packing,
             &["pack-objects", "--revs", "--stdout", "-q"],
             Some(format!("{}\n^{}\n", made.0, onto.0).as_bytes()),
         )?;

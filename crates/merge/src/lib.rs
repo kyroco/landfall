@@ -228,6 +228,8 @@ impl AgentMerge {
         say: fn(&str),
     ) -> Self {
         let unsandboxed = allowed::no_sandbox();
+        // Earlier versions of Landfall kept the setup line in the store, where an agent's sandboxed commands could change it, so it is learned again, since Landfall runs it outside the sandbox (ADR-0073).
+        let _ = std::fs::remove_file(store.join("landfall-setup.json"));
         AgentMerge {
             program,
             git,
@@ -292,9 +294,12 @@ impl AgentMerge {
         // The store must hold ids of the same length as the server's repository.
         let format = if onto.0.len() == 64 { "sha256" } else { "sha1" };
         let store = self.store.to_string_lossy().into_owned();
+        // Refs are kept as files, which the sandbox settings name, whatever the owner's git makes by default.
         git_run(
             Command::new("git"),
             &[
+                "-c",
+                "init.defaultRefFormat=files",
                 "init",
                 "-q",
                 "--bare",
@@ -721,8 +726,9 @@ impl AgentMerge {
         let started = Instant::now();
         let mut command = Command::new(&self.program);
         setup::with_env(&mut command, env);
+        with_own_objects(&mut command, &self.store, folder);
         let mut child = command
-            .args(stream_args(commands))
+            .args(stream_args(commands, &self.store))
             .current_dir(allowed::real(folder))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1136,6 +1142,7 @@ fn run_agent(
     let started = Instant::now();
     let mut command = Command::new(program);
     setup::with_env(&mut command, env);
+    with_own_objects(&mut command, store, folder);
     // It stays in the server's group, so Ctrl-C in the owner's terminal stops it too.
     let mut child = command
         .args(args)
@@ -1208,13 +1215,13 @@ fn run_agent(
 }
 
 /// The merge agent's arguments with its answer and its input as JSON lines, so it answers each message in turn, and the `commands` it may run.
-fn stream_args(commands: &allowed::Commands) -> Vec<String> {
+fn stream_args(commands: &allowed::Commands, store: &Path) -> Vec<String> {
     let mut args: Vec<String> = AGENT_ARGS.iter().map(|arg| arg.to_string()).collect();
     if let Some(at) = args.iter().position(|arg| arg == "--output-format") {
         args[at + 1] = "stream-json".to_string();
     }
     args.extend(["--input-format", "stream-json", "--verbose"].map(str::to_string));
-    args.extend(allowed::args(allowed::Agent::Merge, Some(commands)));
+    args.extend(allowed::args(allowed::Agent::Merge, Some(commands), store));
     args
 }
 
@@ -1363,9 +1370,11 @@ fn ref_commit(store: &Path, name: &str) -> Result<Option<CommitId>, Fault> {
 }
 
 /// Git on the store, the bare folder this part keeps for itself.
+///
+/// Git is told the store is its own common folder, so a `commondir` file that an agent's sandboxed command adds at the store's root cannot send it to a repository the command made, with settings that would run outside the sandbox (ADR-0073).
 fn store_git(store: &Path) -> Command {
     let mut git = Command::new("git");
-    git.arg("--git-dir").arg(store);
+    git.arg("--git-dir").arg(store).env("GIT_COMMON_DIR", store);
     git
 }
 
@@ -1376,6 +1385,27 @@ fn folder_git(store: &Path, folder: &Path) -> Command {
     let mut git = Command::new("git");
     git.arg("-C").arg(folder).env("GIT_COMMON_DIR", store);
     git
+}
+
+/// Where git in an agent's folder writes the objects the agent makes: the folder's own part of the store, which its sandboxed commands may write, since the store's own objects are kept from them (LAND-154).
+fn own_objects(store: &Path, folder: &Path) -> Option<PathBuf> {
+    let place = git_text(
+        folder_git(store, folder),
+        &["rev-parse", "--absolute-git-dir"],
+    )
+    .ok()?;
+    Some(PathBuf::from(place).join("objects"))
+}
+
+/// Has git that `command` starts in `folder` write new objects to the folder's own place, and read the store's as well.
+fn with_own_objects(command: &mut Command, store: &Path, folder: &Path) {
+    if let Some(objects) = own_objects(store, folder)
+        && std::fs::create_dir_all(&objects).is_ok()
+    {
+        command
+            .env("GIT_OBJECT_DIRECTORY", &objects)
+            .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", store.join("objects"));
+    }
 }
 
 /// The files in an agent's folder that git does not know: with `--directory` all of them, a folder of them as its own name, and with `--exclude-standard` those it does not ignore.

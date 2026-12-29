@@ -44,10 +44,18 @@ Claude Code's sandbox.
 | Keeps what they write inside their own folder, its git folder and the temporary folder | **Yes** |
 | Keeps them off the network | **Yes** |
 | Hides the usual places for keys and sign-ins | **Yes** |
+| Keeps them from changing the commits Landfall keeps for the agents | **Yes** |
 | Hides your other files | **No** |
+| Hides the server's environment variables | **No** |
 
-A test that an agent runs can still read your other files. What the agent writes
-in its folder reaches your repository.
+A test that an agent runs can still read your other files, and the environment
+variables the server started with. So don't start the server with a token in
+its environment that a test shouldn't have. What the agent writes in its folder
+reaches your repository.
+
+Claude Code also lets the agents run its own read-only commands, such as `cat`
+and `git blame`, on files in their own folder, even though those commands are
+not on Landfall's lists.
 
 Since the sandbox has no network, a test that needs one fails when an agent runs
 it. It still runs normally after the landing.

@@ -43,40 +43,41 @@ December 29, 2026: "Open an issue for all 3 and get them fixed".
 
 ## Decision
 
-1. The setup line is kept in `merge.setup.json` and where tests last passed
-   in `merge.passed.json`, in the server's folder beside the store, which the
+1. The setup line is kept in `merge.setup.json` and where tests last passed in
+   `merge.passed.json`, in the server's folder beside the store, which the
    sandbox cannot write. When the server starts, the old setup file in the
    store is taken away, so the setup agent is asked once more, since Landfall
    runs that line outside the sandbox. The old record of passed tests is moved
-   beside the store, so a break in the first run after the update is still
-   blamed on its landing.
+   beside the store the first time it is read, so a break in the first run
+   after the update is still blamed on its landing.
 2. Each agent's sandbox settings refuse writes to the store's `objects`,
-   `refs`, `info`, `HEAD`, `packed-refs` and `description`. On Linux the
-   sandbox refuses only a path that is there, so Landfall makes an empty
-   `packed-refs` and an empty `info` folder when the store has none. The store
-   is made with refs kept as files, whatever the owner's git makes by
+   `refs`, `reftable`, `info`, `HEAD`, `packed-refs` and `description`. On
+   Linux the sandbox refuses only a path that is there, so Landfall makes an
+   empty `packed-refs` and an empty `info` folder when the store has none. The
+   store is made with refs kept as files, whatever the owner's git makes by
    default, so the refs are where the settings name them.
 3. Each agent starts with `GIT_OBJECT_DIRECTORY` set to `objects` in its
    folder's own git folder, and `GIT_ALTERNATE_OBJECT_DIRECTORIES` set to the
    store's, so `git add` and `git commit` still work. The commands Landfall
-   writes for the tests clear both first, so a test's own repositories keep
-   their objects where git and other tools look for them. When the supervising
-   agent ends, Landfall reads its commits from there, packs them, and the git
-   part takes the pack in, which works out each object's id from what it
-   holds. An object planted there under another's id is not taken.
-4. Landfall's git on the store is given `GIT_COMMON_DIR` as the store
-   itself, as its git in a folder already is (ADR-0071 Decision 7). A
-   sandboxed command can add a new file at the store's root, and a
-   `commondir` file there would otherwise send git to a repository the
-   command made, whose settings and hooks would run outside the sandbox.
-   Claude Code's sandbox already refuses writes to the store's `config` and
-   `hooks`, which a run on Linux showed.
+   writes for the tests give the folder's objects to git only as objects to
+   read, so a test's own repositories keep their objects where git and other
+   tools look for them, and the tests still see the agent's commits. When the
+   supervising agent ends, Landfall reads its commits from there, packs them,
+   and the git part takes the pack in, which works out each object's id from
+   what it holds. An object planted there under another's id is not taken.
+4. Landfall's git on the store is given `GIT_COMMON_DIR` as the store itself,
+   as its git in a folder already is (ADR-0071 Decision 7). A sandboxed
+   command can add a new file at the store's root, and a `commondir` file
+   there would otherwise send git to a repository the command made, whose
+   settings and hooks would run outside the sandbox. Claude Code's sandbox
+   already refuses writes to the store's `config` and `hooks`, which a run on
+   Linux showed.
 5. Four more places are hidden: `~/.claude/.credentials.json` (Claude Code's
    own sign-in on Linux), `~/.cargo/credentials`, `~/.pypirc` and
    `~/.config/git/credentials`.
 6. SECURITY.md and the security page say what was missing: Claude Code still
-   lets every agent run its own read-only commands, such as `cat` and
-   `git blame`, on files inside its folder, and a test sees the server's
+   lets every agent run its own read-only commands, such as `cat` and `git
+   blame`, on files inside its folder, and a test sees the server's
    environment variables.
 
 ## Rationale
@@ -92,6 +93,11 @@ as `shallow`, since the root cannot be blocked without blocking the worktrees.
 A `shallow` file changes which commits git thinks are parents. It can make a
 merge or a fix fail, and the runners still check every landing, but it is not
 refused.
+
+The old record of passed tests is brought along although a test could have
+changed it before the update. Dropping it would leave every break in the first
+run unblamed, and a change made before the update has already had its effect.
+The setup line is not brought along, since Landfall runs it.
 
 ## Architecture Alignment
 

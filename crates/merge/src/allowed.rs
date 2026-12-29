@@ -64,10 +64,14 @@ const KEYS: [&str; 16] = [
     "~/.config/git/credentials",
 ];
 
+/// The first lines of each command Landfall writes. Git in the agent's folder writes its objects to the folder's own place, but a test's own repositories must keep theirs where git and other tools look for them, so a test's git reads the folder's objects beside its own and writes as usual.
+const OWN_OBJECTS: &str = "if [ -n \"$GIT_OBJECT_DIRECTORY\" ]; then export GIT_ALTERNATE_OBJECT_DIRECTORIES=\"$GIT_OBJECT_DIRECTORY\"; fi\nunset GIT_OBJECT_DIRECTORY\n";
+
 /// The parts of the store that git in an agent's folder would write and that Landfall trusts later, outside the sandbox: the commits runners check out, the refs, and what says which commit is where. Claude Code lets sandboxed commands write a linked worktree's common git folder, and a block on the whole store would also block the folder's own `worktrees/<name>`, where git keeps its index (LAND-154).
-const STORE_KEPT: [&str; 6] = [
+const STORE_KEPT: [&str; 7] = [
     "objects",
     "refs",
+    "reftable",
     "info",
     "HEAD",
     "packed-refs",
@@ -101,12 +105,7 @@ impl Commands {
         };
         let write = |commands: &Commands, name: &str, text: &str| -> Result<String, Attempt> {
             let path = commands.dir.join(name);
-            // Git in the agent's folder writes its objects to the folder's own place, but a test's own repositories keep theirs where git and other tools look for them.
-            std::fs::write(
-                &path,
-                format!("#!/bin/sh\nunset GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES\n{text}\n"),
-            )
-            .map_err(failed)?;
+            std::fs::write(&path, format!("#!/bin/sh\n{OWN_OBJECTS}{text}\n")).map_err(failed)?;
             private(&path).map_err(failed)?;
             Ok(path.to_string_lossy().into_owned())
         };

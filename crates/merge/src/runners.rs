@@ -28,7 +28,7 @@ fn passed_file(store: &Path) -> PathBuf {
 }
 
 /// Moves where tests last passed from inside the store, where earlier versions of Landfall kept it, to beside it, unless it is there already.
-pub(crate) fn bring_old_memory(store: &Path) {
+fn bring_old_memory(store: &Path) {
     let old = store.join("landfall-passed.json");
     if old.exists() && !passed_file(store).exists() {
         let _ = std::fs::rename(&old, passed_file(store));
@@ -141,6 +141,8 @@ struct Found {
 
 impl Memory {
     fn read(store: &Path) -> Self {
+        // Read first by the server's start, before any agent, so watch counts the failing tests an earlier version kept too.
+        bring_old_memory(store);
         let saved: Value = std::fs::read(passed_file(store))
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())

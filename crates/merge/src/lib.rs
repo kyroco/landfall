@@ -228,8 +228,7 @@ impl AgentMerge {
         say: fn(&str),
     ) -> Self {
         let unsandboxed = allowed::no_sandbox();
-        // Earlier versions of Landfall kept these in the store, where an agent's sandboxed commands could change them (ADR-0073). Where tests last passed is brought along, so a break in the first run is still blamed on its landing, and the setup is learned again, since Landfall runs it outside the sandbox.
-        runners::bring_old_memory(&store);
+        // Earlier versions of Landfall kept the setup line in the store, where an agent's sandboxed commands could change it, so it is learned again, since Landfall runs it outside the sandbox (ADR-0073).
         let _ = std::fs::remove_file(store.join("landfall-setup.json"));
         AgentMerge {
             program,

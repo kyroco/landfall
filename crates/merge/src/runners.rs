@@ -13,7 +13,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use landfall_core::{AgentName, CheckName, CommitId, Event, JobKind, KeptRed, Red, Reds, Shown};
+use landfall_core::{
+    AgentName, CheckName, CommitId, Event, JobKind, KeptRed, Red, Reds, Shown, Untested,
+};
 use serde_json::{Value, json};
 
 use super::settings::{self, AfterLanding};
@@ -37,6 +39,14 @@ fn bring_old_memory(store: &Path) {
 }
 /// The exit code a command ends with when what it was given cannot run on this machine, such as a test that needs a database.
 const NOT_HERE: i32 = 77;
+/// What starts the line in which such a command says why.
+const WHY: &str = "landfall: cannot run here:";
+/// How many characters of that reason are kept.
+const REASON: usize = 80;
+/// Why a test is without a result when its group could not be split far enough.
+const UNSPLIT: &str = "too many tests failed together to tell apart, runs again next time";
+/// Why a test is without a result when it failed past the `TRACED` that one run traces.
+const UNTRACED: &str = "failed, and the landing that broke it is looked for next time";
 /// How often a running command is looked at to see whether it has ended: often, since most end within seconds and a run has many.
 const LOOK: Duration = Duration::from_millis(50);
 /// How many smaller groups one group that failed is split into before the rest is left for the next run, so a run where everything fails still ends.
@@ -81,6 +91,8 @@ struct Memory {
     apart: BTreeSet<String>,
     /// Each test a run left without an answer.
     doubt: BTreeSet<String>,
+    /// Why each of those two kinds has no result, where that is known.
+    why: BTreeMap<String, String>,
 }
 
 /// What came of one test.
@@ -90,9 +102,10 @@ enum Outcome {
     Flaky(String),
     /// It failed twice, with the end of what it printed.
     Failed(String),
-    NotHere,
-    /// Its group was never told apart, or its failure not yet traced.
-    Unfinished,
+    /// It cannot run on this machine, with the reason its command gave.
+    NotHere(Option<String>),
+    /// Its group was never told apart, or its failure not yet traced, as this says.
+    Unfinished(&'static str),
 }
 
 /// Where a failure came from.
@@ -106,7 +119,8 @@ enum Origin {
 enum Ended {
     Passed,
     Failed(String),
-    NotHere,
+    /// What it was given cannot run on this machine, with the reason it gave.
+    NotHere(Option<String>),
     /// It ran past the limit and was stopped, with the end of what it printed by then.
     RanOut(String),
 }
@@ -155,6 +169,13 @@ impl Memory {
                 .map(str::to_string)
                 .collect()
         };
+        let texts = |key: &str| {
+            let kept = saved.get(key).and_then(Value::as_object);
+            kept.into_iter()
+                .flatten()
+                .filter_map(|(name, text)| Some((name.clone(), text.as_str()?.to_string())))
+                .collect()
+        };
         let mut memory = Memory {
             since: saved
                 .get("since")
@@ -168,16 +189,11 @@ impl Memory {
                 .filter_map(|(name, at)| Some((name.clone(), CommitId(at.as_str()?.to_string()))))
                 .collect(),
             failing: names("failing"),
-            printed: saved
-                .get("printed")
-                .and_then(Value::as_object)
-                .into_iter()
-                .flatten()
-                .filter_map(|(name, text)| Some((name.clone(), text.as_str()?.to_string())))
-                .collect(),
+            printed: texts("printed"),
             red: names("red"),
             apart: names("apart"),
             doubt: names("doubt"),
+            why: texts("why"),
         };
         // One that failed under a Landfall that did not keep what it printed is run once more, so it can be read.
         let unread: Vec<String> = memory
@@ -204,6 +220,7 @@ impl Memory {
             "red": self.red,
             "apart": self.apart,
             "doubt": self.doubt,
+            "why": self.why,
         });
         // Written beside and then moved, so a server stopped meanwhile leaves the old one whole.
         let beside = passed_file(store).with_extension("json.new");
@@ -234,6 +251,27 @@ impl Memory {
         self.printed.retain(|name, _| self.failing.contains(name));
     }
 
+    /// The tests there is no result for. One in doubt only because an earlier version did not keep what it printed when it failed is not among them.
+    fn untested(&self) -> Untested {
+        let told = |name: &String, unknown: &str| {
+            let why = self.why.get(name).map_or(unknown, String::as_str);
+            (name.clone(), why.to_string())
+        };
+        Untested {
+            no_result: self
+                .doubt
+                .iter()
+                .filter(|name| self.why.contains_key(*name) || !self.failing.contains(*name))
+                .map(|name| told(name, "runs again next time"))
+                .collect(),
+            not_here: self
+                .apart
+                .iter()
+                .map(|name| told(name, "the test command gave no reason"))
+                .collect(),
+        }
+    }
+
     fn knows(&self, name: &str) -> bool {
         self.passed.contains_key(name)
             || self.failing.contains(name)
@@ -255,6 +293,11 @@ fn unreliable_file(store: &Path) -> PathBuf {
 /// Each test or check that failed when the runners last ran it, by what is remembered in `store`.
 pub(crate) fn failing(store: &Path) -> BTreeSet<String> {
     Memory::read(store).failing
+}
+
+/// Each test or check there is no result for, by what is remembered in `store`.
+pub(crate) fn untested(store: &Path) -> Untested {
+    Memory::read(store).untested()
 }
 
 impl AgentMerge {
@@ -384,7 +427,7 @@ impl AgentMerge {
                 (Some(_), None) if !memory.knows(&name) => Origin::Before,
                 (since, passed) => {
                     if traced.len() == TRACED {
-                        found.outcomes.insert(name, Outcome::Unfinished);
+                        found.outcomes.insert(name, Outcome::Unfinished(UNTRACED));
                         continue;
                     }
                     // One that never passed here is looked for since the last run, where it is run again before a landing is blamed.
@@ -464,11 +507,12 @@ impl AgentMerge {
                 .count()
         };
         self.board.failing(memory.failing.iter().cloned().collect());
+        self.board.untested(memory.untested());
         self.board.happened(Event::Tested {
             landings: landings.len(),
             passed: of(|outcome| matches!(outcome, Outcome::Passed | Outcome::Flaky(_))),
             failed: of(|outcome| matches!(outcome, Outcome::Failed(_))),
-            unanswered: of(|outcome| matches!(outcome, Outcome::NotHere | Outcome::Unfinished)),
+            no_result: of(|outcome| matches!(outcome, Outcome::Unfinished(_))),
             took: begun.elapsed(),
         });
         (self.say)(&format!(
@@ -478,8 +522,8 @@ impl AgentMerge {
             begun.elapsed().as_secs(),
             of(|outcome| matches!(outcome, Outcome::Passed | Outcome::Flaky(_))),
             of(|outcome| matches!(outcome, Outcome::Failed(_))),
-            of(|outcome| matches!(outcome, Outcome::NotHere)),
-            of(|outcome| matches!(outcome, Outcome::Unfinished)),
+            of(|outcome| matches!(outcome, Outcome::NotHere(_))),
+            of(|outcome| matches!(outcome, Outcome::Unfinished(_))),
         ));
         if of(|outcome| matches!(outcome, Outcome::Failed(_))) > 0 {
             (self.say)(&format!(
@@ -624,7 +668,7 @@ impl AgentMerge {
             match ended {
                 Ended::Passed => {}
                 Ended::Failed(printed) => return Err(printed),
-                Ended::NotHere | Ended::RanOut(_) => {
+                Ended::NotHere(_) | Ended::RanOut(_) => {
                     return Err("the list command gave no answer".to_string());
                 }
             }
@@ -735,7 +779,7 @@ impl AgentMerge {
             let outcome = match ended {
                 Ended::Passed => Outcome::Passed,
                 Ended::Failed(printed) => Outcome::Failed(printed),
-                Ended::NotHere => Outcome::NotHere,
+                Ended::NotHere(why) => Outcome::NotHere(why),
                 // A test that never ends is as broken as one that fails, and waiting for it twice helps nobody.
                 Ended::RanOut(printed) => Outcome::Failed(
                     format!(
@@ -759,7 +803,9 @@ impl AgentMerge {
         }
         if *left < 2 {
             for name in names {
-                found.outcomes.insert(name.clone(), Outcome::Unfinished);
+                found
+                    .outcomes
+                    .insert(name.clone(), Outcome::Unfinished(UNSPLIT));
             }
             return;
         }
@@ -846,7 +892,7 @@ impl AgentMerge {
         let _ = std::fs::remove_file(&marker);
         match status.code() {
             Some(0) => Ended::Passed,
-            Some(NOT_HERE) => Ended::NotHere,
+            Some(NOT_HERE) => Ended::NotHere(reason(&end_of(file).unwrap_or_default())),
             _ => Ended::Failed(printed()),
         }
     }
@@ -888,7 +934,7 @@ impl AgentMerge {
         let answer = |ended: Ended| match ended {
             Ended::Passed => Some(true),
             Ended::Failed(_) | Ended::RanOut(_) => Some(false),
-            Ended::NotHere => None,
+            Ended::NotHere(_) => None,
         };
         let job_of = |name: &String| match (after.checks.get(name), &after.tests) {
             (Some(command), _) => Some((command.clone(), true)),
@@ -1004,6 +1050,7 @@ impl AgentMerge {
     ) {
         for (name, outcome) in &found.outcomes {
             memory.doubt.remove(name);
+            memory.why.remove(name);
             match outcome {
                 Outcome::Passed | Outcome::Flaky(_) => {
                     memory.failing.remove(name);
@@ -1019,13 +1066,19 @@ impl AgentMerge {
                     memory.failing.insert(name.clone());
                     memory.printed.insert(name.clone(), printed.clone());
                 }
-                Outcome::NotHere => {
+                Outcome::NotHere(why) => {
                     memory.failing.remove(name);
                     memory.passed.remove(name);
                     memory.apart.insert(name.clone());
+                    if let Some(why) = why {
+                        memory.why.insert(name.clone(), why.clone());
+                    }
                 }
-                Outcome::Unfinished => {
+                Outcome::Unfinished(why) => {
+                    // It ran and failed, so this machine can run it.
+                    memory.apart.remove(name);
                     memory.doubt.insert(name.clone());
+                    memory.why.insert(name.clone(), why.to_string());
                 }
             }
         }
@@ -1052,6 +1105,7 @@ impl AgentMerge {
             .chain(&steps)
             .collect();
         memory.passed.retain(|name, _| named.contains(name));
+        memory.why.retain(|name, _| named.contains(name));
         for names in [
             &mut memory.failing,
             &mut memory.red,
@@ -1080,8 +1134,8 @@ impl AgentMerge {
                 .map(|(name, _)| name)
                 .collect()
         };
-        let apart = of(|outcome| matches!(outcome, Outcome::NotHere));
-        let unfinished = of(|outcome| matches!(outcome, Outcome::Unfinished));
+        let apart = of(|outcome| matches!(outcome, Outcome::NotHere(_)));
+        let unfinished = of(|outcome| matches!(outcome, Outcome::Unfinished(_)));
         let passed = of(|outcome| matches!(outcome, Outcome::Passed)).len();
         for landing in landings {
             let mut note = format!(
@@ -1431,6 +1485,18 @@ pub(crate) fn end_of(file: &Path) -> std::io::Result<Vec<u8>> {
     let mut end = vec![];
     file.take(KEPT as u64).read_to_end(&mut end)?;
     Ok(end)
+}
+
+/// The reason a command gave, in the last such line of what it printed, for not running here, or nothing when it gave none. Nothing else it printed is kept, since that can hold the content of a user's files.
+fn reason(printed: &[u8]) -> Option<String> {
+    let printed = String::from_utf8_lossy(printed);
+    let given = printed
+        .lines()
+        .rev()
+        .find_map(|line| line.trim().strip_prefix(WHY))?;
+    let said: String = given.chars().filter(|c| !c.is_control()).collect();
+    let kept: String = said.trim().chars().take(REASON).collect();
+    Some(kept).filter(|kept| !kept.is_empty())
 }
 
 /// A file of Landfall's own beside `folder`, so nothing it writes is in the folder.

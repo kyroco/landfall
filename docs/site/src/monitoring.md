@@ -17,19 +17,24 @@ Press Ctrl-C to close it. Closing it doesn't affect the server.
 <pre class="screen"><span class="b">acme/shop</span>   <span class="red">main red</span>   up 3 h 12 min   looked at GitHub 1 s ago
 
 <span class="b">NOW</span>
-  Landing      <span class="blue">  1</span>  gift-cards, 1 s
-  Merge agents <span class="yellow">  1</span>
+  Landing       <span class="blue">  1</span>  gift-cards, 1 s
+  Merge agents  <span class="yellow">  1</span>
 <span class="dim">    cart + main   </span>  CHANGELOG.md, 1 min 40 s, running tests: totals
-  Test runners <span class="blue">  2</span>  4 of 10 done, for 2 landings
+  Test runners  <span class="blue">  2</span>  4 of 10 done, for 2 landings
 <span class="dim">    runner 1      </span>  checkout, 48 s
 <span class="dim">    runner 2      </span>  search, 1 min 05 s
-  Fixing agent <span class="purple">  1</span>  red 7, 3 min 05 s, waiting for its helpers
+  Fixing agent  <span class="purple">  1</span>  red 7, 3 min 05 s, waiting for its helpers
 <span class="dim">    helper 1      </span>  reading prices.rs
 <span class="dim">    helper 2      </span>  searching the files
-  Waiting      <span class="blue">  1</span>  landing not tested yet
-  Failing tests<span class="red">  2</span>
+  Waiting       <span class="blue">  1</span>  landing not tested yet
+  Failing tests <span class="red">  2</span>
 <span class="red">    totals        </span>  red 7, held by the fixing agent
 <span class="yellow">    old-import    </span>  no open red
+  No result     <span class="yellow">  1</span>
+<span class="yellow">    refunds       </span>  failed, and the landing that broke it is looked for next time
+<span class="dim">  Can't run here  2</span>
+<span class="dim">    orders-db     </span><span class="dim">  needs a database</span>
+<span class="dim">    pool-db       </span><span class="dim">  needs a database</span>
 
 <span class="b">LAST 30 MINUTES</span>
 <span class="dim">    1:31 PM</span>  search    <span class="green">landed in 3 s</span>
@@ -63,9 +68,12 @@ Each row starts with a count. A count of 0 is green.
 | **Fixing agent** | The Claude agent [fixing broken tests](breaks.md#let-landfall-fix-it) nobody took on, and its helpers |
 | **Waiting** | Landings that no test run has started on yet |
 | **Failing tests** | Every test that fails, [each on its own line](#failing-tests) |
+| **No result** | Tests that [Landfall can't tell you about yet](#tests-with-no-result). The row is there only when there are some |
+| **Can't run here** | Tests that [your test command skipped](#tests-with-no-result) |
 
 For an agent, you see its latest step, such as the file it's reading. You never
-see what's in a file, what a test printed, or what an agent wrote.
+see what's in a file, what an agent wrote, or what a test printed, except the
+reason your test command gives for skipping one.
 
 An agent working on another computer shows up once it hands its work in.
 
@@ -82,7 +90,20 @@ What each failing test printed is in `.git/landfall/merge.failing.txt`, on the
 server's computer.
 
 When many tests fail, the screen lists the first ones and says how many more there
-are. To list them all, run `landfall-server watch | cat`.
+are. To list them all, run `landfall-server watch | cat`. The two lists below work
+the same way.
+
+## Tests with no result
+
+A test can have no result for two different reasons, and each has its own list:
+
+| List | What it means | What to do |
+|---|---|---|
+| **No result**, in yellow | The test failed, or ran with others that failed, and the run ended before Landfall knew which test or which landing was at fault. The line says which | Nothing. The next run takes it again |
+| **Can't run here**, dimmed | Your own test command said the test can't run on this computer, such as one that needs a database. The line gives [the reason it printed](tests.md#if-your-tests-take-a-long-time) | Nothing, if you test it somewhere else |
+
+A test that can't run here isn't counted in a test run. If it says `the test command
+gave no reason`, your command ended with exit code 77 and printed no reason.
 
 ## What got done
 

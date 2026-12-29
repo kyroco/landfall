@@ -56,6 +56,16 @@ run = "sh scripts/run-tests.sh \"$@\""
 If a test can't run on this computer, `run` ends with exit code 77. Landfall then
 counts it as neither passed nor failed.
 
+To say why, print this line just before that, with your own reason at the end:
+
+```text
+landfall: cannot run here: needs a database
+```
+
+[The screen](monitoring.md#tests-with-no-result) then lists the test with that
+reason. Landfall keeps the first 80 characters of the reason, and nothing else
+that the command printed.
+
 ## Every setting
 
 These go under `[after_landing]`, or are that table's own `checks`:

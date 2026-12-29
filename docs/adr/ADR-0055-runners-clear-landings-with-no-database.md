@@ -8,6 +8,8 @@ Revised December 25, 2026 (LAND-101): the server raises its own limit on open fi
 
 Revised December 28, 2026 (LAND-149): decision 11 no longer holds for the first line. A note of a run now begins "Checked by Landfall after <branch> landed.", since no check agent has run since this record, and Masthead reads both the old words and the new from the release after 2.0.12 (MAST-172). Each test's line keeps its ending.
 
+Revised December 29, 2026 (LAND-160): in decision 3, a command that ends with exit code 77 can say why, in a line that starts with `landfall: cannot run here:`. Landfall keeps the text after that and nothing else the command printed, and shows it to the owner (ADR-0072). An earlier Landfall ignores the line. In decision 4, Landfall also keeps why a run left a test without an answer.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core loses one call, `LandingCheck::combined`, and names no part.

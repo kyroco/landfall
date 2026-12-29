@@ -447,12 +447,12 @@ pub enum Event {
     },
     /// `agent`'s work did not land, and why.
     NotLanded { agent: AgentName, why: String },
-    /// One run of the tests ended for this many landings.
+    /// One run of the tests ended for this many landings. A test that cannot run on this machine is in none of its counts.
     Tested {
         landings: usize,
         passed: usize,
         failed: usize,
-        unanswered: usize,
+        no_result: usize,
         took: Duration,
     },
     /// The tests could not be run for this many landings, and why, in words that quote no file and no agent.
@@ -475,6 +475,15 @@ pub enum Event {
     },
 }
 
+/// The tests nobody has a result for, each by its name and why.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Untested {
+    /// Those the last run could not tell of, which the next one takes.
+    pub no_result: Vec<(String, String)>,
+    /// Those that cannot run on this machine, as the command that was given them says. Its reason is all that is kept of what it printed.
+    pub not_here: Vec<(String, String)>,
+}
+
 /// Showing the owner what the server is doing and what it has done. Nothing here changes how work lands, so no call can fail.
 pub trait Board: Send + Sync {
     /// Shows `job` as at work, and hands back the number `now`, `renamed` and `ended` know it by.
@@ -489,6 +498,8 @@ pub trait Board: Send + Sync {
     fn happened(&self, event: Event);
     /// Notes the names of the tests that failed when they last ran, whether or not a red is open for them.
     fn failing(&self, tests: Vec<String>);
+    /// Notes the tests there is no result for, in place of those noted before.
+    fn untested(&self, tests: Untested);
     /// Notes that the front door has just looked for new work, and reached where it comes from.
     fn looked(&self);
 }

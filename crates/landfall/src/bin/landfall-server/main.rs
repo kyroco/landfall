@@ -101,9 +101,11 @@ const CHECKS_TEMPLATE: &str = r#"# Landfall's settings for this repository. Land
 # database. list prints one test name a line: every one when $1 is empty, else
 # those that may have changed since the commit $1. run gets test names as $1
 # and on, and ends with exit code 77 when they cannot run without something
-# this machine lacks. Each check is run whole at every run. With helpers set,
-# what broke and nobody took on is fixed by a Claude agent, which may start up
-# to that many helpers. Leave it out and Landfall only says what broke.
+# this machine lacks. A line it prints that starts with
+# "landfall: cannot run here:" says why. Each check is run whole at every run.
+# With helpers set, what broke and nobody took on is fixed by a Claude agent,
+# which may start up to that many helpers. Leave it out and Landfall only says
+# what broke.
 # [after_landing]
 # list = "ls tests/*.sh"
 # run = "for test in \"$@\"; do sh \"$test\" || exit 1; done"
@@ -839,8 +841,9 @@ fn serve(args: &[String]) -> Result<(), String> {
         news.clone(),
     ));
     // Known from the last run, also where no agent can start now and so nothing is run.
-    let failing = landfall_merge::failing(&data.join("merge.git"));
-    landfall_core::Board::failing(&*showing, failing);
+    let store = data.join("merge.git");
+    landfall_core::Board::failing(&*showing, landfall_merge::failing(&store));
+    landfall_core::Board::untested(&*showing, landfall_merge::untested(&store));
     // Work lands whether or not anybody can watch it.
     if let Err(sentence) = showing.answer(&names) {
         landfall_door::remote::say(&sentence);

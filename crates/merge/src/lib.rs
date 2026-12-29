@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use landfall_core::{
     AgentName, Board, CommitId, Fault, GitWork, Job, JobKind, LandingCheck, Merge, MergeStep, Reds,
-    Shown, Whose,
+    Shown, Untested, Whose,
 };
 use serde_json::Value;
 
@@ -89,6 +89,11 @@ pub fn tests_nothing(settings: &[u8]) -> bool {
 /// The tests and checks that failed when they last ran, by what is remembered in `store`.
 pub fn failing(store: &Path) -> Vec<String> {
     runners::failing(store).into_iter().collect()
+}
+
+/// The tests and checks there is no result for, each with why, by what is remembered in `store`.
+pub fn untested(store: &Path) -> Untested {
+    runners::untested(store)
 }
 
 /// Whether `program` can start a merge agent: Ok, or one sentence saying why not and what to do.

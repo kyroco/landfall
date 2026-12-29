@@ -8,7 +8,7 @@ use crate::flow::{Flow, Reply, Request};
 use crate::points::{
     AgentFiles, AgentName, Board, CheckName, CheckRun, CommitId, Event, Fault, Fixer, Folder,
     FrontDoor, GitWork, Job, KeptRed, Known, LandingCheck, Merge, MergeStep, Move, NewsDesk,
-    OpenWork, Parts, Red, Reds, ResultStore, Whose, WorkBook, counted,
+    OpenWork, Parts, Red, Reds, ResultStore, Untested, Whose, WorkBook, counted,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -532,6 +532,7 @@ impl Board for StandInBoard {
     fn now(&self, _id: u64, _doing: &str) {}
     fn renamed(&self, _id: u64, _job: Job) {}
     fn failing(&self, _tests: Vec<String>) {}
+    fn untested(&self, _tests: Untested) {}
     fn ended(&self, _id: u64) {}
     fn happened(&self, _event: Event) {}
     fn looked(&self) {}

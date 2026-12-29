@@ -4,6 +4,13 @@
 
 Accepted, December 29, 2026 (LAND-65).
 
+Revised December 29, 2026 (LAND-160): decision 2 has one exception. The board
+holds the names of the tests there is no result for, each with why. For a test
+that cannot run on the server's machine that is the reason its command gave in
+the line ADR-0055 decision 3 names, at most 80 characters of it, with no
+control characters. It is in the runners' memory beside the store too, so a
+restart keeps it, and never in the log, a note or anywhere else on the remote.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core gains a point and plain values, and still depends on Rust's standard library only.

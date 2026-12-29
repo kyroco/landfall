@@ -9,7 +9,7 @@ a release that could break the way you use Landfall gets a new first number.
 That covers the two programs, their commands, and `landfall.toml`. It does not
 cover the Rust packages that Landfall is built from.
 
-## Unreleased
+## 1.1.1 (December 28, 2026)
 
 - The note on a checked landing now begins "Checked by Landfall after
   <branch> landed." in place of "Checked by Landfall's check agent after

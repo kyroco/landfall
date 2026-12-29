@@ -2931,7 +2931,7 @@ fn an_old_setup_is_taken_away_sha1() {
 }
 
 /// What start says once, where it was typed, about how work lands and what tests it. LAND-150: work lands on the default branch, unless the owner chose it with --branch; nothing is tested after a landing, while landfall.toml names nothing to run after one. LAND-131: a repository that runs checks after a landing and leaves fixing off is told that Landfall can fix what breaks; one that sets helpers is told nothing. A start at login says none of it. Settings land through Landfall, as agents land them, so the owner's clone never fetches them.
-#[unlabeled("landfall-server's serve, about_settings and last_seen_settings, with landfall_merge::tests_nothing and fixes_nothing, decide this in landfall-server, a program, whose functions a test in tests/ cannot name")]
+#[unlabeled("landfall-server's serve, about_settings and last_seen_settings, with landfall_merge::tests_nothing and fixes_nothing, decide this in the server, and the test kills it, so Pluck cannot count it")]
 #[test]
 fn says_once_at_start_how_work_lands_and_what_tests_it() {
     let mut remote = Remote::new("sha1");

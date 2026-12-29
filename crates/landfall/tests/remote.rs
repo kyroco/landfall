@@ -4085,6 +4085,11 @@ fn the_server_pushes_with_a_key_of_its_own(format: &str) {
         (vec!["--ssh-key"], "--ssh-key"),
         (vec!["--remote", "web", joined.as_str()], missing_at),
         (vec!["--remote", "web", "--brnch", "release"], "--brnch"),
+        // LAND-157 S3: a time that is not allowed stops the start too, in the sentence the owner reads.
+        (
+            vec!["--remote", "web", "--check-github-every", "5m"],
+            "--check-github-every takes a time from 2s to 1m, such as 10s, not \"5m\".",
+        ),
     ] {
         let out = Command::new(SERVER)
             .envs(kept_here(&remote.place))
@@ -4267,7 +4272,7 @@ fn the_server_pushes_with_a_key_of_its_own(format: &str) {
     assert!(!said.contains("landfall-test-secret"), "{said}");
 }
 
-#[unlabeled("landfall-server's ssh_key refuses a bad key, in a program whose functions a test in tests/ cannot name, and remote::Remote::push_all with Flow::published decides the rest in the server, which the test kills")]
+#[unlabeled("landfall-server's ssh_key refuses a bad key and its check_every a bad time, in a program whose functions a test in tests/ cannot name, and remote::Remote::push_all with Flow::published decides the rest in the server, which the test kills")]
 #[test]
 fn the_server_pushes_with_a_key_of_its_own_sha1() {
     the_server_pushes_with_a_key_of_its_own("sha1");

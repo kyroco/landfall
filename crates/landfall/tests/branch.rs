@@ -77,6 +77,8 @@ struct Remote {
     helpers: Vec<Child>,
     /// Where the server is in `helpers`, so a test can stop it and start it again.
     server: Option<usize>,
+    /// Where the helpers put the agents' folders.
+    folders: PathBuf,
 }
 
 impl Remote {
@@ -119,6 +121,7 @@ impl Remote {
         .unwrap();
         fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
         Remote {
+            folders: place.join("folders"),
             place,
             origin,
             helpers: vec![],
@@ -168,7 +171,7 @@ impl Remote {
                 &agent.answer_wait.to_string(),
                 "--folders",
             ])
-            .arg(self.place.join("folders"))
+            .arg(&self.folders)
             .arg("--socket")
             .arg(&agent.socket)
             .stdout(Stdio::null())
@@ -267,6 +270,7 @@ impl Remote {
             origin: self.origin.clone(),
             helpers: vec![],
             server: None,
+            folders: self.folders.clone(),
         })
     }
 
@@ -478,6 +482,8 @@ impl Drop for Remote {
         // A helper stopped this way leaves its folders mounted, so they are let go here.
         let mounts = fs::read_to_string("/proc/mounts").unwrap_or_default();
         for point in mounts.lines().filter_map(|line| line.split(' ').nth(1)) {
+            // The list writes a space in a path as \040.
+            let point = &point.replace("\\040", " ");
             // Whole path parts are compared, so test 1's folder never takes test 10's mounts down with it.
             if Path::new(point).starts_with(&self.place) {
                 let _ = Command::new("umount").args(["-l", point]).status();
@@ -554,11 +560,18 @@ impl Agent {
 
     /// Asks on the command line with one word after the request, as `landfall claim 1` takes its red number, naming the helper's socket as --socket=<path>, which LAND-110 says is the same flag.
     fn ask_with(&self, request: &str, arg: &str) -> Said {
-        let out = Command::new(LANDFALL)
-            .args([request, arg])
-            .arg(format!("--socket={}", self.socket.display()))
-            .output()
-            .unwrap();
+        let socket = format!("--socket={}", self.socket.display());
+        self.ask_args(&[request, arg, &socket])
+    }
+
+    /// The same with the word after the flag, as `landfall check --socket <path> <name>`, the way the README has agents sharing a machine add --socket to every command (LAND-142).
+    fn ask_after_socket(&self, request: &str, arg: &str) -> Said {
+        let socket = self.socket.display().to_string();
+        self.ask_args(&[request, "--socket", &socket, arg])
+    }
+
+    fn ask_args(&self, args: &[&str]) -> Said {
+        let out = Command::new(LANDFALL).args(args).output().unwrap();
         Said {
             text: format!(
                 "{}{}",
@@ -913,16 +926,33 @@ fn an_agent_hands_in_and_hears_back_through_its_branch_sha256() {
 fn open_work_after_a_helper_restart(format: &str) {
     let mut remote = Remote::new(format);
     let base = git(&remote.origin, &["rev-parse", "main"]);
+    // LAND-136: the folders' path holds a space and goes through a link, which the machine's list of mounts writes otherwise.
+    let real = remote.place.join("real folders");
+    fs::create_dir_all(&real).unwrap();
+    std::os::unix::fs::symlink(&real, remote.place.join("via link")).unwrap();
+    remote.folders = remote.place.join("via link");
 
     // LAND-46 S1: the helper stops with commits not handed in, and a new helper takes them up as the open work.
     let a = remote.agent("claude/agent-a", 120);
     let folder = a.start();
     commit(&folder, "b.txt", "from a\n");
     let work = git(&folder, &["rev-parse", "HEAD"]);
+    // LAND-137: a folder an older helper gave has another origin, and a new helper taking it up points it at the remote.
+    git(&folder, &["remote", "set-url", "origin", "an-older-helper-s-copy"]);
     remote.stop_helper(&a);
     remote.start_helper(&a);
+    // LAND-136: a folder the new helper cannot serve again is refused, never taken to hold nothing to lose.
+    let unmounted = Command::new("umount").arg("-l").arg(&folder).status();
+    assert!(unmounted.unwrap().success());
+    fs::remove_dir(&folder).unwrap();
+    fs::write(&folder, "").unwrap();
+    let said = a.ask("start");
+    assert_ne!(said.code, 0, "{}", said.text);
+    fs::remove_file(&folder).unwrap();
     assert_eq!(a.start(), folder);
     assert_eq!(git(&folder, &["rev-parse", "HEAD"]), work);
+    let remote_url = git(&a.clone, &["remote", "get-url", "origin"]);
+    assert_eq!(git(&folder, &["remote", "get-url", "origin"]), remote_url);
     let said = a.ask("state");
     assert_eq!(said.code, 0, "{}", said.text);
     assert!(
@@ -968,6 +998,8 @@ fn open_work_after_a_helper_restart(format: &str) {
     let folder = b.start();
     commit(&folder, "c.txt", "from b\n");
     let work = git(&folder, &["rev-parse", "HEAD"]);
+    // An agent may take origin out of its folder, which Landfall does not need, so the new helper still takes the folder up (LAND-137).
+    git(&folder, &["remote", "remove", "origin"]);
     remote.stop_helper(&b);
     remote.others_land("a.txt", "second\n");
     // The real server lands b's work on top of that landing.
@@ -989,7 +1021,7 @@ fn open_work_after_a_helper_restart(format: &str) {
     assert_eq!(git(&remote.origin, &["show", "main:c.txt"]), "from b");
 }
 
-#[unlabeled("OnBranch::take_up decides this in the helper, and the test kills it, so Pluck cannot count it")]
+#[unlabeled("OnBranch::take_up, with OnBranch::not_handed_in and the Linux folders' mounted_at, decides this in the helper, and the test kills it, so Pluck cannot count it")]
 #[test]
 #[cfg(target_os = "linux")]
 fn open_work_is_kept_after_a_helper_restart_sha1() {
@@ -1201,16 +1233,17 @@ fn land62_s1_a_reported_red_is_announced_to_every_listener(format: &str) {
     let bo = remote.agent("claude/bo", 60);
     ada.start();
     bo.start();
-    // A check or a red takes its name first, as the command line reads it.
+    // A check or a red takes its name before or after the flags, as the command line reads it (LAND-142).
     let heard = std::thread::scope(|threads| {
         let listening = threads.spawn(|| bo.ask("wait"));
         // A Mac agent runs its tests itself, so only on Linux does the check go through the helper (ADR-0038).
         #[cfg(target_os = "linux")]
         {
-            let broken = ada.ask_with("check", "broken");
+            let broken = ada.ask_after_socket("check", "broken");
             assert_eq!(broken.code, 1, "{}", broken.text);
+            assert!(!broken.text.contains("good"), "{}", broken.text);
         }
-        let reported = ada.ask_with("red", "broken");
+        let reported = ada.ask_after_socket("red", "broken");
         assert_eq!(reported.code, 0, "{}", reported.text);
         assert!(reported.text.contains("red 1"), "{}", reported.text);
         listening.join().unwrap()
@@ -1269,7 +1302,7 @@ fn land62_s1_a_reported_red_is_announced_to_every_listener(format: &str) {
     assert_eq!(kept_reds(&remote), kept);
 }
 
-#[unlabeled("Flow::report_red decides this in the server, and the test kills it, so Pluck cannot count it")]
+#[unlabeled("Flow::report_red decides this in the server, and flags::checked which word names the check in the landfall program; the test runs both as programs and kills the server, so Pluck cannot count them")]
 #[test]
 fn land62_s1_a_reported_red_is_announced_to_every_listener_sha1() {
     land62_s1_a_reported_red_is_announced_to_every_listener("sha1");
@@ -1662,7 +1695,7 @@ fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed(format: &str) {
     let ada = remote.agent("claude/ada", 60);
     let bo = remote.agent("claude/bo", 60);
     // Bo starts work before the fix lands, so its copy is the older one.
-    bo.start();
+    let bo_folder = bo.start();
 
     let claimed = ada.ask_with("claim", "1");
     assert_eq!(claimed.code, 0, "{}", claimed.text);
@@ -1677,15 +1710,30 @@ fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed(format: &str) {
     commit(&bo.clone, "draft.txt", "work in progress\n");
     git(&bo.clone, &["push", "-q", "origin", "claude/bo"]);
     let draft = git(&bo.clone, &["rev-parse", "HEAD"]);
+    // Bo has open work in its older folder too, so start gives that folder back, which never had the draft.
+    commit(&bo_folder, "own.txt", "from bo\n");
 
     // LAND-107: a claim does not push over commits Landfall did not make; it refuses, names them, and the branch is as it was.
     let refused = bo.ask_with("claim", "1");
     assert_ne!(refused.code, 0, "{}", refused.text);
     assert!(refused.text.contains(&draft), "{}", refused.text);
     assert_eq!(git(&remote.origin, &["rev-parse", "claude/bo"]), draft);
-    // Bo may push only its own branch, so it takes the way the refusal gives that needs no other: it brings them into its folder and hands them in.
-    let bo_folder = bo.start();
-    git(&bo_folder, &["fetch", "-q", "origin", "claude/bo"]);
+    // LAND-137: in its folder, Bo runs the refusal's second way as it is given, which reaches the remote itself on both machines.
+    assert_eq!(bo.start(), bo_folder);
+    let second = refused.text.split("; or ").nth(1).unwrap();
+    let second = &second[..second.find(". Then").unwrap()];
+    for command in second.split("git ").skip(1) {
+        let command = command.split([',']).next().unwrap();
+        let command = command.split(" and ").next().unwrap().trim_end();
+        let command = command.replace("<another name>", "claude/bo-kept");
+        git(&bo_folder, &command.split(' ').collect::<Vec<_>>());
+    }
+    assert_eq!(git(&remote.origin, &["rev-parse", "claude/bo-kept"]), draft);
+    let gone = ["rev-parse", "-q", "--verify", "refs/heads/claude/bo"];
+    let looked = Command::new("git").arg("-C").arg(&remote.origin).args(gone).status();
+    assert_eq!(looked.unwrap().code(), Some(1));
+    // Then the first way, with the branch it kept them on: it brings them into its folder and hands them in.
+    git(&bo_folder, &["fetch", "-q", "origin", "claude/bo-kept"]);
     git(&bo_folder, &["merge", "-q", "--no-edit", "FETCH_HEAD"]);
     let handed = bo.ask("done");
     assert_eq!(handed.code, 0, "{}", handed.text);
@@ -1709,7 +1757,7 @@ fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed(format: &str) {
     assert_eq!(git(&remote.origin, &["rev-parse", "main"]), bo_landing);
 }
 
-#[unlabeled("Flow::claim_red answers a claim on a fixed red in the server, and branch::Remote::kept_on refuses unknown commits in the helper, and the test kills both, so Pluck cannot count them")]
+#[unlabeled("Flow::claim_red answers a claim on a fixed red in the server, and branch::Remote::kept_on refuses unknown commits in the helper, whose main gives the folder the remote as its origin, and the test kills both, so Pluck cannot count them")]
 #[test]
 fn land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed_sha1() {
     land63_s4_a_claim_on_a_fixed_red_is_told_it_is_fixed("sha1");

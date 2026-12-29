@@ -337,7 +337,7 @@ impl Remote {
             return Ok(Some(held));
         }
         Err(format!(
-            "Branch {branch} on the remote holds commits Landfall did not make, up to {held}, and Landfall pushes to that branch, so it would push over them. Keep them first, in one of two ways: bring them into your work in your folder with git fetch origin {branch} and git merge FETCH_HEAD, and hand them in with landfall done; or push them to another branch you may push with git push origin {held}:refs/heads/<another name>, and take them off this one with git push origin --delete {branch}. Then {again}.",
+            "Branch {branch} on the remote holds commits Landfall did not make, up to {held}, and Landfall pushes to that branch, so it would push over them. Keep them first, in one of two ways: bring them into your work in your folder with git fetch origin {branch} and git merge FETCH_HEAD, and hand them in with landfall done; or push them to another branch you may push with git fetch origin {branch} and git push origin FETCH_HEAD:refs/heads/<another name>, and take them off this one with git push origin --delete {branch}. Then {again}.",
             branch = self.branch
         ))
     }
@@ -381,7 +381,7 @@ impl Remote {
         let Some(id) = self.ids(std::slice::from_ref(&name))?.remove(&name) else {
             return Ok(None);
         };
-        // Kept under its own name, so a folder whose origin is the mirror can fetch it too.
+        // Fetched, so the mirror can tell whether a commit holds it.
         self.fetch(&name)?;
         Ok(Some(id))
     }
@@ -784,7 +784,7 @@ impl OnBranch {
         let _busy = lock(&self.busy);
         // A remote out of reach leaves the work as it was, so this goes on with what the folder holds.
         let _ = self.settle();
-        if let Some((folder, at)) = self.not_handed_in() {
+        if let Some((folder, at)) = self.not_handed_in()? {
             return self.take_up(folder, at);
         }
         if let Some(problem) = in_use(&self.given) {
@@ -1116,7 +1116,7 @@ impl OnBranch {
         let _busy = lock(&self.busy);
         // A remote out of reach leaves the work as it was, so this goes on with what the folder holds.
         let _ = self.settle();
-        if let Some((folder, _)) = self.not_handed_in() {
+        if let Some((folder, _)) = self.not_handed_in()? {
             return Ok(Told::Refused {
                 why: format!(
                     "your folder {} holds commits not handed in; hand them in with landfall done, then stop the helper",
@@ -1542,11 +1542,24 @@ impl OnBranch {
 
     /// The folder the helper last gave and the shared commit it started from,
     /// when the folder holds commits not handed in, which a new start must keep.
-    fn not_handed_in(&self) -> Option<(PathBuf, CommitId)> {
-        let (folder, at) = lock(&self.given).clone()?;
-        // A folder that is gone or unreadable holds nothing to lose.
-        let head = self.local.files.handed_in(&self.agent).ok()?;
-        (!self.remote.holds(&at, &head)).then_some((folder, at))
+    fn not_handed_in(&self) -> Result<Option<(PathBuf, CommitId)>, String> {
+        let Some((folder, at)) = lock(&self.given).clone() else {
+            return Ok(None);
+        };
+        let head = match self.local.files.handed_in(&self.agent) {
+            Ok(head) => head,
+            // Only a folder that is gone holds nothing to lose; one that cannot be read may hold commits (LAND-136).
+            Err(f) => match self.local.files.unsaved(&self.agent) {
+                Ok(None) => return Ok(None),
+                _ => {
+                    return Err(format!(
+                        "The helper could not read your folder {}: {f}; mend what it names, then try again.",
+                        folder.display()
+                    ));
+                }
+            },
+        };
+        Ok((!self.remote.holds(&at, &head)).then_some((folder, at)))
     }
 }
 

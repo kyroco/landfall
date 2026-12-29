@@ -19,6 +19,19 @@ cover the Rust packages that Landfall is built from.
   running, such as `my-server & npm test`. That program is stopped when the
   check's command ends. Before, the check never answered, and `start`, `done`
   and `stop` waited behind it.
+- On Linux, `landfall start` after the helper was stopped with no word, as at
+  a restart, now gives back the folder with its commits when the folder's
+  path holds a space or goes through a link. Before, it deleted the commits
+  not handed in, then failed. A folder the helper cannot read is no longer
+  taken to hold nothing, so `start` and `stop` refuse and keep it.
+- On Linux, `origin` in an agent's folder is now the repository's own remote,
+  as on a Mac. Before, it was the helper's private copy, so a push to
+  `origin` in the folder said it worked and reached nothing, and a fetch of
+  another branch failed.
+- `landfall check`, `red`, `claim` and `release` now read their name when it
+  comes after `--socket`, as in `landfall check --socket <path> lint`. Before,
+  `check` ran every check and the others were refused as if no name was given.
+
 - Two agents that each add a line to the changelog no longer clash, when the
   repository's `.gitattributes` on the shared branch says
   `CHANGELOG.md merge=union`: both lines land with no merge agent. Before,

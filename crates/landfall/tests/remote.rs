@@ -2955,6 +2955,20 @@ fn says_once_at_start_how_work_lands_and_what_tests_it() {
     };
     let (landing, tests, fixing) = ([1, 0, 0], [0, 1, 0], [0, 0, 1]);
     let and = |one: [usize; 3], other: [usize; 3]| [0, 1, 2].map(|at| one[at] + other[at]);
+    // The owner runs start --stay-up with `flags` in their clone; hands back what it said.
+    let stay_up = |remote: &Remote, flags: &[&str]| {
+        let out = Command::new(SERVER)
+            .args(["start", "--stay-up"])
+            .args(flags)
+            .current_dir(&remote.server)
+            .envs(kept_here(&remote.place))
+            .env("HOME", remote.place.join("home"))
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        told(&String::from_utf8_lossy(&out.stderr))
+    };
     // LAND-150: a start at login, by the launch agent, says nothing, though landfall.toml names nothing to run after a landing yet.
     remote.launch(&[], &["--in-background"]);
     assert_eq!(
@@ -2962,6 +2976,8 @@ fn says_once_at_start_how_work_lands_and_what_tests_it() {
         [0, 0, 0]
     );
     remote.stop();
+    // The owner's first start --stay-up, from the copy that start made, says where work lands and that nothing is tested.
+    assert_eq!(stay_up(&remote, &[]), and(landing, tests));
     // Lands `settings` as landfall.toml through the server, then has the owner start it with --stay-up, and hands back what each start said.
     let lands = |remote: &mut Remote, branch: &str, settings: &str| {
         let _ = fs::remove_file(&log);
@@ -2971,16 +2987,7 @@ fn says_once_at_start_how_work_lands_and_what_tests_it() {
         change(&agent, "landfall.toml", settings);
         landed(remote.answer(branch, &hand_in(&agent, branch, vec![])));
         remote.stop();
-        let out = Command::new(SERVER)
-            .args(["start", "--stay-up"])
-            .current_dir(&remote.server)
-            .envs(kept_here(&remote.place))
-            .env("HOME", remote.place.join("home"))
-            .env("PATH", &path)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-        (typed, told(&String::from_utf8_lossy(&out.stderr)))
+        (typed, stay_up(remote, &[]))
     };
     assert_eq!(
         lands(
@@ -2990,22 +2997,16 @@ fn says_once_at_start_how_work_lands_and_what_tests_it() {
         ),
         (and(landing, tests), and(landing, fixing))
     );
+    // With no copy of the server's, the clone's last fetch is older than the remote and holds the landfall.toml from before the checks landed, so start --stay-up says nothing of what is tested.
+    fs::remove_dir_all(remote.server.join(".git/landfall/repo.git")).unwrap();
+    assert_eq!(stay_up(&remote, &[]), landing);
     // The owner sets helpers in their own clone and pushes it while no server runs, so the server's copy has not seen it: start --stay-up says nothing of fixing, and, given --branch, nothing of where work lands either.
     let helpers = "[after_landing]\nhelpers = 2\n[after_landing.checks]\ngood = \"exit 0\"\n";
     git(&remote.server, &["pull", "-q"]);
     fs::write(remote.server.join("landfall.toml"), helpers).unwrap();
     git(&remote.server, &["commit", "-q", "-am", "helpers"]);
     git(&remote.server, &["push", "-q", "origin", "HEAD:main"]);
-    let out = Command::new(SERVER)
-        .args(["start", "--stay-up", "--branch", "main"])
-        .current_dir(&remote.server)
-        .envs(kept_here(&remote.place))
-        .env("HOME", remote.place.join("home"))
-        .env("PATH", &path)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    assert_eq!(told(&String::from_utf8_lossy(&out.stderr)), [0, 0, 0]);
+    assert_eq!(stay_up(&remote, &["--branch", "main"]), [0, 0, 0]);
     // A start in the terminal brings the copy level first, and says nothing of fixing either.
     let more = helpers.replace("helpers = 2", "helpers = 1");
     assert_eq!(

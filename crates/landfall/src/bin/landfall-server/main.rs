@@ -201,8 +201,14 @@ fn about_settings(settings: Option<&[u8]>, branch: &str) -> Option<String> {
     }
 }
 
-/// The shared branch's landfall.toml in the newer of the two copies this machine holds, for start --stay-up, which reaches no remote itself: the server's own copy, which every landing goes through, unless the clone's last fetch holds commits the copy lacks, as after a push from the clone while no server ran. Some(None) when that copy holds no landfall.toml, and None when neither copy can be read.
-fn last_seen_settings(place: &Place, remote: &str, branch: &str) -> Option<Option<Vec<u8>>> {
+/// The shared branch's landfall.toml in the newer of the two copies this machine holds, for start --stay-up, which fetches nothing itself: the server's own copy, which every landing goes through, unless the clone's last fetch holds commits the copy lacks, as after a push from the clone while no server ran, and then only while that fetch is the tip of the remote at `url`. Some(None) when that copy holds no landfall.toml, and None when neither copy can be trusted.
+fn last_seen_settings(
+    place: &Place,
+    remote: &str,
+    url: &str,
+    ssh: Option<&str>,
+    branch: &str,
+) -> Option<Option<Vec<u8>>> {
     let fetched = format!("refs/remotes/{remote}/{branch}");
     let in_clone = git(
         place.folder(),
@@ -222,8 +228,17 @@ fn last_seen_settings(place: &Place, remote: &str, branch: &str) -> Option<Optio
             return copy.read(&tip, "landfall.toml").ok();
         }
     }
-    // A branch the clone never fetched says nothing either way.
-    in_clone.as_ref()?;
+    // A branch the clone never fetched says nothing either way, and nor does a fetch older than the remote's tip, which may hold a landfall.toml since changed.
+    let in_clone = in_clone?;
+    let tip = git(
+        place.folder(),
+        &["ls-remote", url, &format!("refs/heads/{branch}")],
+        ssh,
+    )
+    .ok()?;
+    if tip.split_whitespace().next() != Some(in_clone.0.as_str()) {
+        return None;
+    }
     Some(
         git(
             place.folder(),
@@ -678,7 +693,7 @@ fn serve(args: &[String]) -> Result<(), String> {
     };
     if args.iter().any(|arg| arg == "--stay-up") {
         // Said here, where it was typed, and not again by the server it hands to, whose last words --stay-up may show.
-        if let Some(sentence) = last_seen_settings(&place, &name, &branch)
+        if let Some(sentence) = last_seen_settings(&place, &name, &url, ssh, &branch)
             .and_then(|settings| about_settings(settings.as_deref(), &branch))
         {
             say(args)(&sentence);

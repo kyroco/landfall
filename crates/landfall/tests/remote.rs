@@ -3000,6 +3000,9 @@ fn says_once_at_start_how_work_lands_and_what_tests_it() {
     // With no copy of the server's, the clone's last fetch is older than the remote and holds the landfall.toml from before the checks landed, so start --stay-up says nothing of what is tested.
     fs::remove_dir_all(remote.server.join(".git/landfall/repo.git")).unwrap();
     assert_eq!(stay_up(&remote, &[]), landing);
+    // Once the owner fetches, the clone holds the remote's tip, and its landfall.toml is read.
+    git(&remote.server, &["fetch", "-q"]);
+    assert_eq!(stay_up(&remote, &[]), and(landing, fixing));
     // The owner sets helpers in their own clone and pushes it while no server runs, so the server's copy has not seen it: start --stay-up says nothing of fixing, and, given --branch, nothing of where work lands either.
     let helpers = "[after_landing]\nhelpers = 2\n[after_landing.checks]\ngood = \"exit 0\"\n";
     git(&remote.server, &["pull", "-q"]);

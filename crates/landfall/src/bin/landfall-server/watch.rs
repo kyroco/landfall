@@ -494,7 +494,7 @@ pub(crate) fn watch(repositories: &[String], last: Duration, log: &Path) -> Resu
             usize::MAX
         };
         let lines = match ask(&sockets)? {
-            Some(told) => screen(&told, last.as_secs(), tests),
+            Some(told) => screen(&told, last.as_secs(), tests, usize::MAX),
             None => not_answering(&repositories[0], log),
         };
         let mut drawn = String::new();
@@ -585,7 +585,7 @@ fn plain(text: String) -> Line {
 }
 
 /// Everything the screen shows of `told`, with about `most` tests listed by name and what was done in the `last` seconds.
-fn screen(told: &Told, last: u64, most: usize) -> Vec<Line> {
+fn screen(told: &Told, last: u64, most: usize, _wide: usize) -> Vec<Line> {
     let (repository, host) = title(&told.repository);
     let (state, color) = match (told.reds.len(), told.failing.len()) {
         (0, 0) => ("green".to_string(), Color::Green),
@@ -882,7 +882,7 @@ mod tests {
                 looked: Some(looked),
                 ..showing.told()
             };
-            screen(&told, 60, 8)[0].last().unwrap().0
+            screen(&told, 60, 8, 40)[0].last().unwrap().0
         };
         assert!(note(2, 5) == Color::Plain);
         assert!(note(2, 120) == Color::Yellow);
@@ -897,7 +897,7 @@ mod tests {
             branch: "main".to_string(),
             ..Told::default()
         };
-        let heading = |told: &Told| painted(&screen(told, 60, 8)[0], 200, false);
+        let heading = |told: &Told| painted(&screen(told, 60, 8, 40)[0], 200, false);
         assert!(heading(&told).contains("main green"));
         told.failing = vec!["old".to_string(), "totals".to_string()];
         assert!(heading(&told).contains("main has 2 failing tests"));
@@ -908,7 +908,7 @@ mod tests {
         });
         assert!(heading(&told).contains("main red"));
         let drawn = |most: usize| -> Vec<String> {
-            let lines = screen(&told, 60, most);
+            let lines = screen(&told, 60, most, 40);
             lines.iter().map(|line| painted(line, 200, true)).collect()
         };
         let lines = drawn(8);
@@ -934,19 +934,19 @@ mod tests {
         let of = |names: [&str; 3]| names.map(|name| (name.to_string(), "why".to_string()));
         let mut told = Told {
             no_result: of(["a", "b", "c"]).to_vec(),
-            not_here: of(["d", "e", "f"]).to_vec(),
+            not_here: [of(["d", "e", "f"]), of(["shop/tests/db_test", "h", "i"])].concat(),
             ..Told::default()
         };
         let drawn = |told: &Told, most: usize| -> Vec<String> {
-            let lines = screen(told, 60, most);
+            let lines = screen(told, 60, most, 16);
             lines.iter().map(|line| painted(line, 200, true)).collect()
         };
-        let lines = drawn(&told, 4);
+        let lines = drawn(&told, 8);
         let at = lines
             .iter()
             .position(|line| line.contains("No result"))
             .unwrap();
-        // A long list is cut, and the later one still names two.
+        // All fit but for the quiet list, which gets half of the room when it is long.
         assert_eq!(
             lines[at..at + 9],
             [
@@ -954,14 +954,28 @@ mod tests {
                 "\x1b[1;33m    a             \x1b[0m  why",
                 "\x1b[1;33m    b             \x1b[0m  why",
                 "\x1b[1;33m    c             \x1b[0m  why",
-                "\x1b[2m  Can't run here\x1b[0m\x1b[2m  3\x1b[0m\x1b[2m  \x1b[0m",
+                "\x1b[2m  Can't run here\x1b[0m\x1b[2m  6\x1b[0m\x1b[2m  \x1b[0m",
                 "\x1b[2m    d             \x1b[0m\x1b[2m  why\x1b[0m",
                 "\x1b[2m    e             \x1b[0m\x1b[2m  why\x1b[0m",
-                "\x1b[2m    and 1 more\x1b[0m",
-                "",
+                "\x1b[2m    f             \x1b[0m\x1b[2m  why\x1b[0m",
+                "\x1b[2m    and 3 more\x1b[0m",
             ]
         );
+        // A name too wide for its half keeps its end, so that the reason still shows.
+        let lines = drawn(&told, usize::MAX);
+        assert!(
+            lines.contains(&"\x1b[2m    ...tests/db_test\x1b[0m\x1b[2m  why\x1b[0m".to_string())
+        );
+        // However long the lists are, a terminal of 24 rows names a test of each and has a row for what was done last.
+        told.failing = (0..10).map(|number| format!("red-{number}")).collect();
+        told.no_result = (0..30)
+            .map(|number| (format!("lost-{number}"), "why".to_string()))
+            .collect();
+        let lines = drawn(&told, 8);
+        let at = |what: &str| lines.iter().position(|line| line.contains(what)).unwrap();
+        assert!(at("red-0") < at("lost-0") && at("lost-0") < at("    d "));
+        assert!(at("LAST") < 22, "{lines:?}");
         told.no_result.clear();
-        assert!(!drawn(&told, 4).concat().contains("No result"));
+        assert!(!drawn(&told, 8).concat().contains("No result"));
     }
 }

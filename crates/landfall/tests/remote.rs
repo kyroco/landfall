@@ -1774,7 +1774,9 @@ fn landings_are_cleared_by_runners(format: &str) {
     let log = fs::read_to_string(&server_log).unwrap();
     assert!(!log.contains("no route"), "{log}");
     assert!(
-        !note.contains("no route") && !note.contains("needs a database"),
+        !log.contains("needs a database")
+            && !note.contains("no route")
+            && !note.contains("needs a database"),
         "{note}"
     );
     remote.stop();
@@ -1998,6 +2000,12 @@ fn land_160_each_test_with_no_result_is_named_with_why() {
     let mut remote = Remote::new("sha1");
     let place = remote.place.clone();
     let names: Vec<String> = (10..50).map(|number| format!("t-{number}.sh")).collect();
+    // Of 50 tests given to one command, 9 cannot run, more than its 48 splits could tell apart.
+    let without: Vec<String> = (0..7)
+        .map(|number| format!("t-{}-db.sh", 13 + number * 5))
+        .collect();
+    let gone = place.join("gone");
+    let last = format!("[ ! -e '{}' ] && ! grep -q broken a.txt\n", gone.display());
     let long = "x".repeat(100);
     let needs = format!("printf 'landfall: cannot run here: needs \\033[1m{long}\\n'; exit 77\n");
     let mut tests = vec![
@@ -2015,12 +2023,19 @@ fn land_160_each_test_with_no_result_is_named_with_why() {
         ),
         ("t-long.sh", needs.as_str()),
         ("t-mute.sh", "echo no route to the shop database; exit 77\n"),
+        ("t-99.sh", last.as_str()),
     ];
     tests.extend(
         names
             .iter()
             .map(|name| (name.as_str(), "! grep -q broken a.txt\n")),
     );
+    tests.extend(without.iter().map(|name| {
+        (
+            name.as_str(),
+            "echo 'landfall: cannot run here: needs a cache'; exit 77\n",
+        )
+    }));
     remote.with_tests(&tests);
     remote.merge_agent("exit 1");
     remote.start();
@@ -2030,12 +2045,15 @@ fn land_160_each_test_with_no_result_is_named_with_why() {
         landed(remote.answer(name, &hand_in(&folder, name, vec![])));
     };
 
-    // S2 and S9: a test that gives no reason is listed too, with nothing else it printed, and a long reason is cut to 80 characters with its control characters taken out.
+    // S2, S3 and S9: a test that gives no reason is listed too, with nothing else it printed, and a long reason is cut to 80 characters with its control characters taken out.
     land(&remote, "claude/one", &|folder| {
         change(folder, "one.txt", "one\n");
     });
     remote.shows(&["tests", " passed on 1 landing"]);
-    remote.shows(&["Can't run here", " 2"]);
+    remote.shows(&["Can't run here", " 9"]);
+    for name in &without {
+        remote.shows(&[name, "needs a cache"]);
+    }
     remote.shows(&["t-mute.sh", "the test command gave no reason"]);
     let cut = format!("needs [1m{}", "x".repeat(71));
     assert!(
@@ -2055,28 +2073,38 @@ fn land_160_each_test_with_no_result_is_named_with_why() {
     remote.shows(&["nothing to run on 1 landing"]);
     remote.shows(&["t-mute.sh", "the test command gave no reason"]);
 
-    // S5 and S6: of 40 tests that fail together, those never told apart and those not traced are each listed with why, and are what the count leaves out.
+    // One that fails where it last passed too is broken by no landing.
+    fs::write(&gone, "").unwrap();
+    land(&remote, "claude/gone", &|folder| {
+        change(folder, "t-99.sh", &format!("# changed\n{last}"));
+    });
+    remote.shows(&["t-99.sh", "no open red"]);
+
+    // S5 and S6: of 40 tests that fail together, those never told apart and those not traced are each listed with why, and are what the count leaves out. The one that failed before is not traced either, and is still named once.
     land(&remote, "claude/three", &|folder| {
         change(folder, "a.txt", "broken\n");
     });
-    remote.shows(&["10 failed, 0 passed, 30 with no result on 1 landing"]);
-    remote.shows(&["No result", " 30"]);
+    remote.shows(&["10 failed, 0 passed, 31 with no result on 1 landing"]);
+    remote.shows(&["No result", " 31"]);
     let drawn = remote.watched(&remote.server);
     let with = |why: &str| drawn.lines().filter(|line| line.contains(why)).count();
     let unsplit = with("too many tests failed together to tell apart, runs again next time");
     let untraced = with("failed, and the landing that broke it is looked for next time");
     assert!(
-        unsplit > 0 && untraced > 0 && unsplit + untraced == 30,
+        unsplit > 0 && untraced > 0 && unsplit + untraced == 31,
         "{drawn}"
     );
 
+    assert_eq!(drawn.matches("t-99.sh").count(), 1, "{drawn}");
+
     // S7: once they ran, and once the repository no longer has one, they are listed no more.
+    fs::remove_file(&gone).unwrap();
     land(&remote, "claude/four", &|folder| {
         fs::remove_file(folder.join("t-mute.sh")).unwrap();
         change(folder, "a.txt", "mended\n");
     });
     remote.shows(&["Failing tests", " 0"]);
-    remote.shows(&["Can't run here", " 1"]);
+    remote.shows(&["Can't run here", " 8"]);
     let drawn = remote.watched(&remote.server);
     assert!(
         !drawn.contains("No result") && !drawn.contains("t-mute.sh"),

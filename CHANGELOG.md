@@ -11,6 +11,11 @@ cover the Rust packages that Landfall is built from.
 
 ## Unreleased
 
+- When the helper's note of the folder it gave is missing or cut short, as a
+  crash while it was written leaves it, `landfall start` and `landfall stop`
+  now find the folder and where its work started, and keep your commits that
+  are not handed in. Before, they took that for no folder and deleted those
+  commits with the folder. The helper also writes its notes whole now.
 - On Linux, when `landfall.toml` is edited while a check runs, the check's
   pass is now kept under the file as it was when the check started. Before,
   it was kept under the edited file, so the next `landfall check` answered

@@ -80,9 +80,8 @@ its own. Writing to its own places doesn't start any GitHub workflow.
 
 ## If you move or delete the clone
 
-A server started with `--stay-up` finds out the next time it starts,
-such as after a restart. It then removes its own setup and stops, and a Mac
-shows you one notice. Run `landfall-server start --stay-up` again in the new
+A server started with `--stay-up` stops for good the next time it would start,
+such as after a restart. A Mac shows you one notice. Run `landfall-server start --stay-up` again in the new
 place.
 
 ## On Linux

@@ -69,6 +69,10 @@ servers you run:
 | A server that is running | It finishes the work it has in hand, for 10 minutes at most, then goes on as the new version, with the options you started it with |
 | An agent's helper | It keeps its version until the agent's session ends |
 
+> **Moving to Homebrew from the other line?** If Homebrew tells you an older copy
+> comes first, delete that copy with the line it shows you. Then restart each
+> server you had started from it, as below.
+
 > **Coming from 1.2.0 or older?** Those servers can't switch by themselves, so
 > restart each one once. In its clone, run `landfall-server stop`, then
 > `landfall-server start --stay-up` with the options you use. For a service you

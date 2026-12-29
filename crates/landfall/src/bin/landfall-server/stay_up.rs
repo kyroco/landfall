@@ -36,6 +36,22 @@ fn quietly(program: &str, args: &[&str]) -> bool {
         .is_ok_and(|status| status.success())
 }
 
+/// Runs systemctl for the person's own services. A shell with no login of its own, such as one from sudo, does not say where their systemd is, so this does.
+fn systemctl(args: &[&str]) -> bool {
+    let mut command = Command::new("systemctl");
+    if std::env::var_os("XDG_RUNTIME_DIR").is_none() {
+        command.env("XDG_RUNTIME_DIR", format!("/run/user/{}", uid()));
+    }
+    command
+        .arg("--user")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
 /// What keeps a background server running on this machine: a Mac's launchd, or systemd on Linux.
 #[derive(Clone, Copy)]
 enum Keeper {
@@ -71,8 +87,15 @@ impl Keeper {
         }
     }
 
-    /// The setup file's whole text: the server `label` runs `program` with the settings `envs`, and writes to `log`.
-    fn text(self, label: &str, program: &[String], envs: &[(&str, String)], log: &Path) -> String {
+    /// The setup file's whole text: the server `label` runs `program` with the settings `envs` for the clone at `folder`, and writes to `log`.
+    fn text(
+        self,
+        label: &str,
+        program: &[String],
+        envs: &[(&str, String)],
+        folder: &Path,
+        log: &Path,
+    ) -> String {
         let log = log.display().to_string();
         match self {
             Keeper::Launchd => {
@@ -107,7 +130,12 @@ impl Keeper {
                 )
             }
             Keeper::Systemd => {
-                let program: Vec<String> = program.iter().map(|arg| self.arg(arg)).collect();
+                // The program's own path is the one word in which systemd leaves $ as it is.
+                let program: Vec<String> = program
+                    .iter()
+                    .enumerate()
+                    .map(|(at, arg)| if at == 0 { quoted(arg) } else { self.arg(arg) })
+                    .collect();
                 let settings: String = envs
                     .iter()
                     .map(|(name, value)| {
@@ -115,13 +143,15 @@ impl Keeper {
                     })
                     .collect();
                 // No limit on how often it is started again, as launchd has none, so a server that waits for the network comes back.
+                // systemd cannot open the log of a clone that is gone, so it is told not to start the server then.
                 format!(
-                    "[Unit]\nDescription={label}\nStartLimitIntervalSec=0\n\n\
+                    "[Unit]\nDescription={label}\nConditionPathExists={folder}\nStartLimitIntervalSec=0\n\n\
                      [Service]\nExecStart={}\n{settings}\
                      StandardOutput=append:{log}\nStandardError=append:{log}\n\
                      Restart=always\nRestartSec=10\n\n\
                      [Install]\nWantedBy=default.target\n",
                     program.join(" "),
+                    folder = folder.display().to_string().replace('%', "%%"),
                     log = log.replace('%', "%%"),
                 )
             }
@@ -144,24 +174,22 @@ impl Keeper {
             }
             Keeper::Systemd => {
                 let unit = format!("{label}.service");
-                quietly("systemctl", &["--user", "daemon-reload"])
-                    && quietly("systemctl", &["--user", "enable", &unit])
-                    && quietly("systemctl", &["--user", "restart", &unit])
+                systemctl(&["daemon-reload"])
+                    && systemctl(&["enable", &unit])
+                    && systemctl(&["restart", &unit])
             }
         }
     }
 
-    /// Stops the server `label`, which may not be running at all.
-    fn end(self, label: &str) {
+    /// Stops the server `label`, which may not be running at all, and hands back false when it may still be: launchd refuses only what it does not run, and systemd only when it was not reached.
+    fn end(self, label: &str) -> bool {
         match self {
             Keeper::Launchd => {
-                quietly("launchctl", &["bootout", &format!("gui/{}/{label}", uid())])
+                quietly("launchctl", &["bootout", &format!("gui/{}/{label}", uid())]);
+                true
             }
-            Keeper::Systemd => quietly(
-                "systemctl",
-                &["--user", "stop", &format!("{label}.service")],
-            ),
-        };
+            Keeper::Systemd => systemctl(&["stop", &format!("{label}.service")]),
+        }
     }
 
     /// Removes the setup file at `setup`, so the server is not started at the next login.
@@ -172,7 +200,7 @@ impl Keeper {
         {
             // The link that enable made, which systemctl can no longer take away once the file is gone.
             let _ = std::fs::remove_file(folder.join("default.target.wants").join(unit));
-            quietly("systemctl", &["--user", "daemon-reload"]);
+            systemctl(&["daemon-reload"]);
         }
         Ok(())
     }
@@ -274,7 +302,9 @@ pub fn clone_gone(repo: &Path, data: Option<PathBuf>) {
         "{} is gone, so its Landfall server stopped and will not start again. To serve the repository from another clone, run landfall-server start --stay-up there.",
         repo.display()
     ));
-    labels.iter().for_each(|label| keeper.end(label));
+    for label in labels {
+        keeper.end(&label);
+    }
 }
 
 /// Takes away the setup of the clone at `repo`, left from before only one server could run for a repository, once the clone at `serving` already serves it, so it is not started again every ten seconds. The owner is told once, in a notice on the Mac, and the agent is stopped last, since stopping it ends this server.
@@ -289,7 +319,9 @@ pub fn another_serves(repo: &Path, serving: &str) {
         "The clone at {serving} already serves the repository of {}, so the Landfall server set up there stopped and will not start again.",
         repo.display()
     ));
-    labels.iter().for_each(|label| keeper.end(label));
+    for label in labels {
+        keeper.end(&label);
+    }
 }
 
 fn uid() -> String {
@@ -365,7 +397,7 @@ pub fn start(
         // The Mac's own agent socket moves at each restart, and launchd hands the new one to the server itself.
         .filter(|(_, value)| !value.contains("/com.apple.launchd."))
         .collect();
-    let text = keeper.text(&label, &program, &envs, &log);
+    let text = keeper.text(&label, &program, &envs, place.folder(), &log);
     let folder = setup.parent().unwrap_or(&home);
     let wrote = std::fs::create_dir_all(folder)
         .and_then(|()| std::fs::create_dir_all(place.data()))
@@ -440,7 +472,12 @@ pub fn stop(place: &Place) -> Result<(), String> {
         );
         return Ok(());
     }
-    found.iter().for_each(|(label, _)| keeper.end(label));
+    if !found.iter().all(|(label, _)| keeper.end(label)) {
+        return Err(
+            "Landfall is still running, because systemd did not answer for your user; log in as the user who started it, then run landfall-server stop again."
+                .to_string(),
+        );
+    }
     // What the runners had started does not end with the server, so it is ended here.
     landfall_merge::end_left_running(&place.data().join("merge.git"));
     for (_, setup) in &found {

@@ -20,9 +20,13 @@ pub fn program() -> Option<PathBuf> {
     if typed.components().count() > 1 {
         return std::path::absolute(typed).ok();
     }
-    std::env::split_paths(&std::env::var_os("PATH")?)
+    // A shell can run a copy it remembers while another now comes first on PATH, so only the running file's own place counts.
+    let me = std::env::current_exe().ok()?;
+    let running = file(&me)?;
+    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
         .map(|folder| folder.join(&typed))
-        .find(|at| at.is_file())
+        .find(|at| file(at) == Some(running))
+        .or(Some(me))
 }
 
 /// Which file is at `at` now, through any link: a program put in its place is another file.

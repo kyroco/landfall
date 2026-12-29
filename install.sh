@@ -112,8 +112,12 @@ for folder in $PATH; do
   done
 done
 unset IFS
-if [ -n "$replaced$removed$kept" ]; then
-  echo "A server newer than 1.2.0 that is already running goes on as this version by itself once the work it has in hand is done. An older one, and a helper, keep the version they have until they start again: for a server started with --stay-up, run landfall-server stop and then landfall-server start --stay-up in its clone, with the same flags you first started it with."
+again="run landfall-server stop and then landfall-server start --stay-up in its clone, with the same flags you first started it with"
+if [ -n "$removed$kept" ]; then
+  # A server looks for its new version where it was started from, and this one is elsewhere.
+  echo "A server or helper that was started from another copy keeps the old version until it starts again: for a server started with --stay-up, $again."
+elif [ -n "$replaced" ]; then
+  echo "A server newer than 1.2.0 that is already running goes on as this version by itself once the work it has in hand is done. An older one, and a helper, keep the version they have until they start again: for a server started with --stay-up, $again."
 fi
 if [ -n "$removed" ]; then
   echo "Removed the other Landfall copies on your PATH:$removed."
@@ -146,4 +150,4 @@ case ":$PATH:" in
     echo "Added $into to your PATH in $(echo $profiles | sed 's/ / and /'), so a new terminal finds landfall-server; in this one, run $into/landfall-server."
     ;;
 esac
-echo "To start the server, run landfall-server start in a clone of your repository, with --stay-up on a Mac to keep it running."
+echo "To start the server, run landfall-server start in a clone of your repository, with --stay-up to keep it running."

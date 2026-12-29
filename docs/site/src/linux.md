@@ -105,9 +105,9 @@ the new version, with the options you started it with. A server on 1.2.0 or olde
 
 ## Move or remove it
 
-**If you move or delete the clone,** the server finds out the next time it
-starts, such as after a restart. It then removes its own setup and stops. Start it
-again in the new place.
+**If you move or delete the clone,** run `landfall-server stop` in it first, then
+start it again in the new place. If you forget, the server isn't started for the
+old place again after a restart.
 
 **To stop it for good,** run `landfall-server stop` in the clone. It stays
 stopped after a restart.
@@ -152,5 +152,4 @@ sudo apt install fuse3
 
 | | systemd | What we saw |
 |---|---|---|
-| **Debian 12** | 252 | Came back after it was killed and after a restart, stopped cleanly, and landed work |
-| **Ubuntu 24.04** | 255 | Came back after it was killed and after a restart, and stopped cleanly |
+| **Ubuntu 24.04** | 255 | Came back after it was killed and after its user's services were restarted, updated itself, landed work, and stopped for good |

@@ -13,7 +13,7 @@ cover the Rust packages that Landfall is built from.
 
 - Homebrew installs Landfall, on a Mac and on Linux:
   `brew install kyroco/tap/landfall`. If the curl line installed your copy,
-  Homebrew takes its place. The curl line still works without Homebrew.
+  Homebrew takes its place, or shows the line that removes it. The curl line still works without Homebrew.
   [Install](https://kyroco.github.io/landfall/install.html).
 - To update, run `brew upgrade landfall`, or the curl line again, and nothing
   else. Each running server sees the new version, finishes the work it has in

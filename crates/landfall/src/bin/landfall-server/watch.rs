@@ -538,11 +538,6 @@ fn title(repository: &str) -> (&str, &str) {
 }
 
 fn not_answering(repository: &str, log: &Path) -> Vec<Line> {
-    let stay_up = if cfg!(target_os = "macos") {
-        " --stay-up"
-    } else {
-        ""
-    };
     let mut lines = vec![
         vec![
             (Color::Bold, title(repository).0.to_string()),
@@ -550,9 +545,7 @@ fn not_answering(repository: &str, log: &Path) -> Vec<Line> {
             (Color::Red, "Landfall · not answering".to_string()),
         ],
         vec![],
-        plain(format!(
-            "  If it is not running, start it with: landfall-server start{stay_up}"
-        )),
+        plain("  If it is not running, start it with: landfall-server start --stay-up".to_string()),
     ];
     if log.is_file() {
         lines.push(plain(format!("  Its log: {}", log.display())));

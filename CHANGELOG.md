@@ -11,6 +11,10 @@ cover the Rust packages that Landfall is built from.
 
 ## Unreleased
 
+- The note on a checked landing now begins "Checked by Landfall after
+  <branch> landed." in place of "Checked by Landfall's check agent after
+  <branch> landed.", since no agent checks a landing any more. If a script of
+  yours reads that first line, have it accept both.
 - On Linux, a file or folder an agent makes in its folder is always itself.
   Before, one could stand for a file that git had just replaced in the
   checkout: git then failed with "Not a directory", and a new file could read

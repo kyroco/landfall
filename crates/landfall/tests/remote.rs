@@ -1496,7 +1496,7 @@ fn landings_are_cleared_by_runners(format: &str) {
     let one = land(&remote, "claude/one", "one.txt", "one\n");
     let note = noted(&one);
     assert!(
-        note.starts_with("Checked by Landfall's check agent after claude/one landed."),
+        note.starts_with("Checked by Landfall after claude/one landed."),
         "{note}"
     );
     assert!(note.contains("4 tests or checks (passed)"), "{note}");
@@ -1551,7 +1551,7 @@ fn landings_are_cleared_by_runners(format: &str) {
     assert!(
         note.lines().all(|line| {
             line.ends_with("(passed)")
-                || ["Checked by Landfall's check agent", "Work: ", "Ran "]
+                || ["Checked by Landfall after ", "Work: ", "Ran "]
                     .iter()
                     .any(|opening| line.starts_with(opening))
         }),
@@ -2210,7 +2210,7 @@ fn a_check_the_server_stopped_before_it_finished_is_run_again(format: &str) {
             note_on(&github, landing)
         });
         assert!(
-            note.starts_with("Checked by Landfall's check agent"),
+            note.starts_with("Checked by Landfall after "),
             "{note}"
         );
     }

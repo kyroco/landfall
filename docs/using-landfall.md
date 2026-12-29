@@ -52,7 +52,7 @@ The README gets you from nothing to a first landing. This page has the rest.
    Every landing ends with a note, so read its first line, not only whether
    one is there (ADR-0047):
 
-   - `Checked by Landfall's check agent after <branch> landed.`: the runners
+   - `Checked by Landfall after <branch> landed.`: the runners
      ran. The note says how many tests and checks passed, and names each
      other one: `(failed)` for one this landing broke,
      `(failing before this landing)`, or

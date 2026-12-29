@@ -6,6 +6,8 @@ Accepted, December 25, 2026 (LAND-99). Replaces ADR-0034, ADR-0042, ADR-0045, AD
 
 Revised December 25, 2026 (LAND-101): the server raises its own limit on open files when it starts, since macOS gives a background program 256, and what each failing test or check printed is kept in a file beside the store that the log names.
 
+Revised December 28, 2026 (LAND-149): decision 11 no longer holds for the first line. A note of a run now begins "Checked by Landfall after <branch> landed.", since no check agent has run since this record, and Masthead reads both the old words and the new. Each test's line keeps its ending.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core loses one call, `LandingCheck::combined`, and names no part.

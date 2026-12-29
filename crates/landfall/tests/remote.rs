@@ -2319,6 +2319,12 @@ fn a_check_the_server_stopped_before_it_finished_is_run_again(format: &str) {
         note.starts_with(NOT_CHECKED) && note.contains("claude"),
         "{note}"
     );
+    // And the command the stopped server left running is ended, though no agent can start.
+    let left = fs::read_to_string(&ran).unwrap();
+    let left = left.lines().last().unwrap();
+    polled(&server_log, "the command left running was ended", || {
+        (!alive(left)).then_some(())
+    });
     fs::remove_file(&hold).unwrap();
     remote.stop();
     for pid in fs::read_to_string(&set_up).unwrap().lines() {

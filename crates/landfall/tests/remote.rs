@@ -1681,7 +1681,10 @@ fn landings_are_cleared_by_runners(format: &str) {
         ),
         ("t-old.sh", "echo old was red before; exit 1\n"),
         ("t-flaky.sh", &flaky),
-        ("t-db.sh", "exit 77\n"),
+        (
+            "t-db.sh",
+            "echo no route to the shop database\necho 'landfall: cannot run here: needs a database'\nexit 77\n",
+        ),
         ("t-one.sh", "exit 0\n"),
         ("t-two.sh", "exit 0\n"),
     ]);
@@ -1754,12 +1757,28 @@ fn landings_are_cleared_by_runners(format: &str) {
     // LAND-65: a test that failed before Landfall first ran it has no red, and the branch is not shown green for that, nor after a restart where claude is signed out and no test can run.
     remote.shows(&["main has 1 failing test"]);
     remote.shows(&["t-old.sh", "no open red"]);
+    // LAND-160 S1 and S3: the test that needs a database was given to one command with others, and is listed with its reason and in no count.
+    remote.shows(&["Can't run here", " 1 "]);
+    remote.shows(&["t-db.sh", "needs a database"]);
+    remote.shows(&["1 failed, 5 passed on 1 landing"]);
     remote.stop();
     tool(&place.join("bin/claude"), "#!/bin/sh\nexit 1\n");
     remote.start();
     remote.shows(&["main has 1 failing test"]);
     remote.shows(&["t-old.sh", "no open red"]);
+    // LAND-160 S8: a restart keeps it.
+    remote.shows(&["t-db.sh", "needs a database"]);
     assert!(!remote.watched(&remote.server).contains("old was red"));
+    // LAND-160: nor does the screen, the log or the note hold what a skipped test printed, and the note does not hold its reason either.
+    assert!(!remote.watched(&remote.server).contains("no route"));
+    let log = fs::read_to_string(&server_log).unwrap();
+    assert!(!log.contains("no route"), "{log}");
+    assert!(
+        !log.contains("needs a database")
+            && !note.contains("no route")
+            && !note.contains("needs a database"),
+        "{note}"
+    );
     remote.stop();
     remote.merge_agent("exit 1");
     remote.start();
@@ -1971,6 +1990,137 @@ fn landings_are_cleared_by_runners(format: &str) {
     // LAND-100: with no `helpers`, no agent takes a red on, however many were open.
     let log = fs::read_to_string(&server_log).unwrap();
     assert!(!log.contains("supervising agent"), "{log}");
+}
+
+#[unlabeled(
+    "AgentMerge::clear, with the runners' reason and Memory::untested, decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
+#[test]
+fn land_160_each_test_with_no_result_is_named_with_why() {
+    let mut remote = Remote::new("sha1");
+    let place = remote.place.clone();
+    let names: Vec<String> = (10..50).map(|number| format!("t-{number}.sh")).collect();
+    // Of 50 tests given to one command, 9 cannot run, more than its 48 splits could tell apart.
+    let without: Vec<String> = (0..7)
+        .map(|number| format!("t-{}-db.sh", 13 + number * 5))
+        .collect();
+    let gone = place.join("gone");
+    let last = format!("[ ! -e '{}' ] && ! grep -q broken a.txt\n", gone.display());
+    let long = "x".repeat(100);
+    let needs = format!("printf 'landfall: cannot run here: needs \\033[1m{long}\\n'; exit 77\n");
+    let mut tests = vec![
+        (
+            "landfall.toml",
+            "[after_landing]\nlist = 'sh list.sh \"$1\"'\nrun = 'sh run.sh \"$@\"'\n",
+        ),
+        (
+            "list.sh",
+            "git diff --quiet \"${1:-HEAD}\" HEAD -- a.txt && [ -n \"$1\" ] || { ls t-*.sh; exit; }\ngit diff --name-only --diff-filter=d \"$1\" HEAD | grep '^t-'\nexit 0\n",
+        ),
+        (
+            "run.sh",
+            "ended=0\nfor test in \"$@\"; do\nsh \"$test\"\ncase $? in 0) ;; 77) [ $ended = 0 ] && ended=77 ;; *) ended=1 ;; esac\ndone\nexit $ended\n",
+        ),
+        ("t-long.sh", needs.as_str()),
+        ("t-mute.sh", "echo no route to the shop database; exit 77\n"),
+        ("t-99.sh", last.as_str()),
+    ];
+    tests.extend(
+        names
+            .iter()
+            .map(|name| (name.as_str(), "! grep -q broken a.txt\n")),
+    );
+    tests.extend(without.iter().map(|name| {
+        (
+            name.as_str(),
+            "echo 'landfall: cannot run here: needs a cache'; exit 77\n",
+        )
+    }));
+    remote.with_tests(&tests);
+    remote.merge_agent("exit 1");
+    remote.start();
+    let land = |remote: &Remote, name: &str, change: &dyn Fn(&Path)| {
+        let folder = remote.agent(name);
+        change(&folder);
+        landed(remote.answer(name, &hand_in(&folder, name, vec![])));
+    };
+
+    // S2, S3 and S9: a test that gives no reason is listed too, with nothing else it printed, and a long reason is cut to 80 characters with its control characters taken out.
+    land(&remote, "claude/one", &|folder| {
+        change(folder, "one.txt", "one\n");
+    });
+    remote.shows(&["tests", " passed on 1 landing"]);
+    remote.shows(&["Can't run here", " 9"]);
+    for name in &without {
+        remote.shows(&[name, "needs a cache"]);
+    }
+    remote.shows(&["t-mute.sh", "the test command gave no reason"]);
+    let cut = format!("needs [1m{}", "x".repeat(71));
+    assert!(
+        remote
+            .watched(&remote.server)
+            .lines()
+            .any(|line| line.contains("t-long.sh") && line.ends_with(&format!("  {cut}"))),
+        "{}",
+        remote.watched(&remote.server)
+    );
+    assert!(!remote.watched(&remote.server).contains("no route"));
+
+    // S4: a run of nothing but such a test ran nothing.
+    land(&remote, "claude/two", &|folder| {
+        change(folder, "t-mute.sh", "echo still no route; exit 77\n");
+    });
+    remote.shows(&["nothing to run on 1 landing"]);
+    remote.shows(&["t-mute.sh", "the test command gave no reason"]);
+
+    // One that fails where it last passed too is broken by no landing.
+    fs::write(&gone, "").unwrap();
+    land(&remote, "claude/gone", &|folder| {
+        change(folder, "t-99.sh", &format!("# changed\n{last}"));
+    });
+    remote.shows(&["t-99.sh", "no open red"]);
+
+    // S5 and S6: of 40 tests that fail together, those never told apart and those not traced are each listed with why, and are what the count leaves out. The one that failed before is not traced either, and is still named once.
+    land(&remote, "claude/three", &|folder| {
+        change(folder, "a.txt", "broken\n");
+    });
+    remote.shows(&["10 failed, 0 passed, 31 with no result on 1 landing"]);
+    remote.shows(&["No result", " 31"]);
+    let drawn = remote.watched(&remote.server);
+    let with = |why: &str| drawn.lines().filter(|line| line.contains(why)).count();
+    let unsplit = with("too many tests failed together to tell apart, runs again next time");
+    let untraced = with("failed, and the landing that broke it is looked for next time");
+    assert!(
+        unsplit > 0 && untraced > 0 && unsplit + untraced == 31,
+        "{drawn}"
+    );
+
+    assert_eq!(drawn.matches("t-99.sh").count(), 1, "{drawn}");
+
+    // S7: once they ran, and once the repository no longer has one, they are listed no more.
+    fs::remove_file(&gone).unwrap();
+    land(&remote, "claude/four", &|folder| {
+        fs::remove_file(folder.join("t-mute.sh")).unwrap();
+        change(folder, "a.txt", "mended\n");
+    });
+    remote.shows(&["Failing tests", " 0"]);
+    remote.shows(&["Can't run here", " 8"]);
+    let drawn = remote.watched(&remote.server);
+    assert!(
+        !drawn.contains("No result") && !drawn.contains("t-mute.sh"),
+        "{drawn}"
+    );
+
+    // S10: a memory from before Landfall kept reasons is read, and its tests show without one.
+    remote.stop();
+    let kept = remote.server.join(".git/landfall/merge.passed.json");
+    let mut memory: serde_json::Value = serde_json::from_slice(&fs::read(&kept).unwrap()).unwrap();
+    memory.as_object_mut().unwrap().remove("why").unwrap();
+    fs::write(&kept, memory.to_string()).unwrap();
+    // Signed out, so that no run comes first.
+    tool(&place.join("bin/claude"), "#!/bin/sh\nexit 1\n");
+    remote.start();
+    remote.shows(&["t-long.sh", "the test command gave no reason"]);
 }
 
 fn a_repository_is_set_up_once_and_every_run_starts_set_up(format: &str) {

@@ -21,6 +21,14 @@ cover the Rust packages that Landfall is built from.
 - The agent that fixes a break no longer loses its fix. Landfall left `git add`
   out of the commands it said the agent may run, so the agent often made a fix
   and could not commit it, and Landfall threw it away.
+- `landfall-server watch` names the tests that have no result, and says why.
+  Tests that can't run on the server's computer, such as those that need a
+  database, have a quiet list of their own and no longer count in a test run.
+  Tests that Landfall couldn't tell you about are listed in yellow and run again
+  next time. To give the reason a test can't run, have your `run` command print
+  `landfall: cannot run here: needs a database`, with your own reason, before it
+  ends with exit code 77.
+  [Tests with no result](https://kyroco.github.io/landfall/monitoring.html#tests-with-no-result).
 
 ## 1.2.1 (December 29, 2026)
 

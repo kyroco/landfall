@@ -2,7 +2,8 @@
 //! repository's server is doing now and what it did lately (ADR-0072). The
 //! server fills the core's `Board` with `Showing`, which keeps this in memory
 //! and answers it, when asked, on a socket only its owner can reach. Neither
-//! side ever holds what a file or a test says, only names, steps and times.
+//! side ever holds what a file or a test says, only names, steps and times, and
+//! the reason a test's command gives for not running it here.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{IsTerminal, Read, Write};
@@ -12,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use landfall_core::{Board, CommitId, Event, FIXER, Job, JobKind, NewsDesk};
+use landfall_core::{Board, CommitId, Event, FIXER, Job, JobKind, NewsDesk, Untested};
 use serde::{Deserialize, Serialize};
 
 /// How many finished things the server remembers, which is days of work and little memory.
@@ -38,6 +39,9 @@ struct Told {
     looked: Option<u64>,
     /// The tests that failed when they last ran, with a red or without one.
     failing: Vec<String>,
+    /// The tests there is no result for, and those that cannot run on the server's machine, each with why.
+    no_result: Vec<(String, String)>,
+    not_here: Vec<(String, String)>,
     jobs: Vec<Doing>,
     reds: Vec<Open>,
     done: Vec<Done>,
@@ -130,6 +134,7 @@ struct Kept {
     landed: VecDeque<(CommitId, String)>,
     looked: Option<Instant>,
     failing: Vec<String>,
+    untested: Untested,
 }
 
 /// One job, since when it is at work, and what it does since when.
@@ -183,6 +188,8 @@ impl Showing {
             every: self.every.as_secs(),
             looked: kept.looked.map(|at| at.elapsed().as_secs()),
             failing: kept.failing.clone(),
+            no_result: kept.untested.no_result.clone(),
+            not_here: kept.untested.not_here.clone(),
             jobs: kept
                 .jobs
                 .values()
@@ -279,6 +286,10 @@ impl Board for Showing {
         lock(&self.kept).failing = tests;
     }
 
+    fn untested(&self, tests: Untested) {
+        lock(&self.kept).untested = tests;
+    }
+
     fn looked(&self) {
         lock(&self.kept).looked = Some(Instant::now());
     }
@@ -350,18 +361,18 @@ fn in_words(event: Event, whose: impl Fn(&CommitId) -> Option<String>) -> (Strin
             landings,
             passed,
             failed,
-            unanswered,
+            no_result,
             took,
         } => {
             let on = format!("on {}, in {}", counted(landings, "landing"), long(took));
-            let without = match unanswered {
+            let without = match no_result {
                 0 => String::new(),
-                some => format!(", {some} without an answer"),
+                some => format!(", {some} with no result"),
             };
             if failed > 0 {
                 let said = format!("{failed} failed, {passed} passed{without} {on}");
                 (tests, said, Color::Red)
-            } else if unanswered > 0 {
+            } else if no_result > 0 {
                 (
                     tests,
                     format!("{passed} passed{without} {on}"),
@@ -476,14 +487,14 @@ pub(crate) fn watch(repositories: &[String], last: Duration, log: &Path) -> Resu
     let color = terminal && std::env::var_os("NO_COLOR").is_none_or(|set| set.is_empty());
     loop {
         let (columns, rows) = size();
-        // The failing tests get at most a third of the terminal, so that what was done still shows, and every one is listed where the output is no terminal.
-        let tests = if terminal {
-            ROWS.max(rows / 3)
+        // The tests listed by name get at most a third of the terminal, so that what was done still shows, and a name half its width, so that what is said of it does. Where the output is no terminal, every test is listed, and whole.
+        let (tests, wide) = if terminal {
+            (ROWS.max(rows / 3), columns / 2)
         } else {
-            usize::MAX
+            (usize::MAX, usize::MAX)
         };
         let lines = match ask(&sockets)? {
-            Some(told) => screen(&told, last.as_secs(), tests),
+            Some(told) => screen(&told, last.as_secs(), tests, wide),
             None => not_answering(&repositories[0], log),
         };
         let mut drawn = String::new();
@@ -573,8 +584,8 @@ fn plain(text: String) -> Line {
     vec![(Color::Plain, text)]
 }
 
-/// Everything the screen shows of `told`, with at most `most` failing tests and what was done in the `last` seconds.
-fn screen(told: &Told, last: u64, most: usize) -> Vec<Line> {
+/// Everything the screen shows of `told`, with `most` rows for the tests listed by name, each name at most `wide`, and what was done in the `last` seconds.
+fn screen(told: &Told, last: u64, most: usize, wide: usize) -> Vec<Line> {
     let (repository, host) = title(&told.repository);
     let (state, color) = match (told.reds.len(), told.failing.len()) {
         (0, 0) => ("green".to_string(), Color::Green),
@@ -706,7 +717,41 @@ fn screen(told: &Told, last: u64, most: usize) -> Vec<Line> {
         color,
         String::new(),
     );
-    listed(&mut lines, tests, most);
+    let why = |color: Color, tests: &[(String, String)]| -> Vec<_> {
+        let rows = tests.iter();
+        rows.map(|(test, why)| (color, test.clone(), why.clone()))
+            .collect()
+    };
+    let no_result = why(Color::Yellow, &told.no_result);
+    let not_here = why(Color::Dim, &told.not_here);
+    // The first lists come first, but each later one keeps two rows, for a name and how many more there are, and the quiet one never takes over half.
+    let room = most.saturating_sub(no_result.len().min(2) + not_here.len().min(2));
+    let left = most.saturating_sub(tests.len().min(room));
+    tests_below(&mut lines, tests, room, wide);
+
+    let room = left.saturating_sub(not_here.len().min(2));
+    let left = left.saturating_sub(no_result.len().min(room));
+    if !no_result.is_empty() {
+        let count = no_result.len();
+        section(&mut lines, "No result", count, Color::Yellow, String::new());
+        tests_below(&mut lines, no_result, room, wide);
+    }
+
+    // Skipped on purpose, so the whole list is quiet.
+    let from = lines.len();
+    section(
+        &mut lines,
+        "Can't run here",
+        not_here.len(),
+        Color::Dim,
+        String::new(),
+    );
+    tests_below(&mut lines, not_here, left.min(most / 2), wide);
+    if !told.not_here.is_empty() {
+        for (color, _) in lines[from..].iter_mut().flatten() {
+            *color = Color::Dim;
+        }
+    }
 
     lines.push(vec![]);
     lines.push(vec![(Color::Bold, format!("LAST {}", heading(last)))]);
@@ -746,7 +791,7 @@ fn screen(told: &Told, last: u64, most: usize) -> Vec<Line> {
 fn section(lines: &mut Vec<Line>, name: &str, count: usize, color: Color, beside: String) {
     let color = if count == 0 { Color::Green } else { color };
     lines.push(vec![
-        (Color::Plain, format!("  {name:<13}")),
+        (Color::Plain, format!("  {name:<14}")),
         (color, format!("{count:>3}")),
         (Color::Plain, format!("  {beside}")),
     ]);
@@ -760,10 +805,33 @@ fn below(lines: &mut Vec<Line>, rows: Vec<(String, String)>) {
     listed(lines, rows.collect(), ROWS);
 }
 
+/// The tests of one list in at most `room` rows, the last of which says how many more there are when they do not fit. A name longer than `wide` keeps its end, which tells tests of one folder apart.
+fn tests_below(
+    lines: &mut Vec<Line>,
+    mut rows: Vec<(Color, String, String)>,
+    room: usize,
+    wide: usize,
+) {
+    for (_, name, _) in &mut rows {
+        let long = name.chars().count();
+        if long > wide {
+            let end: String = name.chars().skip(long - wide.saturating_sub(3)).collect();
+            *name = format!("...{end}");
+        }
+    }
+    let most = if rows.len() > room {
+        room.saturating_sub(1).max(1)
+    } else {
+        room
+    };
+    listed(lines, rows, most);
+}
+
 /// At most `most` rows below a count: a name in its color and what is said of it, the names all as wide as the widest.
 fn listed(lines: &mut Vec<Line>, rows: Vec<(Color, String, String)>, most: usize) {
     let wide = rows
         .iter()
+        .take(most)
         .map(|(_, name, _)| name.chars().count())
         .max()
         .unwrap_or(0)
@@ -838,7 +906,7 @@ mod tests {
                 looked: Some(looked),
                 ..showing.told()
             };
-            screen(&told, 60, 8)[0].last().unwrap().0
+            screen(&told, 60, 8, 40)[0].last().unwrap().0
         };
         assert!(note(2, 5) == Color::Plain);
         assert!(note(2, 120) == Color::Yellow);
@@ -853,7 +921,7 @@ mod tests {
             branch: "main".to_string(),
             ..Told::default()
         };
-        let heading = |told: &Told| painted(&screen(told, 60, 8)[0], 200, false);
+        let heading = |told: &Told| painted(&screen(told, 60, 8, 40)[0], 200, false);
         assert!(heading(&told).contains("main green"));
         told.failing = vec!["old".to_string(), "totals".to_string()];
         assert!(heading(&told).contains("main has 2 failing tests"));
@@ -864,7 +932,7 @@ mod tests {
         });
         assert!(heading(&told).contains("main red"));
         let drawn = |most: usize| -> Vec<String> {
-            let lines = screen(&told, 60, most);
+            let lines = screen(&told, 60, most, 40);
             lines.iter().map(|line| painted(line, 200, true)).collect()
         };
         let lines = drawn(8);
@@ -875,12 +943,63 @@ mod tests {
         assert_eq!(
             lines[at..at + 4],
             [
-                "  Failing tests\x1b[1;31m  2\x1b[0m  ",
+                "  Failing tests \x1b[1;31m  2\x1b[0m  ",
                 "\x1b[1;31m    totals        \x1b[0m  red 7, nobody has claimed it",
                 "\x1b[1;33m    old           \x1b[0m  no open red",
-                "",
+                "  Can't run here\x1b[32m  0\x1b[0m  ",
             ]
         );
         assert_eq!(drawn(1)[at + 2], "\x1b[2m    and 1 more\x1b[0m");
+    }
+
+    #[pluck_rust::checks(super::screen)]
+    #[test]
+    fn land_160_tests_with_no_result_are_yellow_and_those_that_cannot_run_here_are_dim() {
+        let of = |names: [&str; 3]| names.map(|name| (name.to_string(), "why".to_string()));
+        let mut told = Told {
+            no_result: of(["a", "b", "c"]).to_vec(),
+            not_here: [of(["d", "e", "f"]), of(["shop/tests/db_test", "h", "i"])].concat(),
+            ..Told::default()
+        };
+        let drawn = |told: &Told, most: usize| -> Vec<String> {
+            let lines = screen(told, 60, most, 16);
+            lines.iter().map(|line| painted(line, 200, true)).collect()
+        };
+        let lines = drawn(&told, 8);
+        let at = lines
+            .iter()
+            .position(|line| line.contains("No result"))
+            .unwrap();
+        // All fit but for the quiet list, which gets half of the room when it is long.
+        assert_eq!(
+            lines[at..at + 9],
+            [
+                "  No result     \x1b[1;33m  3\x1b[0m  ",
+                "\x1b[1;33m    a             \x1b[0m  why",
+                "\x1b[1;33m    b             \x1b[0m  why",
+                "\x1b[1;33m    c             \x1b[0m  why",
+                "\x1b[2m  Can't run here\x1b[0m\x1b[2m  6\x1b[0m\x1b[2m  \x1b[0m",
+                "\x1b[2m    d             \x1b[0m\x1b[2m  why\x1b[0m",
+                "\x1b[2m    e             \x1b[0m\x1b[2m  why\x1b[0m",
+                "\x1b[2m    f             \x1b[0m\x1b[2m  why\x1b[0m",
+                "\x1b[2m    and 3 more\x1b[0m",
+            ]
+        );
+        // A name too wide for its half keeps its end, so that the reason still shows.
+        let lines = drawn(&told, usize::MAX);
+        assert!(
+            lines.contains(&"\x1b[2m    ...tests/db_test\x1b[0m\x1b[2m  why\x1b[0m".to_string())
+        );
+        // However long the lists are, a terminal of 24 rows names a test of each and has a row for what was done last.
+        told.failing = (0..10).map(|number| format!("red-{number}")).collect();
+        told.no_result = (0..30)
+            .map(|number| (format!("lost-{number}"), "why".to_string()))
+            .collect();
+        let lines = drawn(&told, 8);
+        let at = |what: &str| lines.iter().position(|line| line.contains(what)).unwrap();
+        assert!(at("red-0") < at("lost-0") && at("lost-0") < at("    d "));
+        assert!(at("LAST") < 22, "{lines:?}");
+        told.no_result.clear();
+        assert!(!drawn(&told, 8).concat().contains("No result"));
     }
 }

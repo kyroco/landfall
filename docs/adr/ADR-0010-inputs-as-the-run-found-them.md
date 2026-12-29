@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, December 7, 2026 (LAND-18).
+Accepted, December 7, 2026 (LAND-18). Decision 1 revised December 28, 2026 (LAND-144): a change from outside to a name the run only looked at is noted too.
 
 ## Principle Alignment
 
@@ -39,8 +39,11 @@ a folder it listed and then added to.
    progress that has not noted it yet and has already opened or listed it.
    For the run's own change, a path it only looked at or found missing counts
    too, so a file it looks at and then deletes is named as it was. A change
-   from outside the run, made before the run opens or lists a path, is what
-   the run then reads, so it is not noted for that run; the folder tells the
+   from outside the run to a path it has only looked at is noted too, since a
+   run that looks and never opens saw it as it was (LAND-144). A change from
+   outside the run, made before the run opens or lists a path, is what the
+   run then reads: once the run opens or lists that path, the note from
+   outside is dropped and the path is named as it stands; the folder tells the
    run's own requests from others by their session. A change is: opening a file to
    write or to empty it, setting its size, creating, deleting or renaming a
    name (both the old and the new name), and making a folder, link, hard link

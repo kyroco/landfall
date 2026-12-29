@@ -124,6 +124,18 @@ cover the Rust packages that Landfall is built from.
   `landfall-server start` or the agent's helper for good: each look at it
   ends after 10 seconds, and each fetch or push after 2 minutes with no
   progress.
+- A setup line that leaves a program running, such as a build server, no
+  longer stops every check after a landing. Before, the server waited for
+  that program to end. A setup may leave nothing running, so the server now
+  ends whatever the setup left once the setup ends. When the server stops,
+  however it stops, a setup that is still running ends too.
+- A setup past the time limit is now stopped along with everything it
+  started. Before, only its shell was stopped.
+- A server that starts again where `claude` is missing or not signed in now
+  notes each landing whose check the stopped server cut off as not checked,
+  and why. It also ends what the stopped server left running. Before, the
+  landing's note said "has not finished" until a later start with a working
+  Claude.
 
 ## 1.0.3 (December 28, 2026)
 

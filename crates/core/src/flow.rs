@@ -778,9 +778,7 @@ struct LandingReds {
 
 impl Reds for LandingReds {
     fn kept(&self) -> Result<Vec<KeptRed>, Fault> {
-        let mut reds = self.news.reds()?;
-        reds.retain(|kept| kept.closed.is_none());
-        Ok(reds)
+        self.news.reds()
     }
 
     fn report(&self, red: Red) -> Result<KeptRed, Fault> {
@@ -791,7 +789,7 @@ impl Reds for LandingReds {
         let kept = self.kept()?;
         let Some(kept) = kept
             .iter()
-            .find(|kept| kept.number == number && kept.fixed.is_none())
+            .find(|kept| kept.number == number && is_open(kept))
         else {
             return Ok(false);
         };

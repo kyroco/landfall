@@ -15,6 +15,11 @@ sure somebody knows about it, and that it can get fixed.
 
 If the fix didn't work, the test goes back on the list the next time it fails.
 
+Sometimes no change is to blame, such as when a test already failed the first
+time Landfall ran it. Landfall runs that test again after the next landing. If it
+still fails, it goes on the list too, with nobody named as the cause, and anyone
+can claim it.
+
 ## Let an agent fix it
 
 | Step | Command |
@@ -98,6 +103,10 @@ its body:
 | Claim it | `landfall: claim` | `{"red": number}` |
 | Let go of claims | `landfall: release` | `{"holder": branch}` |
 | Close a false alarm | `landfall: close` | `{"red": number, "why": text}` |
+
+A test whose red was closed as a false alarm is still run after every landing. It
+goes back on the list only once it has passed and then failed again, or when
+somebody reports it.
 
 The answer comes back on `refs/landfall/answers/<branch>`. The whole list is in
 the file `reds.json` on `refs/landfall/reds`.

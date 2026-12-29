@@ -52,7 +52,7 @@ server has been running, and when it last looked for new work.
 |---|---|
 | `main green` | No broken test is open, and none failed in the last run |
 | `main red` | At least one broken test is open. The **Failing tests** row names it |
-| `main has 2 failing tests` | Tests failed that no landing broke, such as those that already failed when Landfall first ran them |
+| `main has 2 failing tests` | Tests failed that no landing broke, such as those that already failed when Landfall first ran them. The next run tries them again |
 | `last reached GitHub 2 min 10 s ago`, in yellow | The server hasn't reached your git host for a while, so new work isn't being picked up |
 | `not answering` | [No server answered](#if-it-says-not-answering) |
 
@@ -84,7 +84,7 @@ Each failing test has a line of its own, and its color tells you what kind it is
 | Color | What it means |
 |---|---|
 | **Red** | The test is on [the list of broken tests](breaks.md). The line gives its number there, and who is fixing it |
-| **Yellow** | The test fails, but isn't on that list. Most often it already failed when Landfall first ran it, so no landing broke it |
+| **Yellow** | The test failed in the last run, and no landing broke it. Most often it already failed when Landfall first ran it. The next run tries it again, and puts it on the list if it still fails. A test whose entry was [closed as a false alarm](breaks.md#without-the-landfall-program) stays yellow until it passes |
 
 What each failing test printed is in `.git/landfall/merge.failing.txt`, on the
 server's computer.

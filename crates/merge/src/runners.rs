@@ -113,6 +113,8 @@ enum Outcome {
 enum Origin {
     /// One of these landings broke it, after the commit named first.
     Broke(Vec<CommitId>),
+    /// It failed at the last run too, and has no red yet, so it gets one that blames nobody.
+    Still,
     Before,
 }
 
@@ -367,14 +369,25 @@ impl AgentMerge {
             .filter(|_| after.tests.is_none() || memory.passed.contains_key(LIST));
         let named = self.names(&mut first, &after, since.as_ref());
         let kept = reds.kept().unwrap_or_default();
-        // A red is standing while it is open, until its test has passed, and while the landing taken to fix it is in this run, which is what sees whether the fix works.
+        // Only the newest red of a test says how it stands now.
+        let last = |name: &str| kept.iter().rfind(|kept| kept.red.check.0 == name);
+        // A red is standing while it is open, until its test has passed, and while the landing taken to fix it is in this run, which is what sees whether the fix works. One closed as false is not.
         let standing = |name: &str| {
-            kept.iter().any(|kept| {
-                kept.red.check.0 == name
+            last(name).is_some_and(|kept| {
+                kept.closed.is_none()
                     && (memory.red.contains(name)
                         || kept.fixed.as_ref().is_none_or(|fixed| {
                             landings.iter().any(|landing| landing.landed == *fixed)
                         }))
+            })
+        };
+        // A failure that somebody said is false is told again only once the test has passed after it.
+        let closed = |name: &str| {
+            last(name).is_some_and(|kept| {
+                let since = memory.passed.get(name).zip(kept.red.landings.last());
+                kept.closed.is_some()
+                    && !since
+                        .is_some_and(|(passed, seen)| self.git.holds(passed, seen).unwrap_or(false))
             })
         };
         let (every, mut doubt) = match &named {
@@ -382,7 +395,9 @@ impl AgentMerge {
             Err(_) => (vec![], vec![]),
         };
         for name in &every {
-            if (memory.doubt.contains(name) || standing(name)) && !doubt.contains(name) {
+            let again =
+                memory.doubt.contains(name) || memory.failing.contains(name) || standing(name);
+            if again && !doubt.contains(name) {
                 doubt.push(name.clone());
             }
         }
@@ -419,8 +434,9 @@ impl AgentMerge {
         for name in failed {
             let origin = match (&since, memory.passed.get(&name)) {
                 _ if standing(&name) => Origin::Before,
-                // It failed at its last run too, and never passed here, so no landing since is asked about.
-                (_, None) if memory.failing.contains(&name) => Origin::Before,
+                // It failed at its last run too, so no landing since is asked about.
+                _ if memory.failing.contains(&name) && closed(&name) => Origin::Before,
+                _ if memory.failing.contains(&name) => Origin::Still,
                 // The first run blames nobody, and neither is a check named for the first time a landing's break.
                 (None, None) => Origin::Before,
                 (Some(since), None) if every.contains(&name) && !memory.knows(&name) => {
@@ -1012,6 +1028,14 @@ impl AgentMerge {
                     let (landings, broke) = match origins.get(name) {
                         Some(Origin::Broke(landings)) => {
                             (landings.clone(), self.whose(&landings[1..]))
+                        }
+                        // It names only the landing it was seen on, since none is to blame.
+                        Some(Origin::Still) => {
+                            (self.say)(&format!(
+                                "{} failed at the run before too, with no landing to blame, so it is opened as a red that blames nobody.",
+                                cut(name)
+                            ));
+                            (vec![newest.landed.clone()], vec![])
                         }
                         // An open red takes each later failure of its test (ADR-0048).
                         _ if standing(name) => (

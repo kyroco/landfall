@@ -11,6 +11,16 @@ cover the Rust packages that Landfall is built from.
 
 ## Unreleased
 
+- A test that fails with no change to blame, such as one that already failed when
+  Landfall first ran it, is now run again after the next landing. If it still
+  fails, it goes on the list of broken tests, with nobody named as the cause, so
+  an agent can claim it. It used to stay yellow, with "no open red", until
+  somebody changed it. After you update, tests that have been yellow for a while
+  can all go on the list after the next landing, and what they printed then goes
+  to your repository, as it does for any broken test.
+  [What Landfall does](https://kyroco.github.io/landfall/breaks.html#what-landfall-does).
+- A broken test that somebody closed as a false alarm stays closed while it goes
+  on failing. It goes back on the list once it has passed and failed again.
 - `landfall-server config` shows every setting on one screen, where you can
   change values and tick boxes: the server's own options, and the settings in
   `landfall.toml`. Saving commits a change to `landfall.toml` and pushes it to

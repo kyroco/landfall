@@ -4,7 +4,7 @@
 
 Accepted, December 21, 2026 (LAND-94). Revises ADR-0032, ADR-0033, ADR-0035 and ADR-0047.
 
-Replaced December 25, 2026 by ADR-0055 (LAND-99): runners clear the landings that wait, with no database and no check agent.
+Replaced December 25, 2026 by ADR-0055 (LAND-99): runners clear the landings that wait, with no database and no check agent. Since December 29, 2026 (LAND-163), a test that was failing before a landing no longer goes without a red for good: it gets one at the next run, when it still fails.
 
 ## Principle Alignment
 

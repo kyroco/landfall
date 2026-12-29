@@ -216,6 +216,18 @@ mod tests {
                 vec![change(AFTER_CHECKS, "lint", command("b"))],
                 "[checks]\ntest = \"a\"\n\n[after_landing.checks]\nlint = \"b\"\n",
             ),
+            // Comments after the last setting stay where they are.
+            (
+                "[checks]\none = \"a\"\n# two = \"b\"\n",
+                vec![change(AFTER, "runners", To::Number(4))],
+                "[checks]\none = \"a\"\n# two = \"b\"\n\n[after_landing]\nrunners = 4\n",
+            ),
+            // Its lines end as on Windows.
+            (
+                "[after_landing]\r\nrunners = 2\r\ntogether = 9\r\n",
+                vec![change(AFTER, "runners", To::Number(4))],
+                "[after_landing]\r\nrunners = 4\r\ntogether = 9\r\n",
+            ),
             // The comment beside a check that goes stays.
             (
                 "[checks]\n# One.\none = \"a\" # why\ntwo = \"b\"\n",

@@ -4925,13 +4925,14 @@ impl Drop for Config {
 impl Remote {
     /// Opens the screen in the server's clone, and waits until it shows the settings.
     fn config(&self) -> Config {
-        self.config_with(&std::env::var_os("PATH").unwrap_or_default())
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        self.config_with(&path, &self.server, &["config"])
     }
 
-    fn config_with(&self, path: &std::ffi::OsStr) -> Config {
+    fn config_with(&self, path: &std::ffi::OsStr, folder: &Path, args: &[&str]) -> Config {
         use std::os::fd::FromRawFd;
         let (mut ours, mut theirs) = (0, 0);
-        let size = libc::winsize {
+        let mut size = libc::winsize {
             ws_row: 45,
             ws_col: 300,
             ws_xpixel: 0,
@@ -4944,19 +4945,20 @@ impl Remote {
                 &mut theirs,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
-                &size,
+                &raw mut size,
             );
             assert_eq!(opened, 0);
             (fs::File::from_raw_fd(ours), fs::File::from_raw_fd(theirs))
         };
         let child = Command::new(SERVER)
-            .arg("config")
-            .current_dir(&self.server)
+            .args(args)
+            .current_dir(folder)
             .envs(kept_here(&self.place))
             .env("HOME", self.home())
             .env("PATH", path)
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("XDG_RUNTIME_DIR")
+            .env_remove("GIT_EDITOR")
             .stdin(theirs.try_clone().unwrap())
             .stdout(theirs.try_clone().unwrap())
             .stderr(theirs)
@@ -5136,13 +5138,28 @@ fn land_158_s1_a_running_server_takes_a_saved_setting_once_it_is_idle() {
         ("slow.sh", &slow),
     ]);
     git(&remote.github, &["branch", "release", "main"]);
+    // The owner's clone has a release of its own, with a commit nobody handed in.
+    git(&remote.server, &["switch", "-q", "-c", "release"]);
+    change(&remote.server, "mine.txt", "mine\n");
+    git(&remote.server, &["switch", "-q", "main"]);
     remote.merge_agent("exit 1");
     remote.start();
+    let log = remote.place.join("server.log");
+    waited_for(&log, "taking work in");
+
+    // A server that takes its new settings while the remote is out of reach waits for it.
+    let mut screen = remote.config();
+    let away = remote.place.join("away");
+    fs::rename(&remote.github, &away).unwrap();
+    screen.sets("Check GitHub every", "3s");
+    screen.saves();
+    waited_for(&log, "with its new settings");
+    std::thread::sleep(Duration::from_secs(1));
+    fs::rename(&away, &remote.github).unwrap();
+
     fs::write(&hold, "").unwrap();
     remote.lands("claude/one");
     waited_for(&runs, "run");
-
-    let mut screen = remote.config();
     screen.sets("Land work on branch", "release");
     screen.saves();
     // The server is testing the landing, so work still lands on main, and the screen says so.
@@ -5157,6 +5174,8 @@ fn land_158_s1_a_running_server_takes_a_saved_setting_once_it_is_idle() {
     let released = remote.lands("claude/three");
     assert_eq!(remote.at("refs/heads/release"), Some(released));
     assert_eq!(remote.at("refs/heads/main"), Some(main));
+    let files = git(&remote.github, &["ls-tree", "--name-only", "release"]);
+    assert!(!files.contains("mine.txt"), "{files}");
 }
 
 #[unlabeled(
@@ -5175,6 +5194,27 @@ fn land_158_s2_a_server_started_later_uses_what_was_saved() {
     remote.launch_as_typed(&[], &[]);
     let released = remote.lands("claude/one");
     assert_eq!(remote.at("refs/heads/release"), Some(released));
+
+    // The clone knows a second remote, which another clone on this machine serves.
+    let mut remote = Remote::new("sha1");
+    git(&remote.place, &["clone", "-q", "--bare", "source", "second"]);
+    git(
+        &remote.place.join("second"),
+        &["branch", "landing", "main"],
+    );
+    git(&remote.place, &["clone", "-q", "second", "other"]);
+    git(&remote.server, &["remote", "add", "second", "../second"]);
+    let other = remote.place.join("other");
+    let mine = std::mem::replace(&mut remote.server, other);
+    remote.launch_as_typed(&[], &[]);
+    waited_for(&remote.place.join("server.log"), "taking work in");
+    remote.server = mine;
+    let mut screen = remote.config();
+    remote.stop();
+    // The branch nobody chose is the one a start would pick on the new remote.
+    screen.sets("Git remote", "second");
+    screen.saves();
+    screen.waits_for("Land work on branch", "landing");
 }
 
 #[unlabeled(
@@ -5184,8 +5224,36 @@ fn land_158_s2_a_server_started_later_uses_what_was_saved() {
 fn land_158_s3_an_option_typed_at_start_takes_the_place_of_the_saved_one() {
     let mut remote = Remote::new("sha1");
     git(&remote.github, &["branch", "release", "main"]);
-    remote.launch_as_typed(&[], &["--branch", "release", "--check-github-every", "2s"]);
-    waited_for(&remote.place.join("server.log"), "taking work in");
+    // Started as the setup of a Landfall that saved nothing does it.
+    let folder = remote.server.display().to_string();
+    remote.launch_as_typed(
+        &[],
+        &[
+            "--repo",
+            &folder,
+            "--branch",
+            "release",
+            "--check-github-every",
+            "2s",
+            "--in-background",
+        ],
+    );
+    let landing = remote.lands("claude/setup");
+    assert_eq!(remote.at("refs/heads/release"), Some(landing));
+    remote.stop();
+
+    // A start that is refused changes nothing.
+    let file = remote.place.join("a-file");
+    fs::write(&file, "").unwrap();
+    let file = file.join("data").display().to_string();
+    for refused in [["--branch", "relase"], ["--data", &file]] {
+        remote.launch_as_typed(&[], &refused);
+        let ended = remote.serving.take().unwrap().wait().unwrap();
+        assert!(!ended.success());
+    }
+    remote.launch_as_typed(&[], &[]);
+    let landing = remote.lands("claude/plain");
+    assert_eq!(remote.at("refs/heads/release"), Some(landing));
     remote.stop();
 
     remote.launch_as_typed(&[], &["--branch", "main"]);
@@ -5219,6 +5287,21 @@ fn land_158_s4_only_the_changed_settings_of_landfall_toml_change() {
     let changed = ["diff", "--name-only", "main^", "main"];
     assert_eq!(git(&remote.github, &changed), "landfall.toml");
 
+    // Saved with a new branch, a setting lands on that branch and not on the one that is left.
+    git(&remote.github, &["branch", "release", "main"]);
+    let main = remote.at("refs/heads/main");
+    let mut screen = remote.config();
+    screen.sets("Land work on branch", "release");
+    screen.sets("Test runners", "5");
+    screen.saves();
+    screen.waits_for("Test runners", "5");
+    let released = git(&remote.github, &["show", "release:landfall.toml"]);
+    assert!(released.contains("runners = 5"), "{released}");
+    assert_eq!(remote.at("refs/heads/main"), main);
+    screen.sets("Land work on branch", "main");
+    screen.saves();
+    screen.leaves("\x1b");
+
     // A repository with no landfall.toml gets one that holds that setting alone.
     remote.settings(None);
     let mut screen = remote.config();
@@ -5234,7 +5317,8 @@ fn land_158_s4_only_the_changed_settings_of_landfall_toml_change() {
 fn land_158_s5_what_somebody_else_changed_meanwhile_is_kept() {
     let remote = Remote::new("sha1");
     remote.settings(Some("[after_landing]\nrunners = 2\ntogether = 50\n"));
-    let mut screen = remote.config();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut screen = remote.config_with(&path, &remote.place, &["config", "--repo", "server"]);
     screen.sets("Test runners", "4");
     remote.settings(Some(
         "# Theirs.\n[after_landing]\nrunners = 2\ntogether = 9\n",
@@ -5297,7 +5381,22 @@ fn land_158_s7_a_value_that_is_not_allowed_is_not_taken() {
         .output()
         .unwrap();
     let sentence = String::from_utf8(start.stderr).unwrap();
+    remote.settings(Some("[checks]\nlong = \"one\\ntwo\"\n"));
+    let empties = remote.place.join("empties");
+    tool(&empties, "#!/bin/sh\n: > \"$1\"\n");
+    git(
+        &remote.server,
+        &["config", "core.editor", empties.to_str().unwrap()],
+    );
     let mut screen = remote.config();
+    // A command of several lines is changed in the owner's editor, which here leaves nothing of it.
+    screen.choose("Checks agents run");
+    screen.types("\r");
+    screen.waits("shows the checks", |shown| shown.contains("Esc back"));
+    screen.types("\r");
+    screen.waits_for("", "A check needs a command");
+    screen.types("\x1b");
+    screen.waits("goes back", |shown| shown.contains("Esc leave"));
     screen.enters("Check GitHub every", "5m");
     screen.waits_for("", sentence.trim());
     screen.types("\x1b");
@@ -5335,7 +5434,23 @@ fn land_158_s9_ticking_the_background_starts_the_server_there_and_unticking_stop
     let remote = Remote::new("sha1");
     let (pid, path) = remote.services();
     let _background = Background(pid.clone());
-    let mut screen = remote.config_with(&path);
+    let hold = remote.place.join("hold");
+    let testing = remote.place.join("testing");
+    let slow = format!(
+        "echo $$ > '{}'\nwhile [ -e '{}' ]; do sleep 0.1; done\n",
+        testing.display(),
+        hold.display()
+    );
+    remote.with_tests(&[
+        (
+            "landfall.toml",
+            "[after_landing.checks]\nslow = \"sh slow.sh\"\n",
+        ),
+        ("slow.sh", &slow),
+    ]);
+    remote.merge_agent("exit 1");
+    fs::write(&hold, "").unwrap();
+    let mut screen = remote.config_with(&path, &remote.server, &["config"]);
     screen.sets("Check GitHub every", "2s");
     screen.ticks("Keep running");
     screen.saves();
@@ -5343,9 +5458,16 @@ fn land_158_s9_ticking_the_background_starts_the_server_there_and_unticking_stop
     let landing = remote.lands("claude/one");
     assert_eq!(remote.at("refs/heads/main"), Some(landing));
 
+    // The test it was running ends with it, also when the data folder changes in the same save.
+    let test = waited_for(&testing, "\n");
+    screen.sets("Data folder", "elsewhere");
     screen.ticks("Keep running");
     screen.types("s");
     screen.waits("stops the server", |_| !pid.exists());
+    screen.waits("ends the test", |_| {
+        let alive = Command::new("kill").args(["-0", test.trim()]).output();
+        !alive.unwrap().status.success()
+    });
 }
 
 #[unlabeled(

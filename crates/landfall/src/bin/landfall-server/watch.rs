@@ -898,6 +898,9 @@ mod tests {
             "land[2J-1  \x1b[1;31mbroke\x1b[0m"
         );
         assert_eq!(painted(&line, 5, false), "land[");
+        // A letter two columns wide counts as two, and one that turns the text around is left out.
+        let line = vec![(Color::Plain, "\u{202e}漢字漢字".to_string())];
+        assert_eq!(painted(&line, 5, false), "漢字");
     }
 
     #[pluck_rust::checks(super::screen)]

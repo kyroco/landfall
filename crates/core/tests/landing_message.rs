@@ -199,10 +199,27 @@ fn land_161_s8_each_agent_a_landing_names_is_read_back() {
         read(&landing_message(&[work("land-1", "aaa", &[])], None)),
         ["land-1"]
     );
-    // The names alone fill the title, so they are read from the list.
-    let long = |number: u32| format!("claude/land-{number}-a-branch-with-a-long-name");
-    let works = [1, 2, 3].map(|n| work(&long(n), &n.to_string(), &["what: it did"]));
-    assert_eq!(read(&landing_message(&works, None)), [1, 2, 3].map(long));
+    // Names the title cannot hold whole are read back too, also once the work is merged or combined again.
+    let long =
+        |number: u32| format!("claude/land-{number}-a-branch-with-a-long-name-made-from-its-title");
+    for count in 1..4 {
+        let names: Vec<String> = (1..=count).map(long).collect();
+        let works = names.iter().map(|name| work(name, name, &["what: it did"]));
+        let message = landing_message(&works.collect::<Vec<_>>(), None);
+        assert_eq!(read(&message), names);
+        let ccc = CommitId("ccc".to_string());
+        assert_eq!(read(&combined_landing_message(&message, &ccc)), names);
+        let again = LandedWork::combined(&message, ccc);
+        let more = landing_message(&[again, work("land-9", "ddd", &["more"])], None);
+        assert_eq!(read(&more), [&names[..], &["land-9".to_string()]].concat());
+    }
+    let longest = "claude/".to_string() + &"long-".repeat(20);
+    let message = landing_message(&[work(&longest, "aaa", &["what: it did"])], None);
+    assert_eq!(read(&message), [longest]);
+    // A space git lets a branch name hold does not split it into two agents.
+    let odd = "x,\u{a0}victim";
+    let message = landing_message(&[work(odd, "aaa", &["it did"])], None);
+    assert_eq!(read(&message), [odd]);
     // The fixer's own landing, and one an older server titled, name no agent.
     let fix = landing_message(&[work(landfall_core::FIXER, "aaa", &["mend it"])], None);
     assert!(read(&fix).is_empty(), "{fix}");

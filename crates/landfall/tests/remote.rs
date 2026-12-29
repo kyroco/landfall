@@ -3278,10 +3278,18 @@ echo '{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"to
     ));
     fs::write(&gate, "").unwrap();
     land(&remote, "claude/later", &[("one.txt", "bad once more\n")]);
-    when(&remote, "the break was taken on", &|reds| {
+    let reds = when(&remote, "the break was taken on", &|reds| {
         reds.iter()
             .any(|red| red["fixed"].is_null() && red["claimed_by"] == by)
     });
+    // LAND-161: only the red it is on can be taken over, and not one it fixed before.
+    for red in &reds {
+        assert_eq!(
+            red["fixer_on"] == true,
+            red["fixed"].is_null() && red["claimed_by"] == by,
+            "{red}"
+        );
+    }
     polled(&server_log, "the agent started", || {
         (started() == 5).then_some(())
     });
@@ -3418,7 +3426,27 @@ fn land_161_s5_the_agent_whose_landing_broke_a_test_takes_it_over(format: &str) 
     polled(&server_log, "red 1 was left", || {
         open(&remote, 1).then_some(())
     });
+    // Once bob's break is fixed, carol breaks that test again, and a person closes the red as false. When the test still fails, the red that opens is carol's to take over, and not bob's.
+    land(&remote, "claude/mends", "two.txt", "good\n");
+    land(&remote, "claude/carol", "two.txt", "bad again\n");
+    ran(7);
+    polled(&server_log, "red 3 was left", || {
+        open(&remote, 3).then_some(())
+    });
+    let broke = |remote: &Remote, number: usize| reds_on(remote)[number - 1]["broke_by"].clone();
+    assert_eq!(broke(&remote, 2), serde_json::json!(["claude/bob"]));
+    assert_eq!(broke(&remote, 3), serde_json::json!(["claude/carol"]));
+    let told = remote.said(
+        "claude/person",
+        "landfall: close",
+        "{\"red\": 3, \"why\": \"it was no failure\"}",
+    );
+    assert!(matches!(told, Told::Closed { .. }), "{told:?}");
     land(&remote, "claude/third", "third.txt", "third\n");
+    polled(&server_log, "red 4 opened", || {
+        open(&remote, 4).then_some(())
+    });
+    assert_eq!(broke(&remote, 4), serde_json::json!(["claude/carol"]));
     remote.stop();
     let log = fs::read_to_string(&server_log).unwrap();
     let on: Vec<&str> = log
@@ -3426,7 +3454,18 @@ fn land_161_s5_the_agent_whose_landing_broke_a_test_takes_it_over(format: &str) 
         .filter_map(|line| line.split_once("A supervising agent started on "))
         .filter_map(|(_, rest)| rest.strip_suffix(", which nobody had taken on."))
         .collect();
-    assert_eq!(on, ["red 1", "reds 1, 2", "red 2", "red 2", "red 1"]);
+    assert_eq!(
+        on,
+        [
+            "red 1",
+            "reds 1, 2",
+            "red 2",
+            "red 2",
+            "red 1",
+            "red 3",
+            "red 3"
+        ]
+    );
     assert!(
         log.contains("The supervising agent on reds 1, 2 was stopped, and nothing it made lands: claude/ada took over red 1"),
         "{log}"

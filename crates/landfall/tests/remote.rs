@@ -3945,14 +3945,7 @@ fn the_background_server_signs_in_as_the_terminal_does(format: &str) {
     // LAND-44 S3: the terminal that starts it has no SSH agent, so the background server cannot reach the remote, and the terminal says so with git's own words.
     // The branch is named, so the terminal itself asks the remote nothing.
     // LAND-157 S5: it also says how long the server waits before it tries again. The time the owner gave is kept, and with none given none is kept, so the server follows the default of its version.
-    let kept = || -> String {
-        fs::read_dir(home.join("Library/LaunchAgents"))
-            .unwrap()
-            .flatten()
-            .filter(|entry| entry.path().to_string_lossy().ends_with(".plist.args"))
-            .map(|entry| fs::read_to_string(entry.path()).unwrap())
-            .collect()
-    };
+    let kept = || remote.saved().expect("the options are saved");
     for (given, waits) in [
         (&["--branch", "main"][..], "10 seconds"),
         (
@@ -3966,9 +3959,9 @@ fn the_background_server_signs_in_as_the_terminal_does(format: &str) {
         assert!(said.contains(REFUSED), "{said}");
         assert!(said.contains(waits), "{said}");
         let kept = kept();
-        assert!(kept.contains("--branch\nmain\n"), "{kept}");
+        assert_eq!(kept["branch"], "main", "{kept}");
         assert_eq!(
-            kept.contains("--check-github-every"),
+            kept["check_github_every"].is_string(),
             given.contains(&"--check-github-every"),
             "{kept}"
         );
@@ -4007,10 +4000,10 @@ fn the_background_server_signs_in_as_the_terminal_does(format: &str) {
         String::from_utf8_lossy(&out.stderr)
     );
     let kept = kept();
-    assert!(kept.contains("--agent-limit\n20m\n"), "{kept}");
-    assert!(kept.contains("--check-github-every\n2s\n"), "{kept}");
-    assert!(kept.contains(&format!("--ssh-key\n{key}\n")), "{kept}");
-    assert!(kept.contains("--agents-run-tests-without-sandbox\n"), "{kept}");
+    assert_eq!(kept["agent_limit"], "20m", "{kept}");
+    assert_eq!(kept["check_github_every"], "2s", "{kept}");
+    assert_eq!(kept["ssh_key"], key.as_str(), "{kept}");
+    assert_eq!(kept["agents_run_tests_without_sandbox"], true, "{kept}");
     let one = remote.agent("claude/background");
     change(&one, "b.txt", "new\n");
     landed(remote.answer(
@@ -4096,6 +4089,48 @@ fn land_155_s2_a_server_testing_a_landing_finishes_before_it_goes_on_as_the_new_
     assert_eq!(fs::read_to_string(&runs).unwrap(), "run\n");
 }
 
+impl Remote {
+    /// Stand-ins for loginctl, and for systemctl, which is not reached unless told where the person's systemd is, and runs the command its service file names with only the settings it names. Hands back the file that names the running service's process, and the PATH that finds them first.
+    fn services(&self) -> (PathBuf, std::ffi::OsString) {
+        let pid = self.place.join("background.pid");
+        let tools = self.place.join("tools");
+        fs::create_dir_all(&tools).unwrap();
+        tool(&tools.join("loginctl"), "#!/bin/sh\nexit 0\n");
+        tool(
+            &tools.join("systemctl"),
+            &format!(
+                "#!/bin/bash\n\
+                 [ -n \"$XDG_RUNTIME_DIR\" ] || exit 1\n\
+                 pid='{pid}'\n\
+                 file=\"$HOME/.config/systemd/user/$3\"\n\
+                 case \"$2\" in\n\
+                 stop) kill \"$(cat \"$pid\")\"; rm -f \"$pid\" ;;\n\
+                 restart)\n\
+                 eval \"envs=($(sed -n 's/^Environment=//p' \"$file\"))\"\n\
+                 eval \"run=($(sed -n 's/^ExecStart=//p' \"$file\"))\"\n\
+                 log=$(sed -n 's/^StandardOutput=append://p' \"$file\")\n\
+                 env -i HOME=\"$HOME\" LANDFALL_RELEASES=\"$LANDFALL_RELEASES\" \"${{envs[@]}}\" \"${{run[@]}}\" < /dev/null >> \"$log\" 2>&1 &\n\
+                 echo $! > \"$pid\" ;;\n\
+                 esac\n",
+                pid = pid.display()
+            ),
+        );
+        let path = std::env::join_paths([tools, self.place.join("bin")].into_iter().chain(
+            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+        ))
+        .unwrap();
+        fs::create_dir_all(self.place.join("home")).unwrap();
+        (pid, path)
+    }
+
+    /// The options the server's owner chose, as they are saved in the clone.
+    fn saved(&self) -> Option<serde_json::Value> {
+        let file = self.server.join(".git/landfall/server.json");
+        let text = fs::read_to_string(file).ok()?;
+        Some(serde_json::from_str(&text).unwrap())
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[unlabeled(
     "stay_up::start and stay_up::stop decide this in landfall-server, a program, whose functions a test in tests/ cannot name"
@@ -4105,36 +4140,8 @@ fn land_155_s3_stay_up_runs_the_server_as_a_service_on_linux() {
     let remote = Remote::new("sha1");
     git(&remote.github, &["branch", "release", "main"]);
     git(&remote.server, &["remote", "rename", "origin", "upstream"]);
-    // Stand-ins for loginctl, and for systemctl, which is not reached unless told where the person's systemd is, and runs the command its service file names with only the settings it names.
-    let pid = remote.place.join("background.pid");
+    let (pid, path) = remote.services();
     let _background = Background(pid.clone());
-    let tools = remote.place.join("tools");
-    fs::create_dir_all(&tools).unwrap();
-    tool(&tools.join("loginctl"), "#!/bin/sh\nexit 0\n");
-    tool(
-        &tools.join("systemctl"),
-        &format!(
-            "#!/bin/bash\n\
-             [ -n \"$XDG_RUNTIME_DIR\" ] || exit 1\n\
-             pid='{pid}'\n\
-             file=\"$HOME/.config/systemd/user/$3\"\n\
-             case \"$2\" in\n\
-             stop) kill \"$(cat \"$pid\")\"; rm -f \"$pid\" ;;\n\
-             restart)\n\
-             eval \"envs=($(sed -n 's/^Environment=//p' \"$file\"))\"\n\
-             eval \"run=($(sed -n 's/^ExecStart=//p' \"$file\"))\"\n\
-             log=$(sed -n 's/^StandardOutput=append://p' \"$file\")\n\
-             env -i HOME=\"$HOME\" LANDFALL_RELEASES=\"$LANDFALL_RELEASES\" \"${{envs[@]}}\" \"${{run[@]}}\" < /dev/null >> \"$log\" 2>&1 &\n\
-             echo $! > \"$pid\" ;;\n\
-             esac\n",
-            pid = pid.display()
-        ),
-    );
-    let path = std::env::join_paths([tools, remote.place.join("bin")].into_iter().chain(
-        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
-    ))
-    .unwrap();
-    fs::create_dir_all(remote.place.join("home")).unwrap();
     let owner = |args: &[&str]| {
         let out = Command::new(SERVER)
             .args(args)
@@ -4899,4 +4906,486 @@ fn watch_finds_the_server_of_the_repository_and_says_when_none_answers() {
     remote.stop();
     let ended = remote.watched(&remote.server);
     assert!(ended.contains("not answering"), "{ended}");
+}
+
+/// `landfall-server config` in a terminal of its own, tall enough for every row and wide enough for every sentence.
+struct Config {
+    child: Child,
+    terminal: fs::File,
+    drawn: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+}
+
+impl Drop for Config {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Remote {
+    /// Opens the screen in the server's clone, and waits until it shows the settings.
+    fn config(&self) -> Config {
+        self.config_with(&std::env::var_os("PATH").unwrap_or_default())
+    }
+
+    fn config_with(&self, path: &std::ffi::OsStr) -> Config {
+        use std::os::fd::FromRawFd;
+        let (mut ours, mut theirs) = (0, 0);
+        let size = libc::winsize {
+            ws_row: 45,
+            ws_col: 300,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        // SAFETY: openpty writes two open files into the numbers it is given, and each becomes one File that closes it.
+        let (terminal, theirs) = unsafe {
+            let opened = libc::openpty(
+                &mut ours,
+                &mut theirs,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &size,
+            );
+            assert_eq!(opened, 0);
+            (fs::File::from_raw_fd(ours), fs::File::from_raw_fd(theirs))
+        };
+        let child = Command::new(SERVER)
+            .arg("config")
+            .current_dir(&self.server)
+            .envs(kept_here(&self.place))
+            .env("HOME", self.home())
+            .env("PATH", path)
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("XDG_RUNTIME_DIR")
+            .stdin(theirs.try_clone().unwrap())
+            .stdout(theirs.try_clone().unwrap())
+            .stderr(theirs)
+            .spawn()
+            .unwrap();
+        let drawn = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+        let (mut from, to) = (terminal.try_clone().unwrap(), drawn.clone());
+        std::thread::spawn(move || {
+            let mut some = [0; 4096];
+            while let Ok(read @ 1..) = std::io::Read::read(&mut from, &mut some) {
+                to.lock().unwrap().extend_from_slice(&some[..read]);
+            }
+        });
+        let screen = Config {
+            child,
+            terminal,
+            drawn,
+        };
+        screen.waits("shows the settings", |shown| shown.contains("Esc leave"));
+        screen
+    }
+}
+
+/// Whether the row named `name` shows `value`.
+fn has(shown: &str, name: &str, value: &str) -> bool {
+    shown
+        .lines()
+        .any(|line| line.contains(name) && line.contains(value))
+}
+
+impl Config {
+    /// The screen as it was last drawn whole, without its colors.
+    fn shown(&self) -> String {
+        let drawn = String::from_utf8_lossy(&self.drawn.lock().unwrap()).into_owned();
+        let whole = &drawn[..drawn.rfind("\x1b[J").unwrap_or(0)];
+        let last = &whole[whole.rfind("\x1b[H").map_or(0, |at| at + 3)..];
+        let mut shown = String::new();
+        let mut code = false;
+        for letter in last.chars() {
+            match letter {
+                '\x1b' => code = true,
+                _ if code => code = !letter.is_ascii_alphabetic(),
+                _ => shown.push(letter),
+            }
+        }
+        shown
+    }
+
+    fn waits(&self, what: &str, there: impl Fn(&str) -> bool) {
+        let started = Instant::now();
+        while !there(&self.shown()) {
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "never {what}: {}",
+                self.shown()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn waits_for(&self, name: &str, value: &str) {
+        self.waits(&format!("shows {name} {value}"), |shown| {
+            has(shown, name, value)
+        });
+    }
+
+    fn types(&mut self, typed: &str) {
+        std::io::Write::write_all(&mut self.terminal, typed.as_bytes()).unwrap();
+    }
+
+    /// Goes to the row named `name`, from the first one down.
+    fn choose(&mut self, name: &str) {
+        let chosen = |shown: &str| {
+            let line = shown.lines().find(|line| line.starts_with('>'));
+            line.unwrap_or_default().to_string()
+        };
+        self.types("\x1b[H");
+        self.waits_for("> ", "Land work on branch");
+        while !chosen(&self.shown()).contains(name) {
+            let before = chosen(&self.shown());
+            self.types("\x1b[B");
+            self.waits(&format!("goes down to {name}"), |shown| {
+                chosen(shown) != before
+            });
+        }
+    }
+
+    /// Types `value` over the setting named `name`, and Enter.
+    fn enters(&mut self, name: &str, value: &str) {
+        self.choose(name);
+        self.types("\r");
+        self.waits("lets it be edited", |shown| shown.contains("Enter keep"));
+        self.types(&format!("{}{value}\r", "\x7f".repeat(40)));
+    }
+
+    /// The same for a value that is taken.
+    fn sets(&mut self, name: &str, value: &str) {
+        self.enters(name, value);
+        self.waits("takes it", |shown| {
+            has(shown, name, value) && shown.contains("Esc leave")
+        });
+    }
+
+    fn ticks(&mut self, name: &str) {
+        self.choose(name);
+        let before = has(&self.shown(), name, "[x]");
+        self.types(" ");
+        self.waits("ticks it", |shown| has(shown, name, "[x]") != before);
+    }
+
+    /// Saves, and waits until the screen says what became of it.
+    fn saves(&mut self) {
+        self.types("s");
+        self.waits("saves", |shown| shown.to_lowercase().contains("saved"));
+    }
+
+    /// Leaves by typing `typed`, and waits until the program ends.
+    fn leaves(mut self, typed: &str) {
+        self.types(typed);
+        let started = Instant::now();
+        while self.child.try_wait().unwrap().is_none() {
+            assert!(started.elapsed() < Duration::from_secs(10), "never left");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+impl Remote {
+    /// Puts `text` in landfall.toml on the shared branch, or takes the file away, as a person's push does.
+    fn settings(&self, text: Option<&str>) {
+        let folder = self.agent("claude/settings");
+        if let Some(text) = text {
+            change(&folder, "landfall.toml", text);
+        } else {
+            git(&folder, &["rm", "-q", "landfall.toml"]);
+            git(&folder, &["commit", "-q", "-m", "none"]);
+        }
+        git(&folder, &["push", "-q", "origin", "HEAD:main"]);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// landfall.toml on the shared branch.
+    fn settings_now(&self) -> String {
+        git(&self.github, &["show", "main:landfall.toml"])
+    }
+
+    /// Hands a new file in on `branch` and says which commit landed it.
+    fn lands(&self, branch: &str) -> String {
+        let agent = self.agent(branch);
+        change(
+            &agent,
+            &format!("{}.txt", branch.replace('/', "-")),
+            "new\n",
+        );
+        landed(self.answer(branch, &hand_in(&agent, branch, vec![])))
+    }
+}
+
+#[unlabeled(
+    "update::follow and Screen::still decide this in landfall-server, a program, whose functions a test in tests/ cannot name"
+)]
+#[test]
+fn land_158_s1_a_running_server_takes_a_saved_setting_once_it_is_idle() {
+    let mut remote = Remote::new("sha1");
+    let hold = remote.place.join("hold");
+    let runs = remote.place.join("runs");
+    let slow = format!(
+        "echo run >> '{}'\nwhile [ -e '{}' ]; do sleep 0.1; done\n",
+        runs.display(),
+        hold.display()
+    );
+    remote.with_tests(&[
+        (
+            "landfall.toml",
+            "[after_landing.checks]\nslow = \"sh slow.sh\"\n",
+        ),
+        ("slow.sh", &slow),
+    ]);
+    git(&remote.github, &["branch", "release", "main"]);
+    remote.merge_agent("exit 1");
+    remote.start();
+    fs::write(&hold, "").unwrap();
+    remote.lands("claude/one");
+    waited_for(&runs, "run");
+
+    let mut screen = remote.config();
+    screen.sets("Land work on branch", "release");
+    screen.saves();
+    // The server is testing the landing, so work still lands on main, and the screen says so.
+    screen.waits_for("Land work on branch", "main until");
+    let main = remote.lands("claude/two");
+    assert_eq!(remote.at("refs/heads/main"), Some(main.clone()));
+
+    fs::remove_file(&hold).unwrap();
+    screen.waits("uses the new branch", |shown| {
+        !has(shown, "Land work on branch", "until")
+    });
+    let released = remote.lands("claude/three");
+    assert_eq!(remote.at("refs/heads/release"), Some(released));
+    assert_eq!(remote.at("refs/heads/main"), Some(main));
+}
+
+#[unlabeled(
+    "Screen::save_server and place decide this in landfall-server, a program, whose functions a test in tests/ cannot name"
+)]
+#[test]
+fn land_158_s2_a_server_started_later_uses_what_was_saved() {
+    let mut remote = Remote::new("sha1");
+    git(&remote.github, &["branch", "release", "main"]);
+    let mut screen = remote.config();
+    screen.sets("Land work on branch", "release");
+    screen.sets("Check GitHub every", "2s");
+    screen.saves();
+    screen.leaves("\x1b");
+
+    remote.launch_as_typed(&[], &[]);
+    let released = remote.lands("claude/one");
+    assert_eq!(remote.at("refs/heads/release"), Some(released));
+}
+
+#[unlabeled(
+    "Options::over decides this in landfall-server, a program, whose functions a test in tests/ cannot name"
+)]
+#[test]
+fn land_158_s3_an_option_typed_at_start_takes_the_place_of_the_saved_one() {
+    let mut remote = Remote::new("sha1");
+    git(&remote.github, &["branch", "release", "main"]);
+    remote.launch_as_typed(&[], &["--branch", "release", "--check-github-every", "2s"]);
+    waited_for(&remote.place.join("server.log"), "taking work in");
+    remote.stop();
+
+    remote.launch_as_typed(&[], &["--branch", "main"]);
+    let landing = remote.lands("claude/one");
+    assert_eq!(remote.at("refs/heads/main"), Some(landing));
+    remote.stop();
+    let shown = remote.config().shown();
+    assert!(has(&shown, "Land work on branch", "main"), "{shown}");
+    // What was not typed again stays as it was saved.
+    assert!(has(&shown, "Check GitHub every", "2s"), "{shown}");
+}
+
+#[unlabeled(
+    "toml_file::changed decides this in landfall-server, a program, whose functions a test in tests/ cannot name"
+)]
+#[test]
+fn land_158_s4_only_the_changed_settings_of_landfall_toml_change() {
+    let remote = Remote::new("sha1");
+    remote.settings(Some(
+        "# Ours.\n\n[after_landing]\n# Two at a time.\nrunners = 2 # for now\nhelpers = 3\n\n# The checks.\n[after_landing.checks]\nlint   =   'cargo clippy'\n\n# For agents.\n[checks]\ntest = \"cargo test\"\n",
+    ));
+    let mut screen = remote.config();
+    screen.sets("Test runners", "4");
+    screen.ticks("Fix broken tests");
+    screen.saves();
+    screen.leaves("\x1b");
+    assert_eq!(
+        remote.settings_now(),
+        "# Ours.\n\n[after_landing]\n# Two at a time.\nrunners = 4 # for now\n\n# The checks.\n[after_landing.checks]\nlint   =   'cargo clippy'\n\n# For agents.\n[checks]\ntest = \"cargo test\""
+    );
+    let changed = ["diff", "--name-only", "main^", "main"];
+    assert_eq!(git(&remote.github, &changed), "landfall.toml");
+
+    // A repository with no landfall.toml gets one that holds that setting alone.
+    remote.settings(None);
+    let mut screen = remote.config();
+    screen.sets("Test runners", "4");
+    screen.saves();
+    assert_eq!(remote.settings_now(), "[after_landing]\nrunners = 4");
+}
+
+#[unlabeled(
+    "Screen::land decides this in landfall-server, a program, whose functions a test in tests/ cannot name"
+)]
+#[test]
+fn land_158_s5_what_somebody_else_changed_meanwhile_is_kept() {
+    let remote = Remote::new("sha1");
+    remote.settings(Some("[after_landing]\nrunners = 2\ntogether = 50\n"));
+    let mut screen = remote.config();
+    screen.sets("Test runners", "4");
+    remote.settings(Some(
+        "# Theirs.\n[after_landing]\nrunners = 2\ntogether = 9\n",
+    ));
+    screen.saves();
+    assert_eq!(
+        remote.settings_now(),
+        "# Theirs.\n[after_landing]\nrunners = 4\ntogether = 9"
+    );
+    screen.waits_for("Tests given to one command", "9");
+}
+
+#[unlabeled(
+    "Screen::save_repository decides this in landfall-server, a program, whose functions a test in tests/ cannot name"
+)]
+#[test]
+fn land_158_s6_a_change_that_cannot_land_stays_on_the_screen() {
+    let remote = Remote::new("sha1");
+    let main = remote.at("refs/heads/main");
+    let mut screen = remote.config();
+    screen.sets("Test runners", "4");
+
+    // The remote cannot be reached.
+    let away = remote.place.join("away");
+    fs::rename(&remote.github, &away).unwrap();
+    screen.saves();
+    screen.waits_for("Test runners", "4");
+    fs::rename(&away, &remote.github).unwrap();
+    assert_eq!(remote.at("refs/heads/main"), main);
+
+    // The remote refuses the change, and git's reason is shown.
+    let refuses = remote.github.join("hooks/pre-receive");
+    fs::create_dir_all(remote.github.join("hooks")).unwrap();
+    tool(
+        &refuses,
+        "#!/bin/sh\necho 'main is protected' >&2\nexit 1\n",
+    );
+    screen.types("s");
+    screen.waits_for("", "main is protected");
+    screen.waits_for("Test runners", "4");
+    assert_eq!(remote.at("refs/heads/main"), main);
+
+    // What was typed is still there to save once the remote takes it.
+    fs::remove_file(&refuses).unwrap();
+    screen.types("s");
+    screen.waits("lands", |_| remote.at("refs/heads/main") != main);
+    assert!(remote.settings_now().contains("runners = 4"));
+}
+
+#[unlabeled(
+    "Screen::allowed decides this in landfall-server, a program, whose functions a test in tests/ cannot name"
+)]
+#[test]
+fn land_158_s7_a_value_that_is_not_allowed_is_not_taken() {
+    let remote = Remote::new("sha1");
+    let start = Command::new(SERVER)
+        .args(["start", "--check-github-every", "5m"])
+        .current_dir(&remote.server)
+        .env("HOME", remote.home())
+        .output()
+        .unwrap();
+    let sentence = String::from_utf8(start.stderr).unwrap();
+    let mut screen = remote.config();
+    screen.enters("Check GitHub every", "5m");
+    screen.waits_for("", sentence.trim());
+    screen.types("\x1b");
+    screen.waits("goes back", |shown| {
+        has(shown, "Check GitHub every", "10s") && shown.contains("Esc leave")
+    });
+    // Nothing was taken, so there is nothing to save, and Esc leaves at once.
+    screen.leaves("\x1b");
+    assert_eq!(remote.saved(), None);
+}
+
+#[unlabeled(
+    "Screen::read decides this in landfall-server, a program, whose functions a test in tests/ cannot name"
+)]
+#[test]
+fn land_158_s8_a_mistake_in_landfall_toml_leaves_the_server_s_half_working() {
+    let remote = Remote::new("sha1");
+    remote.settings(Some("[after_landing]\nrunners = 0\n"));
+    let mut screen = remote.config();
+    screen.waits_for("landfall.toml", "line 2");
+    assert!(!screen.shown().contains("Test runners"));
+    screen.sets("Check GitHub every", "3s");
+    screen.saves();
+    screen.leaves("\x1b");
+    let kept = remote.saved().unwrap();
+    assert_eq!(kept["check_github_every"], "3s", "{kept}");
+}
+
+#[cfg(target_os = "linux")]
+#[unlabeled(
+    "Screen::save_server decides this in landfall-server, a program, whose functions a test in tests/ cannot name"
+)]
+#[test]
+fn land_158_s9_ticking_the_background_starts_the_server_there_and_unticking_stops_it() {
+    let remote = Remote::new("sha1");
+    let (pid, path) = remote.services();
+    let _background = Background(pid.clone());
+    let mut screen = remote.config_with(&path);
+    screen.sets("Check GitHub every", "2s");
+    screen.ticks("Keep running");
+    screen.saves();
+    assert!(pid.exists(), "{}", screen.shown());
+    let landing = remote.lands("claude/one");
+    assert_eq!(remote.at("refs/heads/main"), Some(landing));
+
+    screen.ticks("Keep running");
+    screen.types("s");
+    screen.waits("stops the server", |_| !pid.exists());
+}
+
+#[unlabeled(
+    "Screen::leaves decides this in landfall-server, a program, whose functions a test in tests/ cannot name"
+)]
+#[test]
+fn land_158_s10_leaving_without_saving_changes_nothing() {
+    let remote = Remote::new("sha1");
+    let main = remote.at("refs/heads/main");
+    let mut screen = remote.config();
+    screen.sets("Check GitHub every", "3s");
+    screen.sets("Test runners", "4");
+    screen.types("\x1b");
+    screen.waits("asks", |shown| shown.contains("Y or N"));
+    screen.types("n");
+    screen.waits("goes back", |shown| {
+        has(shown, "Test runners", "4") && shown.contains("Esc leave")
+    });
+    screen.types("\x1b");
+    screen.waits("asks", |shown| shown.contains("Y or N"));
+    screen.leaves("y");
+    assert_eq!(remote.saved(), None);
+    assert_eq!(remote.at("refs/heads/main"), main);
+}
+
+#[unlabeled(
+    "config::terminal decides this in landfall-server, a program, whose functions a test in tests/ cannot name"
+)]
+#[test]
+fn land_158_s11_with_no_terminal_nothing_is_shown_or_changed() {
+    let remote = Remote::new("sha1");
+    let out = Command::new(SERVER)
+        .arg("config")
+        .current_dir(&remote.server)
+        .env("HOME", remote.home())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(!out.stderr.is_empty());
+    assert!(out.stdout.is_empty());
+    assert!(!remote.server.join(".git/landfall").exists());
 }

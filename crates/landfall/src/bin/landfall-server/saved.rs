@@ -1,0 +1,113 @@
+//! The server's own options as its owner left them (ADR-0075): what was typed
+//! at `start` or changed on the screen of `landfall-server config`, kept in one
+//! file in the clone's own Landfall folder, so a plain `start` after `stop`
+//! comes back the same. It holds the path of an SSH key, never the key.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::flag;
+
+/// Each option the owner chose, as typed. One left out follows the default of the Landfall that runs.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Options {
+    pub branch: Option<String>,
+    pub remote: Option<String>,
+    pub check_github_every: Option<String>,
+    pub agent_limit: Option<String>,
+    pub ssh_key: Option<String>,
+    pub data: Option<String>,
+    pub agents_run_tests_without_sandbox: bool,
+}
+
+fn file(own: &Path) -> PathBuf {
+    own.join("server.json")
+}
+
+/// Whether two folders are one, though a link or a relative path can spell it two ways.
+fn same(one: &Path, other: &Path) -> bool {
+    let whole = |at: &Path| std::fs::canonicalize(at).or_else(|_| std::path::absolute(at));
+    matches!((whole(one), whole(other)), (Ok(one), Ok(other)) if one == other)
+}
+
+impl Options {
+    /// The options kept in `own`, the clone's own Landfall folder, or None when no server of this version has started there yet.
+    pub fn read(own: &Path) -> Result<Option<Self>, String> {
+        let at = file(own);
+        let unread = |why: String| {
+            format!(
+                "Could not read the server's saved settings in {} ({why}); check who may read that file, or remove it and give landfall-server start its options again.",
+                at.display()
+            )
+        };
+        match std::fs::read(&at) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(|e| unread(e.to_string())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(unread(e.to_string())),
+        }
+    }
+
+    /// Keeps these options in `own`, whole or not at all, since a server may read them at any moment.
+    pub fn keep(&self, own: &Path) -> Result<(), String> {
+        let at = file(own);
+        let new = at.with_extension("json.new");
+        let mut text = serde_json::to_vec_pretty(self).unwrap_or_default();
+        text.push(b'\n');
+        std::fs::create_dir_all(own)
+            .and_then(|()| std::fs::write(&new, text))
+            .and_then(|()| std::fs::rename(&new, &at))
+            .map_err(|e| {
+                format!(
+                    "Could not save the server's settings in {} ({e}); check who may write there, then try again.",
+                    at.display()
+                )
+            })
+    }
+
+    /// The options typed in `args`, which `flags::checked` has read.
+    pub fn typed(args: &[String]) -> Self {
+        Options {
+            branch: flag(args, "--branch"),
+            remote: flag(args, "--remote"),
+            check_github_every: flag(args, crate::CHECK_EVERY),
+            agent_limit: flag(args, "--agent-limit"),
+            ssh_key: flag(args, "--ssh-key"),
+            // Kept whole, since a later start may be typed in another folder.
+            data: flag(args, "--data").map(|data| {
+                std::path::absolute(&data).map_or(data, |whole| whole.display().to_string())
+            }),
+            agents_run_tests_without_sandbox: args
+                .iter()
+                .any(|arg| arg == landfall_merge::TESTS_WITHOUT_SANDBOX),
+        }
+    }
+
+    /// These options, and those of `saved` that these leave out.
+    pub fn over(self, saved: Self) -> Self {
+        Options {
+            branch: self.branch.or(saved.branch),
+            remote: self.remote.or(saved.remote),
+            check_github_every: self.check_github_every.or(saved.check_github_every),
+            agent_limit: self.agent_limit.or(saved.agent_limit),
+            ssh_key: self.ssh_key.or(saved.ssh_key),
+            data: self.data.or(saved.data),
+            agents_run_tests_without_sandbox: self.agents_run_tests_without_sandbox
+                || saved.agents_run_tests_without_sandbox,
+        }
+    }
+
+    /// These options with the clone's own folder `own` and the usual remote left out when they are named, so a clone that is moved keeps no path to its old place.
+    pub fn plain(mut self, own: &Path) -> Self {
+        self.data = self.data.filter(|data| !same(Path::new(data), own));
+        self.remote = self.remote.filter(|remote| remote != crate::ORIGIN);
+        self
+    }
+
+    pub fn remote(&self) -> &str {
+        self.remote.as_deref().unwrap_or(crate::ORIGIN)
+    }
+}

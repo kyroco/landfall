@@ -1,13 +1,16 @@
-//! A server that goes on as the newer Landfall once one is installed: it sees
-//! its own program replaced, by Homebrew, cargo or the install line, waits
-//! until it has nothing in hand, and becomes the new program in the same
-//! process with the same options, so whatever started it need not know.
+//! A server that goes on as the newer Landfall once one is installed, and with
+//! its new settings once its owner saves some: it sees its own program, by
+//! Homebrew, cargo or the install line, or its saved options replaced, waits
+//! until it has nothing in hand, and starts again in the same process, so
+//! whatever started it need not know.
 
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+
+use crate::saved::Options;
 
 /// How often the server looks whether its program was replaced.
 const EVERY: Duration = Duration::from_secs(2);
@@ -61,39 +64,105 @@ impl Program {
     }
 }
 
-/// Watches `program` for as long as the server runs, and goes on as the one put in its place once `idle` says nothing is in hand.
-pub fn follow(program: Option<Program>, idle: impl Fn() -> bool + Send + 'static, say: fn(&str)) {
-    let Some(mut program) = program else { return };
+/// How the server starts again: as the program now at its place, given `args` after start, with the options now saved in `own`.
+pub struct Again {
+    program: Program,
+    args: Vec<String>,
+    own: PathBuf,
+    /// The options this server runs with.
+    options: Options,
+}
+
+impl Again {
+    /// None when it cannot be told which program this server runs.
+    pub fn new(
+        program: Option<Program>,
+        args: Vec<String>,
+        own: PathBuf,
+        options: Options,
+    ) -> Option<Self> {
+        Some(Again {
+            program: program?,
+            args,
+            own,
+            options,
+        })
+    }
+
+    /// The options saved now, when they are not the ones this server runs with.
+    fn saved(&self) -> Option<Options> {
+        Options::read(&self.own)
+            .ok()
+            .flatten()
+            .filter(|saved| *saved != self.options)
+    }
+
+    pub fn changed(&self) -> bool {
+        self.saved().is_some()
+    }
+
+    /// Starts again in this very process, and returns only when that failed.
+    pub fn go(&self) -> std::io::Error {
+        Command::new(&self.program.at)
+            .arg("start")
+            .args(&self.args)
+            .exec()
+    }
+}
+
+/// Watches for as long as the server runs, and starts it again once `idle` says nothing is in hand, as the program put in its place or with the options saved since.
+pub fn follow(mut again: Again, idle: impl Fn() -> bool + Send + 'static, say: fn(&str)) {
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(EVERY);
-            let Some(now) = file(&program.at).filter(|now| *now != program.was) else {
-                continue;
+            let now = file(&again.program.at).filter(|now| *now != again.program.was);
+            let new = match now {
+                Some(_) => match version(&again.program.at) {
+                    Some(new) => Some(new),
+                    None => continue,
+                },
+                None => None,
             };
-            let Some(new) = version(&program.at) else {
+            if new.is_none() && !again.changed() {
                 continue;
-            };
+            }
             let mine = env!("CARGO_PKG_VERSION");
             let found = Instant::now();
             if !idle() {
-                say(&format!(
-                    "Landfall {new} is installed; this server goes on as it once the work in hand is done."
-                ));
+                say(&match &new {
+                    Some(new) => format!(
+                        "Landfall {new} is installed; this server goes on as it once the work in hand is done."
+                    ),
+                    None => "The settings of this server changed; it goes on with them once the work in hand is done.".to_string(),
+                });
                 while !idle() && found.elapsed() < PATIENCE {
                     std::thread::sleep(Duration::from_millis(200));
                 }
             }
-            say(&format!(
-                "Landfall is updating itself from {mine} to {new}."
-            ));
+            // The owner may have put the settings back meanwhile.
+            if new.is_none() && !again.changed() {
+                continue;
+            }
+            say(&match &new {
+                Some(new) => format!("Landfall is updating itself from {mine} to {new}."),
+                None => "Landfall starts again with its new settings.".to_string(),
+            });
             // Returns only when it failed, and then the server goes on as it is.
-            let failed = Command::new(&program.at)
-                .args(std::env::args_os().skip(1))
-                .exec();
-            say(&format!(
-                "Landfall could not start {new} ({failed}), so this server goes on as {mine}."
-            ));
-            program.was = now;
+            let failed = again.go();
+            say(&match &new {
+                Some(new) => format!(
+                    "Landfall could not start {new} ({failed}), so this server goes on as {mine}."
+                ),
+                None => format!(
+                    "Landfall could not start again ({failed}), so this server goes on with its old settings; stop it and start it to use the new ones."
+                ),
+            });
+            if let Some(now) = now {
+                again.program.was = now;
+            }
+            if let Some(saved) = again.saved() {
+                again.options = saved;
+            }
         }
     });
 }

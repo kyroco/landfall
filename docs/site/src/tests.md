@@ -68,6 +68,9 @@ that the command printed.
 
 ## Every setting
 
+You can change all of these on a screen, with
+[`landfall-server config`](server.md#change-the-settings), or by hand in the file.
+
 These go under `[after_landing]`, or are that table's own `checks`:
 
 | Setting | What it does | If you leave it out |

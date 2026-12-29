@@ -342,16 +342,13 @@ fn xml(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// Whether the clone at `folder` has a server that --stay-up set up.
+pub fn is_set_up(folder: &Path) -> bool {
+    home().is_ok_and(|home| !setups(Keeper::here(), &home, folder).is_empty())
+}
+
 /// Writes the setup that runs start for this clone at each login and again if it stops, and starts it now.
-pub fn start(
-    place: &Place,
-    remote: &str,
-    branch: &str,
-    every: Option<Duration>,
-    limit: Option<&str>,
-    key: Option<&Path>,
-    unsandboxed: bool,
-) -> Result<(), String> {
+pub fn start(place: &Place, remote: &str, branch: &str, every: Duration) -> Result<(), String> {
     let home = home()?;
     let keeper = Keeper::here();
     let me = crate::update::program()
@@ -365,35 +362,21 @@ pub fn start(
             let _ = keeper.forget(&at);
         }
     }
-    let log = place.data().join("server.log");
-    // Only what the owner gave is kept, so a server without it follows each version's own time.
-    let given_every = every.map(|every| {
-        [
-            crate::CHECK_EVERY.to_string(),
-            format!("{}s", every.as_secs()),
-        ]
-    });
-    let limit = limit.map(|limit| ["--agent-limit".to_string(), limit.to_string()]);
-    let key = key.map(|key| ["--ssh-key".to_string(), key.display().to_string()]);
-    let program: Vec<String> = [
-        me.display().to_string(),
-        "start".to_string(),
-        "--repo".to_string(),
-        place.folder().display().to_string(),
-        "--data".to_string(),
-        place.data().display().to_string(),
-        "--remote".to_string(),
-        remote.to_string(),
-        "--branch".to_string(),
-        branch.to_string(),
+    let own = place.own();
+    let log = own.join("server.log");
+    // The owner's options are saved in the clone and read from there, so they can change without this file. The branch is named so that a start with no network yet has nothing to ask.
+    let program = [
+        &me.display().to_string(),
+        "start",
+        "--repo",
+        &place.folder().display().to_string(),
+        "--data",
+        &own.display().to_string(),
+        "--branch",
+        branch,
+        IN_BACKGROUND,
     ]
-    .into_iter()
-    .chain(given_every.into_iter().flatten())
-    .chain(limit.into_iter().flatten())
-    .chain(key.into_iter().flatten())
-    .chain(unsandboxed.then(|| landfall_merge::TESTS_WITHOUT_SANDBOX.to_string()))
-    .chain([IN_BACKGROUND.to_string()])
-    .collect();
+    .map(str::to_string);
     // The same PATH and SSH agent as this shell, so the server finds the same git and signs in as it does.
     let envs: Vec<(&str, String)> = ["PATH", "SSH_AUTH_SOCK"]
         .into_iter()
@@ -404,7 +387,7 @@ pub fn start(
     let text = keeper.text(&label, &program, &envs, &log);
     let folder = setup.parent().unwrap_or(&home);
     let wrote = std::fs::create_dir_all(folder)
-        .and_then(|()| std::fs::create_dir_all(place.data()))
+        .and_then(|()| std::fs::create_dir_all(&own))
         .and_then(|()| std::fs::write(&setup, text));
     wrote.map_err(|e| {
         format!(
@@ -445,7 +428,7 @@ pub fn start(
             return Err(format!(
                 "Landfall started in the background but could not reach {remote}: {}. It tries again every {} seconds and writes to {}; {stop}.",
                 why.trim_start_matches(':').trim(),
-                every.unwrap_or(landfall_door::remote::EVERY).as_secs(),
+                every.as_secs(),
                 log.display()
             ));
         }

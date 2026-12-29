@@ -11,6 +11,14 @@ cover the Rust packages that Landfall is built from.
 
 ## Unreleased
 
+- `landfall-server config` shows every setting on one screen, where you can
+  change values and tick boxes: the server's own options, and the settings in
+  `landfall.toml`. Saving commits a change to `landfall.toml` and pushes it to
+  the shared branch.
+  [Change the settings](https://kyroco.github.io/landfall/server.html#change-the-settings).
+- The server remembers the options you start it with. After a stop, a plain
+  `landfall-server start` uses them again, where it used to go back to the
+  defaults. To change one, give it again with a new value, or use the screen.
 - You can set how often the server checks GitHub for new work:
   `landfall-server start --check-github-every 30s`. It takes a time from 2
   seconds to 1 minute, and a server started with `--stay-up` keeps it.

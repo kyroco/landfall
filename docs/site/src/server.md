@@ -12,6 +12,7 @@ repository, inside a clone of it. To set it up the first time, read
 | `landfall-server start --stay-up` | Runs it in the background, starts it again after each restart of the computer, and brings it back if it stops |
 | `landfall-server stop` | Stops the server that `--stay-up` started |
 | `landfall-server watch` | [Shows what the server is doing](monitoring.md), live |
+| `landfall-server config` | [Shows every setting on a screen](#change-the-settings), where you can change them |
 | `landfall-server init` | Writes a `landfall.toml` for you to fill in |
 | `landfall-server --version` | Shows which version you have |
 
@@ -28,6 +29,40 @@ repository, inside a clone of it. To set it up the first time, read
 | `--agent-limit <time>` | How long a merge agent or a test command may run before Landfall stops it, such as `20m`. The default is 10 minutes |
 | `--stay-up` | Keeps the server running in the background |
 | `--agents-run-tests-without-sandbox` | Lets Landfall's agents run your tests even where there is no sandbox |
+
+The server remembers these options in your clone. After a stop, a plain
+`landfall-server start` comes back the same. To change one, give it again with
+a new value, or use the screen below.
+
+## Change the settings
+
+Run this in the server's clone:
+
+```sh
+landfall-server config
+```
+
+It shows the server's options, and the [settings in `landfall.toml`](tests.md#every-setting)
+that everyone shares. Move with the arrow keys, press Space to tick a box and
+Enter to change a value. Press S to save.
+
+| What you change | When it counts |
+|---|---|
+| **This server** | A running server uses it once it's idle, within 10 minutes. One that isn't running uses it when it starts |
+| **This repository** | At once. Landfall commits the change to `landfall.toml` and pushes it to the shared branch. Your comments stay, and so does anything someone else changed in the meantime |
+
+If you leave with Esc and don't save, nothing changes. A command of several
+lines opens in the editor git uses.
+
+If you change the data folder, the server starts with a new copy there. What it
+kept in the old folder isn't moved, so delete that folder when you no longer
+need it, unless it's `.git/landfall`, which also holds your settings.
+
+The screen also works over SSH:
+
+```sh
+ssh -t my-server 'cd src/myrepo && landfall-server config'
+```
 
 ## Which branch work lands on
 
@@ -63,6 +98,7 @@ Landfall never moves your own branches or files.
 | On your computer | What it holds |
 |---|---|
 | `.git/landfall`, in your clone | The server's own copy of the repository, and its data |
+| `.git/landfall/server.json` | The options you gave the server. It holds where your SSH key is, never the key |
 | `.git/landfall/server.log` | What the server says, when `--stay-up` started it |
 | `~/.landfall/servers` | Where `landfall-server watch` reaches the server |
 | `~/.landfall/copies` | The built folders its agents and tests work in. These can take gigabytes |

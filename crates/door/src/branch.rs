@@ -228,6 +228,28 @@ impl Remote {
         Ok(Some((id, reds)))
     }
 
+    /// The shared commit the work in the folder at `folder`, whose head is `head`, started from: where its history meets the shared branch.
+    pub fn started_from(&self, folder: &Path, head: &CommitId) -> Result<CommitId, String> {
+        let could_not = |e: String| {
+            format!("The helper could not find where the work in your folder started ({e}); start work again.")
+        };
+        let tip = self.fetch_shared()?;
+        git(
+            &self.mirror,
+            &[
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                &folder.to_string_lossy(),
+                "+HEAD:refs/landfall/work",
+            ],
+        )
+        .map_err(could_not)?;
+        text(git(&self.mirror, &["merge-base", &head.0, &tip.0]))
+            .map(CommitId)
+            .map_err(could_not)
+    }
+
     /// Hands in `work`, the commit the agent's folder at `folder` holds, with
     /// `results`: a hand-in commit on the agent's branch, the only ref it pushes.
     pub fn hand_in(
@@ -1540,7 +1562,8 @@ impl OnBranch {
     /// The folder the helper last gave and the shared commit it started from,
     /// when the folder holds commits not handed in, which a new start must keep.
     fn not_handed_in(&self) -> Result<Option<(PathBuf, CommitId)>, String> {
-        let Some((folder, at)) = lock(&self.given).clone() else {
+        let given = lock(&self.given).clone();
+        let Some((folder, at)) = given.map_or_else(|| self.found(), |given| Ok(Some(given)))? else {
             return Ok(None);
         };
         let head = match self.local.files.handed_in(&self.agent) {
@@ -1557,6 +1580,24 @@ impl OnBranch {
             },
         };
         Ok((!self.remote.holds(&at, &head)).then_some((folder, at)))
+    }
+}
+
+impl OnBranch {
+    /// The agent's folder and the shared commit its work started from, found without the note of them, which a crash can cut short (LAND-136); none when there is no folder.
+    fn found(&self) -> Result<Option<(PathBuf, CommitId)>, String> {
+        let could_not = |f: Fault| {
+            format!("The helper could not read your folder: {f}; mend what it names, then try again.")
+        };
+        let Some((folder, _)) = self.local.files.unsaved(&self.agent).map_err(could_not)? else {
+            return Ok(None);
+        };
+        let folder = PathBuf::from(folder.0);
+        let head = self.local.files.handed_in(&self.agent).map_err(could_not)?;
+        let at = self.remote.started_from(&folder, &head)?;
+        write_given(&self.local.given_at, &folder, &at);
+        *lock(&self.given) = Some((folder.clone(), at.clone()));
+        Ok(Some((folder, at)))
     }
 }
 

@@ -110,7 +110,7 @@ pub(crate) fn write_given(at: &Path, folder: &Path, commit: &CommitId) {
     if at
         .parent()
         .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(at, kept))
+        .and_then(|()| write_whole(at, kept.as_bytes()))
         .is_err()
     {
         eprintln!("landfall helper: could not note the folder it gave");
@@ -148,11 +148,18 @@ pub(crate) fn write_taken(at: &Path, taken: &[(CommitId, CommitId)]) {
     } else {
         at.parent()
             .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(at, kept))
+            .and_then(|()| write_whole(at, kept.as_bytes()))
     };
     if wrote.is_err() {
         eprintln!("landfall helper: could not note the work the server took");
     }
+}
+
+/// Writes `bytes` at `at` whole or not at all: beside it first, then moved into place, so a crash never leaves half a note (LAND-136).
+fn write_whole(at: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let beside = PathBuf::from(format!("{}.new", at.display()));
+    std::fs::write(&beside, bytes)?;
+    std::fs::rename(&beside, at)
 }
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {

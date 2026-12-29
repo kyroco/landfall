@@ -1029,7 +1029,7 @@ fn open_work_after_a_helper_restart(format: &str) {
     assert_eq!(git(&remote.origin, &["show", "main:c.txt"]), "from b");
 }
 
-#[unlabeled("OnBranch::take_up, with OnBranch::not_handed_in and the Linux folders' mounted_at, decides this in the helper, and the test kills it, so Pluck cannot count it")]
+#[unlabeled("OnBranch::take_up, with OnBranch::not_handed_in, OnBranch::found and the Linux folders' mounted_at, decides this in the helper, and the test kills it, so Pluck cannot count it")]
 #[test]
 #[cfg(target_os = "linux")]
 fn open_work_is_kept_after_a_helper_restart_sha1() {

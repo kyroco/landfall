@@ -539,12 +539,12 @@ fn looks(trace: &Path, from: usize) -> (usize, bool) {
     (looks, false)
 }
 
-/// How many seconds passed between the server's first two looks at the remote for hand-ins, started with only `flags`, by the times git wrote in its trace.
+/// How many seconds passed between the server's second and third looks at the remote for hand-ins, started with only `flags`, by the times git wrote in its trace. The first look is left out, since it has a whole fetch to do.
 fn between_looks(flags: &[&str]) -> f64 {
     let mut remote = Remote::new("sha1");
     let trace = remote.place.join("trace.json");
     remote.launch_as_typed(&[("GIT_TRACE2_EVENT", &trace)], flags);
-    let looked = polled(&remote.place.join("server.log"), "two looks", || {
+    let looked = polled(&remote.place.join("server.log"), "three looks", || {
         let events = fs::read_to_string(&trace).unwrap_or_default();
         let at: Vec<jiff::Timestamp> = events
             .lines()
@@ -557,9 +557,9 @@ fn between_looks(flags: &[&str]) -> f64 {
             })
             .map(|event| event["time"].as_str().unwrap().parse().unwrap())
             .collect();
-        (at.len() >= 2).then_some(at)
+        (at.len() >= 3).then_some(at)
     });
-    looked[1].duration_since(looked[0]).as_secs_f64()
+    looked[2].duration_since(looked[1]).as_secs_f64()
 }
 
 #[unlabeled("landfall-server's serve and RemoteDoor::serve decide this in the server, and the test kills it, so Pluck cannot count it")]

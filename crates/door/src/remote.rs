@@ -1,6 +1,6 @@
 //! The remote door: the server takes work in through the remote the repository
-//! already has, and writes each answer back there (ADR-0024). Every 2 seconds
-//! it asks the remote for its refs with git, fetches the branches when one
+//! already has, and writes each answer back there (ADR-0024). As often as
+//! its owner set, it asks the remote for its refs with git, fetches the branches when one
 //! changed, and lands each branch whose newest commit is a hand-in. It also
 //! takes each red report and each claim of a red on a branch, and writes every
 //! open red to `refs/landfall/reds` (ADR-0031, ADR-0033). It keeps a bare git folder of its own and

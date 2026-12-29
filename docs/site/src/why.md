@@ -31,7 +31,7 @@ again. By the time those tests pass, another agent has landed something else,
 and it has to start over. The more agents you run, the longer that line gets.
 
 Landfall takes that line away. Each agent pushes its finished work to a branch
-of its own, and Landfall merges that work into your shared branch within a few
+of its own, and Landfall merges that work into your shared branch within
 seconds. When a test breaks afterwards, Landfall finds the change that broke
 it and reports it to your agents.
 
@@ -50,7 +50,7 @@ started using Landfall a week later.
 | | A merge queue, such as GitHub's | Landfall |
 |---|---|---|
 | **Tests run** | Before a change goes in | After it lands |
-| **Agents wait** | For the tests, every time | A few seconds |
+| **Agents wait** | For the tests, every time | About 10 seconds, for the answer |
 | **The shared branch** | Keeps passing | Can hold a broken test for a while |
 | **Best when** | You deploy straight from that branch | Many agents work at once, and you run full tests before a release |
 

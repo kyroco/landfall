@@ -23,7 +23,7 @@ const PATIENCE: Duration = Duration::from_secs(5);
 const REDRAW: Duration = Duration::from_secs(1);
 /// How many rows one kind of worker gets.
 const ROWS: usize = 8;
-/// How long after the last look for work the screen points out that there was none since.
+/// How long after the next look for work was due the screen points out that there was none.
 const LATE: u64 = 30;
 
 /// What the server answers: everything the screen shows. Times are how many seconds ago, but for `Done::at`.
@@ -33,6 +33,8 @@ struct Told {
     repository: String,
     branch: String,
     up: u64,
+    /// How long the server waits between two looks for work, 0 from an older server, which does not say.
+    every: u64,
     looked: Option<u64>,
     /// The tests that failed when they last ran, with a red or without one.
     failing: Vec<String>,
@@ -113,6 +115,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub(crate) struct Showing {
     repository: String,
     branch: String,
+    every: Duration,
     began: Instant,
     news: Arc<dyn NewsDesk>,
     kept: Mutex<Kept>,
@@ -138,10 +141,16 @@ struct At {
 }
 
 impl Showing {
-    pub(crate) fn new(repository: &str, branch: &str, news: Arc<dyn NewsDesk>) -> Self {
+    pub(crate) fn new(
+        repository: &str,
+        branch: &str,
+        every: Duration,
+        news: Arc<dyn NewsDesk>,
+    ) -> Self {
         Showing {
             repository: repository.to_string(),
             branch: branch.to_string(),
+            every,
             began: Instant::now(),
             news,
             kept: Mutex::default(),
@@ -171,6 +180,7 @@ impl Showing {
             repository: self.repository.clone(),
             branch: self.branch.clone(),
             up: self.began.elapsed().as_secs(),
+            every: self.every.as_secs(),
             looked: kept.looked.map(|at| at.elapsed().as_secs()),
             failing: kept.failing.clone(),
             jobs: kept
@@ -576,7 +586,7 @@ fn screen(told: &Told, last: u64, most: usize) -> Vec<Line> {
         _ => ("red".to_string(), Color::Red),
     };
     let looked = match told.looked {
-        Some(ago) if ago >= LATE => (
+        Some(ago) if ago >= told.every + LATE => (
             Color::Yellow,
             format!("last reached {host} {} ago", span(ago)),
         ),
@@ -795,7 +805,10 @@ fn clock(at: u64, format: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Color, Open, Told, painted, screen};
+    use super::{Color, Open, Showing, Told, painted, screen};
+    use landfall_core::stand_in::StandInNews;
+    use std::sync::Arc;
+    use std::time::Duration;
 
     #[pluck_rust::checks(super::painted)]
     #[test]
@@ -813,16 +826,24 @@ mod tests {
 
     #[pluck_rust::checks(super::screen)]
     #[test]
-    fn a_server_that_has_not_looked_for_a_while_is_pointed_out_in_yellow() {
-        let note = |looked: u64| {
+    fn land_157_s4_only_a_server_past_its_next_look_is_pointed_out_in_yellow() {
+        let note = |every: u64, looked: u64| {
+            let showing = Showing::new(
+                "github.com/acme/shop",
+                "main",
+                Duration::from_secs(every),
+                Arc::new(StandInNews::default()),
+            );
             let told = Told {
                 looked: Some(looked),
-                ..Told::default()
+                ..showing.told()
             };
             screen(&told, 60, 8)[0].last().unwrap().0
         };
-        assert!(note(5) == Color::Plain);
-        assert!(note(120) == Color::Yellow);
+        assert!(note(2, 5) == Color::Plain);
+        assert!(note(2, 120) == Color::Yellow);
+        assert!(note(60, 61) == Color::Plain);
+        assert!(note(60, 120) == Color::Yellow);
     }
 
     #[pluck_rust::checks(super::screen)]

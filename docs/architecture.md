@@ -173,8 +173,9 @@ content of a path in the merged commit.
   pushes the shared branch itself.
 - `landfall-server start`, run in a clone, takes work in through the clone's
   remote (ADR-0024, ADR-0026). Agents hand work in by pushing their own branch
-  with a hand-in commit on top, and the server asks the remote every 2
-  seconds, lands each hand-in, and pushes the answer to
+  with a hand-in commit on top, and the server asks the remote every 10
+  seconds, or as often as its owner set with `--check-github-every`, lands
+  each hand-in, and pushes the answer to
   `refs/landfall/answers/<branch>` with the shared branch, and the kept
   results to `refs/landfall/results`. A red reported on a branch, or inside
   the server with `Flow::report_red`, is kept by the news part and every open

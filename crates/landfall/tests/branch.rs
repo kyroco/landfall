@@ -212,9 +212,9 @@ impl Remote {
             std::iter::once(self.place.join("bin")).chain(std::env::split_paths(&own)),
         )
         .unwrap();
-        // LAND-43 S5: started by its old name, serve, as a launch agent written by 0.2.2 starts it after a restart.
+        // LAND-43 S5: started by its old name, serve, as a launch agent written by 0.2.2 starts it after a restart. It looks for work every 2 seconds, so no test waits longer than it must.
         let serving = Command::new(SERVER)
-            .args(["serve", "--remote", "origin"])
+            .args(["serve", "--remote", "origin", "--check-github-every", "2s"])
             .current_dir(self.place.join("server"))
             // A home of its own, so the server's lock is not left in the home of whoever runs the tests.
             .env("HOME", self.place.join("home"))
@@ -250,7 +250,7 @@ impl Remote {
             .open(self.place.join("server.log"))
             .unwrap();
         let serving = Command::new(SERVER)
-            .args(["serve", "--remote", "origin"])
+            .args(["serve", "--remote", "origin", "--check-github-every", "2s"])
             .current_dir(self.place.join("server"))
             .env("HOME", self.place.join("home"))
             .envs(kept_here(&self.place))

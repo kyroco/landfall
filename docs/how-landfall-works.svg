@@ -60,7 +60,7 @@
 
   <rect x="725" y="162" width="320" height="104" rx="10" fill="#ffffff" stroke="#7c3aed" stroke-width="1.5"/>
   <text x="885" y="188" text-anchor="middle" font-size="14" font-weight="700" fill="#0f172a">Landfall server</text>
-  <text x="885" y="210" text-anchor="middle" font-size="12" fill="#0f172a">looks at GitHub every 2 seconds,</text>
+  <text x="885" y="210" text-anchor="middle" font-size="12" fill="#0f172a">looks at GitHub every 10 seconds,</text>
   <text x="885" y="228" text-anchor="middle" font-size="12" fill="#0f172a">merges each hand-in onto the newest</text>
   <text x="885" y="246" text-anchor="middle" font-size="12" fill="#0f172a">shared branch, lands it in a few seconds</text>
 

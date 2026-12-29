@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use crate::Place;
 
@@ -12,7 +13,7 @@ use crate::Place;
 pub const IN_BACKGROUND: &str = "--in-background";
 
 /// How long start --stay-up waits to see the background server reach the remote.
-const WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+const WAIT: Duration = Duration::from_secs(10);
 
 fn home() -> Result<PathBuf, String> {
     std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| {
@@ -346,6 +347,7 @@ pub fn start(
     place: &Place,
     remote: &str,
     branch: &str,
+    every: Option<Duration>,
     limit: Option<&str>,
     key: Option<&Path>,
     unsandboxed: bool,
@@ -364,6 +366,13 @@ pub fn start(
         }
     }
     let log = place.data().join("server.log");
+    // Only what the owner gave is kept, so a server without it follows each version's own time.
+    let given_every = every.map(|every| {
+        [
+            crate::CHECK_EVERY.to_string(),
+            format!("{}s", every.as_secs()),
+        ]
+    });
     let limit = limit.map(|limit| ["--agent-limit".to_string(), limit.to_string()]);
     let key = key.map(|key| ["--ssh-key".to_string(), key.display().to_string()]);
     let program: Vec<String> = [
@@ -379,6 +388,7 @@ pub fn start(
         branch.to_string(),
     ]
     .into_iter()
+    .chain(given_every.into_iter().flatten())
     .chain(limit.into_iter().flatten())
     .chain(key.into_iter().flatten())
     .chain(unsandboxed.then(|| landfall_merge::TESTS_WITHOUT_SANDBOX.to_string()))
@@ -433,12 +443,13 @@ pub fn start(
             .find_map(|line| line.split_once(landfall_door::remote::UNREACHED));
         if let Some((_, why)) = unreached {
             return Err(format!(
-                "Landfall started in the background but could not reach {remote}: {}. It tries again every 2 seconds and writes to {}; {stop}.",
+                "Landfall started in the background but could not reach {remote}: {}. It tries again every {} seconds and writes to {}; {stop}.",
                 why.trim_start_matches(':').trim(),
+                every.unwrap_or(landfall_door::remote::EVERY).as_secs(),
                 log.display()
             ));
         }
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(200));
     }
     let said = std::fs::read(&log).unwrap_or_default();
     let said = String::from_utf8_lossy(said.get(before as usize..).unwrap_or_default());

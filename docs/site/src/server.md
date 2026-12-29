@@ -24,6 +24,7 @@ repository, inside a clone of it. To set it up the first time, read
 | `--repo <clone>` | Uses the clone in this folder instead of the one you're in |
 | `--data <folder>` | Keeps the server's copy and data in this folder instead of `.git/landfall` |
 | `--ssh-key <file>` | Signs in with this SSH key and no other. The remote must be an SSH address |
+| `--check-github-every <time>` | How long the server waits between two checks of your git host for new work, from `2s` to `1m`. The default is 10 seconds. A longer time means fewer checks, and agents wait longer for their answer |
 | `--agent-limit <time>` | How long a merge agent or a test command may run before Landfall stops it, such as `20m`. The default is 10 minutes |
 | `--stay-up` | Keeps the server running in the background |
 | `--agents-run-tests-without-sandbox` | Lets Landfall's agents run your tests even where there is no sandbox |

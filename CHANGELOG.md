@@ -9,6 +9,16 @@ a release that could break the way you use Landfall gets a new first number.
 That covers the two programs, their commands, and `landfall.toml`. It does not
 cover the Rust packages that Landfall is built from.
 
+## Unreleased
+
+- You can set how often the server checks GitHub for new work:
+  `landfall-server start --check-github-every 30s`. It takes a time from 2
+  seconds to 1 minute, and a server started with `--stay-up` keeps it.
+  [Options for start](https://kyroco.github.io/landfall/server.html#options-for-start).
+- A server that is given no time now checks every 10 seconds, where it used to
+  check every 2, so an agent waits a few seconds longer for its answer. To keep
+  the old time, start the server with `--check-github-every 2s`.
+
 ## 1.2.1 (December 29, 2026)
 
 - `landfall-server watch` names every test that fails, each on a line of its

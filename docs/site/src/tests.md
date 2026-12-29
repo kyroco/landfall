@@ -63,8 +63,8 @@ These go under `[after_landing]`, or are that table's own `checks`:
 | Setting | What it does | If you leave it out |
 |---|---|---|
 | `[after_landing.checks]` | Commands that run whole after every landing, each with a name | Nothing |
-| `list` | Lists the tests to run | Only your named checks run |
-| `run` | Runs the tests it's given | Only your named checks run |
+| `list` | Lists the tests to run. It needs `run` too | Leave out both, and only your named checks run. Set only one, and nothing is tested |
+| `run` | Runs the tests it's given. It needs `list` too | Leave out both, and only your named checks run. Set only one, and nothing is tested |
 | `runners` | How many runners share a run's tests, each in a built folder of its own | 2 |
 | `together` | How many tests one command is given | 50 |
 | `helpers` | Lets Landfall [fix broken tests](breaks.md#let-landfall-fix-it), with up to this many extra agents | Landfall fixes nothing |

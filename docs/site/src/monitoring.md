@@ -91,7 +91,7 @@ server's computer.
 
 When many tests fail, the screen lists the first ones and says how many more there
 are. To list them all, run `landfall-server watch | cat`. The two lists below work
-the same way.
+the same way. In a narrow window, a long test name loses its beginning.
 
 ## Tests with no result
 

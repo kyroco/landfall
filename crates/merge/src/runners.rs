@@ -261,7 +261,7 @@ impl Memory {
             no_result: self
                 .doubt
                 .iter()
-                .filter(|name| self.why.contains_key(*name) || !self.failing.contains(*name))
+                .filter(|name| !self.failing.contains(*name))
                 .map(|name| told(name, "runs again next time"))
                 .collect(),
             not_here: self
@@ -801,7 +801,9 @@ impl AgentMerge {
             }
             return;
         }
-        if *left < 2 {
+        // A group where nothing failed is always told apart. Each test that cannot run here is alone from the next run on, so that is done once.
+        let failed = matches!(ended, Ended::Failed(_));
+        if failed && *left < 2 {
             for name in names {
                 found
                     .outcomes
@@ -809,7 +811,9 @@ impl AgentMerge {
             }
             return;
         }
-        *left -= 2;
+        if failed {
+            *left -= 2;
+        }
         let (one, other) = names.split_at(names.len() / 2);
         self.sort_out(runner, job, one, left, found);
         self.sort_out(runner, job, other, left, found);
@@ -1075,8 +1079,9 @@ impl AgentMerge {
                     }
                 }
                 Outcome::Unfinished(why) => {
-                    // It ran and failed, so this machine can run it.
+                    // This run gave it no result, so what an earlier one found is not shown beside that.
                     memory.apart.remove(name);
+                    memory.failing.remove(name);
                     memory.doubt.insert(name.clone());
                     memory.why.insert(name.clone(), why.to_string());
                 }

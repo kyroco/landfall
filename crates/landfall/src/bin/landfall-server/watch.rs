@@ -487,14 +487,14 @@ pub(crate) fn watch(repositories: &[String], last: Duration, log: &Path) -> Resu
     let color = terminal && std::env::var_os("NO_COLOR").is_none_or(|set| set.is_empty());
     loop {
         let (columns, rows) = size();
-        // The tests listed by name get about a third of the terminal, the failing ones first, so that what was done still shows, and every one is listed where the output is no terminal.
-        let tests = if terminal {
-            ROWS.max(rows / 3)
+        // The tests listed by name get at most a third of the terminal, so that what was done still shows, and a name half its width, so that what is said of it does. Where the output is no terminal, every test is listed, and whole.
+        let (tests, wide) = if terminal {
+            (ROWS.max(rows / 3), columns / 2)
         } else {
-            usize::MAX
+            (usize::MAX, usize::MAX)
         };
         let lines = match ask(&sockets)? {
-            Some(told) => screen(&told, last.as_secs(), tests, usize::MAX),
+            Some(told) => screen(&told, last.as_secs(), tests, wide),
             None => not_answering(&repositories[0], log),
         };
         let mut drawn = String::new();
@@ -584,8 +584,8 @@ fn plain(text: String) -> Line {
     vec![(Color::Plain, text)]
 }
 
-/// Everything the screen shows of `told`, with about `most` tests listed by name and what was done in the `last` seconds.
-fn screen(told: &Told, last: u64, most: usize, _wide: usize) -> Vec<Line> {
+/// Everything the screen shows of `told`, with `most` rows for the tests listed by name, each name at most `wide`, and what was done in the `last` seconds.
+fn screen(told: &Told, last: u64, most: usize, wide: usize) -> Vec<Line> {
     let (repository, host) = title(&told.repository);
     let (state, color) = match (told.reds.len(), told.failing.len()) {
         (0, 0) => ("green".to_string(), Color::Green),
@@ -717,26 +717,27 @@ fn screen(told: &Told, last: u64, most: usize, _wide: usize) -> Vec<Line> {
         color,
         String::new(),
     );
-    // Each later list gets the rows the ones before it left, and never fewer than two.
-    let left = |most: usize, shown: usize| most.saturating_sub(shown).max(2);
-    let mut most_here = left(most, tests.len());
-    listed(&mut lines, tests, most);
-
     let why = |color: Color, tests: &[(String, String)]| -> Vec<_> {
         let rows = tests.iter();
         rows.map(|(test, why)| (color, test.clone(), why.clone()))
             .collect()
     };
     let no_result = why(Color::Yellow, &told.no_result);
+    let not_here = why(Color::Dim, &told.not_here);
+    // The first lists come first, but each later one keeps two rows, for a name and how many more there are, and the quiet one never takes over half.
+    let room = most.saturating_sub(no_result.len().min(2) + not_here.len().min(2));
+    let left = most.saturating_sub(tests.len().min(room));
+    tests_below(&mut lines, tests, room, wide);
+
+    let room = left.saturating_sub(not_here.len().min(2));
+    let left = left.saturating_sub(no_result.len().min(room));
     if !no_result.is_empty() {
         let count = no_result.len();
         section(&mut lines, "No result", count, Color::Yellow, String::new());
-        listed(&mut lines, no_result, most_here);
-        most_here = left(most_here, count);
+        tests_below(&mut lines, no_result, room, wide);
     }
 
     // Skipped on purpose, so the whole list is quiet.
-    let not_here = why(Color::Dim, &told.not_here);
     let from = lines.len();
     section(
         &mut lines,
@@ -745,7 +746,7 @@ fn screen(told: &Told, last: u64, most: usize, _wide: usize) -> Vec<Line> {
         Color::Dim,
         String::new(),
     );
-    listed(&mut lines, not_here, most_here);
+    tests_below(&mut lines, not_here, left.min(most / 2), wide);
     if !told.not_here.is_empty() {
         for (color, _) in lines[from..].iter_mut().flatten() {
             *color = Color::Dim;
@@ -804,10 +805,33 @@ fn below(lines: &mut Vec<Line>, rows: Vec<(String, String)>) {
     listed(lines, rows.collect(), ROWS);
 }
 
+/// The tests of one list in at most `room` rows, the last of which says how many more there are when they do not fit. A name longer than `wide` keeps its end, which tells tests of one folder apart.
+fn tests_below(
+    lines: &mut Vec<Line>,
+    mut rows: Vec<(Color, String, String)>,
+    room: usize,
+    wide: usize,
+) {
+    for (_, name, _) in &mut rows {
+        let long = name.chars().count();
+        if long > wide {
+            let end: String = name.chars().skip(long - wide.saturating_sub(3)).collect();
+            *name = format!("...{end}");
+        }
+    }
+    let most = if rows.len() > room {
+        room.saturating_sub(1).max(1)
+    } else {
+        room
+    };
+    listed(lines, rows, most);
+}
+
 /// At most `most` rows below a count: a name in its color and what is said of it, the names all as wide as the widest.
 fn listed(lines: &mut Vec<Line>, rows: Vec<(Color, String, String)>, most: usize) {
     let wide = rows
         .iter()
+        .take(most)
         .map(|(_, name, _)| name.chars().count())
         .max()
         .unwrap_or(0)

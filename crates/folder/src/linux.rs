@@ -113,6 +113,10 @@ impl LinuxFolders {
             if !checkout.join(".git").exists() {
                 return Err(no_folder(agent));
             }
+            // A folder an older helper gave may have its copy as origin (LAND-137).
+            if let Some(url) = &self.origin {
+                checkout::set_origin(&checkout, url)?;
+            }
             self.serve(&mut served, agent, &checkout, &folder)?;
         }
         Ok(checkout)

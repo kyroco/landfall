@@ -1144,6 +1144,22 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
             .contains(&serde_json::json!({"path": "~/.ssh", "mode": "deny"})),
         "{settings}"
     );
+    // LAND-154: Claude Code's own sign-in is hidden too, and the agent's commands may not write the commits, refs or HEAD of the store, which Landfall trusts later outside the sandbox.
+    assert!(
+        settings["sandbox"]["credentials"]["files"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!({"path": "~/.claude/.credentials.json", "mode": "deny"})),
+        "{settings}"
+    );
+    let store = fs::canonicalize(remote.server.join(".git/landfall/merge.git")).unwrap();
+    let kept = settings["sandbox"]["filesystem"]["denyWrite"]
+        .as_array()
+        .unwrap();
+    for part in ["objects", "refs", "HEAD", "packed-refs"] {
+        let path = store.join(part).display().to_string();
+        assert!(kept.contains(&serde_json::json!(path)), "{settings}");
+    }
     assert!(prompt.contains("Spell two as a word"), "{prompt}");
     assert!(prompt.contains("Why: readers asked for words."), "{prompt}");
     assert!(prompt.contains("Spell two in Roman numerals"), "{prompt}");
@@ -1952,7 +1968,7 @@ fn a_repository_is_set_up_once_and_every_run_starts_set_up(format: &str) {
     remote.stop();
     let saved = remote
         .server
-        .join(".git/landfall/merge.git/landfall-setup.json");
+        .join(".git/landfall/merge.setup.json");
     let before = fs::read_to_string(&saved).unwrap();
     assert!(before.contains("with_nothing_running"), "{before}");
     fs::write(
@@ -2432,7 +2448,7 @@ fn a_check_the_server_stopped_before_it_finished_is_run_again(format: &str) {
     let _ = fs::remove_file(
         remote
             .server
-            .join(".git/landfall/merge.git/landfall-setup.json"),
+            .join(".git/landfall/merge.setup.json"),
     );
     fs::write(
         place.join("setup-answers"),
@@ -2575,7 +2591,7 @@ fn a_command_past_its_limit_is_asked_to_stop_and_cleans_up_first(format: &str) {
     let _ = fs::remove_file(
         remote
             .server
-            .join(".git/landfall/merge.git/landfall-setup.json"),
+            .join(".git/landfall/merge.setup.json"),
     );
     fs::write(
         remote.place.join("setup-answers"),

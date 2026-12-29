@@ -44,7 +44,7 @@ pub(crate) fn real(folder: &Path) -> PathBuf {
 }
 
 /// Where programs keep the files that hold keys, hidden from what an agent's commands start.
-const KEYS: [&str; 12] = [
+const KEYS: [&str; 16] = [
     "~/.ssh",
     "~/.gnupg",
     "~/.aws",
@@ -57,6 +57,21 @@ const KEYS: [&str; 12] = [
     "~/.netrc",
     "~/.npmrc",
     "~/.cargo/credentials.toml",
+    // Claude Code's own sign-in on Linux, the older name of cargo's, and the sign-ins of Python's uploader and of git's credential store (LAND-154).
+    "~/.claude/.credentials.json",
+    "~/.cargo/credentials",
+    "~/.pypirc",
+    "~/.config/git/credentials",
+];
+
+/// The parts of the store that git in an agent's folder would write and that Landfall trusts later, outside the sandbox: the commits runners check out, the refs, and what says which commit is where. Claude Code lets sandboxed commands write a linked worktree's common git folder, and a block on the whole store would also block the folder's own `worktrees/<name>`, where git keeps its index (LAND-154).
+const STORE_KEPT: [&str; 6] = [
+    "objects",
+    "refs",
+    "info",
+    "HEAD",
+    "packed-refs",
+    "description",
 ];
 
 impl Commands {
@@ -157,8 +172,8 @@ impl Drop for Commands {
     }
 }
 
-/// The arguments that say what `agent` may run: its tools, the commands it may run, the commands always refused, and its settings with the sandbox.
-pub(crate) fn args(agent: Agent, commands: Option<&Commands>) -> Vec<String> {
+/// The arguments that say what `agent` may run: its tools, the commands it may run, the commands always refused, and its settings with the sandbox, which keeps its commands from writing what Landfall trusts in `store`.
+pub(crate) fn args(agent: Agent, commands: Option<&Commands>, store: &Path) -> Vec<String> {
     let tools = match agent {
         Agent::Merge => "Bash,Read,Edit,Write,Glob,Grep",
         Agent::Fix => "Agent,Bash,Read,Edit,Write,Glob,Grep",
@@ -211,6 +226,17 @@ pub(crate) fn args(agent: Agent, commands: Option<&Commands>) -> Vec<String> {
         .iter()
         .map(|path| serde_json::json!({"path": path, "mode": "deny"}))
         .collect();
+    // On Linux the sandbox blocks only a path that is there, so a store with no packed refs gets an empty file, which git reads as none.
+    let _ = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(store.join("packed-refs"));
+    let kept: Vec<String> = STORE_KEPT
+        .iter()
+        .map(|part| real(store).join(part))
+        .filter(|path| path.exists())
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
     let mut settings = serde_json::json!({
         "sandbox": {
             "enabled": true,
@@ -220,6 +246,7 @@ pub(crate) fn args(agent: Agent, commands: Option<&Commands>) -> Vec<String> {
             // Tests may start a server of their own on this machine.
             "network": {"allowLocalBinding": true},
             "credentials": {"files": keys},
+            "filesystem": {"denyWrite": kept},
         }
     });
     if agent == Agent::Fix {

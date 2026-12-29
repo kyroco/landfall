@@ -22,8 +22,10 @@ use super::{
 /// The environment a setup line left, handed to what starts after it.
 pub(crate) type Env = Vec<(OsString, OsString)>;
 
-/// The file in the store that keeps the setup line and the files it was learned from, so a restart need not ask again.
-const SAVED: &str = "landfall-setup.json";
+/// Where the setup line is kept beside the store, with the files it was learned from, so a restart need not ask again. It is outside the store, which an agent's sandboxed commands can partly write, since Landfall runs the line outside the sandbox (LAND-154).
+fn setup_file(store: &Path) -> std::path::PathBuf {
+    store.with_extension("setup.json")
+}
 
 /// Marks a saved setup as learned with nothing running for the tests, so one learned before that is learned again.
 const AGAIN: &str = "with_nothing_running";
@@ -83,7 +85,7 @@ impl AgentMerge {
     /// The saved setup line, when every file it was learned from is the same at `at`.
     fn kept_setup(&self, at: &CommitId) -> Option<String> {
         let saved: Value =
-            serde_json::from_slice(&std::fs::read(self.store.join(SAVED)).ok()?).ok()?;
+            serde_json::from_slice(&std::fs::read(setup_file(&self.store)).ok()?).ok()?;
         saved.get(AGAIN)?.as_bool().filter(|again| *again)?;
         let line = saved.get("setup")?.as_str()?.to_string();
         for (path, blob) in saved.get("read")?.as_object()? {
@@ -124,7 +126,7 @@ impl AgentMerge {
         .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))
         .and_then(|_| {
             let mut args: Vec<String> = SETUP_ARGS.iter().map(|arg| arg.to_string()).collect();
-            args.extend(allowed::args(allowed::Agent::Setup, None));
+            args.extend(allowed::args(allowed::Agent::Setup, None, &self.store));
             run_agent(
                 &self.program,
                 &args,
@@ -179,7 +181,7 @@ impl AgentMerge {
             .map(|file| (file.clone(), Value::String(self.blob(at, file))))
             .collect();
         let saved = serde_json::json!({ "setup": line, "read": blobs, AGAIN: true });
-        if std::fs::write(self.store.join(SAVED), saved.to_string()).is_err() {
+        if std::fs::write(setup_file(&self.store), saved.to_string()).is_err() {
             (self.say)(
                 "The setup could not be saved, so the server asks for it again when it starts again.",
             );

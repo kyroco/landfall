@@ -22,8 +22,10 @@ use super::{
     store_git,
 };
 
-/// The file in the store that keeps where each test last passed.
-const SAVED: &str = "landfall-passed.json";
+/// Where each test last passed is kept beside the store, which an agent's sandboxed commands can partly write (LAND-154).
+fn passed_file(store: &Path) -> PathBuf {
+    store.with_extension("passed.json")
+}
 /// The exit code a command ends with when what it was given cannot run on this machine, such as a test that needs a database.
 const NOT_HERE: i32 = 77;
 /// How often a running command is looked at to see whether it has ended: often, since most end within seconds and a run has many.
@@ -130,7 +132,7 @@ struct Found {
 
 impl Memory {
     fn read(store: &Path) -> Self {
-        let saved: Value = std::fs::read(store.join(SAVED))
+        let saved: Value = std::fs::read(passed_file(store))
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
@@ -193,9 +195,9 @@ impl Memory {
             "doubt": self.doubt,
         });
         // Written beside and then moved, so a server stopped meanwhile leaves the old one whole.
-        let beside = store.join(format!("{SAVED}.new"));
+        let beside = passed_file(store).with_extension("json.new");
         std::fs::write(&beside, saved.to_string())?;
-        std::fs::rename(beside, store.join(SAVED))?;
+        std::fs::rename(beside, passed_file(store))?;
         self.write_failing(store)
     }
 

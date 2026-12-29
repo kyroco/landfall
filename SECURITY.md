@@ -44,7 +44,10 @@ list of what it may run, and Claude Code refuses it everything else:
 No agent can run the setup line, and none can push. Git's `--output`,
 `--no-index` and `--pathspec-from-file` are refused to them, and `git diff`,
 `git blame` and `git commit -F` are not on their lists, since each of these can
-read or write a file outside the agent's folder.
+read or write a file outside the agent's folder. Claude Code itself still lets
+every agent run its own read-only commands, such as `cat`, `grep` and
+`git blame`, on files inside its folder, and write what a command prints to a
+file there, whatever the lists say. Outside the folder it refuses them.
 
 The tests are where the lists stop helping, because a test is code and an agent
 can change it before it runs it. So, where the machine has it, Claude Code runs
@@ -52,10 +55,17 @@ the agents' commands in its sandbox. The sandbox keeps what they write inside
 the agent's folder, its git folder and the temporary folder, keeps them off the
 network, and hides the places programs keep keys and sign-ins: `~/.ssh`,
 `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.config/gh`,
-`~/.config/gcloud`, `~/.git-credentials`, `~/.netrc`, `~/.npmrc` and
-`~/.cargo/credentials.toml`. It does not hide your other files. A test an agent
-runs can read them, and what the agent writes in its folder lands on your remote
-with its work. Since the sandbox keeps them off the network, a test that needs
+`~/.config/gcloud`, `~/.config/git/credentials`, `~/.git-credentials`,
+`~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.cargo/credentials`,
+`~/.cargo/credentials.toml` and `~/.claude/.credentials.json`. The agents'
+folders share one git store in `.git/landfall`, and the sandbox also keeps their
+commands from changing its commits, refs and `HEAD`, which Landfall uses later
+outside the sandbox. A commit an agent makes is kept in its folder's own git
+folder, and Landfall works out each object's id again when it takes the commit
+in. The sandbox does not hide your other files. A test an agent runs can read
+them, and what the agent writes in its folder lands on your remote with its
+work. A test also sees the server's environment variables, so start the server
+without a token that a test should not have. Since the sandbox keeps them off the network, a test that needs
 the network fails when an agent runs it, though it still runs after the
 landing. A Mac needs nothing for the sandbox. On Linux it needs `bubblewrap`
 and `socat`, and on Ubuntu 24.04 also

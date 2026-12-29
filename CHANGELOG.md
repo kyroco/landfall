@@ -18,7 +18,7 @@ cover the Rust packages that Landfall is built from.
   last 30 minutes. `--last 2h` looks further back. It runs on the computer the
   server is on, over SSH too, and opens no port. Restart the server after you
   update, since an older one doesn't answer.
-  [How to use it](https://kyroco.github.io/landfall/server.html#watch-what-its-doing).
+  [How to use it](https://kyroco.github.io/landfall/monitoring.html).
 
 ## 1.1.1 (December 28, 2026)
 

@@ -19,6 +19,10 @@
 - [Testing after a landing](tests.md)
 - [When a test breaks](breaks.md)
 
+# Monitoring
+
+- [See what the server is doing](monitoring.md)
+
 # Reference
 
 - [The server](server.md)

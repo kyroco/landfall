@@ -300,6 +300,15 @@ fn uid() -> String {
         .unwrap_or_default()
 }
 
+/// Whether this machine already keeps the person's services after they log out, as it does once an administrator said so.
+fn lingers() -> bool {
+    Command::new("loginctl")
+        .args(["show-user", &uid(), "--property=Linger"])
+        .stderr(Stdio::null())
+        .output()
+        .is_ok_and(|out| out.stdout.trim_ascii() == b"Linger=yes")
+}
+
 fn xml(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -376,7 +385,7 @@ pub fn start(
         );
     }
     // A Linux machine ends a person's services when they log out, unless it is told to keep them, which some allow only an administrator to do.
-    if matches!(keeper, Keeper::Systemd) && !quietly("loginctl", &["enable-linger"]) {
+    if matches!(keeper, Keeper::Systemd) && !quietly("loginctl", &["enable-linger"]) && !lingers() {
         println!(
             "This machine stops the server when you log out. To keep it running, and start it with the machine, run once: sudo loginctl enable-linger \"$USER\""
         );

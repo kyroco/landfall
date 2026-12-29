@@ -2,3 +2,6 @@
 /.claude/state
 # Coverage files cargo pluck leaves beside a crate.
 *.profraw
+
+# What mdBook builds from docs/site.
+/docs/site/book

@@ -1849,7 +1849,8 @@ fn a_repository_is_set_up_once_and_every_run_starts_set_up(format: &str) {
         "echo not today; exit 3\n",
     );
     assert!(
-        note.contains("making a folder ready (failed)"),
+        note.starts_with("Checked by Landfall after claude/six landed.")
+            && note.contains("making a folder ready (failed)"),
         "{note} {four} {five}"
     );
     let reds = polled(&server_log, "the red was announced", || {

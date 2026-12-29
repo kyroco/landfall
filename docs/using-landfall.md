@@ -57,7 +57,10 @@ The README gets you from nothing to a first landing. This page has the rest.
      other one: `(failed)` for one this landing broke,
      `(failing before this landing)`, or
      `(failed, then passed when run again)`. It also says how many could not
-     run on this machine, and which gave no answer.
+     run on this machine, and which gave no answer. A landing checked by
+     Landfall 1.0.3 or earlier has a note that begins
+     `Checked by Landfall's check agent after <branch> landed.` instead, and
+     means the same, so a script that reads notes should accept both.
    - `Landfall's check of this landing has not finished.`: it waits for the
      run going now, or is in it. If the server stops now, it is checked when
      the server starts, at most twice.

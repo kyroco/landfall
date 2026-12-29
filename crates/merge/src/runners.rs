@@ -26,6 +26,15 @@ use super::{
 fn passed_file(store: &Path) -> PathBuf {
     store.with_extension("passed.json")
 }
+
+/// Moves where tests last passed from inside the store, where earlier versions of Landfall kept it, to beside it, unless it is there already.
+pub(crate) fn bring_old_memory(store: &Path) {
+    let old = store.join("landfall-passed.json");
+    if old.exists() && !passed_file(store).exists() {
+        let _ = std::fs::rename(&old, passed_file(store));
+    }
+    let _ = std::fs::remove_file(old);
+}
 /// The exit code a command ends with when what it was given cannot run on this machine, such as a test that needs a database.
 const NOT_HERE: i32 = 77;
 /// How often a running command is looked at to see whether it has ended: often, since most end within seconds and a run has many.

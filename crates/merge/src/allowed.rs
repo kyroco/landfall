@@ -101,7 +101,12 @@ impl Commands {
         };
         let write = |commands: &Commands, name: &str, text: &str| -> Result<String, Attempt> {
             let path = commands.dir.join(name);
-            std::fs::write(&path, format!("#!/bin/sh\n{text}\n")).map_err(failed)?;
+            // Git in the agent's folder writes its objects to the folder's own place, but a test's own repositories keep theirs where git and other tools look for them.
+            std::fs::write(
+                &path,
+                format!("#!/bin/sh\nunset GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES\n{text}\n"),
+            )
+            .map_err(failed)?;
             private(&path).map_err(failed)?;
             Ok(path.to_string_lossy().into_owned())
         };
@@ -226,7 +231,8 @@ pub(crate) fn args(agent: Agent, commands: Option<&Commands>, store: &Path) -> V
         .iter()
         .map(|path| serde_json::json!({"path": path, "mode": "deny"}))
         .collect();
-    // On Linux the sandbox blocks only a path that is there, so a store with no packed refs gets an empty file, which git reads as none.
+    // On Linux the sandbox blocks only a path that is there, so a store with no packed refs gets an empty file, which git reads as none, and one made without an `info` folder gets an empty one.
+    let _ = std::fs::create_dir_all(store.join("info"));
     let _ = std::fs::OpenOptions::new()
         .create(true)
         .append(true)

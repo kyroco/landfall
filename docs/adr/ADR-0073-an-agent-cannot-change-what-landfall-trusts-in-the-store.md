@@ -11,7 +11,7 @@ the temporary folder.
 - **R1 (the core names no part)**: conforms. Nothing in the core changes.
 - **R2 (every job is a declared point with a stand-in)**: conforms. No point changes.
 - **R3 (one way in and out of each body of data)**: conforms. The store is still the merge part's own, and the agent's commits still reach the server's repository only through the git part's `take_in`.
-- **R4 (the simplest thing that meets the results)**: conforms. Two files move, one sandbox setting is added, and two variables are set on the agent.
+- **R4 (the simplest thing that meets the results)**: conforms. Two files move, one sandbox setting is added, and two variables are set on the agent and cleared for its tests.
 
 ## Context
 
@@ -45,23 +45,36 @@ December 29, 2026: "Open an issue for all 3 and get them fixed".
 
 1. The setup line is kept in `merge.setup.json` and where tests last passed
    in `merge.passed.json`, in the server's folder beside the store, which the
-   sandbox cannot write. Those in the store from an older Landfall are no
-   longer read, so after the update the setup agent is asked once more, and
-   the next run tests everything.
+   sandbox cannot write. When the server starts, the old setup file in the
+   store is taken away, so the setup agent is asked once more, since Landfall
+   runs that line outside the sandbox. The old record of passed tests is moved
+   beside the store, so a break in the first run after the update is still
+   blamed on its landing.
 2. Each agent's sandbox settings refuse writes to the store's `objects`,
    `refs`, `info`, `HEAD`, `packed-refs` and `description`. On Linux the
    sandbox refuses only a path that is there, so Landfall makes an empty
-   `packed-refs` when the store has none.
+   `packed-refs` and an empty `info` folder when the store has none. The store
+   is made with refs kept as files, whatever the owner's git makes by
+   default, so the refs are where the settings name them.
 3. Each agent starts with `GIT_OBJECT_DIRECTORY` set to `objects` in its
    folder's own git folder, and `GIT_ALTERNATE_OBJECT_DIRECTORIES` set to the
-   store's, so `git add` and `git commit` still work. When the supervising
+   store's, so `git add` and `git commit` still work. The commands Landfall
+   writes for the tests clear both first, so a test's own repositories keep
+   their objects where git and other tools look for them. When the supervising
    agent ends, Landfall reads its commits from there, packs them, and the git
    part takes the pack in, which works out each object's id from what it
    holds. An object planted there under another's id is not taken.
-4. Four more places are hidden: `~/.claude/.credentials.json` (Claude Code's
+4. Landfall's git on the store is given `GIT_COMMON_DIR` as the store
+   itself, as its git in a folder already is (ADR-0071 Decision 7). A
+   sandboxed command can add a new file at the store's root, and a
+   `commondir` file there would otherwise send git to a repository the
+   command made, whose settings and hooks would run outside the sandbox.
+   Claude Code's sandbox already refuses writes to the store's `config` and
+   `hooks`, which a run on Linux showed.
+5. Four more places are hidden: `~/.claude/.credentials.json` (Claude Code's
    own sign-in on Linux), `~/.cargo/credentials`, `~/.pypirc` and
    `~/.config/git/credentials`.
-5. SECURITY.md and the security page say what was missing: Claude Code still
+6. SECURITY.md and the security page say what was missing: Claude Code still
    lets every agent run its own read-only commands, such as `cat` and
    `git blame`, on files inside its folder, and a test sees the server's
    environment variables.

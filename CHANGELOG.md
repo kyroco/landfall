@@ -14,8 +14,8 @@ cover the Rust packages that Landfall is built from.
 - An agent's tests can no longer change the commits, the setup command or the
   list of passed tests that Landfall keeps for the agents, and four more files
   that hold sign-ins are hidden from them, Claude Code's own among them. After
-  you update, the server asks a setup agent once more and the next run tests
-  everything, since both are now kept in a new place.
+  you update, the server asks a setup agent once more, since the setup command
+  is now kept in a new place.
   [What the sandbox does](https://kyroco.github.io/landfall/security.html#what-the-sandbox-does).
 - `landfall-server watch` shows in the terminal what the server is doing, and
   updates every second: the work it is landing, the merge agents, the test

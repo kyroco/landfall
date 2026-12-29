@@ -228,6 +228,9 @@ impl AgentMerge {
         say: fn(&str),
     ) -> Self {
         let unsandboxed = allowed::no_sandbox();
+        // Earlier versions of Landfall kept these in the store, where an agent's sandboxed commands could change them (ADR-0073). Where tests last passed is brought along, so a break in the first run is still blamed on its landing, and the setup is learned again, since Landfall runs it outside the sandbox.
+        runners::bring_old_memory(&store);
+        let _ = std::fs::remove_file(store.join("landfall-setup.json"));
         AgentMerge {
             program,
             git,
@@ -292,9 +295,12 @@ impl AgentMerge {
         // The store must hold ids of the same length as the server's repository.
         let format = if onto.0.len() == 64 { "sha256" } else { "sha1" };
         let store = self.store.to_string_lossy().into_owned();
+        // Refs are kept as files, which the sandbox settings name, whatever the owner's git makes by default.
         git_run(
             Command::new("git"),
             &[
+                "-c",
+                "init.defaultRefFormat=files",
                 "init",
                 "-q",
                 "--bare",
@@ -1365,9 +1371,11 @@ fn ref_commit(store: &Path, name: &str) -> Result<Option<CommitId>, Fault> {
 }
 
 /// Git on the store, the bare folder this part keeps for itself.
+///
+/// Git is told the store is its own common folder, so a `commondir` file that an agent's sandboxed command adds at the store's root cannot send it to a repository the command made, with settings that would run outside the sandbox (ADR-0073).
 fn store_git(store: &Path) -> Command {
     let mut git = Command::new("git");
-    git.arg("--git-dir").arg(store);
+    git.arg("--git-dir").arg(store).env("GIT_COMMON_DIR", store);
     git
 }
 

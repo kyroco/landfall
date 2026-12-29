@@ -109,8 +109,8 @@ You see what the server says as it says it. Press Ctrl-C to stop watching. The
 server keeps running.
 
 To see what it's working on, run `landfall-server watch` in the clone.
-[Watch what it's doing](server.md#watch-what-its-doing) explains the screen, and
-how to see it from another computer.
+[See what the server is doing](monitoring.md) explains the screen, and how to see
+it from another computer.
 
 ## Signing in with nobody there
 

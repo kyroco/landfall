@@ -543,18 +543,27 @@ pub(crate) fn size() -> (usize, usize) {
 /// One line of the screen: pieces of text, each in its color.
 pub(crate) type Line = Vec<(Color, String)>;
 
+/// How many columns `letter` takes on the terminal: none for one that would steer it or turn the text around it, which is never written.
+pub(crate) fn wide(letter: char) -> usize {
+    unicode_width::UnicodeWidthChar::width(letter).unwrap_or(0)
+}
+
 /// `line` as the terminal takes it, at most `columns` wide.
 pub(crate) fn painted(line: &Line, columns: usize, color: bool) -> String {
     let mut left = columns;
     let mut out = String::new();
     for (paint, text) in line {
         // Branches, files and tests are named by whoever pushes, so nothing in a name may steer the terminal.
-        let text: String = text
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(left)
-            .collect();
-        left -= text.chars().count();
+        let mut fits = String::new();
+        for letter in text.chars().filter(|letter| wide(*letter) > 0) {
+            if wide(letter) > left {
+                left = 0;
+                break;
+            }
+            left -= wide(letter);
+            fits.push(letter);
+        }
+        let text = fits;
         if color && *paint != Color::Plain && !text.is_empty() {
             out.push_str(&format!("\x1b[{}m{text}\x1b[0m", paint.code()));
         } else {

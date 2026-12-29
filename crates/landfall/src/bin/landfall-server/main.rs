@@ -474,7 +474,8 @@ fn holds_a_repository(folder: &Path) -> bool {
 
 fn place(args: &[String]) -> Result<Place, String> {
     let start = match flag(args, "--repo") {
-        Some(path) => PathBuf::from(path),
+        // Whole, since git is run in the clone with paths that start from here.
+        Some(path) => std::path::absolute(&path).unwrap_or(PathBuf::from(path)),
         None => std::env::current_dir().map_err(|e| {
             format!("Could not tell which folder this is ({e}); give --repo the clone's path.")
         })?,
@@ -499,14 +500,8 @@ fn place(args: &[String]) -> Result<Place, String> {
     let options = match kept {
         // A setup file is written once, so what it names is older than what was saved since.
         Some(kept) if background(args) => kept,
-        kept => {
-            let mut typed = saved::Options::typed(args);
-            if background(args) {
-                // A setup file always names a branch, also when the owner did not.
-                typed.branch = None;
-            }
-            typed.over(kept.unwrap_or_default())
-        }
+        // Also those in the setup of an older Landfall, which saved none. It names a branch whether or not the owner chose one, and the server goes on landing there.
+        kept => saved::Options::typed(args).over(kept.unwrap_or_default()),
     }
     .plain(&own);
     let data = options.data.as_ref().map_or(own, PathBuf::from);
@@ -822,16 +817,21 @@ fn serve(args: &[String]) -> Result<(), String> {
         .as_deref()
         .map(|said| time("--agent-limit", said))
         .transpose()?;
-    // Saved before anything waits for the remote, so the screen of landfall-server config can show and mend them from now on.
-    if place.saved.as_ref() != Some(&options) {
-        options.keep(&place.own())?;
-    }
     // The setup that --stay-up wrote names the branch it found where the owner named none.
     let branch = match options.branch.clone().or_else(|| flag(args, "--branch")) {
         Some(branch) => branch,
         None => landfall_door::branch::default_shared(&url, ssh)
+            .or_else(|sentence| std::env::var(update::LANDED_ON).map_err(|_| sentence))
             .map_err(|sentence| format!("{sentence}{signed_in}"))?,
     };
+    make_data(&place.data)?;
+    // Saved before anything waits for the remote, so the screen of landfall-server config can show and mend them from now on, but not when this start is about to be refused, since the next one would be too.
+    if place.saved.as_ref() != Some(&options) {
+        if let Ok(None) = tip_of(&place, &url, &branch, ssh) {
+            return Err(unread(&branch, &name, "no such branch"));
+        }
+        options.keep(&place.own())?;
+    }
     // Said before --stay-up goes to the background, so the person who typed the command reads it.
     notice::at_start("landfall-server", say(args));
     // Said only where start was typed, and not to an owner who chose the branch with --branch; the launch agent always gives one.
@@ -859,7 +859,7 @@ fn serve(args: &[String]) -> Result<(), String> {
     } else {
         vec!["--repo".to_string(), place.folder().display().to_string()]
     };
-    let again = update::Again::new(replaced, again, place.own(), options.clone());
+    let again = update::Again::new(replaced, again, place.own(), options.clone(), branch.clone());
     // A remote out of reach at start is waited for, so a server started at login comes up once the network does.
     let mut reach = landfall_door::remote::Reach::default();
     while let Err(words) = git(place.folder(), &["ls-remote", &url, "HEAD"], ssh) {
@@ -877,12 +877,11 @@ fn serve(args: &[String]) -> Result<(), String> {
     }
     reach.reached();
     let data = &place.data;
-    std::fs::create_dir_all(data).map_err(|e| {
-        format!(
-            "Could not make the data folder {} ({e}); give --data a folder Landfall may write.",
-            data.display()
-        )
-    })?;
+    // What a server before this one left running is written down in the data folder it had.
+    if let Some(before) = saved::ran_with(&place.own()).filter(|before| before != data) {
+        landfall_merge::end_left_running(&before.join("merge.git"));
+    }
+    saved::runs_with(&place.own(), data)?;
     let git: Arc<dyn GitWork> = Arc::new(copy(&place, &url, &name, &branch, ssh)?);
     // Read from the copy just brought level with the remote, and said only where start was typed: a start at login needs no word.
     if !background
@@ -1059,6 +1058,29 @@ fn unread(branch: &str, name: &str, e: &str) -> String {
     )
 }
 
+fn make_data(data: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(data).map_err(|e| {
+        format!(
+            "Could not make the data folder {} ({e}); give --data a folder Landfall may write.",
+            data.display()
+        )
+    })
+}
+
+/// The newest commit of `branch` on the remote at `url`, None when the remote has no such branch, or what git said when it could not be asked.
+fn tip_of(
+    place: &Place,
+    url: &str,
+    branch: &str,
+    ssh: Option<&str>,
+) -> Result<Option<CommitId>, String> {
+    let shared = format!("refs/heads/{branch}");
+    Ok(git(place.folder(), &["ls-remote", url, &shared], ssh)?
+        .lines()
+        .find_map(|line| line.strip_suffix(&format!("\t{shared}")))
+        .map(|id| CommitId(id.to_string())))
+}
+
 /// The newest commit of `branch` on the remote `name` at `url`.
 fn branch_at(
     place: &Place,
@@ -1067,14 +1089,13 @@ fn branch_at(
     branch: &str,
     ssh: Option<&str>,
 ) -> Result<CommitId, String> {
-    let shared = format!("refs/heads/{branch}");
-    git(place.folder(), &["ls-remote", url, &shared], ssh)
+    tip_of(place, url, branch, ssh)
         .map_err(|e| unread(branch, name, &e))?
-        .lines()
-        .find_map(|line| line.strip_suffix(&format!("\t{shared}")))
-        .map(|id| CommitId(id.to_string()))
         .ok_or_else(|| unread(branch, name, "no such branch"))
 }
+
+/// The git setting in Landfall's copy that names each branch it has landed work on.
+const LANDS_ON: &str = "landfall.lands-on";
 
 /// The server's own bare copy of the repository in the data folder. It takes
 /// its files from the clone the first time, but its shared branch only from
@@ -1096,6 +1117,12 @@ fn copy(
         })
     };
     let unreached = |e: String| unread(branch, name, &e);
+    let unmarked = |e: String| {
+        format!(
+            "Could not write in Landfall's copy {} ({e}); check who may write there, {again}.",
+            copy.display()
+        )
+    };
     // Only this server writes in its copy, so a lock file found there as it starts was left by one ended in the middle of a write, and would refuse every landing and note from now on.
     let left = unlock(&copy.join("refs"))
         + unlock_file(&copy.join("packed-refs.lock"))
@@ -1126,6 +1153,7 @@ fn copy(
             ssh,
         )
         .map_err(unreached)?;
+        git(&new, &["config", "--add", LANDS_ON, branch], None).map_err(unmarked)?;
         std::fs::rename(&new, &copy).map_err(|e| {
             format!(
                 "Could not move Landfall's copy into {} ({e}); check who may write there, {again}.",
@@ -1135,11 +1163,18 @@ fn copy(
         return open(&copy);
     }
     let repo = open(&copy)?;
-    let Ok(tip) = repo.tip() else {
-        // A branch the copy has never had is made as a clone would have made it.
+    let served = git(&copy, &["config", "--get-all", LANDS_ON], None).unwrap_or_default();
+    // A copy made before branches were marked holds the landings of the one it is started on.
+    let known = served.is_empty() || served.lines().any(|served| served == branch);
+    let tip = repo.tip().ok().filter(|_| known);
+    if served.is_empty() || !known {
+        git(&copy, &["config", "--add", LANDS_ON, branch], None).map_err(unmarked)?;
+    }
+    let Some(tip) = tip else {
+        // A branch Landfall never landed on came from the owner's clone, if the copy has it, and may hold commits nobody handed in, so the remote's replaces it.
         fetch_into(
             &copy,
-            &["--quiet", url, &format!("{shared}:{shared}"), TAGS],
+            &["--quiet", url, &format!("+{shared}:{shared}"), TAGS],
             ssh,
         )
         .map_err(unreached)?;

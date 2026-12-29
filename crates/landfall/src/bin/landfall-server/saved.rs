@@ -26,6 +26,26 @@ fn file(own: &Path) -> PathBuf {
     own.join("server.json")
 }
 
+/// The data folder the server of the clone last ran with, which the options may no longer name: what it left running is written down there.
+pub(crate) fn ran_with(own: &Path) -> Option<PathBuf> {
+    std::fs::read_to_string(own.join("server.data"))
+        .ok()
+        .map(PathBuf::from)
+}
+
+/// Writes down that the server of the clone runs with `data`.
+pub(crate) fn runs_with(own: &Path, data: &Path) -> Result<(), String> {
+    let at = own.join("server.data");
+    std::fs::create_dir_all(own)
+        .and_then(|()| std::fs::write(&at, data.display().to_string()))
+        .map_err(|e| {
+            format!(
+                "Could not write {} ({e}); check who may write there, then start again.",
+                at.display()
+            )
+        })
+}
+
 /// Whether two folders are one, though a link or a relative path can spell it two ways.
 fn same(one: &Path, other: &Path) -> bool {
     let whole = |at: &Path| std::fs::canonicalize(at).or_else(|_| std::path::absolute(at));

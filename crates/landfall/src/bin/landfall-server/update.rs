@@ -71,7 +71,12 @@ pub struct Again {
     own: PathBuf,
     /// The options this server runs with.
     options: Options,
+    /// The branch it lands on, which may be one nobody chose.
+    branch: String,
 }
+
+/// Names, for the server that starts again, the branch it landed on, so it need not ask a remote that is out of reach which one to use.
+pub const LANDED_ON: &str = "LANDFALL_LANDED_ON";
 
 impl Again {
     /// None when it cannot be told which program this server runs.
@@ -80,12 +85,14 @@ impl Again {
         args: Vec<String>,
         own: PathBuf,
         options: Options,
+        branch: String,
     ) -> Option<Self> {
         Some(Again {
             program: program?,
             args,
             own,
             options,
+            branch,
         })
     }
 
@@ -106,6 +113,7 @@ impl Again {
         Command::new(&self.program.at)
             .arg("start")
             .args(&self.args)
+            .env(LANDED_ON, &self.branch)
             .exec()
     }
 }

@@ -34,6 +34,8 @@ serde_json = "1"
 jiff = "1"
 # `landfall-server config` changes one setting of a landfall.toml and leaves its comments and everything else as they were.
 toml_edit = "0.25"
+# How many columns of the terminal a letter takes, since a Chinese letter or an emoji takes two.
+unicode-width = "0.2"
 
 [dev-dependencies]
 pluck-rust.workspace = true

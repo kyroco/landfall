@@ -104,11 +104,19 @@ impl Edit {
         }
     }
 
-    /// The part that fits in `wide` columns with the cursor in it, and the cursor's column there.
-    fn shown(&self, wide: usize) -> (String, usize) {
-        let from = (self.at + 1).saturating_sub(wide.max(1));
-        let shown = self.text[from..].iter().take(wide).collect::<String>();
-        (shown.replace('\n', "↵"), self.at - from)
+    /// The part that fits in `columns` with the cursor in it, and the cursor's column there.
+    fn shown(&self, columns: usize) -> (String, usize) {
+        let text: Vec<char> = self
+            .text
+            .iter()
+            .map(|letter| if *letter == '\n' { '↵' } else { *letter })
+            .collect();
+        let taken = |from: usize| width(&text[from..self.at]);
+        let mut from = 0;
+        while from < self.at && taken(from) >= columns {
+            from += 1;
+        }
+        (text[from..].iter().collect(), taken(from))
     }
 }
 
@@ -140,6 +148,8 @@ struct Screen<'a> {
     /// Which of the rows is chosen.
     at: usize,
     shared: Option<Shared>,
+    /// Whether the owner ever chose the branch, or the server picks it.
+    chosen: bool,
     /// Why the repository's half cannot be changed.
     fault: Option<String>,
     copy: Scratch,
@@ -214,17 +224,25 @@ impl<'a> Screen<'a> {
         }
         names.dedup();
         let whole = |folder: &Path| std::fs::canonicalize(folder).ok();
-        let served = names.iter().find_map(|name| crate::served_in(name));
-        if let Some(folder) = &served
-            && whole(Path::new(folder)) != whole(place.folder())
+        let here = |folder: &String| whole(Path::new(folder)) == whole(place.folder());
+        let used = crate::remote_url(place, place.options.remote())
+            .map(|url| crate::names(place, &url))
+            .unwrap_or_default();
+        if let Some(folder) = used
+            .iter()
+            .filter_map(|name| crate::served_in(name))
+            .find(|folder| !here(folder))
         {
             return Err(format!(
                 "The server of this repository runs in another clone, and its settings are kept there. Run: landfall-server config --repo {}",
-                crate::shell_word(folder)
+                crate::shell_word(&folder)
             ));
         }
+        // Another clone may serve another of the remotes, which is no concern of this one's.
+        names.retain(|name| crate::served_in(name).is_none_or(|folder| here(&folder)));
+        let served = names.iter().any(|name| crate::served_in(name).is_some());
         // An older server keeps its options where this screen cannot read them, and saving here would lose them.
-        if place.saved.is_none() && (served.is_some() || stay_up::is_set_up(place.folder())) {
+        if place.saved.is_none() && (served || stay_up::is_set_up(place.folder())) {
             return Err("The server of this clone was started by an older Landfall, which does not say what its options are. A server goes on as this version by itself once it is idle, 10 minutes at most; if yours does not, stop it and start it again with its options. Then run landfall-server config again.".to_string());
         }
         let copy = Scratch(own.join(format!("config-{}.git", std::process::id())));
@@ -237,6 +255,7 @@ impl<'a> Screen<'a> {
             rows: vec![],
             at: 0,
             shared: None,
+            chosen: place.options.branch.is_some(),
             fault: None,
             copy,
             said: vec![],
@@ -323,7 +342,8 @@ impl<'a> Screen<'a> {
         self.at = still.unwrap_or(0);
     }
 
-    fn read(&mut self) -> Result<(), String> {
+    /// The shared branch by what the screen says now.
+    fn shared(&mut self) -> Result<Shared, String> {
         let remote = self.typed(Id::Remote).to_string();
         let url = crate::remote_url(self.place, &remote)?;
         let names = crate::names(self.place, &url);
@@ -334,10 +354,14 @@ impl<'a> Screen<'a> {
         {
             self.title = watch::title(name).0.to_string();
         }
-        let chosen = self.typed(Id::Branch).to_string();
-        let running = self.running.as_ref().and_then(|told| told.branch.clone());
-        let branch = if !chosen.is_empty() {
-            chosen
+        let changed = self.row(Id::Branch).is_some_and(Row::changed);
+        let running = self
+            .running
+            .as_ref()
+            .filter(|told| told.remote() == remote)
+            .and_then(|told| told.branch.clone());
+        let branch = if self.chosen || changed {
+            self.typed(Id::Branch).to_string()
         } else if let Some(running) = running {
             running
         } else {
@@ -349,11 +373,15 @@ impl<'a> Screen<'a> {
         {
             *row = Row::new(row.id, row.name, Set::Text(branch.clone()));
         }
-        let shared = Shared {
+        Ok(Shared {
             remote,
             url,
             branch,
-        };
+        })
+    }
+
+    fn read(&mut self) -> Result<(), String> {
+        let shared = self.shared()?;
         let (_, _, text) = self.newest(&shared)?;
         let file = Settings::read(&text)?;
         let number = |name, default: usize| {
@@ -557,13 +585,13 @@ impl<'a> Screen<'a> {
     ) -> Option<String> {
         // A command of several lines is more than one row can show, so the owner's own editor has it.
         if text.trim_end().contains('\n') {
-            return match self.away("Opening your editor...", |screen| screen.in_editor(text)) {
-                Ok(text) => Some(text),
-                Err(sentence) => {
-                    self.said = vec![sentence];
-                    None
-                }
-            };
+            let typed = self.away("Opening your editor...", |screen| screen.in_editor(text));
+            return match typed {
+                Ok(text) => take(self, &text),
+                Err(sentence) => Err(sentence),
+            }
+            .map_err(|sentence| self.said = vec![sentence])
+            .ok();
         }
         let text: Vec<char> = text.chars().collect();
         let mut edit = Edit {
@@ -832,7 +860,7 @@ impl<'a> Screen<'a> {
                 crate::used_by(Path::new(key), remote, &url)?;
             }
             let branch = self.typed(Id::Branch);
-            if ids.contains(&Id::Remote) && !branch.is_empty() {
+            if ids.contains(&Id::Remote) && (self.chosen || ids.contains(&Id::Branch)) {
                 crate::branch_at(place, &url, remote, branch, self.ssh().as_deref())?;
             }
             // Read again, since a start may have saved others while the screen was open.
@@ -859,6 +887,7 @@ impl<'a> Screen<'a> {
                 }
             }
             options.plain(&self.own).keep(&self.own)?;
+            self.chosen |= ids.contains(&Id::Branch);
             said.push(
                 match (stay_up, self.serving()) {
                     (true, _) => "Saved.",
@@ -976,30 +1005,42 @@ impl<'a> Screen<'a> {
 
     fn save_repository(&mut self) -> Option<String> {
         let changes = self.changes();
-        let Some(shared) = &self.shared else {
-            // Nothing of it could be changed, and a key or a remote saved just now may be what was wrong.
-            self.load();
-            return None;
-        };
-        let said = if changes.is_empty() {
-            None
-        } else {
-            if let Err(why) = self.land(shared, &changes) {
-                return Some(format!(
-                    "Not saved: could not land landfall.toml on {}: {why}",
-                    shared.branch
-                ));
+        let old = self
+            .shared
+            .as_ref()
+            .map(|shared| (shared.remote.clone(), shared.branch.clone()));
+        let shown = (
+            self.typed(Id::Remote).to_string(),
+            self.typed(Id::Branch).to_string(),
+        );
+        if changes.is_empty() {
+            // Read again when the remote or the branch is another now, or when nothing could be read, since a key or a remote saved just now may be what was wrong.
+            if old.as_ref() != Some(&shown) {
+                self.shared = None;
+                self.load();
             }
-            Some(format!("Saved and landed on {}.", shared.branch))
-        };
-        let moved =
-            shared.branch != self.typed(Id::Branch) || shared.remote != self.typed(Id::Remote);
-        // Shown as it is on the shared branch now, with what others changed.
-        if moved || said.is_some() {
-            self.shared = None;
-            self.load();
+            return None;
         }
-        said
+        let on = |branch: &str| format!("could not land landfall.toml on {branch}");
+        // Landed where the server lands from now on, which may be another branch than the one it was read from.
+        let shared = if old.as_ref() == Some(&shown) {
+            self.shared.take()
+        } else {
+            match self.shared() {
+                Ok(shared) => Some(shared),
+                Err(why) => return Some(format!("Not saved: {}: {why}", on(&shown.1))),
+            }
+        }?;
+        let landed = self.land(&shared, &changes);
+        let branch = shared.branch.clone();
+        if let Err(why) = landed {
+            self.shared = Some(shared);
+            return Some(format!("Not saved: {}: {why}", on(&branch)));
+        }
+        // Shown as it is on the shared branch now, with what others changed.
+        self.shared = None;
+        self.load();
+        Some(format!("Saved and landed on {branch}."))
     }
 
     /// Puts `changes` on the shared branch, on top of whatever others put there meanwhile.
@@ -1234,6 +1275,25 @@ fn repository_heading() -> [Line; 2] {
     ]
 }
 
+/// How many columns `text` takes.
+fn width(text: &[char]) -> usize {
+    text.iter().map(|letter| watch::wide(*letter)).sum()
+}
+
+/// `text` in as many columns as the names of the settings have, cut when it is longer, since a check may have any name.
+fn named(text: &str) -> String {
+    let mut fits = String::new();
+    let mut left = NAMES - 1;
+    for letter in text.chars() {
+        let Some(less) = left.checked_sub(watch::wide(letter)) else {
+            break;
+        };
+        left = less;
+        fits.push(letter);
+    }
+    format!("{fits}{}", " ".repeat(left + 1))
+}
+
 /// A setting's name as its row starts, with its box when it is on or off, and marked when it is the chosen one.
 fn name(name: &str, set: &Set, here: bool) -> (Color, String) {
     let mark = if here { "> " } else { "  " };
@@ -1241,7 +1301,7 @@ fn name(name: &str, set: &Set, here: bool) -> (Color, String) {
     let text = match set {
         Set::On(true) => format!("{mark}[x] {name}"),
         Set::On(false) => format!("{mark}[ ] {name}"),
-        _ => format!("{mark}{name:<NAMES$}"),
+        _ => format!("{mark}{}", named(name)),
     };
     (color, text)
 }
@@ -1267,7 +1327,7 @@ fn wrapped(text: &str, wide: usize) -> Vec<String> {
         let last = lines.last_mut().expect("there is always a line");
         if last.is_empty() {
             last.push_str(word);
-        } else if last.chars().count() + 1 + word.chars().count() <= wide {
+        } else if width(&format!("{last} {word}").chars().collect::<Vec<_>>()) <= wide {
             last.push(' ');
             last.push_str(word);
         } else {

@@ -79,7 +79,9 @@ fn unlike() -> String {
 /// `text`, a `landfall.toml` or nothing when there is none yet, with `changes` made and all else as it was, or why the server could not read what it would become.
 pub(crate) fn changed(text: &str, changes: &[Change]) -> Result<String, String> {
     checked(text)?;
-    let mut text = text.to_string();
+    // The library ends every line it writes in one way, so a file from Windows gets its own line ends back.
+    let windows = text.contains("\r\n");
+    let mut text = text.replace("\r\n", "\n");
     for change in changes {
         text = match &change.to {
             To::Number(number) => {
@@ -97,12 +99,23 @@ pub(crate) fn changed(text: &str, changes: &[Change]) -> Result<String, String> 
     if bare == Some(true) {
         text = without(&text, &[], CHECKS_FROM[0])?;
     }
+    if windows {
+        text = text.replace('\n', "\r\n");
+    }
     checked(&text)?;
     Ok(text)
 }
 
 fn set(text: &str, change: &Change, to: Item) -> Result<String, String> {
     let mut file: DocumentMut = text.parse().map_err(|_| unlike())?;
+    // A new table goes at the very end, since the library would put it above the comments there.
+    if !text.trim().is_empty() && table(file.as_table(), change.table).is_none() {
+        let new = set("", change, to.clone())?;
+        let longer = format!("{}\n\n{new}", text.trim_end_matches('\n'));
+        if longer.parse::<DocumentMut>().is_ok() {
+            return Ok(longer);
+        }
+    }
     let mut at: &mut dyn TableLike = file.as_table_mut();
     for (depth, name) in change.table.iter().enumerate() {
         let new = || {

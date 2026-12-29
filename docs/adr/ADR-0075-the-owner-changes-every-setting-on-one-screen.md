@@ -49,11 +49,15 @@ remember them" for the options after a stop.
    as not set, so it follows the default of the version that runs. The file
    holds the path of an SSH key and never the key.
 3. `start` uses an option typed after it, else the saved one, else the
-   default, and saves what it uses. `--ssh-key` and
+   default, and saves what it uses. A start that is refused, for a branch the
+   remote does not have or a data folder that cannot be made, saves nothing.
+   `--ssh-key` and
    `--agents-run-tests-without-sandbox` have no word that takes them back, so
    that is done on the screen.
 4. The setup that `--stay-up` writes names the clone and the branch, and no
-   other option, so an old value there never wins over the saved one.
+   other option, so an old value there never wins over the saved one. The
+   options in the setup of an older Landfall are saved when this version first
+   starts from it, with its branch, so a later plain `start` lands there too.
 5. A running server looks at the file every 2 seconds. Once it differs from
    what the server runs with, the server waits until it is idle, 10 minutes at
    most, and starts again in the same process, as in ADR-0074. The screen
@@ -64,7 +68,16 @@ remember them" for the options after a stop.
    settings are changed in the newest file and it is pushed again. Only a
    changed setting's own lines change. A file the server could not read is
    never pushed.
-7. The server's background log is always in `<git folder>/landfall`.
+   When the branch or the remote changes in the same save, the commit goes to
+   the branch the server lands on from then on.
+7. The server's background log is always in `<git folder>/landfall`. So is
+   `server.data`, which names the data folder the server last ran with, so
+   that tests still running are ended when the data folder has changed.
+8. The server's copy of the repository marks each branch Landfall has landed
+   on. A branch it has not landed on came from the owner's clone, and is
+   replaced by the remote's the first time the server lands on it. Commits
+   the owner never pushed are never landed (ADR-0026), also when the branch
+   is changed on the screen.
 
 ## Rationale
 
@@ -80,9 +93,10 @@ screen signs in with the same key.
 ## Architecture Alignment
 
 - **The core and its points**: conforms. Nothing changes there.
-- **What each build carries**: conforms. The server's program takes one more
-  crate, `toml_edit`, which changes one setting and leaves comments as they
-  are. The helper's program does not use it.
+- **What each build carries**: conforms. The server's program takes two more
+  crates: `toml_edit`, which changes one setting and leaves comments as they
+  are, and `unicode-width`, which says how many columns a letter takes. The
+  helper's program uses neither.
 
 Builds: Linux x86_64 and Mac arm64.
 

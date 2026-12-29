@@ -467,7 +467,8 @@ pub fn stop(place: &Place) -> Result<(), String> {
         );
     }
     // What the runners had started does not end with the server, so it is ended here.
-    landfall_merge::end_left_running(&place.data().join("merge.git"));
+    let data = crate::saved::ran_with(&place.own()).unwrap_or(place.data().to_path_buf());
+    landfall_merge::end_left_running(&data.join("merge.git"));
     for (_, setup) in &found {
         keeper.forget(setup).map_err(|e| {
             format!(

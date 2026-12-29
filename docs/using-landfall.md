@@ -21,8 +21,10 @@ The README gets you from nothing to a first landing. This page has the rest.
    onto the newest shared branch, moves the shared branch and pushes it, with
    its answer, back to the repository. It looks up and runs no check to land
    work. When several hand-ins arrive together, each lands on top of the
-   others. The landing's message lists the subjects of the agent's own
-   commits.
+   others. The landing's title is the agent's branch and the longest subject
+   of its own commits, cut at a word when it is too long for GitHub's list.
+   The other subjects follow in the body, and the commit it landed is named
+   on the last line, as `Landfall-Work: <commit>`.
 5. When git cannot merge the work as text, the server starts one merge
    agent, `claude` on Haiku at high effort, in a folder of its own on your
    Mac. It combines the two sides, runs only the tests around the clash, and

@@ -12,7 +12,10 @@ use gix::merge::tree::TreatAsUnresolved;
 use gix::refs::Target;
 use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit};
 use gix_pack::data::output;
-use landfall_core::{CommitId, Fault, GitWork, Merge, Move};
+use landfall_core::{
+    CommitId, Fault, GitWork, LandedWork, Merge, Move, Whose, combined_landing_message,
+    landing_message,
+};
 
 /// Git notes Landfall writes live on their own ref, so they never mix with notes other tools keep.
 const NOTES: &str = "refs/notes/landfall";
@@ -119,7 +122,7 @@ impl GitWork for Git {
         Ok(CommitId(tip.to_string()))
     }
 
-    fn merge(&self, onto: &CommitId, work: &CommitId) -> Result<Merge, Fault> {
+    fn merge(&self, onto: &CommitId, work: &CommitId, whose: &Whose) -> Result<Merge, Fault> {
         let repo = self.repo();
         let (onto, work) = (id(&repo, onto)?, id(&repo, work)?);
         let options = repo
@@ -148,32 +151,50 @@ impl GitWork for Git {
             .write()
             .map_err(fault("write the merged files"))?;
         // The next agent reads what landed and why from git alone, so the work's own subjects go in the message.
-        let mut message = format!("Land {work}\n");
-        let new_commits = repo
-            .rev_walk([work])
-            .with_hidden([onto])
-            .all()
-            .map_err(fault("list the work's commits"))?;
-        let mut subjects = vec![];
-        for info in new_commits {
-            let info = info.map_err(fault("list the work's commits"))?;
-            let commit = repo
-                .find_commit(info.id)
-                .map_err(fault("find the work's commit"))?;
-            let summary = commit
-                .message()
-                .map_err(fault("read the work's commit"))?
-                .summary()
-                .to_string();
-            subjects.push(summary);
-        }
-        if !subjects.is_empty() {
-            message.push('\n');
-            for subject in subjects.iter().rev() {
-                message.push_str(subject);
-                message.push('\n');
+        let message = match whose {
+            Whose::Combined => {
+                let title = repo
+                    .find_commit(work)
+                    .map_err(fault("find the work's commit"))?
+                    .message()
+                    .map_err(fault("read the work's commit"))?
+                    .summary()
+                    .to_string();
+                combined_landing_message(&title, &CommitId(work.to_string()))
             }
-        }
+            Whose::Agent(agent) => {
+                let new_commits = repo
+                    .rev_walk([work])
+                    .with_hidden([onto])
+                    .all()
+                    .map_err(fault("list the work's commits"))?;
+                let mut subjects = vec![];
+                for info in new_commits {
+                    let info = info.map_err(fault("list the work's commits"))?;
+                    // A merge's subject says how work was joined, not what it did, so it is left out.
+                    if info.parent_ids().count() > 1 {
+                        continue;
+                    }
+                    let summary = repo
+                        .find_commit(info.id)
+                        .map_err(fault("find the work's commit"))?
+                        .message()
+                        .map_err(fault("read the work's commit"))?
+                        .summary()
+                        .to_string();
+                    subjects.push(summary);
+                }
+                subjects.reverse();
+                landing_message(
+                    &[LandedWork {
+                        agent: agent.clone(),
+                        work: CommitId(work.to_string()),
+                        subjects,
+                    }],
+                    None,
+                )
+            }
+        };
         let mut time = gix::date::parse::TimeBuf::default();
         let landfall = landfall();
         let landfall = landfall.to_ref(&mut time);

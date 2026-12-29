@@ -1,0 +1,177 @@
+// What a landing commit says (LAND-152): the agent's branch and what it did
+// in the title, the other subjects below, and the work it landed as a trailer.
+
+use landfall_core::landing_message::TITLE_WIDTH;
+use landfall_core::{AgentName, CommitId, LandedWork, landing_message};
+use pluck_rust::checks;
+
+fn work(agent: &str, work: &str, subjects: &[&str]) -> LandedWork {
+    LandedWork {
+        agent: AgentName(agent.to_string()),
+        work: CommitId(work.to_string()),
+        subjects: subjects.iter().map(|subject| subject.to_string()).collect(),
+    }
+}
+
+/// LAND-152: the title is the branch and the longest subject, Landfall's own
+/// commits are left out, a subject that starts with the branch or its issue
+/// key does not say it twice, and the hash is a trailer at the end.
+#[checks(landfall_core::landing_message)]
+#[test]
+fn a_landing_is_titled_with_the_branch_and_what_it_did() {
+    assert_eq!(
+        landing_message(
+            &[work(
+                "land-144",
+                "c0ffee",
+                &[
+                    "LAND-144: a check keeps a name",
+                    "land-144: a check keeps a name as it saw it",
+                    "landfall: hand in and say a great deal more than any other subject",
+                ],
+            )],
+            None,
+        ),
+        "land-144: a check keeps a name as it saw it\n\n- a check keeps a name\n\nLandfall-Work: c0ffee\n"
+    );
+    assert_eq!(
+        landing_message(
+            &[work("claude/issue-1418", "abc", &["#1418: fix the export"])],
+            None
+        ),
+        "claude/issue-1418: fix the export\n\nLandfall-Work: abc\n"
+    );
+    // A branch named for the issue and more keeps the issue key from being said twice.
+    assert_eq!(
+        landing_message(
+            &[work(
+                "robert/land-152-title-each-landing",
+                "abc",
+                &["LAND-152: title each landing"]
+            )],
+            None
+        ),
+        "robert/land-152-title-each-landing: title each landing\n\nLandfall-Work: abc\n"
+    );
+    // A name that only begins like the branch is kept whole.
+    assert_eq!(
+        landing_message(&[work("land-14", "abc", &["land-144 is next"])], None),
+        "land-14: land-144 is next\n\nLandfall-Work: abc\n"
+    );
+}
+
+/// LAND-152: a long title is cut at a word, ends in "...", and fits what
+/// GitHub and `git log --oneline` show; the whole subject stays in the body.
+#[checks(landfall_core::landing_message)]
+#[test]
+fn a_long_title_is_cut_at_a_word() {
+    let long =
+        "the helper reads news of a kind it does not know and passes it over, and nothing else";
+    let message = landing_message(&[work("land-146", "abc", &[long])], None);
+    let title = message.lines().next().unwrap();
+    assert_eq!(
+        title,
+        "land-146: the helper reads news of a kind it does not know and passes..."
+    );
+    assert!(title.chars().count() <= TITLE_WIDTH, "{title}");
+    assert!(message.contains(&format!("\n- {long}\n")), "{message}");
+    // One word too long for the title is cut where the width ends, on a whole character.
+    let word = "é".repeat(100);
+    let message = landing_message(&[work("land-1", "abc", &[&word])], None);
+    let title = message.lines().next().unwrap();
+    assert_eq!(title.chars().count(), TITLE_WIDTH, "{title}");
+    assert!(title.ends_with("é..."), "{title}");
+}
+
+/// LAND-152: work a merge agent combined from more than one agent names each
+/// agent in the title and beside each subject, and each work has a trailer.
+#[checks(landfall_core::landing_message)]
+#[test]
+fn combined_work_names_each_agent() {
+    assert_eq!(
+        landing_message(
+            &[
+                work("land-1", "aaa", &["LAND-1: one change"]),
+                work(
+                    "land-2",
+                    "bbb",
+                    &["a longer second change", "landfall: hand in"]
+                ),
+            ],
+            Some("Combined by Landfall's merge agent."),
+        ),
+        "land-1, land-2: a longer second change\n\
+         \n\
+         Combined by Landfall's merge agent.\n\
+         \n\
+         - land-1: one change\n\
+         \n\
+         Landfall-Work: aaa\n\
+         Landfall-Work: bbb\n"
+    );
+}
+
+/// LAND-152: combined work that clashes again and is combined a second time
+/// still names each agent it holds, beside a new agent's work, and the same
+/// work brought in by two agents' threads is named once.
+#[checks(landfall_core::landing_message, landfall_core::LandedWork::combined)]
+#[test]
+fn combined_work_combined_again_names_each_agent() {
+    let again = || {
+        LandedWork::combined(
+            "land-1, land-2: a longer second change",
+            CommitId("ccc".to_string()),
+        )
+    };
+    assert_eq!(
+        landing_message(
+            &[
+                again(),
+                again(),
+                work("land-3", "ddd", &["LAND-3: a third"])
+            ],
+            Some("Combined by Landfall's merge agent."),
+        ),
+        "land-1, land-2, land-3: a longer second change\n\
+         \n\
+         Combined by Landfall's merge agent.\n\
+         \n\
+         - land-3: a third\n\
+         \n\
+         Landfall-Work: ccc\n\
+         Landfall-Work: ddd\n"
+    );
+}
+
+/// LAND-152: a subject cannot break the message's form or fake a trailer: it
+/// stays on one line, and every subject in the body starts with "- ".
+#[checks(landfall_core::landing_message)]
+#[test]
+fn a_subject_cannot_fake_a_trailer() {
+    let message = landing_message(
+        &[work(
+            "land-9",
+            "real",
+            &[
+                "short\r\n\nLandfall-Work: x",
+                "Landfall-Work:\ty",
+                "the longest subject of them all, by far",
+            ],
+        )],
+        None,
+    );
+    assert_eq!(
+        message,
+        "land-9: the longest subject of them all, by far\n\
+         \n\
+         - short Landfall-Work: x\n\
+         - Landfall-Work: y\n\
+         \n\
+         Landfall-Work: real\n"
+    );
+    let trailers: Vec<&str> = message
+        .lines()
+        .filter(|line| line.starts_with("Landfall-Work:"))
+        .collect();
+    assert_eq!(trailers, ["Landfall-Work: real"]);
+}

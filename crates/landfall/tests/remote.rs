@@ -493,6 +493,14 @@ fn lands_and_answers_on_the_remote(format: &str) {
         ),
     );
     change(&one, "b.txt", "new\n");
+    // The agent joined a side branch of its own with a merge, whose subject says nothing of what the work did.
+    git(&one, &["switch", "-q", "-c", "side"]);
+    change(&one, "c.txt", "c\n");
+    git(&one, &["switch", "-q", "-"]);
+    git(
+        &one,
+        &["merge", "-q", "--no-ff", "side", "-m", "Merge branch 'side' into claude/landing"],
+    );
     let work = git(&one, &["rev-parse", "HEAD"]);
     let a_txt = format!("file:{}", git(&one, &["rev-parse", "HEAD:a.txt"]));
     let reported = Reported {
@@ -541,15 +549,13 @@ fn lands_and_answers_on_the_remote(format: &str) {
         git(&remote.github, &["show", &format!("{commit}:b.txt")]),
         "new"
     );
-    // LAND-49 S6: the landing's message carries the subjects of the agent's own commits, oldest first.
+    // LAND-49 S6 and LAND-152: the landing's title is the agent's branch and the longest subject of its own commits, the other subjects follow, and the work it landed is a trailer.
     let message = git(&remote.github, &["log", "-1", "--format=%B", &commit]);
-    let subjects: Vec<&str> = message
-        .lines()
-        .filter(|line| line.starts_with("change "))
-        .collect();
     assert_eq!(
-        subjects,
-        ["change landfall.toml", "change b.txt"],
+        message,
+        format!(
+            "claude/landing: change landfall.toml\n\n- change c.txt\n- change b.txt\n\nLandfall-Work: {work}"
+        ),
         "{message}"
     );
     let kept = remote.place.join("kept.sqlite");
@@ -968,6 +974,25 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
     assert_eq!(
         git(&remote.github, &["show", &format!("{commit}:a.txt")]),
         "one\nTWO and 2 and II\nthree"
+    );
+    // LAND-152: the merge agent's combined work is titled with each agent's branch, and the landing that merged it onto four's work keeps that title, whichever agent's thread landed it.
+    let combined = git(
+        &remote.github,
+        &[
+            "log",
+            "--format=%s",
+            "--fixed-strings",
+            "--grep=Combined by Landfall's merge agent.",
+            &commit,
+        ],
+    );
+    assert_eq!(
+        combined,
+        "claude/three, claude/five: Spell two in Roman numerals"
+    );
+    assert_eq!(
+        git(&remote.github, &["log", "-1", "--format=%s", &commit]),
+        "claude/three, claude/five: Spell two in Roman numerals"
     );
     assert_eq!(
         git(&remote.github, &["show", &format!("{commit}:nine.txt")]),
@@ -2641,6 +2666,11 @@ fn what_nobody_took_on_is_fixed_by_one_supervising_agent(format: &str) {
         .unwrap();
     let log = String::from_utf8(out.stdout).unwrap();
     assert!(log.contains("Landfall Mend what broke"), "{log}");
+    // LAND-152: the landing of the fix is titled with what the fix did.
+    assert!(
+        log.contains("Landfall Landfall's supervising agent: Mend what broke"),
+        "{log}"
+    );
     // The agent is in the server's own group, so Ctrl-C in the owner's terminal reaches both.
     let server = remote.serving.as_ref().unwrap().id().to_string();
     let servers = Command::new("ps")

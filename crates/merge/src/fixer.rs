@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use landfall_core::{AgentName, CommitId, Fault, Fixer, JobKind, KeptRed, Shown};
+use landfall_core::{AgentName, CommitId, Fix, Fixer, JobKind, KeptRed, Shown};
 use serde_json::Value;
 
 use super::allowed::{self, Agent, Commands};
@@ -19,6 +19,12 @@ use super::{
 
 /// How much of what landed since a break the supervising agent is told, in characters, so many old breaks still fit in one prompt.
 const HISTORY: usize = 4000;
+
+/// How much of why a break was not fixed is kept with its red, in characters.
+const REASON: usize = 1000;
+
+/// What is kept with a red the agent left without saying why.
+const NO_REASON: &str = "It gave no reason.";
 
 /// The arguments of the supervising agent: the merge agent's, and its own answer. What it may run, which adds the tool that starts helpers and `git commit`, is added to them (`allowed.rs`).
 const FIX_ARGS: &[&str] = &[
@@ -39,7 +45,7 @@ const FIX_ARGS: &[&str] = &[
     "--permission-mode",
     "dontAsk",
     "--json-schema",
-    r#"{"type":"object","properties":{"fixed":{"type":"array","items":{"type":"integer"}},"left":{"type":"array","items":{"type":"integer"}}},"required":["fixed","left"]}"#,
+    r#"{"type":"object","properties":{"fixed":{"type":"array","items":{"type":"integer"}},"left":{"type":"array","items":{"type":"object","properties":{"red":{"type":"integer"},"why":{"type":"string"}},"required":["red","why"]}}},"required":["fixed","left"]}"#,
 ];
 
 impl AgentMerge {
@@ -57,7 +63,7 @@ impl AgentMerge {
         self.wanted_or_why(onto).ok()?
     }
 
-    /// Runs the supervising agent on `reds` in a folder of its own, until `unwanted` says one of them was taken over, and hands back the commit it made, if any.
+    /// Runs the supervising agent on `reds` in a folder of its own, until `unwanted` says one of them was taken over, and hands back the commit it made, if any, and why it left what it left.
     fn supervise(
         &self,
         reds: &[KeptRed],
@@ -65,7 +71,7 @@ impl AgentMerge {
         after: &AfterLanding,
         helpers: usize,
         unwanted: &dyn Fn() -> bool,
-    ) -> Result<Option<CommitId>, Attempt> {
+    ) -> Result<Fix, Attempt> {
         let shown = Shown::new(&self.board, JobKind::Fixing, &named(reds), &[]);
         shown.now("making its folder ready");
         self.ensure_store(onto)?;
@@ -98,7 +104,7 @@ impl AgentMerge {
         line: &str,
         shown: Shown,
         unwanted: &dyn Fn() -> bool,
-    ) -> Result<Option<CommitId>, Attempt> {
+    ) -> Result<Fix, Attempt> {
         let env = match setup::run_setup(folder, line, &self.store, self.limit, self.say) {
             // When the break is that no folder can be made ready, the agent starts in one that is not.
             Err(Attempt::Failed(_))
@@ -109,7 +115,7 @@ impl AgentMerge {
             ran => ran?,
         };
         if unwanted() {
-            return Ok(None);
+            return Ok(Fix::default());
         }
         let taken = folder.with_extension("taken");
         std::fs::write(&taken, "")
@@ -147,10 +153,18 @@ impl AgentMerge {
         drop(commands);
         // The core drops what it made once a red was taken over, and says so to `let_off`.
         if unwanted() {
-            return Ok(None);
+            return Ok(Fix::default());
+        }
+        let mut fix = Fix::default();
+        match &ran {
+            Ok((answer, _)) => fix.left = left(answer, reds),
+            Err(attempt) => fix.cut_short = Some(sentence(attempt)),
         }
         // What it committed before it failed or ran out of time is as good as the rest, since the runners judge it.
-        let made = self.committed(folder, onto)?;
+        match self.committed(folder, onto) {
+            Ok(made) => fix.made = made,
+            Err(attempt) => fix.cut_short = Some(self.could_not_work(reds, &attempt)),
+        }
         let ending = match &ran {
             Ok((answer, _)) => format!(
                 "ended after {} seconds and {} tokens. It says it fixed {} and left {}",
@@ -168,12 +182,22 @@ impl AgentMerge {
         (self.say)(&format!(
             "The supervising agent on {} {ending}, and {}.",
             named(reds),
-            match &made {
+            match &fix.made {
                 Some(_) => "its commits land now, for the runners to check",
                 None => "it made no commit",
             }
         ));
-        Ok(made)
+        Ok(fix)
+    }
+
+    /// Logs that the supervising agent could not work on `reds`, and hands back why, as kept with them.
+    fn could_not_work(&self, reds: &[KeptRed], attempt: &Attempt) -> String {
+        (self.say)(&format!(
+            "The supervising agent on {} could not work: {}.",
+            named(reds),
+            reason(attempt)
+        ));
+        sentence(attempt)
     }
 
     /// The newest commit made in `folder` on top of `onto`, brought into the repository, if there is one.
@@ -254,6 +278,11 @@ impl AgentMerge {
             "\nWhat it printed on the shared branch at or before {}:\n\n{}\n",
             onto.0, kept.red.printed
         ));
+        for why in &kept.why_left {
+            told.push_str(&format!(
+                "\nAn earlier try did not fix this. It said:\n\n{why}\n"
+            ));
+        }
         told
     }
 }
@@ -284,10 +313,7 @@ impl Fixer for AgentMerge {
         reds: &[KeptRed],
         onto: &CommitId,
         taken: &dyn Fn() -> Vec<(u64, AgentName)>,
-    ) -> Result<Option<CommitId>, Fault> {
-        let Some(after) = self.wanted_at(onto) else {
-            return Ok(None);
-        };
+    ) -> Fix {
         for kept in reds {
             *lock(&self.tried)
                 .entry(kept.red.check.0.clone())
@@ -298,18 +324,25 @@ impl Fixer for AgentMerge {
             named(reds)
         ));
         let unwanted = || !taken().is_empty();
-        self.supervise(reds, onto, &after, after.helpers.unwrap_or(0), &unwanted)
-            .map_err(|attempt| {
-                let why = match attempt {
-                    Attempt::Failed(reason) => reason,
-                    Attempt::Stop(_) => "its folder could not be read".to_string(),
-                };
-                (self.say)(&format!(
-                    "The supervising agent on {} could not work: {why}.",
-                    named(reds)
-                ));
-                Fault(why)
+        // `takes` read the same commit, so it names what to run unless the read failed since.
+        let after = self.wanted_or_why(onto).and_then(|after| {
+            after.ok_or_else(|| format!("{} names nothing to run", settings::FILE))
+        });
+        after
+            .map_err(Attempt::Failed)
+            .and_then(|after| {
+                self.supervise(reds, onto, &after, after.helpers.unwrap_or(0), &unwanted)
             })
+            .unwrap_or_else(|attempt| Fix {
+                cut_short: Some(self.could_not_work(reds, &attempt)),
+                ..Fix::default()
+            })
+    }
+
+    fn reason_kept(&self, number: u64) {
+        (self.say)(&format!(
+            "Why the supervising agent did not fix red {number} is kept with the red."
+        ));
     }
 
     fn let_off(&self, reds: &[KeptRed], taken: &[(u64, AgentName)]) {
@@ -353,9 +386,64 @@ fn opening(helpers: usize, taken: &Path, limit: Duration) -> String {
          {help}\n\n\
          Fix the cause, and keep what each landing did: never undo a landing. You answer for every fix, so read each one yourself before you commit it. Change a test only when a landing meant to change what that test expects. Never weaken, skip or delete a test to make it pass: leave the break instead.\n\n\
          See each break fail before you fix it and pass after, with the command it is listed with, and run the tests around each fix. Nothing is running for the tests here, such as a database, so start nothing for them, and leave a break that needs one.\n\n\
-         You are stopped after {} seconds, and only what is committed by then is kept, so commit each fix as soon as it is ready. Commit each by itself in this folder: first run `git add` with the files the fix changed, then, as a command of its own, `git commit -m '<message>' --no-verify`, written in that order, since a commit in any other form is refused, and with a message that says what was broken, why, and what you did, and that says so when you changed a test. Name no author or helper in it. Commit only what the fix needs. Do not push and do not change branches, since Landfall lands your commits and then checks them. Answer with the numbers of the breaks you fixed and of those you left.\n",
+         You are stopped after {} seconds, and only what is committed by then is kept, so commit each fix as soon as it is ready. Commit each by itself in this folder: first run `git add` with the files the fix changed, then, as a command of its own, `git commit -m '<message>' --no-verify`, written in that order, since a commit in any other form is refused, and with a message that says what was broken, why, and what you did, and that says so when you changed a test. Name no author or helper in it. Commit only what the fix needs. Do not push and do not change branches, since Landfall lands your commits and then checks them. Answer with the numbers of the breaks you fixed, and with each break you left and why: what you found, what you tried and what stopped you, in at most {REASON} characters. Whoever works on that break next starts from what you say, and everyone who can read the repository can read it, so put no secret in it.\n",
         limit.as_secs()
     )
+}
+
+/// Why an attempt failed, as the log says it.
+fn reason(attempt: &Attempt) -> &str {
+    match attempt {
+        Attempt::Failed(reason) => reason,
+        Attempt::Stop(_) => "its folder could not be read",
+    }
+}
+
+/// Why an attempt failed, as a sentence to keep with a red.
+fn sentence(attempt: &Attempt) -> String {
+    let why = reason(attempt);
+    if let Some(span) = why.strip_prefix(super::RAN_PAST) {
+        return format!("It ran out of time after {span}.");
+    }
+    let mut rest = why.chars();
+    let first: String = rest
+        .next()
+        .into_iter()
+        .flat_map(char::to_uppercase)
+        .collect();
+    kept_reason(&format!("{first}{}.", rest.as_str()))
+}
+
+/// Why a red was not fixed, as it is kept: on one line, without what a terminal would act on, and no longer than `REASON`.
+fn kept_reason(why: &str) -> String {
+    let plain = why.replace(char::is_control, " ");
+    let words: Vec<&str> = plain.split_whitespace().collect();
+    words.join(" ").chars().take(REASON).collect()
+}
+
+/// Each of `reds` that the agent's answer says it left, or does not say it fixed, and why.
+fn left(answer: &Value, reds: &[KeptRed]) -> Vec<(u64, String)> {
+    let said = answer.get("structured_output");
+    let list = |key: &str| {
+        let list = said.and_then(|out| out.get(key));
+        list.and_then(Value::as_array).into_iter().flatten()
+    };
+    reds.iter()
+        .filter_map(|kept| {
+            let is = |number: Option<&Value>| number.and_then(Value::as_u64) == Some(kept.number);
+            let Some(entry) = list("left").find(|entry| is(entry.get("red"))) else {
+                let fixed = list("fixed").any(|number| is(Some(number)));
+                return (!fixed).then(|| (kept.number, NO_REASON.to_string()));
+            };
+            let why = kept_reason(entry.get("why").and_then(Value::as_str).unwrap_or(""));
+            let why = if why.is_empty() {
+                NO_REASON.to_string()
+            } else {
+                why
+            };
+            Some((kept.number, why))
+        })
+        .collect()
 }
 
 /// The break numbers under `key` in the agent's answer, as words.
@@ -366,7 +454,8 @@ fn numbers(answer: &Value, key: &str) -> String {
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(Value::as_u64)
+        // A break it left comes with why, which is never logged.
+        .filter_map(|entry| entry.get("red").unwrap_or(entry).as_u64())
         .map(|number| number.to_string())
         .collect();
     if said.is_empty() {

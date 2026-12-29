@@ -56,7 +56,12 @@ tests = "cargo test --workspace --locked"
 - It takes only broken tests that nobody has claimed.
 - The agent can bring in up to this many others. With `0`, it works alone.
 - It tries each one at most twice, then leaves it to you.
+- When it can't fix one, it says why.
 - The test stays on the list until it passes.
+
+Each reason stays with the broken test. `landfall wait` and `landfall state` show
+it, and `landfall claim <red>` gives it to whoever takes the test on, so they
+don't start from nothing. The second try starts from the first one's reason.
 
 To fix one yourself, claim it first, and Landfall leaves it alone.
 

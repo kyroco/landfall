@@ -72,7 +72,15 @@ enum Fixing {
         taken: Vec<(u64, AgentName)>,
     },
     /// Its fix is on the shared branch, and the check of that landing has not ended.
-    Landed,
+    Landed(Unsure),
+}
+
+/// The reds only the check of the fixer's landing can tell of, since the fixer did not say it left them.
+#[derive(Default)]
+struct Unsure {
+    reds: Vec<u64>,
+    /// Why the try was cut short, when it was.
+    cut_short: Option<String>,
 }
 
 impl Fixing {
@@ -220,7 +228,7 @@ impl Flow {
                         && kept.red.broke.contains(agent)
                 })
                 .then_some(taken),
-            Fixing::Idle | Fixing::Landed => None,
+            Fixing::Idle | Fixing::Landed(_) => None,
         };
         let kept = self
             .parts
@@ -308,12 +316,9 @@ impl Flow {
     /// Lands `work` as `land_or_tell` does, and shows on the board when it could not land.
     fn bring_in(&self, agent: &AgentName, work: CommitId) -> Result<Answer, Fault> {
         let answer = self.land_or_tell(agent, work);
-        let why = match &answer {
-            Ok(Answer::Clash { files, .. }) => format!("it clashes in {}", files.join(", ")),
-            Err(fault) => fault.0.clone(),
-            Ok(_) => return answer,
-        };
-        self.not_landed(agent, &why);
+        if let Some(why) = not_landed_since(&answer) {
+            self.not_landed(agent, &why);
+        }
         answer
     }
 
@@ -454,10 +459,42 @@ impl Flow {
             // The check part logs its own failures, since the core keeps no log.
             let _ = checker.check(&agent, &onto, &work, &landed, &reds);
             if agent.0 == FIXER {
-                flow.set_fixing(Fixing::Idle);
+                flow.fix_was_checked(&landed);
             }
             flow.fix_what_is_left();
         });
+    }
+
+    /// The check of the fixer's landing `landed` ended, so each red that is still open though the fixer did not say it left it gets its reason.
+    fn fix_was_checked(&self, landed: &CommitId) {
+        // Held until the reasons are kept, so whoever claims one of these reds next is given them.
+        let mut fixing = self.fixing();
+        if let Fixing::Landed(unsure) = &*fixing {
+            for kept in self.reds().unwrap_or_default() {
+                if !unsure.reds.contains(&kept.number) {
+                    continue;
+                }
+                // The check may have had no result for this test, and only a failure seen on the fix says the fix did not work.
+                let seen = |at: &CommitId| self.parts.git.holds(at, landed).unwrap_or(false);
+                if let Some(why) = &unsure.cut_short {
+                    self.leave(kept.number, why);
+                } else if kept.red.landings.iter().any(seen) {
+                    let why = format!(
+                        "Its fix landed as commit {}, and the test still failed.",
+                        landed.0
+                    );
+                    self.leave(kept.number, &why);
+                }
+            }
+        }
+        *fixing = Fixing::Idle;
+    }
+
+    /// Keeps why the fixer did not fix red `number` with that red, unless something ended the red meanwhile.
+    fn leave(&self, number: u64, why: &str) {
+        if let Ok(true) = self.parts.news.leave_red(number, why) {
+            self.parts.fixer.reason_kept(number);
+        }
     }
 
     fn set_fixing(&self, now: Fixing) {
@@ -480,7 +517,7 @@ impl Flow {
                     *again = true;
                     return;
                 }
-                Fixing::Landed => return,
+                Fixing::Landed(_) => return,
             }
         }
         loop {
@@ -503,7 +540,7 @@ impl Flow {
     fn taken_over(&self) -> Vec<(u64, AgentName)> {
         match &*self.fixing() {
             Fixing::Working { taken, .. } => taken.clone(),
-            Fixing::Idle | Fixing::Landed => vec![],
+            Fixing::Idle | Fixing::Landed(_) => vec![],
         }
     }
 
@@ -534,20 +571,39 @@ impl Flow {
             return Ok(None);
         }
         let since = Instant::now();
-        let made = self.parts.fixer.fix(&mine, &onto, &|| self.taken_over());
+        let fix = self.parts.fixer.fix(&mine, &onto, &|| self.taken_over());
+        let unsure: Vec<u64> = mine
+            .iter()
+            .map(|kept| kept.number)
+            .filter(|number| !fix.left.iter().any(|(left, _)| left == number))
+            .collect();
         let work = {
             let mut fixing = self.fixing();
             let taken = match &mut *fixing {
                 Fixing::Working { taken, .. } => std::mem::take(taken),
-                Fixing::Idle | Fixing::Landed => vec![],
+                Fixing::Idle | Fixing::Landed(_) => vec![],
             };
-            let work = made.ok().flatten().filter(|_| taken.is_empty());
+            let work = fix.made.filter(|_| taken.is_empty());
+            if taken.is_empty() {
+                // Kept before any of these reds can be claimed by another, so whoever claims one is given them.
+                for (number, why) in &fix.left {
+                    self.leave(*number, why);
+                }
+                if work.is_none() {
+                    let why = fix.cut_short.as_deref();
+                    let why = why.unwrap_or("It said it fixed this, but saved no commit.");
+                    unsure.iter().for_each(|number| self.leave(*number, why));
+                }
+            } else {
+                // It was stopped, and did not give up, so no red gets a reason.
+                self.parts.fixer.let_off(&mine, &taken);
+            }
             if work.is_some() {
                 // Said before it lands, since its check can end before this call does.
-                *fixing = Fixing::Landed;
-            }
-            if !taken.is_empty() {
-                self.parts.fixer.let_off(&mine, &taken);
+                *fixing = Fixing::Landed(Unsure {
+                    reds: unsure.clone(),
+                    cut_short: fix.cut_short.clone(),
+                });
             }
             work
         };
@@ -557,10 +613,15 @@ impl Flow {
             took: since.elapsed(),
         });
         if let Some(work) = work {
-            if let Ok(Answer::Landed { .. }) = self.bring_in(&fixer, work) {
+            let Some(why) = not_landed_since(&self.bring_in(&fixer, work)) else {
                 return Ok(Some(true));
-            }
-            self.set_fixing(Fixing::working());
+            };
+            let mut fixing = self.fixing();
+            let why = fix
+                .cut_short
+                .unwrap_or_else(|| format!("Its fix did not land: {why}."));
+            unsure.iter().for_each(|number| self.leave(*number, &why));
+            *fixing = Fixing::working();
         }
         self.release_reds(&fixer)?;
         Ok(Some(false))
@@ -569,7 +630,7 @@ impl Flow {
     /// Hands back to the landing check every landing whose check never finished, for the server to call once when it starts.
     pub fn check_unfinished(&self) {
         // A fixer the server stopped with is gone, so what it held is open again.
-        let _ = self.release_reds(&AgentName(FIXER.to_string()));
+        let held = self.release_reds(&AgentName(FIXER.to_string()));
         let unfinished = self.parts.checker.unfinished();
         if unfinished.is_empty() {
             let flow = self.clone();
@@ -577,7 +638,11 @@ impl Flow {
         }
         // The check of the last fix says what is still broken, so no other fix starts before it ends.
         if unfinished.iter().any(|(agent, ..)| agent.0 == FIXER) {
-            self.set_fixing(Fixing::Landed);
+            // What the fixer said of each red went with the server, so the check is asked about all it held.
+            self.set_fixing(Fixing::Landed(Unsure {
+                reds: held.iter().flatten().map(|kept| kept.number).collect(),
+                cut_short: None,
+            }));
         }
         for (agent, onto, work, landed) in unfinished {
             self.start_check(agent, onto, work, landed, false);
@@ -680,6 +745,15 @@ impl Flow {
         self.open
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// Why work did not land, from the answer to it, or `None` when it did.
+fn not_landed_since(answer: &Result<Answer, Fault>) -> Option<String> {
+    match answer {
+        Ok(Answer::Clash { files, .. }) => Some(format!("it clashes in {}", files.join(", "))),
+        Err(fault) => Some(fault.0.clone()),
+        Ok(_) => None,
     }
 }
 

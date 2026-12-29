@@ -121,6 +121,9 @@ pub enum Told {
     Claimed {
         red: u64,
         check: String,
+        /// As `RedTold::why_left`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        why_left: Vec<String>,
     },
     /// Someone else holds red `red`.
     Taken {
@@ -206,6 +209,9 @@ pub struct RedTold {
     /// Landfall's own fixer is on it and has no fix yet, so a branch in `broke_by` can take it over.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fixer_on: bool,
+    /// Why each try of Landfall's own fixer did not fix it, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub why_left: Vec<String>,
     /// The helper's word to its own agent that it can take this red over now; the server never says it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub can_take_over: bool,
@@ -230,6 +236,7 @@ impl From<KeptRed> for RedTold {
             closed_why: kept.closed.map(|(_, why)| why),
             broke_by: kept.red.broke.into_iter().map(|agent| agent.0).collect(),
             fixer_on: false,
+            why_left: kept.why_left,
             can_take_over: false,
         }
     }
@@ -256,6 +263,7 @@ impl From<RedTold> for KeptRed {
             claimed: told.claimed_by.map(AgentName),
             fixed: told.fixed.map(landfall_core::CommitId),
             closed,
+            why_left: told.why_left,
         }
     }
 }
@@ -301,7 +309,11 @@ pub fn claim_told(kept: KeptRed, asker: &str) -> Told {
             check,
             commit: commit.0,
         },
-        (None, Some(by)) if by.0 == asker => Told::Claimed { red, check },
+        (None, Some(by)) if by.0 == asker => Told::Claimed {
+            red,
+            check,
+            why_left: kept.why_left,
+        },
         (None, Some(by)) => Told::Taken {
             red,
             check,
@@ -336,6 +348,9 @@ pub enum Heard {
         /// As `RedTold::can_take_over`.
         #[serde(default)]
         can_take_over: bool,
+        /// As `RedTold::why_left`, when the fixer gave a reason since the red was last told.
+        #[serde(default)]
+        why_left: Vec<String>,
     },
     /// A red told before is now fixed by the landing `commit`.
     RedFixed {
@@ -347,6 +362,9 @@ pub enum Heard {
     RedReleased {
         red: u64,
         check: String,
+        /// As `RedTold::why_left`.
+        #[serde(default)]
+        why_left: Vec<String>,
     },
     /// A red told before is closed as false by `by`, for the reason `why`.
     RedClosed {

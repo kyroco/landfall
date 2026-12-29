@@ -1503,13 +1503,16 @@ fn stop(child: &mut Child) {
     let _ = child.wait();
 }
 
+/// How the reason of an agent stopped at its limit starts, before how long that was.
+const RAN_PAST: &str = "it ran past ";
+
 /// Why an agent was stopped at `limit`, said in minutes when the limit is whole minutes.
 fn ran_past(limit: Duration) -> Attempt {
     let secs = limit.as_secs();
     Attempt::Failed(match (secs % 60, secs / 60) {
-        (0, 1) => "it ran past 1 minute".to_string(),
-        (0, minutes) if minutes > 0 => format!("it ran past {minutes} minutes"),
-        _ => format!("it ran past {secs} seconds"),
+        (0, 1) => format!("{RAN_PAST}1 minute"),
+        (0, minutes) if minutes > 0 => format!("{RAN_PAST}{minutes} minutes"),
+        _ => format!("{RAN_PAST}{secs} seconds"),
     })
 }
 

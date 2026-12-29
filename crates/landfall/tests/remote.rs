@@ -2081,16 +2081,19 @@ fn land_160_each_test_with_no_result_is_named_with_why() {
     remote.shows(&["t-mute.sh", "the test command gave no reason"]);
 
     // S8: a run that picks only one of them still lists the others, each with its reason. One known to be unable to run here is in the count at no time.
-    let hold = place.join("hold");
-    fs::write(&hold, "").unwrap();
-    let waits = format!(
-        "while [ -e '{}' ]; do sleep 0.1; done\n! grep -q broken a.txt\n",
-        hold.display()
-    );
+    let [hold, long] = ["hold", "hold-long"].map(|name| place.join(name));
+    let wait = |on: &Path| format!("while [ -e '{}' ]; do sleep 0.1; done\n", on.display());
+    for held in [&hold, &long] {
+        fs::write(held, "").unwrap();
+    }
+    let waits = format!("{}! grep -q broken a.txt\n", wait(&hold));
     land(&remote, "claude/other", &|folder| {
-        fs::write(folder.join("t-long.sh"), format!("# changed\n{needs}")).unwrap();
+        fs::write(folder.join("t-long.sh"), format!("{}{needs}", wait(&long))).unwrap();
         change(folder, "t-10.sh", &waits);
     });
+    // Neither has ended yet, and then only t-long.sh has.
+    remote.shows(&["0 of 1 done, for 1 landing"]);
+    fs::remove_file(&long).unwrap();
     remote.shows(&["    runner", "  done"]);
     remote.shows(&["0 of 1 done, for 1 landing"]);
     fs::remove_file(&hold).unwrap();

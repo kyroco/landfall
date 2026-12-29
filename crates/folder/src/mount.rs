@@ -65,6 +65,12 @@ impl Reads {
         self.before.insert(path.to_owned(), content);
     }
 
+    /// Notes that the run changed `path` itself. A note taken from outside before
+    /// is then what the run found, and stays when the run later reads its own bytes.
+    fn own_change(&mut self, path: &str) {
+        self.changed_unopened.remove(path);
+    }
+
     /// Notes that the run opened or listed `path`. A change from outside to a
     /// name it had only looked at is what it reads now, so the name is named as
     /// it reads it (ADR-0010).
@@ -458,6 +464,15 @@ impl Fs {
         }
         // The changer's session says which run, if any, is making the change itself.
         let changer = session_of(req.pid());
+        if let Some(session) = changer {
+            let mut notes = lock(&self.notes);
+            let Notes { active, early, .. } = &mut *notes;
+            if let Some(run) = active.get_mut(&session).or(early.get_mut(&session)) {
+                for path in paths.iter().filter_map(|path| path.to_str()) {
+                    run.reads.own_change(path);
+                }
+            }
+        }
         let wanted: BTreeSet<&str> = {
             let notes = lock(&self.notes);
             let runs: Vec<(&i32, &Noted)> = notes.active.iter().chain(notes.early.iter()).collect();

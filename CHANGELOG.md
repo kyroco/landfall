@@ -44,7 +44,8 @@ cover the Rust packages that Landfall is built from.
   --agents-run-tests-without-sandbox` lets them. Landfall's own git in an
   agent's folder no longer reads settings from wherever the folder's `.git`
   file points, and a built copy that an agent used is taken away afterward, so
-  the next run builds another. The README has a new section on what the agents can run.
+  the next run builds another. The README has a new section on what the agents
+  can run.
 - Landfall no longer tries to tell an agent that a later agent's work clashed
   with its landed work. That message was kept but never reached the agent, so
   it is removed (ADR-0069). The agent whose hand-in clashed is still told the

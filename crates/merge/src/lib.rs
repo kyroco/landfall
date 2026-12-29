@@ -583,7 +583,11 @@ impl AgentMerge {
         }
         let message =
             landfall_core::landing_message(&landed, Some("Combined by Landfall's merge agent."));
-        let output = git_run(folder_git(&self.store, folder), &args, Some(message.as_bytes()))?;
+        let output = git_run(
+            folder_git(&self.store, folder),
+            &args,
+            Some(message.as_bytes()),
+        )?;
         let combined = CommitId(String::from_utf8_lossy(&output).trim().to_string());
         let mut wanted = format!("{}\n^{}\n", combined.0, lead.onto.0);
         for work in &lead.works {

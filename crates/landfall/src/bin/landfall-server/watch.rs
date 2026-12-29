@@ -148,6 +148,11 @@ impl Showing {
         }
     }
 
+    /// Whether the server has nothing in hand, so it can start again without cutting anything short.
+    pub(crate) fn idle(&self) -> bool {
+        lock(&self.kept).jobs.is_empty()
+    }
+
     fn told(&self) -> Told {
         let reds = self
             .news

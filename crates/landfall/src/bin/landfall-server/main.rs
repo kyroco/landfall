@@ -16,6 +16,7 @@ mod flags;
 #[path = "../../notice.rs"]
 mod notice;
 mod stay_up;
+mod update;
 mod watch;
 
 const USAGE: &str = "\
@@ -671,6 +672,8 @@ fn lock(place: &Place, repository: &str, background: bool) -> Result<std::fs::Fi
 }
 
 fn serve(args: &[String]) -> Result<(), String> {
+    // Read before anything else, so a newer program put in place while this one starts is still seen.
+    let replaced = update::Program::running();
     open_more_files();
     let background = args.iter().any(|arg| arg == stay_up::IN_BACKGROUND);
     let found = place(args);
@@ -861,6 +864,8 @@ fn serve(args: &[String]) -> Result<(), String> {
             Arc::new(landfall_core::stand_in::StandInFixer),
         )
     };
+    let idle = showing.clone();
+    let showing_idle = move || idle.idle();
     let parts = Parts {
         git,
         files,
@@ -873,6 +878,7 @@ fn serve(args: &[String]) -> Result<(), String> {
         ),
         board: showing,
     };
+    update::follow(replaced, showing_idle, landfall_door::remote::say);
     let stop = if args.iter().any(|arg| arg == stay_up::IN_BACKGROUND) {
         "landfall-server stop, in this clone, stops it"
     } else {

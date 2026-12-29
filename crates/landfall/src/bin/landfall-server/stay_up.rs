@@ -151,9 +151,8 @@ pub fn start(
     unsandboxed: bool,
 ) -> Result<(), String> {
     let home = home()?;
-    let me = std::env::current_exe().map_err(|e| {
-        format!("Could not tell where landfall-server is ({e}); run it by its full path.")
-    })?;
+    let me = crate::update::program()
+        .ok_or("Could not tell where landfall-server is; run it by its full path.")?;
     let label = label(place.folder());
     let plist = agents(&home).join(format!("{label}.plist"));
     // A setup this clone got from Landfall 1.0.3 or older goes by the folder's name alone, and this one takes its place.

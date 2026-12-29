@@ -10,7 +10,7 @@ Revised December 21, 2026 by ADR-0053 (LAND-94): a red is also fixed, whoever ho
 
 Revised December 25, 2026 by ADR-0056 (LAND-100): where the repository asks for it, Landfall starts one agent that claims and fixes the reds nobody holds, and only a passing test ends those.
 
-Revised December 29, 2026 by ADR-0075 (LAND-161): a claim by an agent whose landing broke the red also wins over the fixing agent's claim.
+Revised December 29, 2026 by ADR-0076 (LAND-161): a claim by an agent whose landing broke the red also wins over the fixing agent's claim.
 
 ## Principle Alignment
 

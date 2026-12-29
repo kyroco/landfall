@@ -205,7 +205,7 @@ impl Flow {
     }
 
     /// Gives red `number` to `agent` when nobody holds it and it is not fixed, and hands the red back as it is after, so the asker sees whether it won.
-    /// An agent whose landing broke the red wins it from the fixer too, until the fixer has a fix (ADR-0075).
+    /// An agent whose landing broke the red wins it from the fixer too, until the fixer has a fix (ADR-0076).
     pub fn claim_red(&self, agent: &AgentName, number: u64) -> Result<KeptRed, Fault> {
         let fixer = AgentName(FIXER.to_string());
         // Held through the claim, so a fix is in hand either before it or after it, and one of the two wins.

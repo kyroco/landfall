@@ -86,6 +86,11 @@ pub fn tests_nothing(settings: &[u8]) -> bool {
     settings::after_landing(settings).is_ok_and(|after| after.is_none())
 }
 
+/// How many tests or checks failed when they last ran, by what is remembered in `store`.
+pub fn failing(store: &Path) -> usize {
+    runners::failing(store).len()
+}
+
 /// Whether `program` can start a merge agent: Ok, or one sentence saying why not and what to do.
 pub fn ready(program: &str) -> Result<(), String> {
     // The sign-in status prints the owner's email, so its output is never read or kept.
@@ -275,7 +280,6 @@ impl AgentMerge {
 
     /// The same part, whose agents and runners say on `board` what they are doing.
     pub fn with_board(mut self, board: Arc<dyn Board>) -> Self {
-        board.failing(runners::failing(&self.store).len());
         self.board = board;
         self
     }

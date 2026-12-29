@@ -813,6 +813,9 @@ fn serve(args: &[String]) -> Result<(), String> {
         &branch,
         news.clone(),
     ));
+    // Known from the last run, also where no agent can start now and so nothing is run.
+    let failing = landfall_merge::failing(&data.join("merge.git"));
+    landfall_core::Board::failing(&*showing, failing);
     // Work lands whether or not anybody can watch it.
     if let Err(sentence) = showing.answer(&names) {
         landfall_door::remote::say(&sentence);

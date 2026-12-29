@@ -109,12 +109,13 @@ impl Flow {
     /// Says the published shared branch is at `published`. Each held landing it
     /// holds is told of now, in the order they landed; each the shared branch no
     /// longer holds was taken back, so it is told of never and other open works
-    /// stop counting it; the rest wait for a later call.
-    pub fn published(&self, published: &CommitId) -> Result<(), Fault> {
+    /// stop counting it; the rest wait for a later call. Hands back each one
+    /// taken back, with whose it was, for the front door knows why.
+    pub fn published(&self, published: &CommitId) -> Result<Vec<(AgentName, CommitId)>, Fault> {
         let Some(held) = &self.held else {
-            return Ok(());
+            return Ok(vec![]);
         };
-        let mut taken_back = vec![];
+        let mut taken_back: Vec<(AgentName, CommitId)> = vec![];
         let mut fix_lost = false;
         {
             let mut ready = vec![];
@@ -129,7 +130,7 @@ impl Flow {
                     (Ok(true), _) => ready.push(landing),
                     (Ok(false), Ok(false)) => {
                         fix_lost |= landing.agent.0 == FIXER;
-                        taken_back.push(landing.landed);
+                        taken_back.push((landing.agent, landing.landed));
                     }
                     // A landing whose place cannot be read now is kept, so it is not lost.
                     _ => held.push(landing),
@@ -150,11 +151,11 @@ impl Flow {
             let mut open = self.open_work();
             for work in open.values_mut() {
                 work.landed_since
-                    .retain(|landing| !taken_back.contains(&landing.after));
+                    .retain(|landing| !taken_back.iter().any(|(_, lost)| *lost == landing.after));
             }
             self.parts.work.keep(&open)?;
         }
-        Ok(())
+        Ok(taken_back)
     }
 
     /// Answers one request from `agent`.

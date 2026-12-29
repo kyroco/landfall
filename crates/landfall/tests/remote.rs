@@ -1648,11 +1648,15 @@ fn landings_are_cleared_by_runners(format: &str) {
     assert!(text.contains("## t-flaky.sh\n\nflaky run 4\n"), "{text}");
     assert!(!place.join("agent-starts").exists());
 
-    // LAND-65: a test that failed before Landfall first ran it has no red, and the branch is not shown green for that, after a restart either.
+    // LAND-65: a test that failed before Landfall first ran it has no red, and the branch is not shown green for that, nor after a restart where claude is signed out and no test can run.
     remote.shows(&["main has 1 failing test"]);
     remote.stop();
+    tool(&place.join("bin/claude"), "#!/bin/sh\nexit 1\n");
     remote.start();
     remote.shows(&["main has 1 failing test"]);
+    remote.stop();
+    remote.merge_agent("exit 1");
+    remote.start();
 
     // LAND-99 S2 and S3: three landings that arrive while a run is going are answered at once and share the next run, each gets its own note, and the red names the one of them that broke the test.
     fs::write(&hold, "").unwrap();

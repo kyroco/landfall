@@ -165,7 +165,7 @@ impl Setup {
     }
 }
 
-fn soon(what: &str, look: impl Fn() -> bool) {
+fn soon(what: &str, mut look: impl FnMut() -> bool) {
     let started = Instant::now();
     while !look() {
         assert!(started.elapsed().as_secs() < 10, "never seen: {what}");
@@ -235,10 +235,13 @@ fn a_fix_the_shared_branch_lost_is_made_again() {
     let theirs = git.commit(&broke, "b.txt", "theirs").unwrap();
     assert_eq!(git.move_shared(&lost, &theirs).unwrap(), Move::Moved);
     // The server says where the published branch is every round, so a landing not yet noted is seen on the next.
+    let mut taken_back = vec![];
     soon("the second fix landed", || {
-        setup.flow.published(&theirs).unwrap();
+        taken_back.extend(setup.flow.published(&theirs).unwrap());
         git.tip().unwrap() != theirs
     });
+    // LAND-65: the front door hears whose landing was lost, so it can show the owner one that the remote refused.
+    assert_eq!(taken_back, [(AgentName(FIXER.to_string()), lost)]);
     let landed = git.tip().unwrap();
     soon("the red was fixed", || {
         setup.flow.published(&landed).unwrap();

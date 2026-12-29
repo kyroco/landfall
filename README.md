@@ -8,7 +8,8 @@ repository, so that many agents can land their finished work on the same
 branch at the same time. It takes over the part that agents otherwise have to
 do one at a time, which is merging each change, settling its conflicts with
 other changes, and testing the result. Your repository stays an ordinary git
-repository, and it stays where it is today. If you would rather try Landfall
+repository, and it stays where it is today. The server runs on a Mac with
+Apple silicon or on a Linux machine (x86_64). If you would rather try Landfall
 first and read about it later, go straight to
 [getting started](#getting-started).
 
@@ -51,7 +52,7 @@ it landed 292 pieces of work for us across four repositories, and more than
 95% of them were on the shared branch within five seconds of reaching the
 server, with the tests running afterwards.
 
-![Agents push their finished work to GitHub. The Landfall server on your computer merges each piece into the shared branch within seconds, starts a Claude agent when two pieces of work conflict, and runs your tests after each landing.](https://raw.githubusercontent.com/kyroco/landfall/main/docs/how-landfall-works.svg)
+![Agents push their finished work to GitHub. The Landfall server on your Mac or Linux machine merges each piece into the shared branch within seconds, starts a Claude agent when two pieces of work conflict, and runs your tests after each landing.](https://raw.githubusercontent.com/kyroco/landfall/main/docs/how-landfall-works.svg)
 
 ## Getting started
 
@@ -73,7 +74,7 @@ Run the same line again whenever you want to update. A server that is already
 running keeps the old version until it starts again: in its clone, run
 `landfall-server stop`, then `landfall-server start --stay-up` with the same
 flags you first started it with, such as `--branch` or `--ssh-key`. On Linux,
-restart it from your service manager.
+[restart its service](#keeping-the-server-running-on-linux).
 
 ### 2. Sign in to Claude
 
@@ -149,6 +150,58 @@ wherever they run, with the same line as in step 1, and paste the
 [instructions for your agents](#instructions-for-your-agents) into the file
 they read when they start, such as `CLAUDE.md`. If your agents run in the
 cloud, put the install line in the environment's setup script.
+
+### Keeping the server running on Linux
+
+On Linux, systemd can keep the server running, bring it back if it stops, and
+start it again when the machine starts. Run one service for each repository.
+Save this file as `~/.config/systemd/user/landfall-myrepo.service`, with the
+folder of your clone in place of `src/myrepo`. In the file, `%h` stands for
+your home folder.
+
+```ini
+[Unit]
+Description=Landfall server for myrepo
+
+[Service]
+WorkingDirectory=%h/src/myrepo
+ExecStart=%h/.local/bin/landfall-server start
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+```
+
+The install line puts the programs in `/usr/local/bin` when it can write
+there, so if `command -v landfall-server` prints that folder, put it in
+`ExecStart` instead. Add the flags you start the server with, such as
+`--branch` or `--ssh-key`, at the end of that line. The `PATH` line is how
+the server finds `git` and `claude`, so add the folder that
+`command -v claude` prints if it isn't there already.
+
+Then turn the service on:
+
+```sh
+sudo loginctl enable-linger "$USER"
+systemctl --user daemon-reload
+systemctl --user enable --now landfall-myrepo
+```
+
+The first line lets your services run while you aren't logged in, and start
+when the machine does. The service runs as you, so it signs in to git and to
+Claude the same way you do. To see what the server says, run
+`journalctl --user -u landfall-myrepo -f`. To update, run the install line
+from step 1 again, then `systemctl --user restart landfall-myrepo`. To stop
+the server and everything it started, run
+`systemctl --user stop landfall-myrepo`, and run
+`systemctl --user disable landfall-myrepo` as well if it shouldn't start with
+the machine any more.
+
+We checked these steps on Debian 12, which has systemd 252: the server came
+back after it was killed and after the machine restarted, landed work as its
+owner, and stopped along with what it had started.
 
 ## What happens when an agent finishes its work
 

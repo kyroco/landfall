@@ -17,6 +17,11 @@ cover the Rust packages that Landfall is built from.
   reads these notes must accept the new first line, and should still accept
   the old one, which older landings keep. Masthead 2.0.12 and older do not
   read the new line.
+- Landfall's documentation is now a site, at
+  [kyroco.github.io/landfall](https://kyroco.github.io/landfall/), with a menu
+  and search, and a page for each step of the setup on Linux and on a Mac. The
+  README is shorter and points to it, and the old guide, `docs/using-landfall.md`,
+  now links to the page each of its sections moved to.
 - On Linux, a file or folder an agent makes in its folder is always itself.
   Before, one could stand for a file that git had just replaced in the
   checkout: git then failed with "Not a directory", and a new file could read

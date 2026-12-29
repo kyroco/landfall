@@ -1,4 +1,4 @@
-# What Landfall runs after each landing on this repository (docs/using-landfall.md).
+# What Landfall runs after each landing on this repository (https://kyroco.github.io/landfall/tests.html).
 # A test is a crate, named by its folder under crates/. After a landing, a crate
 # is in doubt when a file under its folder changed, or one in a crate it depends
 # on. Text no test reads puts nothing in doubt. Any other file, such as

@@ -1,11 +1,11 @@
 //! What each of Landfall's agents may run (docs/adr/ADR-0071). A merge agent
-//! may use the file tools in its own folder, look at git history, and run the
-//! commands Landfall writes beside its folder: the tests and checks the shared
-//! branch's `landfall.toml` names, and the setup line. The supervising agent may
-//! also commit. The setup agent may only read, look at git history and find
-//! programs. Claude Code refuses each of them everything else, and its sandbox,
-//! where the machine has one, keeps what those commands start to the folder and
-//! off the network.
+//! may use the file tools in its own folder, look at git history, take files
+//! away or rename them with git, and run the commands Landfall writes for it:
+//! the tests and checks the shared branch's `landfall.toml` names. The
+//! supervising agent may also commit. The setup agent may only read, look at git
+//! history and find programs. Claude Code refuses each of them everything else,
+//! and its sandbox, where the machine has one, keeps what those commands start
+//! to the folder, off the network and away from the files that hold keys.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -21,17 +21,17 @@ pub(crate) enum Agent {
     Setup,
 }
 
-/// The commands Landfall writes beside an agent's folder, where the agent can run them and its file tools cannot change them. They are taken away when this is dropped.
+/// The commands Landfall writes for an agent, in a folder of the server's own that only its owner can reach, where the agent can run them and neither its file tools nor its sandboxed commands can change them. They are taken away when this is dropped.
 pub(crate) struct Commands {
     dir: PathBuf,
     /// Each command as the agent runs it, with what it does.
     listed: Vec<(String, String)>,
-    /// The command that makes the folder ready again, when the repository has a setup line.
-    setup: Option<String>,
     /// The command for each check, by its name.
     checks: Vec<(String, String)>,
     /// The commands that print the names of tests and run the tests they are given, when the repository names them.
     tests: Option<(String, String)>,
+    /// A file outside the folder that the agent and its helpers share.
+    shared: Option<PathBuf>,
 }
 
 /// The folder as the operating system names it, past any link, since Claude Code matches its file rules against that name.
@@ -41,29 +41,49 @@ pub(crate) fn real(folder: &Path) -> PathBuf {
         .unwrap_or_else(|_| folder.to_path_buf())
 }
 
+/// Where programs keep the files that hold keys, hidden from what an agent's commands start.
+const KEYS: [&str; 12] = [
+    "~/.ssh",
+    "~/.gnupg",
+    "~/.aws",
+    "~/.azure",
+    "~/.kube",
+    "~/.docker",
+    "~/.config/gh",
+    "~/.config/gcloud",
+    "~/.git-credentials",
+    "~/.netrc",
+    "~/.npmrc",
+    "~/.cargo/credentials.toml",
+];
+
 impl Commands {
-    /// Writes the commands for an agent in `folder`: the tests and checks `after` names, and `line`, the setup line. A setting already there from an earlier agent is replaced.
+    /// Writes the commands for an agent in `folder` into `place`, the server's own folder for them: the tests and checks `after` names. Those of an earlier agent in the same folder are replaced.
     pub(crate) fn write(
+        place: &Path,
         folder: &Path,
         after: Option<&AfterLanding>,
-        line: &str,
     ) -> Result<Commands, Attempt> {
-        let dir = real(folder).with_extension("commands");
-        let _ = std::fs::remove_dir_all(&dir);
         let failed = |_| Attempt::Failed("its commands could not be written".to_string());
-        std::fs::create_dir_all(&dir).map_err(failed)?;
+        let private =
+            |path: &Path| std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
+        std::fs::create_dir_all(place).map_err(failed)?;
+        private(place).map_err(failed)?;
+        let name = folder.file_name().unwrap_or(folder.as_os_str());
+        let dir = real(place).join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).map_err(failed)?;
         let mut commands = Commands {
             dir,
             listed: vec![],
-            setup: None,
             checks: vec![],
             tests: None,
+            shared: None,
         };
         let write = |commands: &Commands, name: &str, text: &str| -> Result<String, Attempt> {
             let path = commands.dir.join(name);
             std::fs::write(&path, format!("#!/bin/sh\n{text}\n")).map_err(failed)?;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-                .map_err(failed)?;
+            private(&path).map_err(failed)?;
             Ok(path.to_string_lossy().into_owned())
         };
         if let Some(after) = after {
@@ -88,14 +108,12 @@ impl Commands {
                 commands.checks.push((name.clone(), path));
             }
         }
-        if !line.is_empty() {
-            let path = write(&commands, "setup", line)?;
-            commands
-                .listed
-                .push((path.clone(), "makes this folder ready again".to_string()));
-            commands.setup = Some(path);
-        }
         Ok(commands)
+    }
+
+    /// Lets the agent and its helpers read and write `file`, outside the folder.
+    pub(crate) fn share(&mut self, file: &Path) {
+        self.shared = Some(real(file));
     }
 
     /// The command that runs the check named `name`.
@@ -104,11 +122,6 @@ impl Commands {
             .iter()
             .find(|(check, _)| check == name)
             .map(|(_, path)| path.as_str())
-    }
-
-    /// The command that makes the folder ready again.
-    pub(crate) fn setup(&self) -> Option<&str> {
-        self.setup.as_deref()
     }
 
     /// The commands that list the tests and run the tests named.
@@ -120,7 +133,7 @@ impl Commands {
 
     /// The paragraph that tells an agent what it may run.
     pub(crate) fn told(&self) -> String {
-        let mut told = "Besides the file tools in this folder and looking at git history with git log, git show, git diff, git status and git blame, these are the only commands you can run. Each is refused in any other form, so run each by itself, never joined to another command:\n".to_string();
+        let mut told = "Besides the file tools in this folder, looking at git history with git log, git show and git status, and taking files away or renaming them with git rm, git mv and git clean, these are the only commands you can run. Each is refused in any other form, so run each by itself, never joined to another command:\n".to_string();
         if self.listed.is_empty() {
             told.push_str("\n- none, since this repository names no tests in landfall.toml.\n");
         }
@@ -146,31 +159,34 @@ pub(crate) fn args(agent: Agent, commands: Option<&Commands>) -> Vec<String> {
         Agent::Setup => "Bash,Read,Glob,Grep",
     };
     let mut allowed: Vec<String> = vec!["Read(./**)".to_string()];
-    let history = ["git log", "git show", "git diff", "git status", "git blame"];
+    // Git diff and git blame are left out: each reads a file anywhere, git diff by itself when a path is outside the folder.
+    let history = ["git log", "git show", "git status"];
     match agent {
         Agent::Setup => {
-            for command in [
-                "git log",
-                "git show",
-                "git status",
-                "ls",
-                "which",
-                "command -v",
-            ] {
+            for command in history.iter().chain(&["ls", "which", "command -v"]) {
                 allowed.push(format!("Bash({command} *)"));
             }
         }
         Agent::Merge | Agent::Fix => {
             allowed.extend(["Edit(./**)".to_string(), "Write(./**)".to_string()]);
-            for command in history {
+            // Git acts on these only inside the folder, and refuses a path outside it.
+            for command in history.iter().chain(&["git rm", "git mv", "git clean"]) {
                 allowed.push(format!("Bash({command} *)"));
             }
             if agent == Agent::Fix {
+                // Only a message given with -m: git refuses -F, which reads one from any file, beside it.
                 allowed.extend([
                     "Bash(git add *)".to_string(),
-                    "Bash(git commit *)".to_string(),
+                    "Bash(git commit -m *)".to_string(),
                     "Agent".to_string(),
                 ]);
+            }
+            if let Some(shared) = commands.and_then(|commands| commands.shared.as_ref()) {
+                // Claude Code reads a rule's path as the whole path when it starts with two slashes.
+                let path = shared.to_string_lossy();
+                for tool in ["Read", "Edit", "Write"] {
+                    allowed.push(format!("{tool}(/{path})"));
+                }
             }
             for (command, _) in commands.map_or(&[][..], |commands| &commands.listed) {
                 let path = command.strip_suffix(" NAME...").unwrap_or(command);
@@ -178,12 +194,17 @@ pub(crate) fn args(agent: Agent, commands: Option<&Commands>) -> Vec<String> {
             }
         }
     }
-    // Git writes a file anywhere with --output, and reads one from anywhere with --no-index.
+    // Git writes a file anywhere with --output, reads one from anywhere with --no-index, and prints in its errors each line of the file --pathspec-from-file names.
     let refused = [
         "Bash(git push:*)",
         "Bash(git *--output*)",
         "Bash(git *--no-index*)",
+        "Bash(git *--pathspec-from-file*)",
     ];
+    let keys: Vec<serde_json::Value> = KEYS
+        .iter()
+        .map(|path| serde_json::json!({"path": path, "mode": "deny"}))
+        .collect();
     let mut settings = serde_json::json!({
         "sandbox": {
             "enabled": true,
@@ -192,12 +213,9 @@ pub(crate) fn args(agent: Agent, commands: Option<&Commands>) -> Vec<String> {
             "autoAllowBashIfSandboxed": false,
             // Tests may start a server of their own on this machine.
             "network": {"allowLocalBinding": true},
+            "credentials": {"files": keys},
         }
     });
-    // The setup line fetches what the build needs, as it does when Landfall runs it.
-    if let Some(setup) = commands.and_then(Commands::setup) {
-        settings["sandbox"]["excludedCommands"] = serde_json::json!([setup]);
-    }
     if agent == Agent::Fix {
         // Its commits are Landfall's, so Claude Code adds no line of its own to them.
         settings["attribution"] = serde_json::json!({"commit": "", "pr": ""});

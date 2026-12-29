@@ -366,13 +366,17 @@ impl AgentMerge {
             // Each name is taken for that file alone, whatever signs are in it.
             let mut clean = vec!["--literal-pathspecs", "clean", "-q", "-f", "--"];
             clean.extend(brought.iter().map(String::as_str));
-            let _ = git_raw(folder_git(folder), &clean, None);
+            let _ = git_raw(folder_git(&self.store, folder), &clean, None);
         }
-        git_run(folder_git(folder), &["reset", "-q", "--hard"], None)
-            .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))?;
+        git_run(
+            folder_git(&self.store, folder),
+            &["reset", "-q", "--hard"],
+            None,
+        )
+        .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))?;
         // Git exits non-zero when the merge leaves conflict markers, which the agent is there to fix, so its status is not read.
         let _ = git_raw(
-            folder_git(folder),
+            folder_git(&self.store, folder),
             &[
                 "merge",
                 "-q",
@@ -384,24 +388,32 @@ impl AgentMerge {
         );
         // With no merge under way the work is not in the folder, and landing that would lose it.
         git_run(
-            folder_git(folder),
+            folder_git(&self.store, folder),
             &["rev-parse", "--verify", "-q", "MERGE_HEAD"],
             None,
         )
         .map_err(|_| Attempt::Failed("git could not merge the work into its folder".to_string()))?;
         // What is here now and in neither side was written by the setup or a build, ignored or not, and is kept out of the commit.
-        let made = untracked(folder, "--directory")?;
+        let made = untracked(&self.store, folder, "--directory")?;
         // The index is put back after the agent, so what the agent stages itself, such as all of that, does not count.
         let index = folder.join(git_text(
-            folder_git(folder),
+            folder_git(&self.store, folder),
             &["rev-parse", "--git-path", "index"],
         )?);
         let merged = std::fs::read(&index)
             .map_err(|_| Attempt::Failed("its folder could not be read".to_string()))?;
         let first = &lead.works[0];
         let agent = first.agent.0.clone();
-        let landed = history(folder, &format!("{}..{}", first.work.0, lead.onto.0))?;
-        let handed = history(folder, &format!("{}..{}", lead.onto.0, first.work.0))?;
+        let landed = history(
+            &self.store,
+            folder,
+            &format!("{}..{}", first.work.0, lead.onto.0),
+        )?;
+        let handed = history(
+            &self.store,
+            folder,
+            &format!("{}..{}", lead.onto.0, first.work.0),
+        )?;
         let listed = first.files.join(", ");
         let mut prompt = format!(
             "You are Landfall's merge agent. The work of agent {agent} clashes as text with work already landed on the shared branch, in these files: {listed}.\n\n\
@@ -411,7 +423,11 @@ impl AgentMerge {
              What the work being handed in says it did and why:\n{handed}\n",
         );
         // Only what the shared branch names is run, so a hand-in cannot add a command of its own to the list.
-        let commands = allowed::Commands::write(folder, self.wanted_at(&lead.onto).as_ref(), line)?;
+        let commands = allowed::Commands::write(
+            &self.commands_place(),
+            folder,
+            self.wanted_at(&lead.onto).as_ref(),
+        )?;
         prompt.push('\n');
         prompt.push_str(&commands.told());
         if let Some(reason) = not_ready {
@@ -419,12 +435,7 @@ impl AgentMerge {
                 "{agent}: {reason}; its merge agent starts in a folder that is not made ready."
             ));
             prompt.push_str(&format!(
-                "\nThis folder is not made ready, since {reason}. The work may mend that, so run `{}` again once no conflict marker is left.\n",
-                commands.setup().unwrap_or(line)
-            ));
-        } else if let Some(setup) = commands.setup() {
-            prompt.push_str(&format!(
-                "\nThis folder was made ready with `{setup}` before the work was merged in. When the work changes what that needs, such as a dependency, run it again once no conflict marker is left.\n"
+                "\nThis folder is not made ready, since {reason}, so a test may not start here. Combine the work all the same, and say which tests could not run; Landfall makes a folder ready again and checks the landing itself.\n"
             ));
         }
         for other in &lead.works[1..] {
@@ -443,11 +454,11 @@ impl AgentMerge {
             .map_err(|_| Attempt::Failed("its folder could not be staged".to_string()))?;
         // Git's list of clashed files is read before the add, since the add clears it.
         let unmerged = git_text(
-            folder_git(folder),
+            folder_git(&self.store, folder),
             &["diff", "--name-only", "--diff-filter=U"],
         )
         .map_err(|_| Attempt::Failed("its folder could not be read".to_string()))?;
-        let mut lands = untracked(folder, "--exclude-standard")?;
+        let mut lands = untracked(&self.store, folder, "--exclude-standard")?;
         lands.retain(|file| {
             !made
                 .iter()
@@ -463,13 +474,13 @@ impl AgentMerge {
             .iter()
             .map(|file| format!(":(top,literal){file}\0"))
             .collect();
-        git_run(folder_git(folder), &["add", "-u"], None)
+        git_run(folder_git(&self.store, folder), &["add", "-u"], None)
             .and_then(|staged| {
                 if named.is_empty() {
                     return Ok(staged);
                 }
                 git_run(
-                    folder_git(folder),
+                    folder_git(&self.store, folder),
                     &["add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"],
                     Some(named.as_bytes()),
                 )
@@ -501,7 +512,7 @@ impl AgentMerge {
             }
         }
         // Commit-tree runs no hooks, so the commit is Landfall's own and nothing else runs on it.
-        let tree = git_text(folder_git(folder), &["write-tree"])?;
+        let tree = git_text(folder_git(&self.store, folder), &["write-tree"])?;
         let mut args: Vec<&str> = vec!["commit-tree", tree.as_str(), "-p", lead.onto.0.as_str()];
         for work in &lead.works {
             args.push("-p");
@@ -512,7 +523,7 @@ impl AgentMerge {
             if work.whose == Whose::Combined {
                 // An earlier combined commit's title already names each agent in it, so it is kept, not its agents' subjects under one name.
                 let title = git_text(
-                    folder_git(folder),
+                    folder_git(&self.store, folder),
                     &["log", "-1", "--format=%s", work.work.0.as_str()],
                 )?;
                 landed.push(landfall_core::LandedWork::combined(
@@ -523,7 +534,7 @@ impl AgentMerge {
             }
             let range = format!("{}..{}", lead.onto.0, work.work.0);
             let text = git_text(
-                folder_git(folder),
+                folder_git(&self.store, folder),
                 // A merge's subject says how work was joined, not what it did.
                 &["log", "--reverse", "--no-merges", "--format=%s", &range],
             )?;
@@ -535,7 +546,7 @@ impl AgentMerge {
         }
         let message =
             landfall_core::landing_message(&landed, Some("Combined by Landfall's merge agent."));
-        let output = git_run(folder_git(folder), &args, Some(message.as_bytes()))?;
+        let output = git_run(folder_git(&self.store, folder), &args, Some(message.as_bytes()))?;
         let combined = CommitId(String::from_utf8_lossy(&output).trim().to_string());
         let mut wanted = format!("{}\n^{}\n", combined.0, lead.onto.0);
         for work in &lead.works {
@@ -590,10 +601,10 @@ impl AgentMerge {
         let agent = &work.agent.0;
         let commit = &work.work.0;
         let base = git_text(store_git(&self.store), &["merge-base", &onto.0, commit])?;
-        let handed = history(folder, &format!("{}..{}", onto.0, commit))?;
+        let handed = history(&self.store, folder, &format!("{}..{}", onto.0, commit))?;
         let listed = work.files.join(", ");
         Ok(format!(
-            "The work of agent {agent} also changes {listed}, and it is commit {commit}. `git diff {base} {commit}` shows what it changed. Fold its changes in too, so every side keeps what it did, and never undo a landed change. What it says it did and why:\n{handed}"
+            "The work of agent {agent} also changes {listed}, and it is commit {commit}. `git log -p {base}..{commit}` shows what it changed. Fold its changes in too, so every side keeps what it did, and never undo a landed change. What it says it did and why:\n{handed}"
         ))
     }
 
@@ -617,6 +628,11 @@ impl AgentMerge {
             "{opening}\n\n{}\n\nRun the tests around it again and report each test you ran.",
             paragraphs.join("\n\n")
         ))
+    }
+
+    /// The server's own folder for the commands it writes for its agents, beside the store and reached only by its owner.
+    pub(crate) fn commands_place(&self) -> PathBuf {
+        self.store.with_extension("commands")
     }
 
     /// Starts the merge agent that reads messages on its input, sends the first one, and hands back its tests, tokens and seconds.
@@ -1201,9 +1217,9 @@ fn tokens_of(answer: &Value) -> u64 {
 }
 
 /// The log of the commits in `range` as the folder sees them, each with its full message.
-fn history(folder: &Path, range: &str) -> Result<String, Attempt> {
+fn history(store: &Path, folder: &Path, range: &str) -> Result<String, Attempt> {
     git_text(
-        folder_git(folder),
+        folder_git(store, folder),
         &["log", "--format=commit %H%n%B", range],
     )
     .map_err(|_| Attempt::Failed("its history could not be read".to_string()))
@@ -1246,16 +1262,18 @@ fn store_git(store: &Path) -> Command {
 }
 
 /// Git in an agent's folder, a worktree of the store.
-fn folder_git(folder: &Path) -> Command {
+///
+/// Git takes its settings and hooks from the store, never from what the folder's `.git` file names: an agent's commands can rewrite that file, and a setting such as `core.fsmonitor` would then run what they chose outside the sandbox (ADR-0071).
+fn folder_git(store: &Path, folder: &Path) -> Command {
     let mut git = Command::new("git");
-    git.arg("-C").arg(folder);
+    git.arg("-C").arg(folder).env("GIT_COMMON_DIR", store);
     git
 }
 
 /// The files in an agent's folder that git does not know: with `--directory` all of them, a folder of them as its own name, and with `--exclude-standard` those it does not ignore.
-fn untracked(folder: &Path, which: &str) -> Result<Vec<String>, Attempt> {
+fn untracked(store: &Path, folder: &Path, which: &str) -> Result<Vec<String>, Attempt> {
     git_run(
-        folder_git(folder),
+        folder_git(store, folder),
         &["ls-files", "--others", which, "-z"],
         None,
     )

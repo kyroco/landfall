@@ -98,7 +98,8 @@ impl AgentMerge {
         let taken = folder.with_extension("taken");
         std::fs::write(&taken, "")
             .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))?;
-        let commands = Commands::write(folder, Some(after), line)?;
+        let mut commands = Commands::write(&self.commands_place(), folder, Some(after))?;
+        commands.share(&taken);
         let mut prompt = opening(helpers, &taken, self.limit);
         prompt.push('\n');
         prompt.push_str(&commands.told());
@@ -148,10 +149,13 @@ impl AgentMerge {
 
     /// The newest commit made in `folder` on top of `onto`, brought into the repository, if there is one.
     fn committed(&self, folder: &Path, onto: &CommitId) -> Result<Option<CommitId>, Attempt> {
-        let made = CommitId(git_text(folder_git(folder), &["rev-parse", "HEAD"])?);
+        let made = CommitId(git_text(
+            folder_git(&self.store, folder),
+            &["rev-parse", "HEAD"],
+        )?);
         // Only commits on top of the landing it was given are taken, so it can undo no history.
         let on_top = git_run(
-            folder_git(folder),
+            folder_git(&self.store, folder),
             &["merge-base", "--is-ancestor", &onto.0, &made.0],
             None,
         )
@@ -174,9 +178,8 @@ impl AgentMerge {
         let first = kept.red.landings.first();
         let see = match (commands.check(name), commands.tests()) {
             (Some(check), _) => vec![check.to_string()],
-            (None, _) if name == runners::SETUP => {
-                commands.setup().map(str::to_string).into_iter().collect()
-            }
+            // The setup line is not on the agent's list, so it reads what the line printed below.
+            (None, _) if name == runners::SETUP => vec![],
             // It names every test and then those in doubt since a landing, and either half can be the broken one.
             (None, Some((list, _))) if name == runners::LIST => vec![
                 list.to_string(),
@@ -195,7 +198,7 @@ impl AgentMerge {
         // A red takes each later landing it still fails on, so the ones that can have broken it are the oldest after the first it names.
         if let Some(first) = first
             && let Ok(said) = git_text(
-                folder_git(folder),
+                folder_git(&self.store, folder),
                 &[
                     "log",
                     "--reverse",

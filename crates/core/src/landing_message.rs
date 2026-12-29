@@ -137,8 +137,10 @@ pub fn landed_agents(message: &str) -> Vec<AgentName> {
 fn names_in(message: &str) -> Vec<String> {
     let trailers: Vec<String> = message
         .lines()
+        // The title is no trailer, whatever the branch is called.
+        .skip(1)
         .filter_map(|line| line.strip_prefix(AGENT_TRAILER)?.strip_prefix(": "))
-        .map(str::to_string)
+        .map(unescaped)
         .collect();
     if !trailers.is_empty() {
         return trailers;
@@ -156,8 +158,33 @@ fn agent_trailers(title: &str, names: &[String]) -> String {
     }
     names
         .iter()
-        .map(|name| format!("{AGENT_TRAILER}: {}\n", name.replace(char::is_control, " ")))
+        .map(|name| format!("{AGENT_TRAILER}: {}\n", escaped(name)))
         .collect()
+}
+
+/// `name` with each control character and each space but the plain one written as its number, such as `\u{a0}`, so no reader takes it for a line's end or trims it. No branch name holds a backslash.
+fn escaped(name: &str) -> String {
+    name.chars()
+        .map(|c| match c {
+            ' ' => c.to_string(),
+            c if c.is_control() || c.is_whitespace() => c.escape_unicode().to_string(),
+            c => c.to_string(),
+        })
+        .collect()
+}
+
+/// The name `escaped` wrote as `text`.
+fn unescaped(text: &str) -> String {
+    let mut parts = text.split("\\u{");
+    let mut name = parts.next().unwrap_or("").to_string();
+    for part in parts {
+        let read = part.split_once('}').and_then(|(number, rest)| {
+            let c = char::from_u32(u32::from_str_radix(number, 16).ok()?)?;
+            Some(format!("{c}{rest}"))
+        });
+        name.push_str(&read.unwrap_or_else(|| part.to_string()));
+    }
+    name
 }
 
 /// The message of a landing of `work`, a commit the merge step combined with

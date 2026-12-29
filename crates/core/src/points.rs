@@ -140,12 +140,21 @@ impl std::fmt::Display for Fault {
 
 impl std::error::Error for Fault {}
 
+/// Whose work a merge brings in, which its landing's message names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Whose {
+    /// One agent's own commits.
+    Agent(AgentName),
+    /// A commit the merge step combined, whose own title already names each agent in it.
+    Combined,
+}
+
 /// Doing the git work. The only part that touches the repository's files.
 pub trait GitWork: Send + Sync {
     /// The newest commit of the shared branch.
     fn tip(&self) -> Result<CommitId, Fault>;
-    /// Merges `agent`'s `work` onto `onto`, without a checkout.
-    fn merge(&self, onto: &CommitId, work: &CommitId, agent: &AgentName) -> Result<Merge, Fault>;
+    /// Merges `work`, which `whose` says whose it is, onto `onto`, without a checkout.
+    fn merge(&self, onto: &CommitId, work: &CommitId, whose: &Whose) -> Result<Merge, Fault>;
     /// Whether `newer` holds `older`, reached through any parent, so moving from one to the other loses no commit.
     fn holds(&self, newer: &CommitId, older: &CommitId) -> Result<bool, Fault>;
     /// The id of the content at `path` in commit `at`, starting with its kind as

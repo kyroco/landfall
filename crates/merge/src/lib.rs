@@ -493,7 +493,8 @@ impl AgentMerge {
             let range = format!("{}..{}", lead.onto.0, work.work.0);
             let text = git_text(
                 folder_git(folder),
-                &["log", "--reverse", "--format=%s", &range],
+                // A merge's subject, such as an earlier combined commit's, says how work was joined, not what it did.
+                &["log", "--reverse", "--no-merges", "--format=%s", &range],
             )?;
             landed.push(landfall_core::LandedWork {
                 agent: work.agent.clone(),

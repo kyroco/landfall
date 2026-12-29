@@ -13,7 +13,7 @@ use landfall_core::stand_in::{
 };
 use landfall_core::{
     AgentFiles, AgentName, Answer, CommitId, Fault, Flow, Folder, GitWork, Merge, MergeStep, Move,
-    Parts, Request,
+    Parts, Request, Whose,
 };
 use landfall_git::Git;
 use pluck_rust::checks;
@@ -183,7 +183,11 @@ fn merges_changes_to_different_files_and_lines(folder: &Path, kind: Kind) {
     );
 
     let Merge::Merged(merged) = git
-        .merge(&ours, &theirs, &AgentName("claude/one".to_string()))
+        .merge(
+            &ours,
+            &theirs,
+            &Whose::Agent(AgentName("claude/one".to_string())),
+        )
         .unwrap()
     else {
         panic!("the two pieces of work should merge");
@@ -238,8 +242,12 @@ fn names_the_files_that_clash(folder: &Path, kind: Kind) {
     );
 
     assert_eq!(
-        git.merge(&ours, &theirs, &AgentName("claude/one".to_string()))
-            .unwrap(),
+        git.merge(
+            &ours,
+            &theirs,
+            &Whose::Agent(AgentName("claude/one".to_string()))
+        )
+        .unwrap(),
         Merge::Clash(vec!["a.txt".to_string()])
     );
     assert_eq!(git.tip().unwrap(), start);
@@ -253,13 +261,21 @@ fn moves_the_shared_branch_only_if_nobody_moved_it(folder: &Path, kind: Kind) {
     let work = commit(&repo, Some(&start), &[("b.txt", "b\n")]);
     let other = commit(&repo, Some(&start), &[("c.txt", "c\n")]);
     let Merge::Merged(landing) = git
-        .merge(&start, &work, &AgentName("claude/one".to_string()))
+        .merge(
+            &start,
+            &work,
+            &Whose::Agent(AgentName("claude/one".to_string())),
+        )
         .unwrap()
     else {
         panic!("the work should merge");
     };
     let Merge::Merged(late) = git
-        .merge(&start, &other, &AgentName("claude/one".to_string()))
+        .merge(
+            &start,
+            &other,
+            &Whose::Agent(AgentName("claude/one".to_string())),
+        )
         .unwrap()
     else {
         panic!("the other work should merge");
@@ -353,8 +369,8 @@ impl GitWork for Raced {
         self.inner.tip()
     }
 
-    fn merge(&self, onto: &CommitId, work: &CommitId, agent: &AgentName) -> Result<Merge, Fault> {
-        self.inner.merge(onto, work, agent)
+    fn merge(&self, onto: &CommitId, work: &CommitId, whose: &Whose) -> Result<Merge, Fault> {
+        self.inner.merge(onto, work, whose)
     }
 
     fn holds(&self, newer: &CommitId, older: &CommitId) -> Result<bool, Fault> {

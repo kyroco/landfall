@@ -8,7 +8,7 @@ use crate::flow::{Flow, Reply, Request};
 use crate::points::{
     AgentFiles, AgentName, CheckName, CheckRun, CommitId, Fault, Fixer, Folder, FrontDoor, GitWork,
     KeptRed, Known, LandingCheck, Merge, MergeStep, Move, NewsDesk, OpenWork, Parts, Red, Reds,
-    ResultStore, WorkBook, counted,
+    ResultStore, Whose, WorkBook, counted,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -175,7 +175,7 @@ impl GitWork for StandInGit {
         Ok(lock(&self.shared).clone())
     }
 
-    fn merge(&self, onto: &CommitId, work: &CommitId, _agent: &AgentName) -> Result<Merge, Fault> {
+    fn merge(&self, onto: &CommitId, work: &CommitId, _whose: &Whose) -> Result<Merge, Fault> {
         let (merged, clashes) = self.merge_files(onto, work)?;
         if !clashes.is_empty() {
             return Ok(Merge::Clash(clashes));

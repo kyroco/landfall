@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::points::{
     AgentName, CommitId, Fault, Folder, GitWork, Input, KeptRed, Landing, Merge, Move, NewsDesk,
-    OpenWork, Parts, Red, Reds, counted,
+    OpenWork, Parts, Red, Reds, Whose, counted,
 };
 
 /// What the front door asks of the flow for an agent. An agent's checks, its
@@ -245,7 +245,12 @@ impl Flow {
                 self.close(&mut open, agent, None)?;
                 break (tip.clone(), tip);
             }
-            let merged = match self.parts.git.merge(&tip, &work, agent)? {
+            let whose = if by_agent {
+                Whose::Combined
+            } else {
+                Whose::Agent(agent.clone())
+            };
+            let merged = match self.parts.git.merge(&tip, &work, &whose)? {
                 Merge::Merged(merged) => merged,
                 // Only work git cannot merge as text goes to the merge step, so clean work never waits on it.
                 Merge::Clash(files) => {

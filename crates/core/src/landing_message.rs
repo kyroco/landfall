@@ -87,6 +87,17 @@ pub fn landing_message(works: &[LandedWork], note: Option<&str>) -> String {
     message
 }
 
+/// The message of a landing of `work`, a commit the merge step combined and
+/// titled `title`: the same title, since it already names each agent, and the
+/// work as a `Landfall-Work` trailer.
+pub fn combined_landing_message(title: &str, work: &CommitId) -> String {
+    format!(
+        "{}\n\n{WORK_TRAILER}: {}\n",
+        cut(&one_line(title), 0),
+        one_line(&work.0)
+    )
+}
+
 /// `text` on one line: every control character, a line break among them, is a
 /// space, and each run of spaces is one.
 fn one_line(text: &str) -> String {
@@ -101,8 +112,15 @@ fn one_line(text: &str) -> String {
 fn without_name(subject: &str, agent: &str) -> String {
     let last = agent.rsplit('/').next().unwrap_or(agent);
     let mut keys = vec![agent.to_string(), last.to_string()];
-    if let Some(number) = last.strip_prefix("issue-") {
-        keys.push(format!("#{number}"));
+    // A branch such as "land-152-title-each-landing" or "issue-1418-export" starts with its issue's key.
+    if let Some((team, rest)) = last.split_once('-') {
+        let number: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        if !number.is_empty() && team.chars().all(|c| c.is_ascii_alphanumeric()) {
+            keys.push(format!("{team}-{number}"));
+            if team == "issue" {
+                keys.push(format!("#{number}"));
+            }
+        }
     }
     for key in keys.iter().filter(|key| !key.is_empty()) {
         let Some(head) = subject.get(..key.len()) else {

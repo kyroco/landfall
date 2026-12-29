@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use landfall_core::stand_in::{StandInGit, StandIns};
 use landfall_core::{
-    AgentName, Answer, CommitId, Fault, Flow, GitWork, Merge, Move, Parts, Request,
+    AgentName, Answer, CommitId, Fault, Flow, GitWork, Merge, Move, Parts, Request, Whose,
 };
 use pluck_rust::unlabeled;
 
@@ -54,8 +54,8 @@ impl GitWork for HeldGit {
         self.inner.tip()
     }
 
-    fn merge(&self, onto: &CommitId, work: &CommitId, agent: &AgentName) -> Result<Merge, Fault> {
-        let merged = self.inner.merge(onto, work, agent)?;
+    fn merge(&self, onto: &CommitId, work: &CommitId, whose: &Whose) -> Result<Merge, Fault> {
+        let merged = self.inner.merge(onto, work, whose)?;
         self.merges
             .lock()
             .unwrap()

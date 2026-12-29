@@ -944,6 +944,10 @@ fn open_work_after_a_helper_restart(format: &str) {
     // LAND-145: a check run before the stop is not handed in, so the new helper runs it again and hands it in.
     assert!(a.ask("check").text.contains("passed good (ran)\n"));
     remote.stop_helper(&a);
+    // LAND-136: the note of the folder is cut short, as a crash in its write leaves it, and the new helper still finds the folder and where its work started.
+    let note = remote.folders.join(".given-claude-agent-a");
+    let kept = fs::read_to_string(&note).unwrap();
+    fs::write(&note, &kept[..10]).unwrap();
     remote.start_helper(&a);
     // LAND-136: a folder the new helper cannot serve again is refused, never taken to hold nothing to lose.
     let unmounted = Command::new("umount").arg("-l").arg(&folder).status();

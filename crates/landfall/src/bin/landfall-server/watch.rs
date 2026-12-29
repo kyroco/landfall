@@ -813,6 +813,20 @@ mod tests {
 
     #[pluck_rust::checks(super::screen)]
     #[test]
+    fn a_server_that_has_not_looked_for_a_while_is_pointed_out_in_yellow() {
+        let note = |looked: u64| {
+            let told = Told {
+                looked: Some(looked),
+                ..Told::default()
+            };
+            screen(&told, 60, 8)[0].last().unwrap().0
+        };
+        assert!(note(5) == Color::Plain);
+        assert!(note(120) == Color::Yellow);
+    }
+
+    #[pluck_rust::checks(super::screen)]
+    #[test]
     fn each_failing_test_is_named_once_red_with_an_open_red_and_yellow_without() {
         let mut told = Told {
             branch: "main".to_string(),

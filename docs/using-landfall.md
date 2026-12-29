@@ -257,6 +257,9 @@ check` before you add this table: 1.0.0-rc3 and older refuse a file that has it.
   file the README gives under
   [keeping the server running on Linux](https://github.com/kyroco/landfall#keeping-the-server-running-on-linux).
   What the server says goes to the journal, not to `.git/landfall/server.log`.
+  The service runs with no login session, so the `ssh-agent` and keyring of
+  your login are not there for it: sign in with a key that has no
+  passphrase, best given with `--ssh-key`.
   `landfall-server stop` does not stop a service, so use `systemctl --user
   stop`, which also ends the merge agents and checks the server started.
   Give each repository a service of its own, with its own file name and

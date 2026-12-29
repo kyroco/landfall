@@ -190,8 +190,15 @@ systemctl --user enable --now landfall-myrepo
 ```
 
 The first line lets your services run while you aren't logged in, and start
-when the machine does. The service runs as you, so it signs in to git and to
-Claude the same way you do. To see what the server says, run
+when the machine does. The service runs as you, with your git settings and
+your Claude sign-in, but nobody is logged in to unlock anything for it. So a
+git sign-in that needs your login session won't work there: an SSH key with
+a passphrase that `ssh-agent` holds for you, or a password kept in a desktop
+keyring. Give the server a key of its own with no passphrase instead, with
+`--ssh-key` at the end of `ExecStart`, as the guide explains under
+[giving the server its own key](https://github.com/kyroco/landfall/blob/main/docs/using-landfall.md#giving-the-server-its-own-key).
+If the server can't reach your repository, it says so in the journal and tries
+again. To see what the server says, run
 `journalctl --user -u landfall-myrepo -f`. To update, run the install line
 from step 1 again, then `systemctl --user restart landfall-myrepo`. To stop
 the server and everything it started, run

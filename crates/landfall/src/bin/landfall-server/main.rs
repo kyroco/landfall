@@ -602,7 +602,7 @@ fn lock(place: &Place, repository: &str, background: bool) -> Result<std::fs::Fi
                 (Some(pid), Some(_), _) => {
                     // A service manager starts a killed server again, so it is named before kill.
                     format!(
-                        "Ctrl-C in the terminal it runs in, the service manager that started it (such as systemctl --user stop), or kill {pid}"
+                        "Ctrl-C in the terminal it runs in, the service manager that started it (such as systemctl --user stop), or, when nothing starts it again, kill {pid}"
                     )
                 }
                 // Read in the moment before the other server wrote who it is.

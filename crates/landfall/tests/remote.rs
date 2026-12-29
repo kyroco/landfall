@@ -171,7 +171,7 @@ impl Remote {
         self.serving = Some(serving);
     }
 
-    /// Makes the stand-in claude signed in and keeps each run's arguments and prompt, noting the first branch the prompt names; a stream-json run answers once per turn, and a message that arrives during a turn is taken into that turn, as the real claude does, while any other run runs `on_message` once after its whole prompt, which it can read as `$asked`.
+    /// Makes the stand-in claude signed in and keeps each run's arguments and prompt, noting the first branch the prompt names; a run that takes its input as JSON lines prints at once what `on_message` writes to 4, and answers once per turn, and a message that arrives during a turn is taken into that turn, as the real claude does, while any other run runs `on_message` once after its whole prompt, which it can read as `$asked`.
     fn merge_agent(&self, on_message: &str) {
         let starts = self.place.join("agent-starts").display().to_string();
         let args = self.place.join("args.txt").display().to_string();
@@ -198,10 +198,10 @@ impl Remote {
                  exit 0 ;;\n\
                  esac\n\
                  printf '%s\\n' \"$@\" > '{args}'\n\
-                 if grep -qx stream-json '{args}'; then\n\
+                 if grep -qx -e --input-format '{args}'; then\n\
                  lines=$(mktemp)\n\
-                 exec 3<&0\n\
-                 cat <&3 > \"$lines\" &\n\
+                 exec 3<&0 4>&1\n\
+                 cat <&3 > \"$lines\" 4>&- &\n\
                  catpid=$!\n\
                  handled=0\n\
                  first=1\n\
@@ -233,6 +233,33 @@ impl Remote {
                  fi\n"
             ),
         );
+    }
+
+    /// What `landfall-server watch` prints, run in `folder` with its output in a pipe, where it prints once and ends.
+    fn watched(&self, folder: &Path) -> String {
+        let out = Command::new(SERVER)
+            .args(["watch", "--last", "1h"])
+            .current_dir(folder)
+            .env("HOME", self.place.join("home"))
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    /// Waits until `landfall-server watch` shows a line that holds each of `parts`.
+    fn shows(&self, parts: &[&str]) {
+        let what = format!("watch shows {parts:?}");
+        polled(&self.place.join("server.log"), &what, || {
+            self.watched(&self.server)
+                .lines()
+                .any(|line| parts.iter().all(|part| line.contains(part)))
+                .then_some(())
+        });
     }
 
     fn stop(&mut self) {
@@ -906,7 +933,8 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
     let go = remote.place.join("go");
     let ran = remote.place.join("ran-calm");
     remote.merge_agent(&format!(
-        "while [ ! -e '{}' ]; do sleep 0.1; done\n\
+        "echo '{{\"type\":\"assistant\",\"parent_tool_use_id\":null,\"message\":{{\"content\":[{{\"type\":\"text\",\"text\":\"private words\"}},{{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Edit\",\"input\":{{\"file_path\":\"'\"$(pwd -P)\"'/a.txt\",\"new_string\":\"private words\"}}}}]}}}}' >&4\n\
+         while [ ! -e '{}' ]; do sleep 0.1; done\n\
          printf 'one\\nTWO and 2 and II\\nthree\\n' > a.txt\n\
          run=$(grep -o '/[^` ]*/run NAME' \"$lines\" | head -n 1)\n\
          \"${{run% NAME}}\" calm.sh > /dev/null && touch '{}'\n\
@@ -962,6 +990,14 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
         &remote.place.join("server.log"),
         "claude/five clashed in a.txt, where a merge agent is already combining",
     );
+    // LAND-65 S2: watch shows the merge agent with each work it combines, the file and its latest step, and nothing the agent wrote.
+    remote.shows(&["Merge agents", " 1"]);
+    remote.shows(&[
+        "claude/three + claude/five + main",
+        "a.txt, ",
+        "changing a.txt",
+    ]);
+    assert!(!remote.watched(&remote.server).contains("private words"));
     fs::write(&go, "").unwrap();
     let commit = landed(remote.answer("claude/three", &handed_three));
     let five_landed = landed(remote.answer("claude/five", &handed_five));
@@ -1609,6 +1645,11 @@ fn landings_are_cleared_by_runners(format: &str) {
         any_note_on(&github, &five).filter(|note| note.starts_with(UNFINISHED))
     });
     assert!(note_on(&github, &two).is_none());
+    // LAND-65 S3: watch shows the runner with what it runs, and the landings that wait for the next run.
+    remote.shows(&["Test runners", " 1 ", "0 of 1 done, for 1 landing"]);
+    remote.shows(&["runner 1", "types, "]);
+    remote.shows(&["Waiting", " 3 ", "landings not tested yet"]);
+    remote.shows(&["claude/five", "landed in"]);
     fs::remove_file(&hold).unwrap();
     // No test changed, so only the check ran, and every line of the note is one Masthead reads as part of a finished check.
     let note = noted(&two);
@@ -2624,12 +2665,16 @@ fn what_nobody_took_on_is_fixed_by_one_supervising_agent(format: &str) {
         ("t-one.sh", &looks("one.txt")),
         ("t-two.sh", &looks("two.txt")),
     ]);
+    // It starts two helpers, one of which reads a file and the other ends, as Claude Code says it.
+    let helps = r#"echo '{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"h1","name":"Agent","input":{"prompt":"private words"}},{"type":"tool_use","id":"h2","name":"Agent","input":{"prompt":"private words"}}]}}'
+echo '{"type":"assistant","parent_tool_use_id":"h1","message":{"content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"'"$(pwd -P)"'/one.txt"}}]}}'
+echo '{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"h2","content":"private words"}]}}'"#;
     // The stand-in agent notes that it started, waits while the gate is there, does what the test says next in its folder, commits, and says it fixed everything.
     let agent_does = |work: &str| {
         fs::write(
             &script,
             format!(
-                "echo started >> '{}'\nwhile [ -e '{}' ]; do sleep 0.1; done\n{work}\ngit add -A && git commit -q -m 'Mend what broke' >&2\n\
+                "{helps}\necho started >> '{}'\nwhile [ -e '{}' ]; do sleep 0.1; done\n{work}\ngit add -A && git commit -q -m 'Mend what broke' >&2\n\
                  echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"fixed\":[1,2],\"left\":[]}},\"usage\":{{\"input_tokens\":10,\"output_tokens\":5,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0}}}}'\n",
                 starts.display(),
                 gate.display()
@@ -2724,6 +2769,20 @@ fn what_nobody_took_on_is_fixed_by_one_supervising_agent(format: &str) {
     polled(&server_log, "the agent started", || {
         (started() == 1).then_some(())
     });
+    // LAND-65 S4: watch shows the fixing agent with its reds, and the helper still at work with its latest step.
+    remote.shows(&[
+        "Fixing agent",
+        " 1 ",
+        "reds 1, 2",
+        "waiting for its helpers",
+    ]);
+    remote.shows(&["helper 1", "reading one.txt"]);
+    remote.shows(&["red 1", "t-one.sh, held by the fixing agent"]);
+    let shown = remote.watched(&remote.server);
+    assert!(
+        !shown.contains("helper 2") && !shown.contains("private words"),
+        "{shown}"
+    );
     fs::remove_file(&gate).unwrap();
     // Its commit lands as any other work, and the runners say what it fixed.
     let reds = when(&remote, "both breaks were fixed", &|reds| {
@@ -2737,6 +2796,11 @@ fn what_nobody_took_on_is_fixed_by_one_supervising_agent(format: &str) {
     let note = noted(&tip);
     assert!(note.contains("2 tests or checks (passed)"), "{note}");
     assert_eq!(started(), 1);
+    // LAND-65 S5: what was done is listed, and each red names the landing that broke it.
+    remote.shows(&["red 1", "t-one.sh failed on claude/breaks"]);
+    remote.shows(&["fixing agent", "handed in a fix for reds 1, 2"]);
+    remote.shows(&["fixing agent", "landed in"]);
+    remote.shows(&["red 1", "t-one.sh is fixed"]);
     let out = Command::new("git")
         .arg("--git-dir")
         .arg(&github)
@@ -4262,4 +4326,43 @@ fn answers_with(shown: &str, hand_in: &str, subject: &str) -> bool {
     shown.split_once('\n').is_some_and(|(parents, said)| {
         parents.split(' ').next() == Some(hand_in) && said == subject
     })
+}
+
+/// LAND-65 S1, S6, S7 and S8: watch shows a server with nothing to do as all zeros, from a worktree and from another clone of the same repository too, and says that a server that ended is not answering. None of it is in color where it is no terminal.
+#[unlabeled("watch::watch prints this in a program of its own, and the test kills the server that answers it, so Pluck cannot count it")]
+#[test]
+fn watch_finds_the_server_of_the_repository_and_says_when_none_answers() {
+    let mut remote = Remote::new("sha1");
+    let none = remote.watched(&remote.server);
+    assert!(none.contains("not answering"), "{none}");
+    remote.start();
+    remote.shows(&["main green", "looked at"]);
+    let worktree = remote.place.join("worktree");
+    git(
+        &remote.server,
+        &["worktree", "add", "-q", &worktree.display().to_string()],
+    );
+    let clone = remote.agent("claude/other");
+    for folder in [&remote.server, &worktree, &clone] {
+        let shown = remote.watched(folder);
+        for row in [
+            "Landing",
+            "Merge agents",
+            "Test runners",
+            "Fixing agent",
+            "Waiting",
+            "Reds",
+        ] {
+            assert!(
+                shown
+                    .lines()
+                    .any(|line| line.trim_start().strip_prefix(row).map(str::trim) == Some("0")),
+                "{row} in {shown}"
+            );
+        }
+        assert!(!shown.contains('\x1b'), "{shown}");
+    }
+    remote.stop();
+    let ended = remote.watched(&remote.server);
+    assert!(ended.contains("not answering"), "{ended}");
 }

@@ -9,6 +9,17 @@ a release that could break the way you use Landfall gets a new first number.
 That covers the two programs, their commands, and `landfall.toml`. It does not
 cover the Rust packages that Landfall is built from.
 
+## Unreleased
+
+- `landfall-server watch` shows in the terminal what the server is doing, and
+  updates every second: the work it is landing, the merge agents, the test
+  runners, the fixing agent and its helpers, each with its latest step, the
+  landings that wait for tests, the broken tests, and what was done in the
+  last 30 minutes. `--last 2h` looks further back. It runs on the computer the
+  server is on, over SSH too, and opens no port. Restart the server after you
+  update, since an older one doesn't answer.
+  [How to use it](https://kyroco.github.io/landfall/server.html#watch-what-its-doing).
+
 ## 1.1.1 (December 28, 2026)
 
 - The note on a checked landing now begins "Checked by Landfall after

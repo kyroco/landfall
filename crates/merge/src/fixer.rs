@@ -7,14 +7,14 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use landfall_core::{CommitId, Fault, Fixer, KeptRed};
+use landfall_core::{CommitId, Fault, Fixer, JobKind, KeptRed, Shown};
 use serde_json::Value;
 
 use super::allowed::{self, Agent, Commands};
 use super::settings::AfterLanding;
 use super::{
     AgentMerge, Attempt, TRIES, folder_git, git_run, git_text, lock, run_agent, runners, settings,
-    setup, store_git, tokens_of,
+    setup, steps, store_git, tokens_of,
 };
 
 /// How much of what landed since a break the supervising agent is told, in characters, so many old breaks still fit in one prompt.
@@ -27,8 +27,10 @@ const FIX_ARGS: &[&str] = &[
     "haiku",
     "--effort",
     "high",
+    // Each step as it works, for the owner to see, and then its answer; Claude Code asks for --verbose with it.
     "--output-format",
-    "json",
+    "stream-json",
+    "--verbose",
     "--no-session-persistence",
     // The empty argument is real, and keeps the owner's own settings, hooks and plugins out.
     "--setting-sources",
@@ -55,6 +57,8 @@ impl AgentMerge {
         after: &AfterLanding,
         helpers: usize,
     ) -> Result<Option<CommitId>, Attempt> {
+        let shown = Shown::new(&self.board, JobKind::Fixing, &named(reds), &[]);
+        shown.now("making its folder ready");
         self.ensure_store(onto)?;
         self.bring(onto, onto)?;
         // The agent's folder takes these from the store: its commits are Landfall's, never the machine owner's, and wait for no signing key.
@@ -67,13 +71,14 @@ impl AgentMerge {
         }
         let line = self.setup_line(onto);
         let folder = self.folder_at("fix", onto, &line)?;
-        let made = self.fix_in(&folder, reds, onto, after, helpers, &line);
+        let made = self.fix_in(&folder, reds, onto, after, helpers, &line, shown);
         let _ = std::fs::remove_file(folder.with_extension("taken"));
         // The folder is never kept for another run: what the agent's commands left in it that git ignores would be run later outside the sandbox (ADR-0071).
         self.hand_back(&folder, &line, false);
         made
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn fix_in(
         &self,
         folder: &Path,
@@ -82,6 +87,7 @@ impl AgentMerge {
         after: &AfterLanding,
         helpers: usize,
         line: &str,
+        shown: Shown,
     ) -> Result<Option<CommitId>, Attempt> {
         let env = match setup::run_setup(folder, line, &self.store, self.limit, self.say) {
             // When the break is that no folder can be made ready, the agent starts in one that is not.
@@ -110,6 +116,9 @@ impl AgentMerge {
         }
         let mut args: Vec<String> = FIX_ARGS.iter().map(|arg| arg.to_string()).collect();
         args.extend(allowed::args(Agent::Fix, Some(&commands)));
+        shown.now("thinking");
+        let mut seen = steps::Helpers::new(&self.board);
+        let place = folder.to_path_buf();
         let started = Instant::now();
         let ran = run_agent(
             &self.program,
@@ -119,6 +128,7 @@ impl AgentMerge {
             env.as_ref(),
             &self.store,
             self.limit,
+            move |line| steps::show(line, &place, &shown, &mut seen),
         );
         drop(commands);
         // What it committed before it failed or ran out of time is as good as the rest, since the runners judge it.

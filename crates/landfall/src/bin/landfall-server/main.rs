@@ -1,8 +1,8 @@
 //! The `landfall-server` program, the one that keeps the repository. Run in a
 //! clone, it takes work in through the clone's remote (ADR-0024), picking each
 //! part the server uses once and handing them to the core, and it holds the
-//! owner's other commands: staying up after a restart (stay_up.rs), and
-//! writing the checks file.
+//! owner's other commands: staying up after a restart (stay_up.rs), showing
+//! what the server is doing (watch.rs), and writing the checks file.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -16,11 +16,13 @@ mod flags;
 #[path = "../../notice.rs"]
 mod notice;
 mod stay_up;
+mod watch;
 
 const USAGE: &str = "\
 landfall-server start --stay-up   start the server, and again after each restart
 landfall-server start             run the server in this terminal
 landfall-server stop              stop the server that --stay-up started
+landfall-server watch             show what the server is doing, and what it did
 landfall-server init              write the checks file, landfall.toml
 landfall-server --version         show which version this is
 
@@ -40,6 +42,14 @@ landfall-server start [--stay-up] [--remote <name>] [--branch <name>] [--agent-l
   --remote   the remote work comes in through (origin)
   --branch   the shared branch (landing when the remote has it, else its default branch)
   --repo     the clone to run in, when it is not this folder
+"
+        }
+        "watch" => {
+            "\
+landfall-server watch [--last <time>] [--remote <name>] [--repo <path>]
+  --last    how far back to show what was done, such as 2h, 45m or 90s (30m)
+  --remote  the remote the server takes work in through (origin)
+  --repo    a clone of the repository, when it is not this folder
 "
         }
         "stop" | "init" => {
@@ -129,6 +139,11 @@ fn main() -> ExitCode {
         ],
         words: 0,
     };
+    let watching = flags::Takes {
+        valued: &["--repo", "--data", "--remote", "--last"],
+        alone: &[],
+        words: 0,
+    };
     let given = |command: &str, takes: &flags::Takes| {
         flags::checked(&format!("landfall-server {command}"), &args[1..], takes)
     };
@@ -138,6 +153,7 @@ fn main() -> ExitCode {
         Some("stop") => given("stop", &in_a_clone)
             .and_then(|args| place(&args))
             .and_then(|place| stay_up::stop(&place)),
+        Some("watch") => given("watch", &watching).and_then(|args| watch(&args)),
         Some("init") => given("init", &in_a_clone).and_then(|args| init(&args)),
         Some("--version" | "version") => {
             println!("landfall-server {}", env!("CARGO_PKG_VERSION"));
@@ -255,18 +271,45 @@ fn last_seen_settings(
     )
 }
 
-/// The time `said` gives for --agent-limit: minutes with m or no letter, seconds with s.
-fn agent_limit(said: &str) -> Result<Option<std::time::Duration>, String> {
-    let (number, unit) = match said.strip_suffix('s') {
-        Some(number) => (number, 1),
-        None => (said.strip_suffix('m').unwrap_or(said), 60),
+/// The time `said` gives for `flag`: minutes with m or no letter, hours with h, seconds with s.
+fn time(flag: &str, said: &str) -> Result<std::time::Duration, String> {
+    let (number, unit) = match (said.strip_suffix('s'), said.strip_suffix('h')) {
+        (Some(number), _) => (number, 1),
+        (_, Some(number)) => (number, 3600),
+        _ => (said.strip_suffix('m').unwrap_or(said), 60),
     };
-    match number.parse::<u64>() {
-        Ok(count) if count > 0 => Ok(Some(std::time::Duration::from_secs(count * unit))),
+    match number
+        .parse::<u64>()
+        .ok()
+        .and_then(|count| count.checked_mul(unit))
+    {
+        Some(secs) if secs > 0 => Ok(std::time::Duration::from_secs(secs)),
         _ => Err(format!(
-            "--agent-limit takes a time such as 20m or 90s, not {said:?}."
+            "{flag} takes a time such as 20m or 90s, not {said:?}."
         )),
     }
+}
+
+/// Shows what this repository's server is doing, whichever clone or worktree of it on this machine the server runs in.
+fn watch(args: &[String]) -> Result<(), String> {
+    let place = place(args)?;
+    let name = flag(args, "--remote").unwrap_or_else(|| "origin".to_string());
+    let url = remote_url(&place, &name)?;
+    let last = flag(args, "--last").unwrap_or_else(|| "30m".to_string());
+    watch::watch(
+        &names(&place, &url),
+        time("--last", &last)?,
+        &place.data.join("server.log"),
+    )
+}
+
+/// The address of the clone's remote named `name`.
+fn remote_url(place: &Place, name: &str) -> Result<String, String> {
+    git(place.folder(), &["remote", "get-url", name], None).map_err(|_| {
+        format!(
+            "This clone has no remote named {name}; run this in a clone of the repository, or give --remote one that `git remote` lists."
+        )
+    })
 }
 
 /// The full path of the SSH key file `given` for --ssh-key, once it is known to be there and readable.
@@ -524,8 +567,8 @@ fn shell_word(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
-/// Takes the locks a repository's server holds while it runs, one for each name of the repository the remote address names: as written, and over ssh with the host its SSH settings reach, which may be a nickname such as github-work, so clones that name one host two ways still share a lock.
-fn one_server(place: &Place, url: &str, background: bool) -> Result<Vec<std::fs::File>, String> {
+/// Each name of the repository the remote address `url` names: as written, and over ssh with the host its SSH settings reach, which may be a nickname such as github-work, so clones that name one host two ways still share a name.
+fn names(place: &Place, url: &str) -> Vec<String> {
     let written = repository(url, place.folder());
     let mut names = vec![written.clone()];
     if over_ssh(url)
@@ -537,15 +580,17 @@ fn one_server(place: &Place, url: &str, background: bool) -> Result<Vec<std::fs:
         }
     }
     names
-        .iter()
-        .map(|repository| lock(place, repository, background))
-        .collect()
+}
+
+/// The folder where each server on this machine keeps its locks and its sockets, in the owner's home folder.
+fn servers() -> Result<PathBuf, String> {
+    let home = std::env::home_dir()
+        .ok_or("Landfall found no home folder to keep its lock in; set HOME.")?;
+    Ok(home.join(".landfall/servers"))
 }
 
 /// Takes the one lock a repository's server holds while it runs, in the owner's home folder and named for `repository`, so a second server for the same repository is refused and told how to stop the first: from a worktree, or from another clone of it on this machine. The system lets the lock go when the server ends, however it ends.
 fn lock(place: &Place, repository: &str, background: bool) -> Result<std::fs::File, String> {
-    let home = std::env::home_dir()
-        .ok_or("Landfall found no home folder to keep its lock in; set HOME.")?;
     let name = repository
         .rsplit('/')
         .find(|part| !part.is_empty())
@@ -553,7 +598,7 @@ fn lock(place: &Place, repository: &str, background: bool) -> Result<std::fs::Fi
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect::<String>();
-    let servers = home.join(".landfall/servers");
+    let servers = servers()?;
     std::fs::create_dir_all(&servers).map_err(|e| {
         format!(
             "Could not make the folder {} for Landfall's lock ({e}); check who may write there, then start again.",
@@ -657,13 +702,13 @@ fn serve(args: &[String]) -> Result<(), String> {
         .transpose()?;
     let ssh = key.as_deref().map(landfall_door::remote::ssh_command);
     let ssh = ssh.as_deref();
-    let url = git(place.folder(), &["remote", "get-url", &name], None).map_err(|_| {
-        format!(
-            "This clone has no remote named {name}; run start in a clone of the repository, or give --remote one that `git remote` lists."
-        )
-    })?;
+    let url = remote_url(&place, &name)?;
+    let names = names(&place, &url);
     // Held until the server ends; with --stay-up it is only tried, and the server started in the background takes it.
-    let one = one_server(&place, &url, background)?;
+    let one = names
+        .iter()
+        .map(|repository| lock(&place, repository, background))
+        .collect::<Result<Vec<_>, _>>()?;
     stay_up::retire_old_setup();
     // Said with every failure to reach the remote, so a key the remote does not take is named.
     let signed_in = key
@@ -696,7 +741,7 @@ fn serve(args: &[String]) -> Result<(), String> {
     }
     let limit = flag(args, "--agent-limit");
     let limit_time = match &limit {
-        Some(said) => agent_limit(said)?,
+        Some(said) => Some(time("--agent-limit", said)?),
         None => None,
     };
     let unsandboxed = args
@@ -756,6 +801,22 @@ fn serve(args: &[String]) -> Result<(), String> {
         landfall_door::remote::open(data, &url, &branch, git.clone(), ssh.map(str::to_string))
             .map_err(|f| f.0)?;
     let files = Arc::new(landfall_door::remote::HandIns(remote.clone()));
+    let news =
+        Arc::new(landfall_news::SqliteNews::open(&data.join("news.sqlite")).map_err(|f| f.0)?);
+    let showing = Arc::new(watch::Showing::new(
+        // The host as its SSH settings reach it, unless the address already names GitHub.
+        names
+            .iter()
+            .find(|name| name.starts_with("github.com/"))
+            .or(names.last())
+            .map_or("", String::as_str),
+        &branch,
+        news.clone(),
+    ));
+    // Work lands whether or not anybody can watch it.
+    if let Err(sentence) = showing.answer(&names) {
+        landfall_door::remote::say(&sentence);
+    }
     // A merge agent, and the agent that learns how a folder is made ready, start only when claude can start here, since otherwise a text clash is answered as a clash and new work is not checked after landing.
     let (merger, checker, fixer): (
         Arc<dyn landfall_core::MergeStep>,
@@ -769,7 +830,8 @@ fn serve(args: &[String]) -> Result<(), String> {
             git.clone(),
             landfall_door::remote::say,
         )
-        .with_tests_without_sandbox(unsandboxed);
+        .with_tests_without_sandbox(unsandboxed)
+        .with_board(showing.clone());
         let agent = Arc::new(match limit_time {
             Some(limit) => agent.with_limit(limit),
             None => agent,
@@ -802,12 +864,11 @@ fn serve(args: &[String]) -> Result<(), String> {
         merger,
         checker,
         fixer,
-        news: Arc::new(
-            landfall_news::SqliteNews::open(&data.join("news.sqlite")).map_err(|f| f.0)?,
-        ),
+        news,
         work: Arc::new(
             landfall_work::SqliteWork::open(&data.join("work.sqlite")).map_err(|f| f.0)?,
         ),
+        board: showing,
     };
     let stop = if args.iter().any(|arg| arg == stay_up::IN_BACKGROUND) {
         "landfall-server stop, in this clone, stops it"

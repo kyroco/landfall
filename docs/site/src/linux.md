@@ -12,7 +12,8 @@ it stops.
 | Stop it | `systemctl --user stop landfall-myrepo` |
 | Restart it | `systemctl --user restart landfall-myrepo` |
 | See if it's running | `systemctl --user status landfall-myrepo` |
-| Watch what it says | `journalctl --user -u landfall-myrepo -f` |
+| See what it's doing | `landfall-server watch`, in the clone |
+| Read what it says | `journalctl --user -u landfall-myrepo -f` |
 
 These work once you've done the five steps below.
 
@@ -106,6 +107,10 @@ journalctl --user -u landfall-myrepo -f
 
 You see what the server says as it says it. Press Ctrl-C to stop watching. The
 server keeps running.
+
+To see what it's working on, run `landfall-server watch` in the clone.
+[Watch what it's doing](server.md#watch-what-its-doing) explains the screen, and
+how to see it from another computer.
 
 ## Signing in with nobody there
 

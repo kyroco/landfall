@@ -9,7 +9,7 @@ use gix::hash::{Kind, ObjectId};
 use gix::objs::tree::EntryKind;
 use gix::refs::transaction::PreviousValue;
 use landfall_core::stand_in::{
-    StandInFixer, StandInLandingCheck, StandInMergeStep, StandInNews, StandInWork,
+    StandInFixer, StandInLandingCheck, StandInMergeStep, StandInNews, StandInBoard, StandInWork,
 };
 use landfall_core::{
     AgentFiles, AgentName, Answer, CommitId, Fault, Flow, Folder, GitWork, Merge, MergeStep, Move,
@@ -449,6 +449,7 @@ fn lands_work_handed_in_as_a_pack(folder: &Path, kind: Kind) {
         fixer: Arc::new(StandInFixer),
         news: Arc::new(StandInNews::default()),
         work: Arc::new(StandInWork::default()),
+        board: Arc::new(StandInBoard),
     })
     .unwrap();
     let (ada, bob) = (AgentName("ada".to_string()), AgentName("bob".to_string()));

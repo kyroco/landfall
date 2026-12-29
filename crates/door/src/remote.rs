@@ -1135,6 +1135,7 @@ impl FrontDoor for RemoteDoor {
             loop {
                 match self.round(flow, &mut seen, &landing) {
                     Ok(handed_in) => {
+                        flow.looked();
                         if opened {
                             reach.reached();
                         } else {

@@ -22,6 +22,12 @@ cover the Rust packages that Landfall is built from.
   The other subjects follow in the body, and the commit it landed moves to
   the last line, as `Landfall-Work: <commit>`. Work a merge agent combined
   names each agent.
+- When you start the server in a terminal, it now says once if work lands on
+  your default branch because the repository has no `landing` branch, and
+  once if `landfall.toml` names nothing to run after a landing, so nothing is
+  tested. Each says what to do about it, and `--branch` stops the first. The
+  README's setup now asks you to choose where work lands, and shows how to
+  name your tests.
 - Landfall no longer tries to tell an agent that a later agent's work clashed
   with its landed work. That message was kept but never reached the agent, so
   it is removed (ADR-0069). The agent whose hand-in clashed is still told the

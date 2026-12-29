@@ -225,6 +225,10 @@ check` before you add this table: 1.0.0-rc3 and older refuse a file that has it.
   `origin`, or the one `--remote` names.
 - The shared branch is `landing` when the remote has it, or else the
   remote's default branch. `--branch` names another.
+- When it starts in a terminal, it says once if work lands on the default
+  branch and no `--branch` was given, and once if `landfall.toml` on the
+  shared branch names nothing to run after a landing, so nothing is tested.
+  Each sentence says what to do about it. A start at login says neither.
 - It signs in the way git on the machine already does (its credential
   helper or SSH key), so that sign-in must be able to push to the shared
   branch.
@@ -251,6 +255,19 @@ check` before you add this table: 1.0.0-rc3 and older refuse a file that has it.
   is moved or deleted, the server takes its own setup away, tells you once in
   a notice on the Mac, and stops; run `start --stay-up` again in the clone's
   new place.
+- On Linux, run `landfall-server start` as a systemd user service, with the
+  file the README gives under
+  [keeping the server running on Linux](https://github.com/kyroco/landfall#keeping-the-server-running-on-linux).
+  What the server says goes to the journal, not to `.git/landfall/server.log`.
+  The service runs with no login session, so the `ssh-agent` and keyring of
+  your login are not there for it: sign in with a key that has no
+  passphrase, best given with `--ssh-key`.
+  `landfall-server stop` does not stop a service, so use `systemctl --user
+  stop`, which also ends the merge agents and checks the server started.
+  Give each repository a service of its own, with its own file name and
+  `WorkingDirectory`. Instead of `WorkingDirectory`, `ExecStart` can give
+  `--repo <clone>`. If the clone moves, change the file to match, then run
+  `systemctl --user daemon-reload` and restart the service.
 - Only one server runs for a repository on a computer, counting every clone
   of it and their worktrees. Clones whose remote names the same repository
   count as one, however the address is spelled, such as

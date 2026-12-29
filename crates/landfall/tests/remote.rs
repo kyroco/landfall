@@ -2954,10 +2954,10 @@ fn an_old_setup_is_taken_away_sha1() {
     an_old_setup_is_taken_away("sha1");
 }
 
-/// LAND-131: a repository that runs checks after a landing and leaves fixing off is told once, where start was typed, that Landfall can fix what breaks; one that sets helpers is told nothing. Settings land through Landfall, as agents land them, so the owner's clone never fetches them.
-#[unlabeled("landfall-server's last_seen_settings, with landfall_merge::fixes_nothing, decides this in landfall-server, a program, whose functions a test in tests/ cannot name")]
+/// What start says once, where it was typed, about how work lands and what tests it. LAND-150: work lands on the default branch, unless the owner chose it with --branch; nothing is tested after a landing, while landfall.toml names nothing to run after one. LAND-131: a repository that runs checks after a landing and leaves fixing off is told that Landfall can fix what breaks; one that sets helpers is told nothing. A start at login says none of it. Settings land through Landfall, as agents land them, so the owner's clone never fetches them.
+#[unlabeled("landfall-server's serve, about_settings and last_seen_settings, with landfall_merge::tests_nothing and fixes_nothing, decide this in the server, and the test kills it, so Pluck cannot count it")]
 #[test]
-fn says_once_at_start_that_landfall_can_fix_what_breaks() {
+fn says_once_at_start_how_work_lands_and_what_tests_it() {
     let mut remote = Remote::new("sha1");
     // A stand-in launchctl, so start --stay-up hands the server to nothing.
     let tools = remote.place.join("tools");
@@ -2968,12 +2968,45 @@ fn says_once_at_start_that_landfall_can_fix_what_breaks() {
     ))
     .unwrap();
     let log = remote.place.join("server.log");
+    // How often `said` holds each sentence, by the command each gives: the landing branch to push, the table to name tests in, and the line that turns fixing on.
     let told = |said: &str| {
-        said.lines()
-            .filter(|line| line.contains("helpers = 3"))
-            .count()
+        let count = |command: &str| said.lines().filter(|line| line.contains(command)).count();
+        [
+            count("refs/heads/landing"),
+            count("[after_landing.checks]"),
+            count("helpers = 3"),
+        ]
     };
-    // Lands `settings` as landfall.toml through the server, then has the owner start it with --stay-up, and hands back how often each start said it.
+    let (landing, tests, fixing) = ([1, 0, 0], [0, 1, 0], [0, 0, 1]);
+    let and = |one: [usize; 3], other: [usize; 3]| [0, 1, 2].map(|at| one[at] + other[at]);
+    // The owner runs start --stay-up with `flags` in their clone; hands back what it said.
+    let stay_up = |remote: &Remote, flags: &[&str]| {
+        let out = Command::new(SERVER)
+            .args(["start", "--stay-up"])
+            .args(flags)
+            .current_dir(&remote.server)
+            .envs(kept_here(&remote.place))
+            .env("HOME", remote.place.join("home"))
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        told(&String::from_utf8_lossy(&out.stderr))
+    };
+    // The repository starts with no landfall.toml at all, as one that has never named its tests.
+    git(&remote.server, &["rm", "-q", "landfall.toml"]);
+    git(&remote.server, &["commit", "-q", "-m", "no settings"]);
+    git(&remote.server, &["push", "-q", "origin", "HEAD:main"]);
+    // LAND-150: a start at login, by the launch agent, says nothing, though nothing is tested after a landing yet.
+    remote.launch(&[], &["--in-background"]);
+    assert_eq!(
+        told(&waited_for(&log, "Landfall is taking work in")),
+        [0, 0, 0]
+    );
+    remote.stop();
+    // The owner's first start --stay-up, from the copy that start made, says where work lands and that nothing is tested.
+    assert_eq!(stay_up(&remote, &[]), and(landing, tests));
+    // Lands `settings` as landfall.toml through the server, then has the owner start it with --stay-up, and hands back what each start said.
     let lands = |remote: &mut Remote, branch: &str, settings: &str| {
         let _ = fs::remove_file(&log);
         remote.start();
@@ -2982,16 +3015,7 @@ fn says_once_at_start_that_landfall_can_fix_what_breaks() {
         change(&agent, "landfall.toml", settings);
         landed(remote.answer(branch, &hand_in(&agent, branch, vec![])));
         remote.stop();
-        let out = Command::new(SERVER)
-            .args(["start", "--stay-up"])
-            .current_dir(&remote.server)
-            .envs(kept_here(&remote.place))
-            .env("HOME", remote.place.join("home"))
-            .env("PATH", &path)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-        (typed, told(&String::from_utf8_lossy(&out.stderr)))
+        (typed, stay_up(remote, &[]))
     };
     assert_eq!(
         lands(
@@ -2999,27 +3023,27 @@ fn says_once_at_start_that_landfall_can_fix_what_breaks() {
             "claude/checks",
             "[after_landing.checks]\ngood = \"exit 0\"\n"
         ),
-        (0, 1)
+        (and(landing, tests), and(landing, fixing))
     );
-    // The owner sets helpers in their own clone and pushes it while no server runs, so the server's copy has not seen it: start --stay-up says nothing.
+    // With no copy of the server's, the clone's last fetch is older than the remote and holds the landfall.toml from before the checks landed, so start --stay-up says nothing of what is tested.
+    fs::remove_dir_all(remote.server.join(".git/landfall/repo.git")).unwrap();
+    assert_eq!(stay_up(&remote, &[]), landing);
+    // Once the owner fetches, the clone holds the remote's tip, and its landfall.toml is read.
+    git(&remote.server, &["fetch", "-q"]);
+    assert_eq!(stay_up(&remote, &[]), and(landing, fixing));
+    // The owner sets helpers in their own clone and pushes it while no server runs, so the server's copy has not seen it: start --stay-up says nothing of fixing, and, given --branch, nothing of where work lands either.
     let helpers = "[after_landing]\nhelpers = 2\n[after_landing.checks]\ngood = \"exit 0\"\n";
     git(&remote.server, &["pull", "-q"]);
     fs::write(remote.server.join("landfall.toml"), helpers).unwrap();
     git(&remote.server, &["commit", "-q", "-am", "helpers"]);
     git(&remote.server, &["push", "-q", "origin", "HEAD:main"]);
-    let out = Command::new(SERVER)
-        .args(["start", "--stay-up"])
-        .current_dir(&remote.server)
-        .envs(kept_here(&remote.place))
-        .env("HOME", remote.place.join("home"))
-        .env("PATH", &path)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    assert_eq!(told(&String::from_utf8_lossy(&out.stderr)), 0);
-    // A start in the terminal brings the copy level first, and says nothing either.
+    assert_eq!(stay_up(&remote, &["--branch", "main"]), [0, 0, 0]);
+    // A start in the terminal brings the copy level first, and says nothing of fixing either.
     let more = helpers.replace("helpers = 2", "helpers = 1");
-    assert_eq!(lands(&mut remote, "claude/helpers", &more), (0, 0));
+    assert_eq!(
+        lands(&mut remote, "claude/helpers", &more),
+        (landing, landing)
+    );
 }
 
 /// Starts the server with `releases` as the address of Landfall's newest release, and hands back what it said before it served.
@@ -3029,7 +3053,11 @@ fn said_at_start(remote: &mut Remote, releases: &str) -> String {
     let _ = fs::remove_file(&log);
     // A signed-in claude, so the only thing said at start can be about releases.
     remote.merge_agent("exit 1");
-    remote.start_with(&[("LANDFALL_RELEASES", Path::new(releases))]);
+    // The owner names the shared branch, so start does not say where work lands.
+    remote.launch(
+        &[("LANDFALL_RELEASES", Path::new(releases))],
+        &["--branch", "main"],
+    );
     let serving = "Landfall is taking work in";
     let started = Instant::now();
     loop {
@@ -3037,7 +3065,7 @@ fn said_at_start(remote: &mut Remote, releases: &str) -> String {
         if let Some(at) = said.find(serving) {
             // The opening line starts with the time, so what was said before it ends at that line's start.
             let line = said[..at].rfind('\n').map_or(0, |end| end + 1);
-            // The setup is checked at start too, on a thread of its own, and a check the server stopped is run again, so their lines are left out.
+            // The setup is checked at start too, on a thread of its own, and a check the server stopped is run again, so their lines are left out, as is the line saying no checks run after a landing.
             return said[..line]
                 .lines()
                 .filter(|said| !said.contains("setup") && !said.contains("check"))

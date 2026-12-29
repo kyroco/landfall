@@ -8,7 +8,8 @@ repository, so that many agents can land their finished work on the same
 branch at the same time. It takes over the part that agents otherwise have to
 do one at a time, which is merging each change, settling its conflicts with
 other changes, and testing the result. Your repository stays an ordinary git
-repository, and it stays where it is today. If you would rather try Landfall
+repository, and it stays where it is today. The server runs on a Mac with
+Apple silicon or on a Linux machine (x86_64). If you would rather try Landfall
 first and read about it later, go straight to
 [getting started](#getting-started).
 
@@ -51,7 +52,7 @@ it landed 292 pieces of work for us across four repositories, and more than
 95% of them were on the shared branch within five seconds of reaching the
 server, with the tests running afterwards.
 
-![Agents push their finished work to GitHub. The Landfall server on your computer merges each piece into the shared branch within seconds, starts a Claude agent when two pieces of work conflict, and runs your tests after each landing.](https://raw.githubusercontent.com/kyroco/landfall/main/docs/how-landfall-works.svg)
+![Agents push their finished work to GitHub. The Landfall server on your Mac or Linux machine merges each piece into the shared branch within seconds, starts a Claude agent when two pieces of work conflict, and runs your tests after each landing.](https://raw.githubusercontent.com/kyroco/landfall/main/docs/how-landfall-works.svg)
 
 ## Getting started
 
@@ -73,7 +74,7 @@ Run the same line again whenever you want to update. A server that is already
 running keeps the old version until it starts again: in its clone, run
 `landfall-server stop`, then `landfall-server start --stay-up` with the same
 flags you first started it with, such as `--branch` or `--ssh-key`. On Linux,
-restart it from your service manager.
+[restart its service](#keeping-the-server-running-on-linux).
 
 ### 2. Sign in to Claude
 
@@ -86,23 +87,61 @@ sign in. The work is done with your own Claude account.
 Landfall still lands work without Claude, but a conflict then goes back to the
 agent that wrote the change, and no tests run after a landing.
 
-### 3. Start the server
+### 3. Choose where work lands, and start the server
 
-Open a terminal in a clone of your repository and run:
+Landfall lands every agent's work on one shared branch, and you choose which
+branch that is before you start it. There are two ways to work:
+
+- **On a branch named `landing`.** Work lands there, and you bring it onto
+  `main` yourself, when you choose to, for example after your full tests have
+  passed. This is the right choice if you deploy from `main`, or if you want a
+  person to decide when agent work reaches it. To make the branch, run this in
+  a clone of your repository:
+
+  ```sh
+  git fetch origin
+  git push origin origin/main:refs/heads/landing
+  ```
+
+- **On your default branch**, which is usually `main`. Work lands there
+  directly, with no step of yours in between. This is the right choice when
+  you run your full tests before you release and nothing deploys from `main`
+  by itself. Landfall's own repository works this way.
+
+Landfall uses `landing` when your repository has it, and the default branch
+when it doesn't. When work lands on the default branch, the server says so
+each time you start it. If that is what you chose, add `--branch main` to the
+start command, and it won't say it again. `--branch` can name any other
+branch, too.
+
+Then open a terminal in a clone of your repository and run:
 
 ```sh
 landfall-server start --stay-up
 ```
 
 On a Mac, the server now runs in the background and comes back by itself after
-a restart. On Linux, leave out `--stay-up` and run the command from whatever
-you use to keep services running, such as systemd.
+a restart. On Linux, leave out `--stay-up` and
+[run the server as a service](#keeping-the-server-running-on-linux).
 
 Landfall signs in to your repository the same way git already does on that
 computer, so there is no account to create and nothing to open to the
-internet. Work lands on a branch named `landing` if your repository has one.
-If it doesn't, work lands on the default branch, which is usually `main`. When
-you want to stop the server, run `landfall-server stop` in the same clone.
+internet. When you want to stop the server, run `landfall-server stop` in the
+same clone.
+
+Nothing is tested after a landing until you name your tests in a file called
+`landfall.toml` on the shared branch, and until then the server says so when
+it starts. For many repositories, this is all the file needs to say:
+
+```toml
+[after_landing.checks]
+tests = "cargo test --workspace --locked"
+```
+
+Put your own test command in place of `cargo test`, commit the file on the
+shared branch, and push it. [Testing the work after it lands](#testing-the-work-after-it-lands)
+explains the rest, and `landfall-server init` writes a longer file for you to
+fill in.
 
 ### 4. Tell your agents about it
 
@@ -111,6 +150,66 @@ wherever they run, with the same line as in step 1, and paste the
 [instructions for your agents](#instructions-for-your-agents) into the file
 they read when they start, such as `CLAUDE.md`. If your agents run in the
 cloud, put the install line in the environment's setup script.
+
+### Keeping the server running on Linux
+
+On Linux, systemd can keep the server running, bring it back if it stops, and
+start it again when the machine starts. Run one service for each repository.
+Save this file as `~/.config/systemd/user/landfall-myrepo.service`, with the
+folder of your clone in place of `src/myrepo`. In the file, `%h` stands for
+your home folder.
+
+```ini
+[Unit]
+Description=Landfall server for myrepo
+
+[Service]
+WorkingDirectory=%h/src/myrepo
+ExecStart=%h/.local/bin/landfall-server start
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+```
+
+The install line puts the programs in `/usr/local/bin` when it can write
+there, so if `command -v landfall-server` prints that folder, put it in
+`ExecStart` instead. Add the flags you start the server with, such as
+`--branch` or `--ssh-key`, at the end of that line. The `PATH` line is how
+the server finds `git` and `claude`, so add the folder that
+`command -v claude` prints if it isn't there already.
+
+Then turn the service on:
+
+```sh
+sudo loginctl enable-linger "$USER"
+systemctl --user daemon-reload
+systemctl --user enable --now landfall-myrepo
+```
+
+The first line lets your services run while you aren't logged in, and start
+when the machine does. The service runs as you, with your git settings and
+your Claude sign-in, but nobody is logged in to unlock anything for it. So a
+git sign-in that needs your login session won't work there: an SSH key with
+a passphrase that `ssh-agent` holds for you, or a password kept in a desktop
+keyring. Give the server a key of its own with no passphrase instead, with
+`--ssh-key` at the end of `ExecStart`, as the guide explains under
+[giving the server its own key](https://github.com/kyroco/landfall/blob/main/docs/using-landfall.md#giving-the-server-its-own-key).
+If the server can't reach your repository, it says so in the journal and tries
+again. To see what the server says, run
+`journalctl --user -u landfall-myrepo -f`. To update, run the install line
+from step 1 again, then `systemctl --user restart landfall-myrepo`. To stop
+the server and everything it started, run
+`systemctl --user stop landfall-myrepo`, and run
+`systemctl --user disable landfall-myrepo` as well if it shouldn't start with
+the machine any more.
+
+We checked these steps on Debian 12, which has systemd 252, and on Ubuntu
+24.04, which has systemd 255. On both, the server came back after it was
+killed and after the machine restarted, and it stopped along with what it had
+started. On Debian it also landed work, signed in to git as its owner.
 
 ## What happens when an agent finishes its work
 
@@ -141,16 +240,11 @@ Landing the work first is only safe if somebody tests it afterwards, so
 Landfall does that as well. You name your tests in a file called
 `landfall.toml`, and the server runs them after each landing. When several
 pieces of work land while a run is going, the next run covers all of them
-together, so the tests don't become a new line to wait in.
+together, so the tests don't become a new line to wait in. Until the file
+names something to run, nothing is tested after a landing.
 
-For many repositories, this is all the file needs to say:
-
-```toml
-[after_landing.checks]
-tests = "cargo test --workspace --locked"
-```
-
-If your tests take a long time, you can have each run cover only the ones that
+The two lines in [step 3](#3-choose-where-work-lands-and-start-the-server)
+are all that many repositories need. If your tests take a long time, you can have each run cover only the ones that
 the new work might have broken. Landfall does that for its own code, and the
 guide explains
 [how to set that up](https://github.com/kyroco/landfall/blob/main/docs/using-landfall.md#what-runs-after-a-landing).

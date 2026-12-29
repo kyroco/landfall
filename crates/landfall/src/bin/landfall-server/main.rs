@@ -175,8 +175,40 @@ fn fixing_off(branch: &str) -> String {
     )
 }
 
-/// The shared branch's landfall.toml in the newer of the two copies this machine holds, for start --stay-up, which reaches no remote itself: the server's own copy, which every landing goes through, unless the clone's last fetch holds commits the copy lacks, as after a push from the clone while no server ran.
-fn last_seen_settings(place: &Place, remote: &str, branch: &str) -> Option<Vec<u8>> {
+/// What start says when no --branch was given and the remote has no landing branch, so work lands on its default branch: that it does, and what to do about it (LAND-150).
+fn on_the_default_branch(remote: &str, branch: &str) -> String {
+    format!(
+        "Work lands on {branch}, the default branch of {remote}, since {remote} has no branch named landing. If you deploy from {branch}, or want to choose when landed work reaches it, run `git fetch {remote} && git push {remote} {remote}/{branch}:refs/heads/landing` and start again; to keep landing on {branch}, start with `--branch {branch}` and this is not said again."
+    )
+}
+
+/// What start says when the shared branch's landfall.toml names nothing to run after a landing, or there is none: that nothing is tested, and how to name the tests (LAND-150).
+fn tested_nothing(branch: &str) -> String {
+    format!(
+        "Nothing is tested after a landing, since landfall.toml on {branch} names nothing to run after one: name your tests under [after_landing.checks] in landfall.toml, which `landfall-server init` writes for you to fill in, and commit it on {branch}."
+    )
+}
+
+/// What start says, where it was typed, about the shared branch's landfall.toml, `settings` (None when there is none): that nothing is tested after a landing, or that Landfall can fix what breaks.
+fn about_settings(settings: Option<&[u8]>, branch: &str) -> Option<String> {
+    let settings = settings.unwrap_or_default();
+    if landfall_merge::tests_nothing(settings) {
+        Some(tested_nothing(branch))
+    } else if landfall_merge::fixes_nothing(settings) {
+        Some(fixing_off(branch))
+    } else {
+        None
+    }
+}
+
+/// The shared branch's landfall.toml in the newer of the two copies this machine holds, for start --stay-up, which fetches nothing itself: the server's own copy, which every landing goes through, unless the clone's last fetch holds commits the copy lacks, as after a push from the clone while no server ran, and then only while that fetch is the tip of the remote at `url`. Some(None) when that copy holds no landfall.toml, and None when neither copy can be trusted.
+fn last_seen_settings(
+    place: &Place,
+    remote: &str,
+    url: &str,
+    ssh: Option<&str>,
+    branch: &str,
+) -> Option<Option<Vec<u8>>> {
     let fetched = format!("refs/remotes/{remote}/{branch}");
     let in_clone = git(
         place.folder(),
@@ -193,16 +225,29 @@ fn last_seen_settings(place: &Place, remote: &str, branch: &str) -> Option<Vec<u
             .as_ref()
             .is_none_or(|fetched| copy.holds(&tip, fetched).unwrap_or(false))
         {
-            return copy.read(&tip, "landfall.toml").ok()?;
+            return copy.read(&tip, "landfall.toml").ok();
         }
     }
-    git(
+    // A branch the clone never fetched says nothing either way, and nor does a fetch older than the remote's tip, which may hold a landfall.toml since changed.
+    let in_clone = in_clone?;
+    let tip = git(
         place.folder(),
-        &["show", &format!("{fetched}:landfall.toml")],
-        None,
+        &["ls-remote", url, &format!("refs/heads/{branch}")],
+        ssh,
     )
-    .ok()
-    .map(String::into_bytes)
+    .ok()?;
+    if tip.split_whitespace().next() != Some(in_clone.0.as_str()) {
+        return None;
+    }
+    Some(
+        git(
+            place.folder(),
+            &["show", &format!("{fetched}:landfall.toml")],
+            None,
+        )
+        .ok()
+        .map(String::into_bytes),
+    )
 }
 
 /// The time `said` gives for --agent-limit: minutes with m or no letter, seconds with s.
@@ -632,6 +677,10 @@ fn serve(args: &[String]) -> Result<(), String> {
     };
     // Said before --stay-up goes to the background, so the person who typed the command reads it.
     notice::at_start("landfall-server", say(args));
+    // Said only where start was typed, and not to an owner who chose the branch with --branch; the launch agent always gives one.
+    if !background && flag(args, "--branch").is_none() && branch != "landing" {
+        say(args)(&on_the_default_branch(&name, &branch));
+    }
     // Said now, so the person who typed start reads it with or without --stay-up.
     let agents = landfall_merge::ready("claude");
     if let Err(sentence) = &agents {
@@ -644,10 +693,10 @@ fn serve(args: &[String]) -> Result<(), String> {
     };
     if args.iter().any(|arg| arg == "--stay-up") {
         // Said here, where it was typed, and not again by the server it hands to, whose last words --stay-up may show.
-        if last_seen_settings(&place, &name, &branch)
-            .is_some_and(|settings| landfall_merge::fixes_nothing(&settings))
+        if let Some(sentence) = last_seen_settings(&place, &name, &url, ssh, &branch)
+            .and_then(|settings| about_settings(settings.as_deref(), &branch))
         {
-            say(args)(&fixing_off(&branch));
+            say(args)(&sentence);
         }
         drop(one);
         return stay_up::start(&place, &name, &branch, limit.as_deref(), key.as_deref());
@@ -674,13 +723,13 @@ fn serve(args: &[String]) -> Result<(), String> {
     let git: Arc<dyn GitWork> = Arc::new(copy(&place, &url, &name, &branch, ssh)?);
     // Read from the copy just brought level with the remote, and said only where start was typed: a start at login needs no word.
     if !background
-        && git
+        && let Some(sentence) = git
             .tip()
             .ok()
-            .and_then(|tip| git.read(&tip, "landfall.toml").ok().flatten())
-            .is_some_and(|settings| landfall_merge::fixes_nothing(&settings))
+            .and_then(|tip| git.read(&tip, "landfall.toml").ok())
+            .and_then(|settings| about_settings(settings.as_deref(), &branch))
     {
-        say(args)(&fixing_off(&branch));
+        say(args)(&sentence);
     }
     let results: Arc<dyn landfall_core::ResultStore> = Arc::new(
         landfall_results::SqliteResults::open(&data.join("results.sqlite")).map_err(|f| f.0)?,

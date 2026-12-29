@@ -55,7 +55,7 @@
 
   <!-- Mac box -->
   <rect x="700" y="100" width="370" height="438" rx="14" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.8"/>
-  <text x="885" y="128" text-anchor="middle" font-size="15" font-weight="700" fill="#3b0764">Your computer</text>
+  <text x="885" y="128" text-anchor="middle" font-size="15" font-weight="700" fill="#3b0764">Your Mac or Linux machine</text>
   <text x="885" y="146" text-anchor="middle" font-size="12" fill="#6b21a8">one Landfall server per repository</text>
 
   <rect x="725" y="162" width="320" height="104" rx="10" fill="#ffffff" stroke="#7c3aed" stroke-width="1.5"/>

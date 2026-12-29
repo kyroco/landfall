@@ -13,6 +13,9 @@ const RELEASES: &str = "https://github.com/kyroco/landfall/releases/latest";
 const INSTALL: &str =
     "curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh";
 
+/// The command that updates a Landfall Homebrew installed, which the line above leaves alone.
+const UPGRADE: &str = "brew upgrade landfall";
+
 /// Says with `say`, each in one sentence, what `program` should know about itself before it starts.
 pub fn at_start(program: &str, say: fn(&str)) {
     if let Some(sentence) = hidden(program) {
@@ -69,7 +72,11 @@ fn newer(program: &str) -> Option<String> {
     let page = String::from_utf8_lossy(&asked.stdout).into_owned();
     let newest = page.rsplit_once("/tag/v")?.1.trim();
     (version(newest)? > version(mine)?).then(|| {
-        format!("Landfall {newest} is out and this {program} is {mine}; to update, run: {INSTALL}")
+        let homebrew = std::env::current_exe()
+            .and_then(|at| at.canonicalize())
+            .is_ok_and(|at| at.to_string_lossy().contains("/Cellar/landfall/"));
+        let update = if homebrew { UPGRADE } else { INSTALL };
+        format!("Landfall {newest} is out and this {program} is {mine}; to update, run: {update}")
     })
 }
 

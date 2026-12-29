@@ -9,7 +9,7 @@ repository, inside a clone of it. To set it up the first time, read
 | Command | What it does |
 |---|---|
 | `landfall-server start` | Runs the server in this terminal |
-| `landfall-server start --stay-up` | Runs it in the background, starts it again each time you log in, and brings it back if it stops. Mac only |
+| `landfall-server start --stay-up` | Runs it in the background, starts it again after each restart of the computer, and brings it back if it stops |
 | `landfall-server stop` | Stops the server that `--stay-up` started |
 | `landfall-server watch` | [Shows what the server is doing](monitoring.md), live |
 | `landfall-server init` | Writes a `landfall.toml` for you to fill in |
@@ -25,7 +25,7 @@ repository, inside a clone of it. To set it up the first time, read
 | `--data <folder>` | Keeps the server's copy and data in this folder instead of `.git/landfall` |
 | `--ssh-key <file>` | Signs in with this SSH key and no other. The remote must be an SSH address |
 | `--agent-limit <time>` | How long a merge agent or a test command may run before Landfall stops it, such as `20m`. The default is 10 minutes |
-| `--stay-up` | Keeps the server running in the background. Mac only |
+| `--stay-up` | Keeps the server running in the background |
 | `--agents-run-tests-without-sandbox` | Lets Landfall's agents run your tests even where there is no sandbox |
 
 ## Which branch work lands on
@@ -80,26 +80,16 @@ its own. Writing to its own places doesn't start any GitHub workflow.
 
 ## If you move or delete the clone
 
-**On a Mac,** a server started with `--stay-up` finds out the next time it starts,
-such as after a restart. It then removes its own setup, shows you one notice,
-and stops. Run `landfall-server start --stay-up` again in the new
+A server started with `--stay-up` finds out the next time it starts,
+such as after a restart. It then removes its own setup and stops, and a Mac
+shows you one notice. Run `landfall-server start --stay-up` again in the new
 place.
-
-**On Linux,** change the folder in the service file, then run:
-
-```sh
-systemctl --user daemon-reload
-systemctl --user restart landfall-myrepo
-```
 
 ## On Linux
 
-Run the server [as a service](linux.md). Three things differ from a Mac:
-
-- **To stop it,** use `systemctl --user stop`. `landfall-server stop` doesn't
-  stop a service.
-- **To read what it says,** use `journalctl`. There is no `server.log`.
-- **To sign in,** use a key with no passphrase, best given with `--ssh-key`.
+`--stay-up` makes [a service](linux.md) that systemd runs for you. Nobody is there
+to unlock a sign-in for it, so use a key with no passphrase, best given with
+`--ssh-key`.
 
 ## When there is no sandbox
 

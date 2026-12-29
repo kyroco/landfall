@@ -67,8 +67,12 @@ agent that works on that repository, wherever the agent runs.
 1. **Install it** on that computer:
 
    ```sh
-   curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh
+   brew install kyroco/tap/landfall
    ```
+
+   No Homebrew? [One other line](https://kyroco.github.io/landfall/install.html)
+   does the same. To update later, run `brew upgrade landfall`: a running server
+   goes on as the new version by itself.
 
 2. **Sign in to Claude.** Install [Claude Code](https://code.claude.com), run
    `claude`, and sign in. Landfall uses it to combine work that clashes, and to
@@ -79,9 +83,8 @@ agent that works on that repository, wherever the agent runs.
    to `main` when you choose, or land straight on `main` with `--branch main`.
    [Choose where work lands](https://kyroco.github.io/landfall/start.html) helps you decide.
 
-4. **Start the server** in a clone of your repository. On a Mac, run
-   `landfall-server start --stay-up`. On Linux,
-   [run it as a service](https://kyroco.github.io/landfall/linux.html).
+4. **Start the server** in a clone of your repository. On a Mac or on
+   Linux, run `landfall-server start --stay-up`.
 
 5. **Name your tests** in a file called `landfall.toml` on the shared branch:
 
@@ -90,7 +93,7 @@ agent that works on that repository, wherever the agent runs.
    tests = "cargo test --workspace --locked"
    ```
 
-6. **Tell your agents.** Install Landfall where they run, with the same line,
+6. **Tell your agents.** Install Landfall where they run too,
    and give them [the instructions](https://kyroco.github.io/landfall/agents.html).
 
 Each step is explained in full in [Run it on Linux](https://kyroco.github.io/landfall/linux.html) and

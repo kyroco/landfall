@@ -245,3 +245,42 @@ fn the_install_leaves_one_landfall_on_the_path() {
         format!("landfall {version}\nlandfall-server {version}\n")
     );
 }
+
+#[unlabeled("checks install.sh, a shell script, and calls no Rust function")]
+#[test]
+fn land_155_s5_the_install_line_leaves_a_landfall_homebrew_installed_alone() {
+    let place = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("install-homebrew-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&place);
+    let download = released::release(&place.join("release"));
+    let home = place.join("home");
+    let bin = place.join("bin");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    for program in ["landfall", "landfall-server"] {
+        let link = format!("../Cellar/landfall/7.0.0/bin/{program}");
+        std::os::unix::fs::symlink(link, bin.join(program)).unwrap();
+    }
+    let readlink = ["/usr/bin/readlink", "/bin/readlink"]
+        .map(Path::new)
+        .into_iter()
+        .find(|found| found.exists())
+        .unwrap();
+    let tools = released::bare_path(&place.join("tools"), &[("readlink", readlink)]);
+    let path = std::env::join_paths([&bin, &tools]).unwrap();
+
+    let out = released::paste(
+        "curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh",
+        &home,
+        Path::new(&path),
+        &download,
+        &[],
+    );
+
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("brew upgrade landfall"));
+    for program in ["landfall", "landfall-server"] {
+        assert!(bin.join(program).is_symlink(), "{program}");
+    }
+    assert!(!home.join(".local/bin").exists());
+}

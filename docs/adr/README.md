@@ -83,3 +83,4 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0071](ADR-0071-each-agent-runs-only-what-it-needs.md) | Each agent runs only what it needs, in Claude Code's sandbox where the machine has one | Accepted |
 | [ADR-0072](ADR-0072-the-server-shows-what-it-is-doing.md) | The server keeps what it is doing in memory, and `landfall-server watch` asks it on a socket | Accepted |
 | [ADR-0073](ADR-0073-an-agent-cannot-change-what-landfall-trusts-in-the-store.md) | An agent's commands cannot change what Landfall trusts in the store | Accepted |
+| [ADR-0074](ADR-0074-a-running-server-goes-on-as-the-new-version.md) | Homebrew installs Landfall, and a running server goes on as the newly installed version by itself | Accepted |

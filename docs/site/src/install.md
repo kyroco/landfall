@@ -1,6 +1,13 @@
 # Install
 
-Landfall is two programs. One line installs both.
+Landfall is two programs. With [Homebrew](https://brew.sh), on a Mac or on
+Linux, one line installs both:
+
+```sh
+brew install kyroco/tap/landfall
+```
+
+Without Homebrew, this line does the same:
 
 ```sh
 curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh
@@ -28,11 +35,13 @@ Each of these pages takes you through the whole setup, one step at a time:
 | **For the agents' sandbox** | `bubblewrap` and `socat` | Nothing, it's built in |
 | **To run agents** | git and FUSE, and `fusermount3` if the agent isn't root | git |
 
-The install line needs `curl` and the tools every Linux or Mac already has. It
+The line without Homebrew needs `curl` and the tools every Linux or Mac already has. It
 checks each download against the release's checksums, and installs nothing
 that doesn't match or that can't run on your computer.
 
 ## Where the programs go
+
+Homebrew puts them in its own folder. The line without Homebrew picks:
 
 1. The folder on your `PATH` that already holds Landfall, if you can write to it.
 2. If not, the first of these that is on your `PATH` and that you can write to:
@@ -42,17 +51,25 @@ that doesn't match or that can't run on your computer.
 
 To choose the folder yourself, set `LANDFALL_INSTALL_DIR`.
 
-> **It keeps one copy.** The installer deletes any other copy of the two
+> **It keeps one copy.** The line without Homebrew deletes any other copy of the two
 > programs on your `PATH`, and names each one it deleted. If it can't delete
-> one, it tells you where it is.
+> one, it tells you where it is. It leaves a copy that Homebrew installed alone.
 
 ## Update
 
-Run the same line again. Anything already running keeps the old version until
-you restart it:
+```sh
+brew upgrade landfall
+```
 
-| What | How to restart it |
+Or, without Homebrew, run the install line again. That's all, however many
+servers you run:
+
+| What | What happens |
 |---|---|
-| The server on Linux | [Update Landfall](linux.md#update-landfall) |
-| The server on a Mac | [Update Landfall](mac.md#update-landfall) |
-| An agent's helper | `landfall stop`, then `landfall helper` |
+| A server that is running | It finishes the work it has in hand, for 10 minutes at most, then goes on as the new version, with the options you started it with |
+| An agent's helper | It keeps its version until the agent's session ends |
+
+> **Coming from 1.2.0 or older?** Those servers can't switch by themselves, so
+> restart each one once. In its clone, run `landfall-server stop`, then
+> `landfall-server start --stay-up` with the options you use. For a service you
+> wrote yourself, run `systemctl --user restart` and its name.

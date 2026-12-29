@@ -1,6 +1,7 @@
 # Release: when a version tag is pushed, builds Landfall once on each machine we
 # ship to, runs every test on that very build, and publishes those files. Then it
-# publishes the packages on crates.io, once that is turned on.
+# publishes the packages on crates.io, once that is turned on. Homebrew's
+# formula is written in kyroco/homebrew-tap: start its Update workflow after this.
 name: Release
 
 on:
@@ -66,7 +67,7 @@ jobs:
           sha256sum landfall-* > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --title "Landfall $GITHUB_REF_NAME" \
-            --notes "Install: curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh" \
+            --notes "Install: brew install kyroco/tap/landfall. Update: brew upgrade landfall. Without Homebrew, for both: curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh" \
             landfall-* install.sh SHA256SUMS
 
   # Off until the repository variable PUBLISH_TO_CRATES_IO is yes. crates.io lets a workflow publish only

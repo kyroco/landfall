@@ -36,7 +36,7 @@ fn flags_of(command: &str) -> Option<&'static str> {
         "start" | "serve" => {
             "\
 landfall-server start [--stay-up] [--remote <name>] [--branch <name>] [--agent-limit <time>] [--ssh-key <file>] [--agents-run-tests-without-sandbox] [--repo <path>]
-  --stay-up  run in the background, now and after each restart (a Mac)
+  --stay-up  run in the background, now and after each restart
   --agents-run-tests-without-sandbox  on a machine where Claude Code's sandbox can't run, let the merge and fixing agents run the tests and checks anyway (off: they run none, and Landfall runs them after each landing; with the sandbox, this changes nothing)
   --ssh-key  the SSH key file Landfall signs in to the remote with, in place of this machine's own sign-in
   --agent-limit  how long a merge agent, or one command after a landing, may run before it is asked to stop, such as 20m or 90s (10m)

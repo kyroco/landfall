@@ -198,7 +198,7 @@ content of a path in the merged commit.
   every check. The server reads its `[after_landing]` table from each landing. The server has no settings file: `--remote` and `--branch`
   name what the clone does not say.
 - The owner's commands are on `landfall-server`: `start`, `start --stay-up`
-  and `stop`, which run it from a Mac launch agent at each login, `init`,
+  and `stop`, which run it from a Mac launch agent or a systemd user service, `init`,
   which writes `landfall.toml` (ADR-0026), and `watch`, which shows what the
   server is doing (ADR-0072).
 - On the agent's machine, `landfall helper` runs in the agent's clone on its
@@ -206,6 +206,8 @@ content of a path in the merged commit.
 - Each agent's open work outlives a restart of the server (ADR-0015).
 - "Start work" is refused, with what to do, while a program sits inside the
   agent's folder, so the folder is never taken down under it (ADR-0018).
-- Landfall is installed from a released download by `install.sh` (ADR-0016).
+- Landfall is installed and updated with Homebrew, or from a released download
+  by `install.sh` (ADR-0016). A running server sees its program replaced and goes
+  on as the new one, in the same process, once idle (ADR-0074).
   A version tag's release run builds and tests on Linux x86_64 and Mac arm64
   and publishes the programs it tested.

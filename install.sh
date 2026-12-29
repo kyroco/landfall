@@ -11,6 +11,17 @@ set -eu
 
 download="${LANDFALL_DOWNLOAD:-https://github.com/kyroco/landfall/releases/latest/download}"
 into="${LANDFALL_INSTALL_DIR:-}"
+# Homebrew keeps track of the programs it installed, so it alone replaces them.
+IFS=:
+for folder in $PATH; do
+  case "$(readlink "$folder/landfall-server" 2>/dev/null)" in
+    */Cellar/landfall/*)
+      echo "Homebrew installed the Landfall in $folder, so nothing was changed; to update it, run: brew upgrade landfall" >&2
+      exit 1
+      ;;
+  esac
+done
+unset IFS
 if [ -z "$into" ]; then
   # An older Landfall already on PATH is replaced where it is, so typing its name runs the new one.
   IFS=:
@@ -102,7 +113,7 @@ for folder in $PATH; do
 done
 unset IFS
 if [ -n "$replaced$removed$kept" ]; then
-  echo "A server or helper that is already running keeps the old version until it starts again: for a server started with --stay-up, run landfall-server stop and then landfall-server start --stay-up in its clone, with the same flags you first started it with."
+  echo "A server newer than 1.2.0 that is already running goes on as this version by itself once the work it has in hand is done. An older one, and a helper, keep the version they have until they start again: for a server started with --stay-up, run landfall-server stop and then landfall-server start --stay-up in its clone, with the same flags you first started it with."
 fi
 if [ -n "$removed" ]; then
   echo "Removed the other Landfall copies on your PATH:$removed."

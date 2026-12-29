@@ -600,10 +600,13 @@ fn lock(place: &Place, repository: &str, background: bool) -> Result<std::fs::Fi
                     format!("landfall-server stop --repo {}", shell_word(folder))
                 }
                 (Some(pid), Some(_), _) => {
-                    format!("Ctrl-C in the terminal it runs in, or kill {pid}")
+                    // A service manager starts a killed server again, so it is named before kill.
+                    format!(
+                        "Ctrl-C in the terminal it runs in, the service manager that started it (such as systemctl --user stop), or kill {pid}"
+                    )
                 }
                 // Read in the moment before the other server wrote who it is.
-                _ => "landfall-server stop, or Ctrl-C in the terminal it runs in".to_string(),
+                _ => "landfall-server stop, Ctrl-C in the terminal it runs in, or the service manager that started it".to_string(),
             };
             let started = match (pid, folder) {
                 (Some(pid), Some(folder)) => format!(" (process {pid}, started in {folder})"),
@@ -793,7 +796,7 @@ fn serve(args: &[String]) -> Result<(), String> {
     let stop = if args.iter().any(|arg| arg == stay_up::IN_BACKGROUND) {
         "landfall-server stop, in this clone, stops it"
     } else {
-        "Stop with Ctrl-C"
+        "Stop it with Ctrl-C here, or with the service manager that started it"
     };
     let opening = format!(
         "{TAKING} through {name} and landing it on {branch}. Agents run `landfall helper` in their own clone, on a branch of their own. {stop}."

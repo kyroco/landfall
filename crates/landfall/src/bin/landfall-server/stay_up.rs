@@ -282,7 +282,7 @@ pub fn stop(place: &Place) -> Result<(), String> {
     if found.is_empty() {
         // No background server is what stop asks for, so this ends as a success and a following start still runs.
         println!(
-            "Landfall was not started with --stay-up for this clone, so there is nothing to stop; a server started with start alone stops with Ctrl-C."
+            "Landfall was not started with --stay-up for this clone, so there is nothing to stop; a server started with start alone stops with Ctrl-C in its terminal, or with the service manager that started it, such as systemctl --user stop."
         );
         return Ok(());
     }

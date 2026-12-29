@@ -410,6 +410,13 @@ impl Fs {
         let attr = self.attr(&meta)?;
         let mut tables = lock(&self.tables);
         let names = tables.paths.entry(attr.ino.0).or_default();
+        // A name changed outside the folder, as git in the checkout replaces its index, frees its
+        // inode for the next new file or folder, so a name that names another inode now goes.
+        names.retain(|name| {
+            *name == path
+                || std::fs::symlink_metadata(self.real(name))
+                    .is_ok_and(|meta| self.ino(meta.ino()) == attr.ino.0)
+        });
         if !names.contains(&path) {
             names.push(path);
         }

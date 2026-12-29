@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -178,6 +179,47 @@ fn every_file_reads_as_git_holds_it_and_git_works(format: &str) {
         "{changed}"
     );
 
+    // LAND-147: git in the checkout, such as the helper's own `git status`, replaces .git/index
+    // behind the folder. A folder or a file made next can take the inode it freed, and is itself.
+    let checkout = folder.parent().unwrap().join(".landfall").join(&agent.0);
+    let index = checkout.join(".git/index");
+    // Git's format plays no part here, so the SHA-1 run alone checks it.
+    let kinds: &[bool] = if format == "sha1" {
+        &[true, false]
+    } else {
+        &[]
+    };
+    for &folder_first in kinds {
+        let mut made = Vec::new();
+        // Another test beside this one can take the freed inode first, so it is freed again.
+        let reused = (0..20).find_map(|round| {
+            let freed = fs::metadata(folder.join(".git/index")).unwrap().ino();
+            fs::copy(&index, checkout.join(".git/index.new")).unwrap();
+            fs::rename(checkout.join(".git/index.new"), &index).unwrap();
+            (0..100).find_map(|n| {
+                let name = folder.join(format!("made{round}-{n}"));
+                if folder_first {
+                    fs::create_dir(&name).unwrap();
+                } else {
+                    fs::write(&name, "mine\n").unwrap();
+                }
+                made.push(name.clone());
+                (fs::metadata(&name).unwrap().ino() == freed).then_some(name)
+            })
+        });
+        match &reused {
+            Some(reused) if folder_first => {
+                fs::write(reused.join("inside.txt"), "inside\n").unwrap()
+            }
+            Some(reused) => assert_eq!(fs::read_to_string(reused).unwrap(), "mine\n"),
+            // A file system that never gives a freed inode to a new name, as btrfs and tmpfs, cannot meet this.
+            None => eprintln!("no freed inode went to a new name here, so this case cannot happen"),
+        }
+        for made in &made {
+            let _ = fs::remove_dir_all(made).or_else(|_| fs::remove_file(made));
+        }
+    }
+
     git(&folder, &["add", "-A"]);
     git(&folder, &["commit", "-q", "-m", "the agent's work"]);
     assert_eq!(git(&folder, &["status", "--porcelain"]), "");
@@ -232,6 +274,8 @@ fn read(ran: &FolderRun) -> BTreeMap<String, Option<String>> {
 #[test]
 fn a_run_holds_every_file_opened_folder_listed_and_path_missing() {
     let (folders, agent, folder, _) = serve("sha256");
+    // A second name made before the run still names the file, so opening by the first reads it too (LAND-147).
+    fs::hard_link(folder.join("a.txt"), folder.join("linked.txt")).unwrap();
     // The work is spread over processes the command starts, in more than one program.
     let ran = folders
         .run(
@@ -255,6 +299,7 @@ fn a_run_holds_every_file_opened_folder_listed_and_path_missing() {
             "{path} in {read:?}"
         );
     }
+    assert_eq!(read.get("linked.txt"), read.get("a.txt"), "{read:?}");
     assert!(matches!(read.get("nested"), Some(Some(_))), "{read:?}");
     assert_eq!(read.get("nope"), Some(&None), "{read:?}");
     assert_eq!(read.get("gone"), Some(&None), "{read:?}");

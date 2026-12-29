@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use landfall_core::stand_in::{StandInGit, StandIns};
 use landfall_core::{
-    AgentName, Answer, CheckName, CommitId, FIXER, Fault, Fixer, Flow, GitWork, KeptRed,
+    AgentName, Answer, CheckName, CommitId, FIXER, Fault, Fix, Fixer, Flow, GitWork, KeptRed,
     LandingCheck, Move, Parts, Red, Reds, Request,
 };
 use pluck_rust::{checks, unlabeled};
@@ -73,7 +73,7 @@ impl LandingCheck for LooksForBad {
 /// The reds of a fix that counts as no try, and who took which over.
 type LetOff = (Vec<u64>, Vec<(u64, AgentName)>);
 
-/// A fixer that takes on every red it is offered while it has something left to write in their files; with `None` it fails. It hands its fix back even once a red was taken over, as one that ended in the same moment does.
+/// A fixer that takes on every red it is offered while it has something left to write in their files; with `None` it is cut short, and with nothing to write it says it fixed them and saves no commit. It hands its fix back even once a red was taken over, as one that ended in the same moment does.
 struct Writes {
     git: Arc<StandInGit>,
     next: Mutex<VecDeque<Option<&'static str>>>,
@@ -83,8 +83,17 @@ struct Writes {
     fixes: Mutex<Vec<Vec<u64>>>,
     /// While true, a fix goes on until one of its reds is taken over.
     hold: AtomicBool,
+    /// While true, what it hands back was cut short.
+    late: AtomicBool,
+    /// The check whose red it leaves, and why.
+    leaves: Mutex<Option<(&'static str, &'static str)>>,
     let_off: Mutex<Vec<LetOff>>,
+    /// The number of each red it was told a reason was kept for.
+    reasons: Mutex<Vec<u64>>,
 }
+
+/// Why a try of `Writes` was cut short.
+const CUT_SHORT: &str = "It ran out of time after 10 minutes.";
 
 impl Fixer for Writes {
     fn takes(&self, open: &[KeptRed], _onto: &CommitId) -> Vec<u64> {
@@ -100,22 +109,35 @@ impl Fixer for Writes {
         reds: &[KeptRed],
         onto: &CommitId,
         taken: &dyn Fn() -> Vec<(u64, AgentName)>,
-    ) -> Result<Option<CommitId>, Fault> {
+    ) -> Fix {
         self.fixes.lock().unwrap().push(numbers(reds));
         while self.hold.load(Ordering::SeqCst) && taken().is_empty() {
             std::thread::sleep(Duration::from_millis(1));
         }
-        match self.next.lock().unwrap().pop_front().flatten() {
-            Some(text) => {
-                let mut made = onto.clone();
-                for kept in reds {
-                    let path = format!("{}.txt", kept.red.check.0);
-                    made = self.git.commit(&made, &path, text)?;
-                }
-                Ok(Some(made))
-            }
-            None => Err(Fault("the agent failed".to_string())),
+        let mut fix = Fix::default();
+        let next = self.next.lock().unwrap().pop_front().flatten();
+        if next.is_none() || self.late.load(Ordering::SeqCst) {
+            fix.cut_short = Some(CUT_SHORT.to_string());
         }
+        for kept in reds {
+            let check = &kept.red.check.0;
+            match (*self.leaves.lock().unwrap(), next) {
+                (Some((left, why)), _) if left == check => {
+                    fix.left.push((kept.number, why.to_string()));
+                }
+                (_, Some(text)) if !text.is_empty() => {
+                    let onto = fix.made.as_ref().unwrap_or(onto);
+                    let made = self.git.commit(onto, &format!("{check}.txt"), text);
+                    fix.made = Some(made.unwrap());
+                }
+                _ => {}
+            }
+        }
+        fix
+    }
+
+    fn reason_kept(&self, number: u64) {
+        self.reasons.lock().unwrap().push(number);
     }
 
     fn let_off(&self, reds: &[KeptRed], taken: &[(u64, AgentName)]) {
@@ -157,7 +179,10 @@ fn setup(next: &[Option<&'static str>]) -> Setup {
         offered: Mutex::default(),
         fixes: Mutex::default(),
         hold: AtomicBool::new(false),
+        late: AtomicBool::new(false),
+        leaves: Mutex::default(),
         let_off: Mutex::default(),
+        reasons: Mutex::default(),
     });
     let flow = Flow::new(Parts {
         checker: check.clone(),
@@ -366,6 +391,8 @@ fn land_161_s1_the_agent_whose_landing_broke_it_takes_it_from_the_fixer() {
     assert_eq!(setup.stand_ins.git.tip().unwrap(), broke);
     assert_eq!(setup.reds()[0].claimed, Some(agent("ada")));
     assert_eq!(setup.reds()[0].fixed, None);
+    // LAND-162 S9: it was stopped, and did not give up.
+    assert!(setup.reds()[0].why_left.is_empty());
 }
 
 #[checks(landfall_core::Flow::claim_red)]
@@ -514,4 +541,109 @@ fn land_161_s11_the_fixer_takes_on_a_red_released_after_it_was_taken_over() {
     setup.land("eve", "b.txt", "eve");
     soon("the red was fixed", || setup.reds()[0].fixed.is_some());
     assert_eq!(setup.fixes(), [vec![1], vec![1]]);
+}
+
+// LAND-162: why each try did not fix a red is kept with it, for whoever takes it on next.
+
+#[unlabeled("Flow::fix_once decides this, and is private, so a test in tests/ cannot name it")]
+#[test]
+fn land_162_s4_s5_s6_each_try_that_failed_leaves_its_reason() {
+    let setup = setup(&[Some(""), None, Some("still bad")]);
+    setup.land("ada", "a.txt", "bad");
+    setup.let_go_after(3);
+    let fix = setup.stand_ins.git.tip().unwrap().0;
+    let landed = format!("Its fix landed as commit {fix}, and the test still failed.");
+    let saved_none = "It said it fixed this, but saved no commit.";
+    assert_eq!(setup.reds()[0].why_left, [saved_none, CUT_SHORT, &landed]);
+    assert_eq!(*setup.fixer.reasons.lock().unwrap(), [1, 1, 1]);
+    // S3: whoever claims it is given them all.
+    let claimed = setup.flow.claim_red(&agent("bob"), 1).unwrap();
+    assert_eq!(claimed.why_left.len(), 3);
+}
+
+#[unlabeled("Flow::fix_once decides this, and is private, so a test in tests/ cannot name it")]
+#[test]
+fn land_162_s5_what_it_committed_before_it_ran_out_of_time_still_lands() {
+    let setup = setup(&[Some("still bad")]);
+    setup.fixer.late.store(true, Ordering::SeqCst);
+    let broke = setup.land("ada", "a.txt", "bad");
+    setup.let_go_after(1);
+    assert_ne!(setup.stand_ins.git.tip().unwrap(), broke);
+    assert_eq!(setup.reds()[0].why_left, [CUT_SHORT]);
+}
+
+#[unlabeled("Flow::fix_once decides this, and is private, so a test in tests/ cannot name it")]
+#[test]
+fn land_162_s7_s10_only_the_red_it_left_keeps_a_reason_and_a_later_break_has_none() {
+    let setup = setup(&[]);
+    setup.land("ada", "a.txt", "bad");
+    setup.land("bob", "b.txt", "bad");
+    soon("both reds were left", || {
+        setup.reds().len() == 2 && setup.looks() == 2
+    });
+    let of = |check: &str| {
+        let reds = setup.reds();
+        let last = reds.into_iter().rfind(|kept| kept.red.check.0 == check);
+        last.unwrap()
+    };
+    let why = "The third caller needs a choice between two designs.";
+    *setup.fixer.leaves.lock().unwrap() = Some(("b", why));
+    setup.fixer.next.lock().unwrap().push_back(Some("good"));
+    setup.land("eve", "c.txt", "eve");
+    soon("one was fixed and the other let go", || {
+        of("a").fixed.is_some() && of("b").claimed.is_none()
+    });
+    assert!(of("a").why_left.is_empty());
+    assert_eq!(of("b").why_left, [why]);
+    // The red is fixed, and the same test breaks again.
+    let first = of("b").number;
+    assert_eq!(setup.claim("bob", first), Some(agent("bob")));
+    setup.land("bob", "b.txt", "good");
+    setup.land("bob", "b.txt", "bad again");
+    soon("the later break got a red", || of("b").number != first);
+    assert!(of("b").why_left.is_empty());
+}
+
+#[unlabeled("Flow::fix_once decides this, and is private, so a test in tests/ cannot name it")]
+#[test]
+fn land_162_a_fix_that_cannot_land_leaves_why() {
+    let setup = setup(&[Some("good")]);
+    setup.at_work_on_adas_break();
+    setup.land("eve", "a.txt", "bad too");
+    setup.fixer.hold.store(false, Ordering::SeqCst);
+    setup.let_go_after(1);
+    let why = "Its fix did not land: it clashes in a.txt.";
+    assert_eq!(setup.reds()[0].why_left, [why]);
+}
+
+#[checks(landfall_core::Flow::check_unfinished)]
+#[test]
+fn land_162_s6_a_server_that_starts_still_says_the_last_fix_did_not_work() {
+    let setup = setup(&[]);
+    let git = &setup.stand_ins.git;
+    let first = git.tip().unwrap();
+    let broke = git.commit(&first, "a.txt", "bad").unwrap();
+    let fix = git.commit(&broke, "a.txt", "bad still").unwrap();
+    git.move_shared(&first, &fix).unwrap();
+    // The check of the fix has no result for the second test.
+    for check in ["a", "gone"] {
+        let red = Red {
+            check: CheckName(check.to_string()),
+            printed: String::new(),
+            landings: vec![broke.clone()],
+            broke: vec![],
+        };
+        let kept = setup.flow.report_red(red).unwrap();
+        setup.claim(FIXER, kept.number);
+    }
+    *setup.check.unfinished.lock().unwrap() = vec![(agent(FIXER), broke, fix.clone(), fix.clone())];
+    setup.flow.check_unfinished();
+    soon("the check ended", || setup.looks() == 1);
+    let landed = format!(
+        "Its fix landed as commit {}, and the test still failed.",
+        fix.0
+    );
+    let reds = setup.reds();
+    assert_eq!(reds[0].why_left, [landed]);
+    assert!(reds[1].why_left.is_empty());
 }

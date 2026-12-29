@@ -159,7 +159,7 @@ impl Remote {
             .args(flags)
             .current_dir(&self.server)
             // A home of its own, so no built copy is kept in the home of whoever runs the tests.
-            .env("HOME", self.place.join("home"))
+            .env("HOME", self.home())
             .envs(kept_here(&self.place))
             .envs(envs.iter().copied())
             .env("PATH", &path)
@@ -235,12 +235,28 @@ impl Remote {
         );
     }
 
+    /// The server's home by a short path, since the path of the socket it answers `watch` on may hold about 100 characters on a Mac and the build folder's path can be longer than that.
+    fn home(&self) -> PathBuf {
+        let short = self.short();
+        if fs::symlink_metadata(&short).is_err() {
+            std::os::unix::fs::symlink(&self.place, &short).unwrap();
+        }
+        short.join("home")
+    }
+
+    fn short(&self) -> PathBuf {
+        Path::new("/tmp").join(format!(
+            "lf-{}",
+            self.place.file_name().unwrap().to_string_lossy()
+        ))
+    }
+
     /// What `landfall-server watch` prints, run in `folder` with its output in a pipe, where it prints once and ends.
     fn watched(&self, folder: &Path) -> String {
         let out = Command::new(SERVER)
             .args(["watch", "--last", "1h"])
             .current_dir(folder)
-            .env("HOME", self.place.join("home"))
+            .env("HOME", self.home())
             .output()
             .unwrap();
         assert!(
@@ -425,6 +441,7 @@ impl Remote {
 impl Drop for Remote {
     fn drop(&mut self) {
         self.stop();
+        let _ = fs::remove_file(self.short());
     }
 }
 
@@ -1631,6 +1648,12 @@ fn landings_are_cleared_by_runners(format: &str) {
     assert!(text.contains("## t-flaky.sh\n\nflaky run 4\n"), "{text}");
     assert!(!place.join("agent-starts").exists());
 
+    // LAND-65: a test that failed before Landfall first ran it has no red, and the branch is not shown green for that, after a restart either.
+    remote.shows(&["main has 1 failing test"]);
+    remote.stop();
+    remote.start();
+    remote.shows(&["main has 1 failing test"]);
+
     // LAND-99 S2 and S3: three landings that arrive while a run is going are answered at once and share the next run, each gets its own note, and the red names the one of them that broke the test.
     fs::write(&hold, "").unwrap();
     let two = land(&remote, "claude/two", "two.txt", "two\n");
@@ -1812,6 +1835,7 @@ fn landings_are_cleared_by_runners(format: &str) {
         note.contains("landfall.toml line 3") && !note.contains("secretive"),
         "{note}"
     );
+    remote.shows(&["not run on 1 landing", "landfall.toml line 3"]);
     // LAND-99 S9, LAND-122: so is a repository whose landfall.toml is the one init writes, which names nothing to run until it is filled in.
     let folder = remote.agent("claude/bare");
     fs::remove_file(folder.join("landfall.toml")).unwrap();
@@ -1982,6 +2006,8 @@ fn a_repository_is_set_up_once_and_every_run_starts_set_up(format: &str) {
         note.contains("making a folder ready (failing before this landing)"),
         "{note}"
     );
+    // LAND-65 S5: watch lists a run that could test nothing, too.
+    remote.shows(&["not run on 1 landing", "no folder could be made ready"]);
     // Once a landing mends it, the red ends and the checks run again.
     let (seven, note) = checked(&remote, "claude/seven", "ready.sh", "touch ready.txt\n");
     assert!(note.contains("(passed)"), "{note}");
@@ -2555,6 +2581,10 @@ fn a_command_past_its_limit_is_asked_to_stop_and_cleans_up_first(format: &str) {
     remote.launch(&[], &["--agent-limit", "2s"]);
     let (_, note) = land(&remote, "claude/fourth", &[("fourth.txt", "fourth\n")]);
     assert!(note.contains("did not finish"), "{note}");
+    // LAND-65: watch says the tests did not run, without the line the setup agent wrote.
+    remote.shows(&["not run on 1 landing"]);
+    let shown = remote.watched(&remote.server);
+    assert!(!shown.contains("ready.sh"), "{shown}");
     let pid = fs::read_to_string(&started).unwrap();
     let alive = Command::new("kill")
         .args(["-0", pid.trim()])
@@ -3869,6 +3899,10 @@ fn the_server_pushes_with_a_key_of_its_own(format: &str) {
     let told = remote.answer("claude/one", &hand_in(&one, "claude/one", vec![]));
     assert!(matches!(told, Told::Refused { .. }), "{told:?}");
     assert_eq!(remote.at("main").unwrap(), before);
+    remote.shows(&[
+        "claude/one",
+        "not landed: the remote refused the push to main",
+    ]);
     // LAND-80 S2: the refused landing marked no red fixed.
     held(&remote);
 
@@ -3993,7 +4027,7 @@ fn the_server_pushes_with_a_key_of_its_own_sha1() {
     the_server_pushes_with_a_key_of_its_own("sha1");
 }
 
-#[unlabeled("landfall-server's lock and one_server decide this in landfall-server, a program, whose functions a test in tests/ cannot name")]
+#[unlabeled("landfall-server's lock, names and serve decide this in landfall-server, a program, whose functions a test in tests/ cannot name")]
 #[test]
 fn a_second_server_for_one_repository_is_refused_and_told_how_to_stop_the_first() {
     let mut remote = Remote::new("sha1");

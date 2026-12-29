@@ -1,5 +1,4 @@
-Landfall's check of this landing has not finished.
-Agent: claude/project-thread-6t6uic
-Onto: 8e4fd71aa385affe36a6d2b542486133338ddbe14484083593195d74e0021d64
+Checked by Landfall after claude/project-thread-6t6uic landed.
 Work: 3189d072b3f99ac32ee6ef54fb66127e0e7f4f2a9d33327d95ffa66c086d8ccd
-Started: 1
+Ran 10 tests or checks on 832d16fabdcbb09592bf627d4ba781b93fe2b76226ab1711ffba0bb15129e4e4, where the repository names 10 tests
+10 tests or checks (passed)

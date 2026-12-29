@@ -2333,7 +2333,7 @@ fn a_check_the_server_stopped_before_it_finished_is_run_again(format: &str) {
 }
 
 #[unlabeled(
-    "Flow::check_unfinished, with landfall_merge::end_left_running, decides this in the server, and the test kills it, so Pluck cannot count it"
+    "Flow::check_unfinished, with landfall_merge::end_left_running, run_setup's record of a running setup and NoAgent::unfinished, decides this in the server, and the test kills it, so Pluck cannot count it"
 )]
 #[test]
 fn a_check_the_server_stopped_before_it_finished_is_run_again_sha1() {
@@ -2447,7 +2447,7 @@ fn a_command_past_its_limit_is_asked_to_stop_and_cleans_up_first(format: &str) {
 }
 
 #[unlabeled(
-    "The runners' run, under AgentMerge::with_limit, decides this in the server, and the test kills it, so Pluck cannot count it"
+    "The runners' run and the merge part's run_setup, under AgentMerge::with_limit, decide this in the server, and the test kills it, so Pluck cannot count it"
 )]
 #[test]
 fn a_command_past_its_limit_is_asked_to_stop_and_cleans_up_first_sha1() {

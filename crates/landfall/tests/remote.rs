@@ -1025,7 +1025,39 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
             .any(|pair| pair == ["--permission-mode", "dontAsk"]),
         "{args:?}"
     );
+    // LAND-148 S1: what it is allowed is a list: the tests the shared branch's landfall.toml names, looking at git history, and the files in its folder. Any other command, git push, and git writing or reading a file elsewhere are refused, and Claude Code's sandbox is on.
+    let after = |flag: &str| {
+        args.windows(2)
+            .find(|pair| pair[0] == flag)
+            .map(|pair| pair[1])
+            .unwrap_or_default()
+    };
+    // Rules are parted by spaces, and a rule holds spaces inside its brackets.
+    let allowed = format!(" {} ", after("--allowedTools"));
+    assert!(!allowed.contains(" Bash "), "{allowed}");
+    for rule in ["Bash(git log *)", "Edit(./**)", "Write(./**)"] {
+        assert!(
+            allowed.contains(&format!(" {rule} ")),
+            "no {rule} in {allowed}"
+        );
+    }
+    let run = allowed
+        .split(" Bash(")
+        .find_map(|rule| rule.trim_end().strip_suffix("/run *)"))
+        .expect("the run command is allowed");
+    for rule in [
+        "Bash(git push:*)",
+        "Bash(git *--output*)",
+        "Bash(git *--no-index*)",
+    ] {
+        assert!(after("--disallowedTools").contains(rule), "{args:?}");
+    }
+    assert!(
+        after("--settings").contains(r#""enabled":true"#),
+        "{args:?}"
+    );
     let prompt = fs::read_to_string(remote.place.join("prompt.txt")).unwrap();
+    assert!(prompt.contains(&format!("{run}/run NAME...")), "{prompt}");
     assert!(prompt.contains("Spell two as a word"), "{prompt}");
     assert!(prompt.contains("Why: readers asked for words."), "{prompt}");
     assert!(prompt.contains("Spell two in Roman numerals"), "{prompt}");
@@ -2686,7 +2718,9 @@ fn what_nobody_took_on_is_fixed_by_one_supervising_agent(format: &str) {
         assert!(prompt.contains(said), "no {said:?} in {prompt}");
     }
     let args = fs::read_to_string(place.join("args.txt")).unwrap();
-    assert!(args.contains("Agent Bash"), "{args}");
+    // LAND-148: it may also start helpers and commit.
+    assert!(args.contains("Agent,Bash"), "{args}");
+    assert!(args.contains("Bash(git commit *)"), "{args}");
     assert!(args.contains("Bash(git push:*)"), "{args}");
     assert!(args.contains("--permission-mode\ndontAsk\n"), "{args}");
     // LAND-102: it works in a built copy, and in no folder under .git, where Claude Code lets no agent change a file.

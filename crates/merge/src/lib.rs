@@ -23,6 +23,7 @@ use landfall_core::{
 };
 use serde_json::Value;
 
+mod allowed;
 mod copies;
 mod fixer;
 mod runners;
@@ -49,7 +50,7 @@ const IDENTITY: [(&str, &str); 4] = [
 /// Counts the folders made, so each merge agent gets a folder of its own.
 static FOLDERS: AtomicUsize = AtomicUsize::new(0);
 
-/// The arguments of each merge agent: Haiku at high effort, with the owner's settings kept out and only the tools a merge needs.
+/// The arguments of each merge agent: Haiku at high effort, with the owner's settings kept out. What it may run is added to them (`allowed.rs`).
 const AGENT_ARGS: &[&str] = &[
     "-p",
     "--model",
@@ -65,10 +66,6 @@ const AGENT_ARGS: &[&str] = &[
     "--strict-mcp-config",
     "--permission-mode",
     "dontAsk",
-    "--allowedTools",
-    "Bash Read Edit Write Glob Grep",
-    "--disallowedTools",
-    "Bash(git push:*)",
     "--json-schema",
     r#"{"type":"object","properties":{"tests_run":{"type":"array","items":{"type":"object","properties":{"command":{"type":"string"},"passed":{"type":"boolean"}},"required":["command","passed"]}}},"required":["tests_run"]}"#,
 ];
@@ -198,6 +195,12 @@ impl AgentMerge {
         git: Arc<dyn GitWork>,
         say: fn(&str),
     ) -> Self {
+        // A machine with no sandbox still merges, and the owner is told why its agents run without one.
+        if let Some(reason) = allowed::no_sandbox() {
+            say(&format!(
+                "Agents run without Claude Code's sandbox here, since {reason}; they can still run only the commands on their lists."
+            ));
+        }
         AgentMerge {
             program,
             git,
@@ -407,16 +410,21 @@ impl AgentMerge {
              What each landing you combine with says it did and why:\n{landed}\n\n\
              What the work being handed in says it did and why:\n{handed}\n",
         );
+        // Only what the shared branch names is run, so a hand-in cannot add a command of its own to the list.
+        let commands = allowed::Commands::write(folder, self.wanted_at(&lead.onto).as_ref(), line)?;
+        prompt.push('\n');
+        prompt.push_str(&commands.told());
         if let Some(reason) = not_ready {
             (self.say)(&format!(
                 "{agent}: {reason}; its merge agent starts in a folder that is not made ready."
             ));
             prompt.push_str(&format!(
-                "\nThis folder is not made ready, since {reason}. The work may mend that, so run `{line}` again once no conflict marker is left.\n"
+                "\nThis folder is not made ready, since {reason}. The work may mend that, so run `{}` again once no conflict marker is left.\n",
+                commands.setup().unwrap_or(line)
             ));
-        } else if !line.is_empty() {
+        } else if let Some(setup) = commands.setup() {
             prompt.push_str(&format!(
-                "\nThis folder was made ready with `{line}` before the work was merged in. When the work changes what that needs, such as a dependency, run it again once no conflict marker is left.\n"
+                "\nThis folder was made ready with `{setup}` before the work was merged in. When the work changes what that needs, such as a dependency, run it again once no conflict marker is left.\n"
             ));
         }
         for other in &lead.works[1..] {
@@ -428,7 +436,9 @@ impl AgentMerge {
         (self.say)(&format!(
             "{agent} clashed with the shared branch in {listed}; a merge agent started on it."
         ));
-        let (tests, tokens, secs) = self.run_stream(folder, lead, prompt, env.as_ref())?;
+        let (tests, tokens, secs) =
+            self.run_stream(folder, lead, prompt, env.as_ref(), &commands)?;
+        drop(commands);
         std::fs::write(&index, merged)
             .map_err(|_| Attempt::Failed("its folder could not be staged".to_string()))?;
         // Git's list of clashed files is read before the add, since the add clears it.
@@ -616,13 +626,14 @@ impl AgentMerge {
         lead: &mut Lead,
         first: String,
         env: Option<&setup::Env>,
+        commands: &allowed::Commands,
     ) -> Result<(Vec<Ran>, u64, u64), Attempt> {
         let started = Instant::now();
         let mut command = Command::new(&self.program);
         setup::with_env(&mut command, env);
         let mut child = command
-            .args(stream_args())
-            .current_dir(folder)
+            .args(stream_args(commands))
+            .current_dir(allowed::real(folder))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -997,7 +1008,7 @@ fn not_checked_note(agent: &AgentName, why: &str) -> String {
 /// Starts the agent program with `args` in `folder` and `prompt` on its standard input, and hands back its answer and the seconds it ran, or why it failed.
 fn run_agent(
     program: &str,
-    args: &[&str],
+    args: &[String],
     folder: &Path,
     prompt: String,
     env: Option<&setup::Env>,
@@ -1010,7 +1021,7 @@ fn run_agent(
     // It stays in the server's group, so Ctrl-C in the owner's terminal stops it too.
     let mut child = command
         .args(args)
-        .current_dir(folder)
+        .current_dir(allowed::real(folder))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -1072,13 +1083,14 @@ fn run_agent(
     Ok((answer, secs))
 }
 
-/// The merge agent's arguments with its answer and its input as JSON lines, so it answers each message in turn.
-fn stream_args() -> Vec<&'static str> {
-    let mut args = AGENT_ARGS.to_vec();
-    if let Some(at) = args.iter().position(|arg| *arg == "--output-format") {
-        args[at + 1] = "stream-json";
+/// The merge agent's arguments with its answer and its input as JSON lines, so it answers each message in turn, and the `commands` it may run.
+fn stream_args(commands: &allowed::Commands) -> Vec<String> {
+    let mut args: Vec<String> = AGENT_ARGS.iter().map(|arg| arg.to_string()).collect();
+    if let Some(at) = args.iter().position(|arg| arg == "--output-format") {
+        args[at + 1] = "stream-json".to_string();
     }
-    args.extend(["--input-format", "stream-json", "--verbose"]);
+    args.extend(["--input-format", "stream-json", "--verbose"].map(str::to_string));
+    args.extend(allowed::args(allowed::Agent::Merge, Some(commands)));
     args
 }
 

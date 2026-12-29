@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use landfall_core::{CommitId, Fault, Fixer, KeptRed};
 use serde_json::Value;
 
+use super::allowed::{self, Agent, Commands};
 use super::settings::AfterLanding;
 use super::{
     AgentMerge, Attempt, TRIES, folder_git, git_run, git_text, lock, run_agent, runners, settings,
@@ -19,7 +20,7 @@ use super::{
 /// How much of what landed since a break the supervising agent is told, in characters, so many old breaks still fit in one prompt.
 const HISTORY: usize = 4000;
 
-/// The arguments of the supervising agent: the merge agent's, and the tool that starts helpers.
+/// The arguments of the supervising agent: the merge agent's, and its own answer. What it may run, which adds the tool that starts helpers and `git commit`, is added to them (`allowed.rs`).
 const FIX_ARGS: &[&str] = &[
     "-p",
     "--model",
@@ -32,23 +33,16 @@ const FIX_ARGS: &[&str] = &[
     // The empty argument is real, and keeps the owner's own settings, hooks and plugins out.
     "--setting-sources",
     "",
-    // Its commits are Landfall's, so Claude Code adds no line of its own to them.
-    "--settings",
-    r#"{"attribution":{"commit":"","pr":""},"includeCoAuthoredBy":false}"#,
     "--strict-mcp-config",
     "--permission-mode",
     "dontAsk",
-    "--allowedTools",
-    "Agent Bash Read Edit Write Glob Grep",
-    "--disallowedTools",
-    "Bash(git push:*)",
     "--json-schema",
     r#"{"type":"object","properties":{"fixed":{"type":"array","items":{"type":"integer"}},"left":{"type":"array","items":{"type":"integer"}}},"required":["fixed","left"]}"#,
 ];
 
 impl AgentMerge {
     /// What the shared branch at `onto` says to run after a landing, when it says so and can be read.
-    fn wanted_at(&self, onto: &CommitId) -> Option<AfterLanding> {
+    pub(crate) fn wanted_at(&self, onto: &CommitId) -> Option<AfterLanding> {
         let bytes = self.git.read(onto, settings::FILE).ok()??;
         settings::after_landing(&bytes).ok()?
     }
@@ -104,20 +98,26 @@ impl AgentMerge {
         let taken = folder.with_extension("taken");
         std::fs::write(&taken, "")
             .map_err(|_| Attempt::Failed("its folder could not be made".to_string()))?;
+        let commands = Commands::write(folder, Some(after), line)?;
         let mut prompt = opening(helpers, &taken, self.limit);
+        prompt.push('\n');
+        prompt.push_str(&commands.told());
         for kept in reds {
-            prompt.push_str(&self.told(folder, kept, onto, after, line));
+            prompt.push_str(&self.told(folder, kept, onto, &commands));
         }
+        let mut args: Vec<String> = FIX_ARGS.iter().map(|arg| arg.to_string()).collect();
+        args.extend(allowed::args(Agent::Fix, Some(&commands)));
         let started = Instant::now();
         let ran = run_agent(
             &self.program,
-            FIX_ARGS,
+            &args,
             folder,
             prompt,
             env.as_ref(),
             &self.store,
             self.limit,
         );
+        drop(commands);
         *clean = ran.is_ok();
         // What it committed before it failed or ran out of time is as good as the rest, since the runners judge it.
         let made = self.committed(folder, onto)?;
@@ -169,34 +169,28 @@ impl AgentMerge {
     }
 
     /// One break as the supervising agent is told it: how to see it, the landings it came after, and what it printed.
-    fn told(
-        &self,
-        folder: &Path,
-        kept: &KeptRed,
-        onto: &CommitId,
-        after: &AfterLanding,
-        line: &str,
-    ) -> String {
+    fn told(&self, folder: &Path, kept: &KeptRed, onto: &CommitId, commands: &Commands) -> String {
         let name = &kept.red.check.0;
         let first = kept.red.landings.first();
-        let see = match (after.checks.get(name), &after.tests) {
-            (Some(command), _) => Some(command.clone()),
-            (None, _) if name == runners::SETUP => Some(line.to_string()),
-            // It names every test and then those in doubt since a landing, and either half can be the broken one.
-            (None, Some((list, _))) if name == runners::LIST => Some(format!(
-                "(set -- ''\n{list}\n) && (set -- '{}'\n{list}\n)",
-                first.map_or("", |first| &first.0)
-            )),
-            (None, Some((_, run))) => {
-                Some(format!("set -- '{}'\n{run}", name.replace('\'', "'\\''")))
+        let see = match (commands.check(name), commands.tests()) {
+            (Some(check), _) => vec![check.to_string()],
+            (None, _) if name == runners::SETUP => {
+                commands.setup().map(str::to_string).into_iter().collect()
             }
-            (None, None) => None,
+            // It names every test and then those in doubt since a landing, and either half can be the broken one.
+            (None, Some((list, _))) if name == runners::LIST => vec![
+                list.to_string(),
+                format!("{list} {}", first.map_or("", |first| &first.0)),
+            ],
+            (None, Some((_, run))) => vec![format!("{run} '{}'", name.replace('\'', "'\\''"))],
+            (None, None) => vec![],
         };
         let mut told = format!("\n## Break {}: {name}\n", kept.number);
-        if let Some(see) = see {
-            told.push_str(&format!(
-                "\nRun with sh at the top of this folder:\n\n{see}\n"
-            ));
+        if !see.is_empty() {
+            told.push_str("\nSee it with each of these commands, one at a time, at the top of this folder:\n\n");
+            for command in see {
+                told.push_str(&format!("{command}\n"));
+            }
         }
         // A red takes each later landing it still fails on, so the ones that can have broken it are the oldest after the first it names.
         if let Some(first) = first

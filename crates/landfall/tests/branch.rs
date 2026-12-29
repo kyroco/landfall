@@ -819,6 +819,7 @@ fn hand_in_and_hear_back(format: &str) {
         said.text
     );
     // LAND-112: the folder stays after the landing; its next work clashes, and dropping it the way start says gives the newest shared branch.
+    // LAND-146: the answer carries clash news as a server before ADR-0069 wrote it, and the helper still reads it.
     commit(&folder, "b.txt", "again from a\n");
     let answering = {
         let server = remote.server();
@@ -827,13 +828,14 @@ fn hand_in_and_hear_back(format: &str) {
             server.answer(
                 "claude/agent-a",
                 &hand_in,
-                r#"{"answer":{"answer":"clash","files":["b.txt"],"with":["claude/agent-z"]},"news":[]}"#,
+                r#"{"answer":{"answer":"clash","files":["b.txt"],"with":["claude/agent-z"]},"news":[{"news":"clash","files":["a.txt"],"with":["claude/agent-y"]}]}"#,
             );
         })
     };
     let said = a.ask("done");
     answering.join().unwrap();
     assert_eq!(said.code, 1, "{}", said.text);
+    assert!(said.text.contains("Not landed:"), "{}", said.text);
     let fresh = drop_as_start_says(&a);
     assert_eq!(
         git(&fresh, &["rev-parse", "HEAD"]),

@@ -3494,7 +3494,7 @@ fn land_162_why_the_agent_left_a_red_is_kept_with_it(format: &str) {
         ("t-one.sh", "grep -q good one.txt\n"),
         ("t-two.sh", "grep -q good two.txt\n"),
     ]);
-    // Its first try leaves both, the second of them without saying why, and its second try never ends. Once the tests broke again, it says it fixed the first and says nothing of the second, and then it is gone.
+    // Its first try leaves both, the second of them without saying why, and its second try never ends. Once the tests broke again, it says it fixed the first and says nothing of the second, and then it cannot start: a link to itself ends the search, so a real claude further down the PATH is never started.
     let long = format!("It is \\u001b[31mwrong\\nin pool.ex. {}", "x".repeat(2000));
     let answer = place.join("answer.json");
     fs::write(
@@ -3504,7 +3504,7 @@ fn land_162_why_the_agent_left_a_red_is_kept_with_it(format: &str) {
     .unwrap();
     remote.merge_agent(&format!(
         "if [ -e '{place}/mended' ]; then\n\
-         printf '#!/no/such/program\\n' > '{place}/gone'; chmod +x '{place}/gone'; mv '{place}/gone' '{place}/bin/claude'\n\
+         rm '{place}/bin/claude'; ln -s claude '{place}/bin/claude'\n\
          echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"fixed\":[3],\"left\":[]}}}}'; exit\n\
          fi\n\
          [ -e '{place}/again' ] && exec sleep 600; touch '{place}/again'; cat '{}'",

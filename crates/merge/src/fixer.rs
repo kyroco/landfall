@@ -7,7 +7,9 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use landfall_core::{AgentName, CommitId, Fix, Fixer, JobKind, KeptRed, Shown};
+use landfall_core::{
+    AgentName, CommitId, Fix, Fixer, JobKind, KeptRed, REASON, Shown, reason_to_keep,
+};
 use serde_json::Value;
 
 use super::allowed::{self, Agent, Commands};
@@ -19,9 +21,6 @@ use super::{
 
 /// How much of what landed since a break the supervising agent is told, in characters, so many old breaks still fit in one prompt.
 const HISTORY: usize = 4000;
-
-/// How much of why a break was not fixed is kept with its red, in characters.
-const REASON: usize = 1000;
 
 /// What is kept with a red the agent left without saying why.
 const NO_REASON: &str = "It gave no reason.";
@@ -411,14 +410,7 @@ fn sentence(attempt: &Attempt) -> String {
         .into_iter()
         .flat_map(char::to_uppercase)
         .collect();
-    kept_reason(&format!("{first}{}.", rest.as_str()))
-}
-
-/// Why a red was not fixed, as it is kept: on one line, without what a terminal would act on, and no longer than `REASON`.
-fn kept_reason(why: &str) -> String {
-    let plain = why.replace(char::is_control, " ");
-    let words: Vec<&str> = plain.split_whitespace().collect();
-    words.join(" ").chars().take(REASON).collect()
+    format!("{first}{}.", rest.as_str())
 }
 
 /// Each of `reds` that the agent's answer says it left, or does not say it fixed, and why.
@@ -435,7 +427,7 @@ fn left(answer: &Value, reds: &[KeptRed]) -> Vec<(u64, String)> {
                 let fixed = list("fixed").any(|number| is(Some(number)));
                 return (!fixed).then(|| (kept.number, NO_REASON.to_string()));
             };
-            let why = kept_reason(entry.get("why").and_then(Value::as_str).unwrap_or(""));
+            let why = reason_to_keep(entry.get("why").and_then(Value::as_str).unwrap_or(""));
             let why = if why.is_empty() {
                 NO_REASON.to_string()
             } else {

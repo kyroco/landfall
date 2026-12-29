@@ -263,7 +263,12 @@ impl From<RedTold> for KeptRed {
             claimed: told.claimed_by.map(AgentName),
             fixed: told.fixed.map(landfall_core::CommitId),
             closed,
-            why_left: told.why_left,
+            // The file is read from the remote, where anyone who can push can have written it.
+            why_left: told
+                .why_left
+                .iter()
+                .map(|why| landfall_core::reason_to_keep(why))
+                .collect(),
         }
     }
 }

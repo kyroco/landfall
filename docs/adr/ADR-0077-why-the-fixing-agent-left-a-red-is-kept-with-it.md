@@ -32,11 +32,12 @@ worker started from nothing. Robert approved the fix on December 29, 2026:
    found, what it tried and what stopped it. Landfall puts that on one line,
    takes out what a terminal would act on, and keeps the first 1,000 characters.
 2. **Landfall says why when the agent did not.** A red the agent leaves
-   without a reason gets "It gave no reason." The other reasons are Landfall's own words: that
-   it saved no commit, ran out of time, could not start or ended early, that
-   its fix could not land, or that its fix landed and the test still failed.
-   The last is said once the check of that landing has ended, and only when
-   the check saw the test fail.
+   without a reason gets "It gave no reason." The other reasons are Landfall's
+   own words: that it saved no commit, ran out of time, could not start or
+   ended early, that its fix could not land, or that its fix landed and the
+   test still failed. The last is said once the check of that landing has
+   ended, and only when the check saw the test fail. A try that ran out of time
+   after it committed a fix that did not work says both.
 3. **When no reason is added.** A run that was stopped because an agent took
    one of its reds over did not give up, so none of its reds gets one. A red
    that is fixed or closed takes no more reasons.
@@ -64,6 +65,10 @@ failing test printed. The agent is told to put no secret in it.
   red can get more than two reasons when the server starts again.
 - A fix that a merge agent combined with someone else's landing, or that the
   shared branch lost to someone else's push, leaves no reason.
+- When the server stops while a fix is being checked, the next one cannot tell
+  a red the agent left from one it said it fixed. A red that already has a
+  reason then gets no other from that check, so none is told of a fix that
+  was never made for it, and a second try's fix that failed can go unsaid.
 
 ## Architecture Alignment
 

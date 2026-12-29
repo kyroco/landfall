@@ -474,16 +474,15 @@ impl Flow {
                 if !unsure.reds.contains(&kept.number) {
                     continue;
                 }
-                // The check may have had no result for this test, and only a failure seen on the fix says the fix did not work.
+                // The check may have had no result for this test, and only a failure seen on the fix says the fix did not work. The newest landing is asked first, since an old one takes git a walk through its history.
                 let seen = |at: &CommitId| self.parts.git.holds(at, landed).unwrap_or(false);
-                if let Some(why) = &unsure.cut_short {
-                    self.leave(kept.number, why);
-                } else if kept.red.landings.iter().any(seen) {
-                    let why = format!(
-                        "Its fix landed as commit {}, and the test still failed.",
-                        landed.0
-                    );
-                    self.leave(kept.number, &why);
+                let failed = kept.red.landings.iter().rev().any(seen).then(|| {
+                    let landed = &landed.0;
+                    format!("Its fix landed as commit {landed}, and the test still failed.")
+                });
+                let why: Vec<String> = unsure.cut_short.iter().cloned().chain(failed).collect();
+                if !why.is_empty() {
+                    self.leave(kept.number, &why.join(" "));
                 }
             }
         }
@@ -492,7 +491,11 @@ impl Flow {
 
     /// Keeps why the fixer did not fix red `number` with that red, unless something ended the red meanwhile.
     fn leave(&self, number: u64, why: &str) {
-        if let Ok(true) = self.parts.news.leave_red(number, why) {
+        if let Ok(true) = self
+            .parts
+            .news
+            .leave_red(number, &crate::reason_to_keep(why))
+        {
             self.parts.fixer.reason_kept(number);
         }
     }
@@ -638,9 +641,14 @@ impl Flow {
         }
         // The check of the last fix says what is still broken, so no other fix starts before it ends.
         if unfinished.iter().any(|(agent, ..)| agent.0 == FIXER) {
-            // What the fixer said of each red went with the server, so the check is asked about all it held.
+            // What the fixer said of each red went with the server. One that has a reason may be one it left, so the check is asked only about those with none.
             self.set_fixing(Fixing::Landed(Unsure {
-                reds: held.iter().flatten().map(|kept| kept.number).collect(),
+                reds: held
+                    .iter()
+                    .flatten()
+                    .filter(|kept| kept.why_left.is_empty())
+                    .map(|kept| kept.number)
+                    .collect(),
                 cut_short: None,
             }));
         }

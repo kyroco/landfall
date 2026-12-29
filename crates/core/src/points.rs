@@ -132,6 +132,16 @@ pub struct KeptRed {
     pub why_left: Vec<String>,
 }
 
+/// How much of why the fixer did not fix a red is kept with it, in characters.
+pub const REASON: usize = 1000;
+
+/// Why the fixer did not fix a red, as it is kept and shown: on one line, without what a terminal would act on, and no longer than `REASON`.
+pub fn reason_to_keep(why: &str) -> String {
+    let plain = why.replace(char::is_control, " ");
+    let words: Vec<&str> = plain.split_whitespace().collect();
+    words.join(" ").chars().take(REASON).collect()
+}
+
 /// What one try of the fixer gave.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Fix {

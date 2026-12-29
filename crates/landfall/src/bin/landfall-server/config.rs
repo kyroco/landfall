@@ -150,6 +150,8 @@ struct Screen<'a> {
     shared: Option<Shared>,
     /// Whether the owner ever chose the branch, or the server picks it.
     chosen: bool,
+    /// Whether that branch is only the one an older setup names for the remote as it was.
+    from_setup: bool,
     /// Why the repository's half cannot be changed.
     fault: Option<String>,
     copy: Scratch,
@@ -255,7 +257,8 @@ impl<'a> Screen<'a> {
             rows: vec![],
             at: 0,
             shared: None,
-            chosen: place.options.branch.is_some() && !place.options.branch_from_setup,
+            chosen: place.options.branch.is_some(),
+            from_setup: place.options.branch_from_setup,
             fault: None,
             copy,
             said: vec![],
@@ -342,6 +345,12 @@ impl<'a> Screen<'a> {
         self.at = still.unwrap_or(0);
     }
 
+    /// Whether the server lands on the branch the row says, also on the remote the screen says now.
+    fn keeps_branch(&self) -> bool {
+        let moved = self.row(Id::Remote).is_some_and(Row::changed);
+        self.chosen && !(self.from_setup && moved)
+    }
+
     /// The shared branch by what the screen says now.
     fn shared(&mut self) -> Result<Shared, String> {
         let remote = self.typed(Id::Remote).to_string();
@@ -360,7 +369,7 @@ impl<'a> Screen<'a> {
             .as_ref()
             .filter(|told| told.remote() == remote)
             .and_then(|told| told.branch.clone());
-        let branch = if self.chosen || changed {
+        let branch = if self.keeps_branch() || changed {
             self.typed(Id::Branch).to_string()
         } else if let Some(running) = running {
             running
@@ -860,7 +869,7 @@ impl<'a> Screen<'a> {
                 crate::used_by(Path::new(key), remote, &url)?;
             }
             let branch = self.typed(Id::Branch);
-            if ids.contains(&Id::Remote) && (self.chosen || ids.contains(&Id::Branch)) {
+            if ids.contains(&Id::Remote) && (self.keeps_branch() || ids.contains(&Id::Branch)) {
                 crate::branch_at(place, &url, remote, branch, self.ssh().as_deref())?;
             }
             // Read again, since a start may have saved others while the screen was open.
@@ -897,7 +906,8 @@ impl<'a> Screen<'a> {
                 }
             }
             options.plain(&self.own).keep(&self.own)?;
-            self.chosen |= ids.contains(&Id::Branch);
+            self.chosen = self.keeps_branch() || ids.contains(&Id::Branch);
+            self.from_setup &= !ids.contains(&Id::Branch) && !ids.contains(&Id::Remote);
             said.push(
                 match (stay_up, self.serving()) {
                     (true, _) => "Saved.",

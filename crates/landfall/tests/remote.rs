@@ -2262,7 +2262,7 @@ fn a_check_the_server_stopped_before_it_finished_is_run_again(format: &str) {
     // The merge agents of five's hand-in are let go, so none outlives the test.
     fs::remove_file(&merging).unwrap();
 
-    // LAND-138: a setup the server was stopped during is ended by the next server, with what it started.
+    // LAND-138: a setup the server was stopped during is ended with what it started, though no server starts again, as after Ctrl-C.
     let setting_up = place.join("setting-up");
     let set_up = place.join("set-up");
     fs::write(&setting_up, "").unwrap();
@@ -2295,11 +2295,10 @@ fn a_check_the_server_stopped_before_it_finished_is_run_again(format: &str) {
         said.lines().next().map(str::to_string)
     });
     remote.stop();
-    assert!(alive(&held));
-    remote.start();
     polled(&server_log, "what the setup started was ended", || {
         (!alive(&held)).then_some(())
     });
+    remote.start();
     // The setups the later server runs are let go, and what they started ended, so none outlives the test.
     fs::remove_file(&setting_up).unwrap();
 

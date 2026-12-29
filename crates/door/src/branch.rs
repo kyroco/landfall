@@ -337,7 +337,7 @@ impl Remote {
             return Ok(Some(held));
         }
         Err(format!(
-            "Branch {branch} on the remote holds commits Landfall did not make, up to {held}, and Landfall pushes to that branch, so it would push over them. Keep them first, in one of two ways: bring them into your work in your folder with git fetch origin {branch} and git merge FETCH_HEAD, and hand them in with landfall done; or push them to another branch you may push with git push origin {held}:refs/heads/<another name>, and take them off this one with git push origin --delete {branch}. Then {again}.",
+            "Branch {branch} on the remote holds commits Landfall did not make, up to {held}, and Landfall pushes to that branch, so it would push over them. Keep them first, in one of two ways: bring them into your work in your folder with git fetch origin {branch} and git merge FETCH_HEAD, and hand them in with landfall done; or push them to another branch you may push with git fetch origin {branch} and git push origin FETCH_HEAD:refs/heads/<another name>, and take them off this one with git push origin --delete {branch}. Then {again}.",
             branch = self.branch
         ))
     }

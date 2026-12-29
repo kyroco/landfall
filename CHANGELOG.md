@@ -11,6 +11,14 @@ cover the Rust packages that Landfall is built from.
 
 ## Unreleased
 
+- On Linux, when `landfall.toml` is edited while a check runs, the check's
+  pass is now kept under the file as it was when the check started. Before,
+  it was kept under the edited file, so the next `landfall check` answered
+  "passed, already known" for a command that had never run.
+- On Linux, `landfall check` now answers when a check leaves a program
+  running, such as `my-server & npm test`. That program is stopped when the
+  check's command ends. Before, the check never answered, and `start`, `done`
+  and `stop` waited behind it.
 - Two agents that each add a line to the changelog no longer clash, when the
   repository's `.gitattributes` on the shared branch says
   `CHANGELOG.md merge=union`: both lines land with no merge agent. Before,

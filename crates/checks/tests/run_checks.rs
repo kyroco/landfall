@@ -3,6 +3,7 @@
 #![cfg(target_os = "linux")]
 
 use std::fs;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -66,12 +67,15 @@ struct Setup {
 impl Setup {
     fn new(format: &str) -> Self {
         Setup::with(format, |source, note| {
+            // The good check leaves a program waiting on this pipe, which would read b.txt once let go.
+            let made = Command::new("mkfifo").arg(format!("{note}.left")).status();
+            assert!(made.unwrap().success());
             fs::create_dir_all(source.join("tests")).unwrap();
             fs::write(
                 source.join("landfall.toml"),
                 format!(
                     "[checks]\n\
-                     good = \"echo good >> {note}; cat a.txt; cat fixed 2>/dev/null || true\"\n\
+                     good = \"echo good >> {note}; (cat {note}.left > /dev/null; cat b.txt) & cat a.txt; cat fixed 2>/dev/null || true\"\n\
                      bad = \"echo bad >> {note}; cat fixed 2>/dev/null || {{ echo broken; exit 1; }}\"\n\
                      \n\
                      [checks_from]\n\
@@ -156,6 +160,11 @@ fn check(name: &str) -> CheckName {
 
 /// What the bad check prints, after the line that names the PATH and locale it ran with.
 fn broken() -> String {
+    failed("broken\n")
+}
+
+/// What a failed check that printed `printed` answers with, after the line that names the PATH and locale it ran with.
+fn failed(printed: &str) -> String {
     let named = |name: &str| {
         std::env::var(name).map_or_else(
             |_| format!("{name} is not set"),
@@ -163,7 +172,7 @@ fn broken() -> String {
         )
     };
     format!(
-        "This check ran with the helper's {}, {}, {}.\nbroken\n",
+        "This check ran with the helper's {}, {}, {}.\n{printed}",
         named("PATH"),
         named("LANG"),
         named("LC_ALL")
@@ -188,7 +197,7 @@ fn answer(name: &str, passed: bool, already_known: bool, printed: &str) -> Check
     }
 }
 
-#[checks(<FolderChecks as CheckRunner>::checks, <FolderChecks as CheckRunner>::run_in_folder)]
+#[checks(<FolderChecks as CheckRunner>::checks, <FolderChecks as CheckRunner>::run_in_folder, <LinuxFolders as AgentFiles>::run)]
 #[test]
 fn checks_run_in_the_folder_and_are_kept_by_their_inputs_on_sha1_and_sha256() {
     for format in ["sha1", "sha256"] {
@@ -206,10 +215,17 @@ fn runs_listed_checks_and_answers_from_what_is_kept(setup: &Setup) {
         answer("two.sh", true, false, "two\n")
     );
     assert_eq!(setup.runs(), ["two.sh"]);
+    // The good check leaves a program running that holds what it prints open, and is answered once its shell ends (LAND-139).
     assert_eq!(
         setup.run(&ada, "good"),
         answer("good", true, false, "first\n")
     );
+    // That program was stopped, so it cannot read b.txt after its result was kept: its pipe has no reader left.
+    let left = fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(setup.runs.with_extension("left"));
+    assert_eq!(left.unwrap_err().raw_os_error(), Some(libc::ENXIO));
     assert_eq!(
         setup.run(&ada, "bad"),
         answer("bad", false, false, &broken())
@@ -243,6 +259,59 @@ fn runs_listed_checks_and_answers_from_what_is_kept(setup: &Setup) {
     assert_eq!(
         setup.run(&ada, "two.sh"),
         answer("two.sh", true, false, "two\n")
+    );
+
+    // LAND-144: the settings file is edited while a check runs, so its pass is kept under the file as it was when the run started.
+    let gate = setup.runs.with_extension("gate");
+    let made = Command::new("mkfifo").arg(&gate).status().unwrap();
+    assert!(made.success());
+    fs::write(
+        folder.join("tests/gate.sh"),
+        format!("cat {} > /dev/null\necho gate\n", gate.display()),
+    )
+    .unwrap();
+    std::thread::scope(|scope| {
+        let running = scope.spawn(|| setup.run(&ada, "gate.sh"));
+        // Opening the pipe waits until the check has opened its other end, so the check is running.
+        let open = fs::OpenOptions::new().write(true).open(&gate).unwrap();
+        let edited = fs::read_to_string(folder.join("landfall.toml"))
+            .unwrap()
+            .replace("sh \"tests/$1\"'", "echo edited; exit 1'");
+        fs::write(folder.join("landfall.toml"), edited).unwrap();
+        drop(open);
+        assert_eq!(
+            running.join().unwrap(),
+            answer("gate.sh", true, false, "gate\n")
+        );
+    });
+    // The edited command has never run, so it runs now.
+    assert_eq!(
+        setup.run(&ada, "gate.sh"),
+        answer("gate.sh", false, false, &failed("edited\n"))
+    );
+
+    // A check that opens the settings file after the edit read another file than its command came from, so nothing is kept.
+    let gated = format!(
+        "cat {} > /dev/null; cat landfall.toml > /dev/null; echo gated",
+        gate.display()
+    );
+    let settings = fs::read_to_string(folder.join("landfall.toml"))
+        .unwrap()
+        .replace("[checks]\n", &format!("[checks]\ngated = \"{gated}\"\n"));
+    fs::write(folder.join("landfall.toml"), settings).unwrap();
+    std::thread::scope(|scope| {
+        let running = scope.spawn(|| setup.runner.run_in_folder(&ada, &check("gated")));
+        let open = fs::OpenOptions::new().write(true).open(&gate).unwrap();
+        let edited = fs::read_to_string(folder.join("landfall.toml"))
+            .unwrap()
+            .replace(&gated, "echo edited; exit 1");
+        fs::write(folder.join("landfall.toml"), edited).unwrap();
+        drop(open);
+        assert!(running.join().unwrap().is_err());
+    });
+    assert_eq!(
+        setup.run(&ada, "gated"),
+        answer("gated", false, false, &failed("edited\n"))
     );
 }
 

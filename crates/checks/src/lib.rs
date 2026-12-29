@@ -184,7 +184,15 @@ fn names(files: &dyn AgentFiles, agent: &AgentName) -> Result<Vec<CheckName>, Fa
 
 /// Runs `check` in the folder and keeps the end of what it printed.
 fn run(files: &dyn AgentFiles, agent: &AgentName, check: &CheckName) -> Result<CheckRun, Fault> {
-    let settings = settings(files, agent)?;
+    // The settings file is named as it was when the command was read from it, so
+    // an edit before the run ends keeps no pass for a command that did not run.
+    let (named, settings) = loop {
+        let named = files.content(agent, SETTINGS)?;
+        let settings = settings(files, agent)?;
+        if files.content(agent, SETTINGS)? == named {
+            break (named, settings);
+        }
+    };
     let run = match (settings.each.get(&check.0), &settings.from) {
         (Some(command), _) => command.clone(),
         (None, Some((_, run))) => run.clone(),
@@ -198,12 +206,20 @@ fn run(files: &dyn AgentFiles, agent: &AgentName, check: &CheckName) -> Result<C
     let (ran, printed) = command(files, agent, &run, Some(&check.0), true)?;
     let mut inputs = ran.inputs;
     // The settings file names the command, so a change to it must run the check again.
-    if !inputs.iter().any(|input| input.path == SETTINGS) {
-        inputs.push(Input {
+    match inputs.iter().find(|input| input.path == SETTINGS) {
+        None => inputs.push(Input {
             path: SETTINGS.to_string(),
-            content: files.content(agent, SETTINGS)?,
+            content: named,
             looked: false,
-        });
+        }),
+        // The run read another settings file than its command came from, and one input cannot name both.
+        Some(read) if read.content != named => {
+            return Err(Fault(format!(
+                "{SETTINGS} changed while {} ran, so its result is not kept; run it again",
+                check.0
+            )));
+        }
+        Some(_) => {}
     }
     let start = printed.len().saturating_sub(PRINTED_LAST);
     let mut printed_last = String::from_utf8_lossy(&printed[start..]).into_owned();

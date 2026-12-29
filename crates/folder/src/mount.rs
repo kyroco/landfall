@@ -187,6 +187,8 @@ impl Runner {
         };
         let session = child.id() as i32;
         let waited = child.wait();
+        // A program the command left running holds its output open and reads on unnoted, so the run ends with it (ADR-0068).
+        stop_session(session);
         let noted = lock(&self.notes)
             .active
             .remove(&session)
@@ -204,12 +206,50 @@ impl Runner {
 
 /// The session id of process `pid`, read from the kernel's own table.
 fn session_of(pid: u32) -> Option<i32> {
+    stat_of(pid).map(|(_, session)| session)
+}
+
+/// The state letter and the session id of process `pid`, read from the kernel's own table.
+fn stat_of(pid: u32) -> Option<(char, i32)> {
     let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
     // The program name in brackets can hold spaces, so the fields are counted after its closing bracket.
     let end = stat.iter().rposition(|&b| b == b')')?;
     let rest = std::str::from_utf8(&stat[end + 1..]).ok()?;
     // After the name come the state, the parent, the process group, then the session.
-    rest.split_whitespace().nth(3)?.parse().ok()
+    let mut fields = rest.split_whitespace();
+    let state = fields.next()?.chars().next()?;
+    Some((state, fields.nth(2)?.parse().ok()?))
+}
+
+/// Stops every process left in `session` and comes back once none is alive,
+/// but for one that refuses the signal, such as a program that runs as another user.
+fn stop_session(session: i32) {
+    let mut refused = BTreeSet::new();
+    loop {
+        let Ok(entries) = std::fs::read_dir("/proc") else {
+            return;
+        };
+        let left: Vec<i32> = entries
+            .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<u32>().ok())
+            .filter(|&pid| {
+                // A process that has ended but is not yet reaped holds nothing open and reads nothing.
+                matches!(stat_of(pid), Some((state, of)) if of == session && !matches!(state, 'Z' | 'X'))
+            })
+            .map(|pid| pid as i32)
+            .filter(|pid| !refused.contains(pid))
+            .collect();
+        if left.is_empty() {
+            return;
+        }
+        for pid in left {
+            // SAFETY: kill only sends a signal; a process that already ended makes it fail harmlessly.
+            let sent = unsafe { libc::kill(pid, libc::SIGKILL) };
+            if sent < 0 && io::Error::last_os_error().raw_os_error() == Some(libc::EPERM) {
+                refused.insert(pid);
+            }
+        }
+        std::thread::yield_now();
+    }
 }
 
 enum Handle {

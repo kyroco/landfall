@@ -89,8 +89,9 @@ the agents run on Linux as root, on one cloud machine image.
    bytes, for a folder the id of its listing. Git's own `.git` folder is left out of the top listing,
    since no commit holds it.
 
-Not noted, by design: reads by a process that leaves the run's session or is
-still running after the run's first process ends.
+Not noted, by design: reads by a process that leaves the run's session. A
+process still in the session when the run's first process ends is stopped
+then (ADR-0068).
 
 Looking at an existing name without opening it (such as `test -f`), and a
 path through a file (such as `a.txt/x`), were a known gap here, closed by

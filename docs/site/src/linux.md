@@ -6,16 +6,15 @@ it stops.
 
 ## At a glance
 
+Run each of these in your clone:
+
 | To do this | Run this |
 |---|---|
-| Start it | `systemctl --user start landfall-myrepo` |
-| Stop it | `systemctl --user stop landfall-myrepo` |
-| Restart it | `systemctl --user restart landfall-myrepo` |
-| See if it's running | `systemctl --user status landfall-myrepo` |
-| See what it's doing | `landfall-server watch`, in the clone |
-| Read what it says | `journalctl --user -u landfall-myrepo -f` |
-
-These work once you've done the five steps below.
+| Start it, and keep it running | `landfall-server start --stay-up` |
+| Stop it for good | `landfall-server stop` |
+| See what it's doing | `landfall-server watch` |
+| Read what it says | `tail -f .git/landfall/server.log` |
+| See which version you have | `landfall-server --version` |
 
 ## What you need
 
@@ -39,70 +38,34 @@ sudo apt install git bubblewrap socat
 ## 1. Install Landfall
 
 ```sh
-curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh
+brew install kyroco/tap/landfall
 ```
 
-Then see where the programs went. You need both answers in step 3:
+No [Homebrew](https://brew.sh)? [One other line](install.md) does the same.
+
+## 2. Start the server
+
+[Choose where work lands](start.md) first. Then, in your clone:
 
 ```sh
-command -v landfall-server
-command -v claude
+landfall-server start --stay-up
 ```
 
-## 2. Try it in a terminal
+It tells you when it has reached your repository, or why it couldn't. After that,
+it runs in the background, and comes back by itself if it stops or the machine
+restarts.
 
-Before you make it a service, check that it can sign in to your repository. In
-your clone, run:
-
-```sh
-landfall-server start
-```
-
-If it can't reach your repository, it tells you why. When it's working, press
-Ctrl-C to stop it.
-
-## 3. Write the service file
-
-Save this as `~/.config/systemd/user/landfall-myrepo.service`:
-
-```ini
-[Unit]
-Description=Landfall server for myrepo
-
-[Service]
-WorkingDirectory=%h/src/myrepo
-ExecStart=%h/.local/bin/landfall-server start
-Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-Restart=always
-RestartSec=10
-
-[Install]
-WantedBy=default.target
-```
-
-Then change these to match your machine. `%h` means your home folder.
-
-| Line | What to put there |
-|---|---|
-| `WorkingDirectory` | The folder of your clone |
-| `ExecStart` | Where `landfall-server` is, from step 1, then `start` and any options you use |
-| `Environment=PATH` | Add the folder `claude` is in, from step 1, if it isn't there |
-
-## 4. Turn it on
+Some machines let only an administrator keep a program running after you log
+out. If yours is one, it says so, and gives you the one line to run:
 
 ```sh
 sudo loginctl enable-linger "$USER"
-systemctl --user daemon-reload
-systemctl --user enable --now landfall-myrepo
 ```
 
-The first line lets the server start with the machine, and keep running when
-you aren't logged in.
-
-## 5. Check that it's running
+## 3. Check that it's running
 
 ```sh
-journalctl --user -u landfall-myrepo -f
+tail -f .git/landfall/server.log
 ```
 
 You see what the server says as it says it. Press Ctrl-C to stop watching. The
@@ -123,51 +86,54 @@ nobody is logged in to unlock anything for it.
 | An SSH key with a passphrase, held by `ssh-agent` | No |
 | A password in your desktop's keyring | No |
 
-If yours doesn't work, [give the server its own key](key.md) and add
-`--ssh-key <file>` to the end of `ExecStart`.
+If yours doesn't work, [give the server its own key](key.md).
 
 ## More than one repository
 
-Write one service file for each, with its own name and its own
-`WorkingDirectory`:
-
-```text
-~/.config/systemd/user/landfall-website.service
-~/.config/systemd/user/landfall-api.service
-```
+Run `landfall-server start --stay-up` once in a clone of each. They run side by
+side, and each has its own log.
 
 ## Update Landfall
 
-Run the install line from step 1 again, then restart each service:
-
 ```sh
-systemctl --user restart landfall-myrepo
+brew upgrade landfall
 ```
 
-## Change or remove it
+Every server on this machine finishes the work it has in hand, then goes on as
+the new version, with the options you started it with. A server on 1.2.0 or older
+[needs one last restart](install.md#update).
 
-**If you edit the service file or move the clone,** update the file, then run:
+## Move or remove it
 
-```sh
-systemctl --user daemon-reload
-systemctl --user restart landfall-myrepo
-```
+**If you move or delete the clone,** run `landfall-server stop` in it first, then
+start it again in the new place. If you forget, the server isn't started for the
+old place again after a restart.
 
-**To stop it for good:**
+**To stop it for good,** run `landfall-server stop` in the clone. It stays
+stopped after a restart.
+
+## If you wrote a service file yourself
+
+Before 1.2.1, this page had you write one. It still works, and that server updates
+itself too. To let Landfall look after it instead, turn yours off, then start the
+server in your clone:
 
 ```sh
 systemctl --user disable --now landfall-myrepo
+landfall-server start --stay-up
 ```
 
-> `landfall-server stop` doesn't stop a service. Use `systemctl`, which also
-> stops everything the server started.
+## With no systemd
+
+`--stay-up` needs systemd running for your user. Where there is none, such as in a
+container, run `landfall-server start` from whatever starts your other programs.
 
 ## If something is wrong
 
 | What you see | What to do |
 |---|---|
-| It says it could not reach the remote, and stops | See [Signing in with nobody there](#signing-in-with-nobody-there). systemd starts it again 10 seconds later |
-| It says merge agents cannot start | The server can't use Claude, so clashes go back to your agents and no tests run. Check that you're signed in, and that `claude` is in the `PATH` line |
+| It says it could not reach the remote | See [Signing in with nobody there](#signing-in-with-nobody-there). It keeps trying |
+| It says merge agents cannot start | The server can't use Claude, so clashes go back to your agents and no tests run. Check that you're signed in, and that typing `claude` works where you ran `start --stay-up` |
 | It says Claude Code's sandbox can't run here | Its agents run no tests. Install `bubblewrap` and `socat`, and on Ubuntu 24.04 add the AppArmor profile |
 | It says a server is already running for this repository | Stop the first one the way it tells you |
 | The installer says this machine cannot run the programs | Landfall needs glibc 2.35 or newer, and an install folder that lets programs run. Set `LANDFALL_INSTALL_DIR` to another folder, or [build from source](source.md) |
@@ -186,5 +152,4 @@ sudo apt install fuse3
 
 | | systemd | What we saw |
 |---|---|---|
-| **Debian 12** | 252 | Came back after it was killed and after a restart, stopped cleanly, and landed work |
-| **Ubuntu 24.04** | 255 | Came back after it was killed and after a restart, and stopped cleanly |
+| **Ubuntu 24.04** | 255 | Came back after it was killed and after its user's services were restarted, updated itself, landed work, and stopped for good |

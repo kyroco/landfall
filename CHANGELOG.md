@@ -17,6 +17,18 @@ cover the Rust packages that Landfall is built from.
   The row that counts them is now called "Failing tests" in place of "Reds".
   Restart the server after you update.
   [What the colors mean](https://kyroco.github.io/landfall/monitoring.html#failing-tests).
+- Homebrew installs Landfall, on a Mac and on Linux:
+  `brew install kyroco/tap/landfall`. If the curl line installed your copy,
+  Homebrew takes its place, or shows the line that removes it. The curl line still works without Homebrew.
+  [Install](https://kyroco.github.io/landfall/install.html).
+- To update, run `brew upgrade landfall`, or the curl line again, and nothing
+  else. Each running server sees the new version, finishes the work it has in
+  hand, for 10 minutes at most, and goes on as the new version with its own
+  options. Servers on 1.2.0 or older need one last restart by hand to get there.
+- `landfall-server start --stay-up` works on Linux, as a systemd service of
+  your own, and `landfall-server stop` ends it. There is no service file to
+  write any more, and one you wrote keeps working.
+  [Run it on Linux](https://kyroco.github.io/landfall/linux.html).
 
 ## 1.2.0 (December 29, 2026)
 

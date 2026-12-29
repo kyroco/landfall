@@ -13,6 +13,9 @@ const RELEASES: &str = "https://github.com/kyroco/landfall/releases/latest";
 const INSTALL: &str =
     "curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh";
 
+/// The command that updates a Landfall Homebrew installed, which the line above leaves alone.
+const UPGRADE: &str = "brew upgrade landfall";
+
 /// Says with `say`, each in one sentence, what `program` should know about itself before it starts.
 pub fn at_start(program: &str, say: fn(&str)) {
     if let Some(sentence) = hidden(program) {
@@ -69,8 +72,19 @@ fn newer(program: &str) -> Option<String> {
     let page = String::from_utf8_lossy(&asked.stdout).into_owned();
     let newest = page.rsplit_once("/tag/v")?.1.trim();
     (version(newest)? > version(mine)?).then(|| {
-        format!("Landfall {newest} is out and this {program} is {mine}; to update, run: {INSTALL}")
+        let update = if std::env::current_exe().is_ok_and(|at| homebrews(&at)) {
+            UPGRADE
+        } else {
+            INSTALL
+        };
+        format!("Landfall {newest} is out and this {program} is {mine}; to update, run: {update}")
     })
+}
+
+/// Whether Homebrew installed the program at `at`.
+fn homebrews(at: &Path) -> bool {
+    at.canonicalize()
+        .is_ok_and(|at| at.to_string_lossy().contains("/Cellar/landfall/"))
 }
 
 fn hidden(program: &str) -> Option<String> {
@@ -84,8 +98,14 @@ fn hidden(program: &str) -> Option<String> {
         };
         if real == mine {
             return first_other.map(|other| {
+                // The install line leaves Homebrew's copy alone, so it cannot settle which one stays.
+                let or = if homebrews(&mine) || homebrews(&other) {
+                    String::new()
+                } else {
+                    format!(", or run the install again to replace it: {INSTALL}")
+                };
                 format!(
-                    "Typing {program} runs {}, not this one at {}; delete the other, or run the install again to replace it: {INSTALL}",
+                    "Typing {program} runs {}, not this one at {}; delete the other{or}",
                     other.display(),
                     found.display()
                 )

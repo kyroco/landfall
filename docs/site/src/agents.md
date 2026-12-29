@@ -10,7 +10,7 @@ curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.s
 ```
 
 If your agents run in the cloud, put this line in the environment's setup
-script.
+script. If they run where the server does, you have installed it already.
 
 ## 2. Give them the instructions
 

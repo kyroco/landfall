@@ -129,12 +129,10 @@ screen prints once, with no color, and ends.
 
 Check these in order:
 
-1. **Is the server running?** The screen shows the command that starts it. If it
-   runs as a service on Linux, use
-   [the service's own commands](linux.md#at-a-glance) instead.
+1. **Is the server running?** The screen shows the command that starts it.
 2. **Are you on the right computer?** The command finds only a server on the
    computer you run it on.
 3. **Are you the same user?** Only the user who runs the server can see the
    screen. It opens no port.
-4. **Did you just update Landfall?** A server that started before the update
-   can't answer until you stop it and start it again.
+4. **Did you just update from 1.2.0 or older?** That server can't answer until you
+   stop it and start it again. A newer one updates itself.

@@ -29,8 +29,10 @@ There is nothing to install for the sandbox. A Mac has it built in.
 ## 1. Install Landfall
 
 ```sh
-curl -fsSL https://github.com/kyroco/landfall/releases/latest/download/install.sh | sh
+brew install kyroco/tap/landfall
 ```
+
+No [Homebrew](https://brew.sh)? [One other line](install.md) does the same.
 
 This installs two programs: `landfall-server`, which lands the work, and
 `landfall`, which your agents use to hand it in.
@@ -133,16 +135,13 @@ side, and each has its own log.
 
 ## Update Landfall
 
-Run the install line from step 1 again. The server keeps running the old
-version until you restart it, so in each clone, run:
-
 ```sh
-landfall-server stop
-landfall-server start --stay-up
+brew upgrade landfall
 ```
 
-> **Add the same options you started it with,** such as `--branch main`.
-> `landfall-server stop` forgets them.
+Every server on this Mac finishes the work it has in hand, then goes on as the
+new version, with the options you started it with. A server on 1.2.0 or older
+[needs one last restart](install.md#update).
 
 ## Move or remove it
 

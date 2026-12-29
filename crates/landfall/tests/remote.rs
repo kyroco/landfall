@@ -123,6 +123,33 @@ impl Remote {
         git(&folder, &["push", "-q", "origin", "HEAD:main"]);
     }
 
+    /// The server's program: the one `install` put in place, else the one just built.
+    fn program(&self) -> PathBuf {
+        let installed = self.place.join("installed/landfall-server");
+        if installed.exists() {
+            installed
+        } else {
+            PathBuf::from(SERVER)
+        }
+    }
+
+    /// Puts a landfall-server that says it is `version` in place of the one there, whole, as an install does. It runs the one just built, under the name it was started by.
+    fn install(&self, version: &str) {
+        let folder = self.place.join("installed");
+        fs::create_dir_all(&folder).unwrap();
+        let new = folder.join("new");
+        tool(
+            &new,
+            &format!(
+                "#!/bin/bash\n\
+                 [ \"$1\" = --version ] && {{ echo 'landfall-server {version}'; exit 0; }}\n\
+                 echo 'running {version}'\n\
+                 exec -a \"$0\" '{SERVER}' \"$@\"\n"
+            ),
+        );
+        fs::rename(new, folder.join("landfall-server")).unwrap();
+    }
+
     fn start(&mut self) {
         self.start_with(&[]);
     }
@@ -150,12 +177,9 @@ impl Remote {
             .unwrap();
         // With few files open at once, as macOS starts a program in the background.
         let serving = Command::new("sh")
-            .args([
-                "-c",
-                "ulimit -S -n 256; exec \"$0\" \"$@\"",
-                SERVER,
-                "start",
-            ])
+            .args(["-c", "ulimit -S -n 256; exec \"$0\" \"$@\""])
+            .arg(self.program())
+            .arg("start")
             .args(flags)
             .current_dir(&self.server)
             // A home of its own, so no built copy is kept in the home of whoever runs the tests.
@@ -3702,6 +3726,150 @@ fn the_background_server_signs_in_as_the_terminal_does(format: &str) {
 #[test]
 fn the_background_server_signs_in_as_the_terminal_does_sha1() {
     the_background_server_signs_in_as_the_terminal_does("sha1");
+}
+
+#[unlabeled(
+    "update::follow decides this in landfall-server, a program, whose functions a test in tests/ cannot name"
+)]
+#[test]
+fn land_155_s1_a_server_goes_on_as_the_newly_installed_version_with_its_options() {
+    let mut remote = Remote::new("sha1");
+    git(&remote.github, &["branch", "release", "main"]);
+    remote.install("7.0.0");
+    remote.launch(&[], &["--branch", "release"]);
+    let log = remote.place.join("server.log");
+    waited_for(&log, "Landfall is taking work in");
+
+    remote.install("7.0.1");
+    waited_for(&log, "running 7.0.1");
+
+    // --branch is still the owner's: the work lands on release, and main stays as it was.
+    let main = remote.at("refs/heads/main");
+    let one = remote.agent("claude/after-update");
+    change(&one, "b.txt", "new\n");
+    let landing = landed(remote.answer(
+        "claude/after-update",
+        &hand_in(&one, "claude/after-update", vec![]),
+    ));
+    assert_eq!(remote.at("refs/heads/release"), Some(landing));
+    assert_eq!(remote.at("refs/heads/main"), main);
+}
+
+#[unlabeled(
+    "update::follow decides this in landfall-server, a program, whose functions a test in tests/ cannot name"
+)]
+#[test]
+fn land_155_s2_a_server_testing_a_landing_finishes_before_it_goes_on_as_the_new_version() {
+    let mut remote = Remote::new("sha1");
+    let hold = remote.place.join("hold");
+    let runs = remote.place.join("runs");
+    let slow = format!(
+        "echo run >> '{}'\nwhile [ -e '{}' ]; do sleep 0.1; done\n",
+        runs.display(),
+        hold.display()
+    );
+    remote.with_tests(&[
+        (
+            "landfall.toml",
+            "[after_landing.checks]\nslow = \"sh slow.sh\"\n",
+        ),
+        ("slow.sh", &slow),
+    ]);
+    remote.merge_agent("exit 1");
+    remote.install("7.0.0");
+    remote.start();
+    let log = remote.place.join("server.log");
+    fs::write(&hold, "").unwrap();
+    let one = remote.agent("claude/one");
+    change(&one, "b.txt", "new\n");
+    let landing = landed(remote.answer("claude/one", &hand_in(&one, "claude/one", vec![])));
+    waited_for(&runs, "run");
+
+    remote.install("7.0.1");
+    waited_for(&log, "once the work in hand is done");
+    assert!(!fs::read_to_string(&log).unwrap().contains("running 7.0.1"));
+    fs::remove_file(&hold).unwrap();
+    waited_for(&log, "running 7.0.1");
+
+    // The check it was in finished, and the new version did not run it again.
+    let note = polled(&log, "the landing got its note", || {
+        note_on(&remote.github, &landing)
+    });
+    assert!(note.contains("1 test or check (passed)"), "{note}");
+    assert_eq!(fs::read_to_string(&runs).unwrap(), "run\n");
+}
+
+#[cfg(target_os = "linux")]
+#[unlabeled(
+    "stay_up::start and stay_up::stop decide this in landfall-server, a program, whose functions a test in tests/ cannot name"
+)]
+#[test]
+fn land_155_s3_stay_up_runs_the_server_as_a_service_on_linux() {
+    let remote = Remote::new("sha1");
+    git(&remote.github, &["branch", "release", "main"]);
+    git(&remote.server, &["remote", "rename", "origin", "upstream"]);
+    // Stand-ins for loginctl, and for systemctl, which is not reached unless told where the person's systemd is, and runs the command its service file names with only the settings it names.
+    let pid = remote.place.join("background.pid");
+    let _background = Background(pid.clone());
+    let tools = remote.place.join("tools");
+    fs::create_dir_all(&tools).unwrap();
+    tool(&tools.join("loginctl"), "#!/bin/sh\nexit 0\n");
+    tool(
+        &tools.join("systemctl"),
+        &format!(
+            "#!/bin/bash\n\
+             [ -n \"$XDG_RUNTIME_DIR\" ] || exit 1\n\
+             pid='{pid}'\n\
+             file=\"$HOME/.config/systemd/user/$3\"\n\
+             case \"$2\" in\n\
+             stop) kill \"$(cat \"$pid\")\"; rm -f \"$pid\" ;;\n\
+             restart)\n\
+             eval \"envs=($(sed -n 's/^Environment=//p' \"$file\"))\"\n\
+             eval \"run=($(sed -n 's/^ExecStart=//p' \"$file\"))\"\n\
+             log=$(sed -n 's/^StandardOutput=append://p' \"$file\")\n\
+             env -i HOME=\"$HOME\" LANDFALL_RELEASES=\"$LANDFALL_RELEASES\" \"${{envs[@]}}\" \"${{run[@]}}\" < /dev/null >> \"$log\" 2>&1 &\n\
+             echo $! > \"$pid\" ;;\n\
+             esac\n",
+            pid = pid.display()
+        ),
+    );
+    let path = std::env::join_paths([tools, remote.place.join("bin")].into_iter().chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap();
+    fs::create_dir_all(remote.place.join("home")).unwrap();
+    let owner = |args: &[&str]| {
+        let out = Command::new(SERVER)
+            .args(args)
+            .current_dir(&remote.server)
+            .envs(kept_here(&remote.place))
+            .env("HOME", remote.home())
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("XDG_RUNTIME_DIR")
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+
+    owner(&[
+        "start", "--stay-up", "--remote", "upstream", "--branch", "release",
+    ]);
+    let one = remote.agent("claude/service");
+    change(&one, "b.txt", "new\n");
+    let landing = landed(remote.answer("claude/service", &hand_in(&one, "claude/service", vec![])));
+    assert_eq!(remote.at("refs/heads/release"), Some(landing));
+
+    owner(&["stop"]);
+    assert!(!pid.exists());
+    let left = fs::read_dir(remote.place.join("home/.config/systemd/user"))
+        .unwrap()
+        .count();
+    assert_eq!(left, 0);
 }
 
 /// A stand-in for the server's own key file, which only the stand-in ssh reads.

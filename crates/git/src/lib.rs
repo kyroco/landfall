@@ -75,6 +75,50 @@ impl Git {
         })
     }
 
+    /// Makes a commit on top of `at` that puts `bytes` at `path` and changes nothing else, saying `message`, by `who`, a name and an email, or by Landfall. No branch moves.
+    pub fn change_file(
+        &self,
+        at: &CommitId,
+        path: &str,
+        bytes: &[u8],
+        message: &str,
+        who: Option<(&str, &str)>,
+    ) -> Result<CommitId, Fault> {
+        let repo = self.repo();
+        let at = id(&repo, at)?;
+        let blob = repo
+            .write_blob(bytes)
+            .map_err(fault("write the file"))?
+            .detach();
+        let tree = repo
+            .find_commit(at)
+            .map_err(fault("find the commit"))?
+            .tree()
+            .map_err(fault("read the commit's files"))?;
+        // A file that may be run stays one.
+        let kind = tree
+            .lookup_entry_by_path(path)
+            .map_err(fault("find the path"))?
+            .map(|entry| entry.mode().kind())
+            .filter(|kind| *kind == gix::object::tree::EntryKind::BlobExecutable)
+            .unwrap_or(gix::object::tree::EntryKind::Blob);
+        let mut editor = tree.edit().map_err(fault("write the file"))?;
+        editor
+            .upsert(path, kind, blob)
+            .map_err(fault("write the file"))?;
+        let tree = editor.write().map_err(fault("write the file"))?.detach();
+        let mut by = landfall();
+        if let Some((name, email)) = who {
+            (by.name, by.email) = (name.into(), email.into());
+        }
+        let mut time = gix::date::parse::TimeBuf::default();
+        let by = by.to_ref(&mut time);
+        let commit = repo
+            .new_commit_as(by, by, message, tree, [at])
+            .map_err(fault("write the commit"))?;
+        Ok(CommitId(commit.id.to_string()))
+    }
+
     fn repo(&self) -> Held<'_> {
         // A call that panicked left nothing half done in the lock, so keep using it.
         let turn = self

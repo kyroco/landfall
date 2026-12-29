@@ -112,11 +112,12 @@ core.
 
 | Body of data | Its door | What it hands back |
 |---|---|---|
-| The repository's files, commits and branches | `GitWork` | Commit ids, content ids, the bytes of a file at a commit, a merge or a clash, a move or "someone moved it", a git pack of commits, a count of landings, the newest commit of Landfall's notes; it takes an agent's commits in as a git pack, and writes a note on a commit (ADR-0034) |
+| The repository's files, commits and branches | `GitWork` | Commit ids, content ids, the bytes of a file at a commit, a merge or a clash, a move or "someone moved it", a git pack of commits, a count of landings, the newest commit of Landfall's notes; it takes an agent's commits in as a git pack, writes a note on a commit (ADR-0034), and makes a commit that changes one file, for `landfall-server config` (ADR-0075) |
 | The results of checks | `ResultStore` | Passed or failed with the paths that run read (and for a failure what it printed last), or unknown, for a check and its inputs; every kept result as the bytes of one file (`export`); it takes in such a file (`take_in`) and takes away every file it keeps (`take_away`, LAND-145) |
 | The open reds on the shared branch | `NewsDesk` | A red kept with its number and time, who claimed it, the claims a release lets go of, and the landing that fixed it, and every red (ADR-0031, ADR-0033); it keeps no news for an agent (ADR-0069) |
 | Each agent's open work | `WorkBook` (`crates/work`) | Every agent's open work as last kept: where it started and the landings since |
 | What the server is doing now, and what it did since it started | `Board` (`watch.rs` in the server program) | To the parts, nothing: they only tell it names, steps and times, and why a test has no result, for a skipped test in its command's own words. To `landfall-server watch`, all of it as JSON, on a socket in `~/.landfall/servers` that only the owner can reach (ADR-0072) |
+| The server's own options, as its owner left them (`server.json` in `<git folder>/landfall`, with the data folder it last ran with in `server.data`, and in the data folder the repository it is of in `repository`, with a folder for each other one under `repositories`) | `saved.rs` in the server program | Each option the owner chose, with the path of an SSH key and never the key, that data folder, and the names of those repositories (ADR-0075) |
 | An agent's folder and the checkout behind it | `AgentFiles` (`crates/folder`) | The folder's path, the commit handed in, the content id and bytes of a path in it now, and what a run read. The folder is a git repository, so the pack of an agent's new commits comes from the git part (`GitWork`) opened on it, not from here |
 | The door's copy of the remote (`remote.git` and the landing checkouts under `landing/` in the server's data folder) | `crates/door/src/remote.rs` | The work each agent handed in; it fetches hand-ins, writes answers and the results commit, and pushes them and Landfall's notes with the shared branch (ADR-0024, ADR-0034) |
 | The merge part's copy (`merge.git` in the server's data folder), the copies kept built for it (`~/.landfall/copies`), where each test last passed, and, for a repository with no setup line, the folder of each try in the system's temporary folder | `crates/merge` | A combined commit, handed to the git part as a git pack, or why the merge agent failed; the record of a run, as text; it takes commits in as packs from the git part, and keeps the setup line a setup agent learned in `merge.git` (ADR-0032, ADR-0039, ADR-0040, ADR-0055, ADR-0057) |
@@ -196,12 +197,15 @@ content of a path in the merged commit.
   shared branch is brought level with the remote's (ADR-0026).
 - `landfall.toml`, at the top of the repository and read from the shared
   branch by the agents' helpers, holds the checks, and is an input of
-  every check. The server reads its `[after_landing]` table from each landing. The server has no settings file: `--remote` and `--branch`
-  name what the clone does not say.
+  every check. The server reads its `[after_landing]` table from each landing.
+- The server's own options are those typed after `start`, else those kept in
+  `server.json` in the clone, else the defaults. A running server sees that
+  file change and starts again with it once idle (ADR-0075).
 - The owner's commands are on `landfall-server`: `start`, `start --stay-up`
   and `stop`, which run it from a Mac launch agent or a systemd user service, `init`,
-  which writes `landfall.toml` (ADR-0026), and `watch`, which shows what the
-  server is doing (ADR-0072).
+  which writes `landfall.toml` (ADR-0026), `watch`, which shows what the
+  server is doing (ADR-0072), and `config`, a screen that changes the server's
+  options and lands changes to `landfall.toml` on the shared branch (ADR-0075).
 - On the agent's machine, `landfall helper` runs in the agent's clone on its
   work branch, keeps the mirror, and gives folders cloned from it (ADR-0025).
 - Each agent's open work outlives a restart of the server (ADR-0015).

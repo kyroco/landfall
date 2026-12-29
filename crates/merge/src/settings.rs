@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 pub(crate) const FILE: &str = "landfall.toml";
 
 /// How many runners work at once unless the repository says.
-const RUNNERS: usize = 2;
+pub const RUNNERS: usize = 2;
 /// How many tests one command is given at once unless the repository says.
-const TOGETHER: usize = 50;
+pub const TOGETHER: usize = 50;
 
 /// What to run after a landing.
 #[derive(Clone)]

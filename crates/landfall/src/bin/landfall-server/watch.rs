@@ -16,6 +16,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use landfall_core::{Board, CommitId, Event, FIXER, Job, JobKind, NewsDesk, Untested};
 use serde::{Deserialize, Serialize};
 
+use crate::saved::Options;
+
 /// How many finished things the server remembers, which is days of work and little memory.
 const REMEMBERED: usize = 5000;
 /// How long either side waits for the other to read or write.
@@ -30,7 +32,7 @@ const LATE: u64 = 30;
 /// What the server answers: everything the screen shows. Times are how many seconds ago, but for `Done::at`.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
-struct Told {
+pub(crate) struct Told {
     repository: String,
     branch: String,
     up: u64,
@@ -45,6 +47,8 @@ struct Told {
     jobs: Vec<Doing>,
     reds: Vec<Open>,
     done: Vec<Done>,
+    /// The options the server runs with, its branch always among them, or None from an older server, which does not say.
+    pub(crate) options: Option<Options>,
 }
 
 /// One worker now.
@@ -82,7 +86,7 @@ struct Done {
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
-enum Color {
+pub(crate) enum Color {
     #[default]
     Plain,
     Bold,
@@ -120,6 +124,7 @@ pub(crate) struct Showing {
     repository: String,
     branch: String,
     every: Duration,
+    options: Options,
     began: Instant,
     news: Arc<dyn NewsDesk>,
     kept: Mutex<Kept>,
@@ -150,12 +155,14 @@ impl Showing {
         repository: &str,
         branch: &str,
         every: Duration,
+        options: Options,
         news: Arc<dyn NewsDesk>,
     ) -> Self {
         Showing {
             repository: repository.to_string(),
             branch: branch.to_string(),
             every,
+            options,
             began: Instant::now(),
             news,
             kept: Mutex::default(),
@@ -204,6 +211,7 @@ impl Showing {
                 .collect(),
             reds,
             done: kept.done.iter().cloned().collect(),
+            options: Some(self.options.clone()),
         }
     }
 
@@ -453,12 +461,12 @@ fn span(secs: u64) -> String {
 }
 
 /// Where the server of `repository` answers: beside its lock, and short, since a socket's path may be only about 100 characters long.
-fn socket(repository: &str) -> Result<PathBuf, String> {
+pub(crate) fn socket(repository: &str) -> Result<PathBuf, String> {
     Ok(super::servers()?.join(format!("{:016x}.sock", super::fnv(repository.as_bytes()))))
 }
 
 /// Asks the server at the first of `sockets` where one answers. An answer this version cannot read is an error that says what to do.
-fn ask(sockets: &[PathBuf]) -> Result<Option<Told>, String> {
+pub(crate) fn ask(sockets: &[PathBuf]) -> Result<Option<Told>, String> {
     for at in sockets {
         let Ok(mut server) = UnixStream::connect(at) else {
             continue;
@@ -522,7 +530,7 @@ pub(crate) fn watch(repositories: &[String], last: Duration, log: &Path) -> Resu
 }
 
 /// How many columns and rows the terminal has.
-fn size() -> (usize, usize) {
+pub(crate) fn size() -> (usize, usize) {
     // SAFETY: the call only writes `size`, which outlives it.
     let size = unsafe {
         let mut size: libc::winsize = std::mem::zeroed();
@@ -533,20 +541,29 @@ fn size() -> (usize, usize) {
 }
 
 /// One line of the screen: pieces of text, each in its color.
-type Line = Vec<(Color, String)>;
+pub(crate) type Line = Vec<(Color, String)>;
+
+/// How many columns `letter` takes on the terminal: none for one that would steer it or turn the text around it, which is never written.
+pub(crate) fn wide(letter: char) -> usize {
+    unicode_width::UnicodeWidthChar::width(letter).unwrap_or(0)
+}
 
 /// `line` as the terminal takes it, at most `columns` wide.
-fn painted(line: &Line, columns: usize, color: bool) -> String {
+pub(crate) fn painted(line: &Line, columns: usize, color: bool) -> String {
     let mut left = columns;
     let mut out = String::new();
     for (paint, text) in line {
         // Branches, files and tests are named by whoever pushes, so nothing in a name may steer the terminal.
-        let text: String = text
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(left)
-            .collect();
-        left -= text.chars().count();
+        let mut fits = String::new();
+        for letter in text.chars().filter(|letter| wide(*letter) > 0) {
+            if wide(letter) > left {
+                left = 0;
+                break;
+            }
+            left -= wide(letter);
+            fits.push(letter);
+        }
+        let text = fits;
         if color && *paint != Color::Plain && !text.is_empty() {
             out.push_str(&format!("\x1b[{}m{text}\x1b[0m", paint.code()));
         } else {
@@ -557,7 +574,7 @@ fn painted(line: &Line, columns: usize, color: bool) -> String {
 }
 
 /// The repository without the host everybody knows, and what that host is called.
-fn title(repository: &str) -> (&str, &str) {
+pub(crate) fn title(repository: &str) -> (&str, &str) {
     match repository.strip_prefix("github.com/") {
         Some(short) => (short, "GitHub"),
         None => (repository, "the remote"),
@@ -873,7 +890,7 @@ fn clock(at: u64, format: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Color, Open, Showing, Told, painted, screen};
+    use super::{Color, Open, Options, Showing, Told, painted, screen};
     use landfall_core::stand_in::StandInNews;
     use std::sync::Arc;
     use std::time::Duration;
@@ -890,6 +907,9 @@ mod tests {
             "land[2J-1  \x1b[1;31mbroke\x1b[0m"
         );
         assert_eq!(painted(&line, 5, false), "land[");
+        // A letter two columns wide counts as two, and one that turns the text around is left out.
+        let line = vec![(Color::Plain, "\u{202e}漢字漢字".to_string())];
+        assert_eq!(painted(&line, 5, false), "漢字");
     }
 
     #[pluck_rust::checks(super::screen)]
@@ -900,6 +920,7 @@ mod tests {
                 "github.com/acme/shop",
                 "main",
                 Duration::from_secs(every),
+                Options::default(),
                 Arc::new(StandInNews::default()),
             );
             let told = Told {

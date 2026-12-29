@@ -35,9 +35,10 @@ mod steps;
 use runners::Waiting;
 
 pub use runners::end_left_running;
+pub use settings::{RUNNERS, TOGETHER};
 
 /// How long one merge agent, or one command of a runner, may run before it is asked to stop, unless the owner sets another limit.
-const LIMIT: Duration = Duration::from_secs(600);
+pub const LIMIT: Duration = Duration::from_secs(600);
 
 /// The flag of `landfall-server start` that lets the merge and supervising agents run the tests and checks on a machine where Claude Code's sandbox cannot run (ADR-0071 Decision 6).
 pub const TESTS_WITHOUT_SANDBOX: &str = "--agents-run-tests-without-sandbox";
@@ -84,6 +85,11 @@ pub fn fixes_nothing(settings: &[u8]) -> bool {
 /// Whether `settings`, the content of a `landfall.toml` (empty when there is none), names nothing to run after a landing, so that nothing is tested once work lands (LAND-150).
 pub fn tests_nothing(settings: &[u8]) -> bool {
     settings::after_landing(settings).is_ok_and(|after| after.is_none())
+}
+
+/// Says whether `settings`, the content of a `landfall.toml`, can be read, and when it cannot, which line is wrong and what is right there.
+pub fn check_settings(settings: &[u8]) -> Result<(), String> {
+    settings::after_landing(settings).map(|_| ())
 }
 
 /// The tests and checks that failed when they last ran, by what is remembered in `store`.

@@ -275,14 +275,15 @@ pub trait CheckRunner: Send + Sync {
 /// The merge step: what happens to work that git cannot merge as text onto the
 /// shared branch. Work that merges cleanly never comes here.
 pub trait MergeStep: Send + Sync {
-    /// Combines `agent`'s `work` with `onto`, the shared commit it clashed with
-    /// in `files`, and hands back the combined commit, not yet on the shared
-    /// branch, or the files that still clash.
+    /// Combines `agent`'s `work`, which `whose` says whose it is, with `onto`,
+    /// the shared commit it clashed with in `files`, and hands back the
+    /// combined commit, not yet on the shared branch, or the files that still clash.
     fn combine(
         &self,
         agent: &AgentName,
         onto: &CommitId,
         work: &CommitId,
+        whose: &Whose,
         files: &[String],
     ) -> Result<Merge, Fault>;
 }

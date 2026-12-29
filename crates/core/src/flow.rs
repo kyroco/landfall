@@ -254,7 +254,11 @@ impl Flow {
                 Merge::Merged(merged) => merged,
                 // Only work git cannot merge as text goes to the merge step, so clean work never waits on it.
                 Merge::Clash(files) => {
-                    match self.parts.merger.combine(agent, &tip, &work, &files)? {
+                    match self
+                        .parts
+                        .merger
+                        .combine(agent, &tip, &work, &whose, &files)?
+                    {
                         Merge::Merged(combined) => {
                             // A retry must merge the combined commit, or a landing made meanwhile sends the same clash to another merge agent.
                             work = combined.clone();

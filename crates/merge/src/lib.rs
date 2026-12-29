@@ -18,7 +18,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use landfall_core::{AgentName, CommitId, Fault, GitWork, LandingCheck, Merge, MergeStep, Reds};
+use landfall_core::{
+    AgentName, CommitId, Fault, GitWork, LandingCheck, Merge, MergeStep, Reds, Whose,
+};
 use serde_json::Value;
 
 mod copies;
@@ -143,6 +145,8 @@ impl From<Fault> for Attempt {
 struct Work {
     agent: AgentName,
     work: CommitId,
+    /// Whose the work is: one agent's, or a commit an earlier merge combined.
+    whose: Whose,
     files: Vec<String>,
 }
 
@@ -490,10 +494,22 @@ impl AgentMerge {
         }
         let mut landed = vec![];
         for work in &lead.works {
+            if work.whose == Whose::Combined {
+                // An earlier combined commit's title already names each agent in it, so it is kept, not its agents' subjects under one name.
+                let title = git_text(
+                    folder_git(folder),
+                    &["log", "-1", "--format=%s", work.work.0.as_str()],
+                )?;
+                landed.push(landfall_core::LandedWork::combined(
+                    &title,
+                    work.work.clone(),
+                ));
+                continue;
+            }
             let range = format!("{}..{}", lead.onto.0, work.work.0);
             let text = git_text(
                 folder_git(folder),
-                // A merge's subject, such as an earlier combined commit's, says how work was joined, not what it did.
+                // A merge's subject says how work was joined, not what it did.
                 &["log", "--reverse", "--no-merges", "--format=%s", &range],
             )?;
             landed.push(landfall_core::LandedWork {
@@ -735,6 +751,7 @@ impl MergeStep for AgentMerge {
         agent: &AgentName,
         onto: &CommitId,
         work: &CommitId,
+        whose: &Whose,
         files: &[String],
     ) -> Result<Merge, Fault> {
         self.ensure_store(onto)?;
@@ -742,6 +759,7 @@ impl MergeStep for AgentMerge {
         let own = Work {
             agent: agent.clone(),
             work: work.clone(),
+            whose: whose.clone(),
             files: files.to_vec(),
         };
         let mut open = lock(&self.open);

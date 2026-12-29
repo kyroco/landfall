@@ -17,12 +17,37 @@ pub struct LandedWork {
     pub subjects: Vec<String>,
 }
 
+impl LandedWork {
+    /// `work`, a commit the merge step combined and titled `title`, as the
+    /// agents its title names and the subject it gives, so combining it again
+    /// still names each of them.
+    pub fn combined(title: &str, work: CommitId) -> LandedWork {
+        // A branch name holds no colon, so the first ": " ends the names.
+        let (names, subject) = title.split_once(": ").unwrap_or((title, ""));
+        LandedWork {
+            agent: AgentName(names.to_string()),
+            work,
+            subjects: vec![subject.to_string()],
+        }
+    }
+}
+
 /// The message of a landing of `works`. The title is each agent's name and
 /// the longest subject of their own commits, the one most likely to say what
 /// the work did, cut at a word to fit `TITLE_WIDTH`. The other subjects follow
 /// as a list, after `note` when there is one, and each work's commit ends the
 /// message as a `Landfall-Work` trailer.
 pub fn landing_message(works: &[LandedWork], note: Option<&str>) -> String {
+    // The same work brought in by two agents' threads is named once.
+    let mut seen = vec![];
+    let works: Vec<&LandedWork> = works
+        .iter()
+        .filter(|work| {
+            let new = !seen.contains(&&work.work);
+            seen.push(&work.work);
+            new
+        })
+        .collect();
     let names: Vec<String> = works.iter().map(|work| one_line(&work.agent.0)).collect();
     // Each subject as one line of plain text, with Landfall's own commits left out, beside the work it came from.
     let subjects: Vec<(usize, String)> = works

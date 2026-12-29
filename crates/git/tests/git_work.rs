@@ -415,12 +415,13 @@ impl MergeStep for NotedMergeStep {
         agent: &AgentName,
         onto: &CommitId,
         work: &CommitId,
+        whose: &Whose,
         files: &[String],
     ) -> Result<Merge, Fault> {
         self.clashes.lock().unwrap().push(files.to_vec());
         match self.combined.lock().unwrap().take() {
             Some(combined) => Ok(Merge::Merged(combined)),
-            None => StandInMergeStep.combine(agent, onto, work, files),
+            None => StandInMergeStep.combine(agent, onto, work, whose, files),
         }
     }
 }

@@ -371,6 +371,7 @@ impl MergeStep for StandInMergeStep {
         _agent: &AgentName,
         _onto: &CommitId,
         _work: &CommitId,
+        _whose: &Whose,
         files: &[String],
     ) -> Result<Merge, Fault> {
         Ok(Merge::Clash(files.to_vec()))

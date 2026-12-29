@@ -1829,23 +1829,28 @@ fn landings_are_cleared_by_runners(format: &str) {
     });
     assert!(note_on(&github, &two).is_none());
     // LAND-65 S3: watch shows the runner with what it runs, and the landings that wait for the next run.
-    remote.shows(&["Test runners", " 1 ", "0 of 1 done, for 1 landing"]);
+    remote.shows(&["Test runners", "0 of 2 done, for 1 landing"]);
     remote.shows(&["runner 1", "types, "]);
     remote.shows(&["Waiting", " 3 ", "landings not tested yet"]);
     remote.shows(&["claude/five", "landed in"]);
     fs::remove_file(&hold).unwrap();
-    // No test changed, so only the check ran, and every line of the note is one Masthead reads as part of a finished check.
+    // No test changed, so only the check and the test that failed ran, and every line of the note is one Masthead reads as part of a finished check.
     let note = noted(&two);
     assert!(note.contains("1 test or check (passed)"), "{note}");
     assert!(
         note.lines().all(|line| {
             line.ends_with("(passed)")
+                || line == "t-old.sh (failing before this landing)"
                 || ["Checked by Landfall after ", "Work: ", "Ran "]
                     .iter()
                     .any(|opening| line.starts_with(opening))
         }),
         "{note}"
     );
+    // LAND-163 S1, S3, S4 and S9: the test that failed at the first run, with no red then, was run again after a restart though the list left it out, and the red it has now names only the landing it was seen on, and nobody who broke it.
+    let red = red_of(&remote, "t-old.sh", true);
+    assert_eq!(red["landings"][0], two.as_str(), "{red}");
+    assert_eq!(red["broke_by"], serde_json::json!([]), "{red}");
     let notes = [&three, &four, &five].map(|landing| noted(landing));
     assert_eq!(runs(), 3);
     assert!(!notes[0].contains("t-lone.sh"), "{}", notes[0]);
@@ -1895,15 +1900,7 @@ fn landings_are_cleared_by_runners(format: &str) {
     noted(&held);
     assert_eq!(red_of(&remote, "t-new.sh", false)["fixed"], held.as_str());
     assert_ne!(red_of(&remote, "t-new.sh", true)["red"], number);
-    // The same holds for a test that was failing before Landfall ever ran it, once somebody reports it.
-    let told = remote.said(
-        "owner/report",
-        RED,
-        &format!(r#"{{"check":"t-old.sh","printed":"broken","landings":["{held}"]}}"#),
-    );
-    let Told::Reported { .. } = told else {
-        panic!("not reported: {told:?}");
-    };
+    // The same holds for a test that was failing before Landfall ever ran it.
     let number = red_of(&remote, "t-old.sh", true)["red"].clone();
     remote.said(
         "claude/older",
@@ -2142,22 +2139,27 @@ fn land_160_each_test_with_no_result_is_named_with_why() {
     });
     remote.shows(&["t-99.sh", "no open red"]);
 
-    // S5 and S6: of 40 tests that fail together, those never told apart and those not traced are each listed with why, and are what the count leaves out. The one that failed before is not traced either, and is still named once.
+    // S5 and S6: of 40 tests that fail together, those never told apart and those not traced are each listed with why, and are what the count leaves out. The one that failed before needs no tracing, so it fails beside the 10 that were traced.
     land(&remote, "claude/three", &|folder| {
         change(folder, "a.txt", "broken\n");
     });
-    remote.shows(&["10 failed, 0 passed, 31 with no result on 1 landing"]);
-    remote.shows(&["No result", " 31"]);
+    remote.shows(&["11 failed, 0 passed, 30 with no result on 1 landing"]);
+    remote.shows(&["No result", " 30"]);
     let drawn = remote.watched(&remote.server);
     let with = |why: &str| drawn.lines().filter(|line| line.contains(why)).count();
     let unsplit = with("too many tests failed together to tell apart, runs again next time");
     let untraced = with("failed, and the landing that broke it is looked for next time");
     assert!(
-        unsplit > 0 && untraced > 0 && unsplit + untraced == 31,
+        unsplit > 0 && untraced > 0 && unsplit + untraced == 30,
         "{drawn}"
     );
 
-    assert_eq!(drawn.matches("t-99.sh").count(), 1, "{drawn}");
+    let row = |line: &&str| line.contains("t-99.sh") && !line.contains("failed on");
+    let rows: Vec<&str> = drawn.lines().filter(row).collect();
+    assert!(
+        rows.len() == 1 && rows[0].contains("nobody has claimed it"),
+        "{drawn}"
+    );
 
     // S7: once they ran, and once the repository no longer has one, they are listed no more.
     fs::remove_file(&gone).unwrap();
@@ -2183,6 +2185,147 @@ fn land_160_each_test_with_no_result_is_named_with_why() {
     tool(&place.join("bin/claude"), "#!/bin/sh\nexit 1\n");
     remote.start();
     remote.shows(&["t-long.sh", "the test command gave no reason"]);
+}
+
+#[unlabeled(
+    "AgentMerge::clear, with tell_reds, decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
+#[test]
+fn land_163_a_test_that_failed_with_no_red_is_run_again_at_the_next_run() {
+    let mut remote = Remote::new("sha1");
+    let place = remote.place.clone();
+    // Each test ends with the code its file on the machine holds, so what it does changes with no landing.
+    let codes = ["false", "gone", "mends", "moves"];
+    let says = |test: &str, code: &str| fs::write(place.join(test), code).unwrap();
+    let scripts: Vec<(String, String)> = codes
+        .iter()
+        .map(|test| {
+            says(test, "1");
+            let at = place.join(test);
+            let ran = place.join(format!("{test}-ran"));
+            (
+                format!("t-{test}.sh"),
+                format!(
+                    "echo ran >> '{}'\nexit $(cat '{}')\n",
+                    ran.display(),
+                    at.display()
+                ),
+            )
+        })
+        .collect();
+    let mut tests = vec![
+        (
+            "landfall.toml",
+            "[after_landing]\nlist = 'sh list.sh \"$1\"'\nrun = 'for test in \"$@\"; do sh \"$test\" || exit $?; done'\n",
+        ),
+        (
+            "list.sh",
+            "[ -n \"$1\" ] || { ls t-*.sh; exit; }\ngit diff --name-only --diff-filter=d \"$1\" HEAD | grep '^t-'\nexit 0\n",
+        ),
+    ];
+    tests.extend(
+        scripts
+            .iter()
+            .map(|(name, text)| (name.as_str(), text.as_str())),
+    );
+    remote.with_tests(&tests);
+    remote.merge_agent("exit 1");
+    remote.start();
+    let server_log = place.join("server.log");
+    let github = remote.github.clone();
+    let land = |remote: &Remote, name: &str, change: &dyn Fn(&Path)| {
+        let folder = remote.agent(name);
+        change(&folder);
+        let commit = landed(remote.answer(name, &hand_in(&folder, name, vec![])));
+        polled(&server_log, "the landing got its note", || {
+            note_on(&github, &commit)
+        })
+    };
+    let runs = |test: &str| {
+        let ran = fs::read_to_string(place.join(format!("{test}-ran"))).unwrap();
+        ran.lines().count()
+    };
+    let checks = |remote: &Remote| -> Vec<String> {
+        let reds = reds_on(remote);
+        let checks = reds.iter().map(|red| red["check"].as_str().unwrap().into());
+        checks.collect()
+    };
+
+    land(&remote, "claude/one", &|folder| {
+        change(folder, "one.txt", "one\n");
+    });
+    remote.shows(&["Failing tests", " 4"]);
+    assert!(checks(&remote).is_empty());
+
+    // S2, S6 and S7: of the four, one passes now, one cannot run here any more and one is gone, so each leaves the list with no red, and only the one that still fails gets one.
+    says("mends", "0");
+    says("moves", "77");
+    let note = land(&remote, "claude/two", &|folder| {
+        fs::remove_file(folder.join("t-gone.sh")).unwrap();
+        change(folder, "two.txt", "two\n");
+    });
+    assert!(note.contains("1 test or check (passed)"), "{note}");
+    assert!(note.contains("1 could not run here: t-moves.sh"), "{note}");
+    remote.shows(&["t-false.sh", "red 1, nobody has claimed it"]);
+    remote.shows(&["Failing tests", " 1"]);
+    assert_eq!(checks(&remote), ["t-false.sh"]);
+
+    // S5: once somebody closes that red as false, the test is still run at each run, and opens no other red while it goes on failing.
+    let close = |remote: &Remote, red: u64| {
+        let told = remote.said(
+            "claude/person",
+            "landfall: close",
+            &format!("{{\"red\": {red}, \"why\": \"it was no failure\"}}"),
+        );
+        assert!(matches!(told, Told::Closed { .. }), "{told:?}");
+    };
+    close(&remote, 1);
+    let before = runs("false");
+    for name in ["claude/three", "claude/four"] {
+        let note = land(&remote, name, &|folder| {
+            change(folder, &name.replace('/', "-"), "more\n");
+        });
+        assert!(
+            note.contains("t-false.sh (failing before this landing)"),
+            "{note}"
+        );
+    }
+    assert!(runs("false") > before + 2);
+    remote.shows(&["t-false.sh", "no open red"]);
+    assert_eq!(checks(&remote), ["t-false.sh"]);
+    // Once it has passed, it is a failing test like any other when it next fails: no red at first, and one at the run after. That holds though an older red of it was closed.
+    says("false", "0");
+    land(&remote, "claude/five", &|folder| {
+        change(folder, "five.txt", "five\n");
+    });
+    remote.shows(&["Failing tests", " 0"]);
+    says("false", "1");
+    land(&remote, "claude/six", &|folder| {
+        let test = folder.join("t-false.sh");
+        let text = fs::read_to_string(&test).unwrap();
+        change(folder, "t-false.sh", &format!("# changed\n{text}"));
+    });
+    remote.shows(&["t-false.sh", "no open red"]);
+    land(&remote, "claude/seven", &|folder| {
+        change(folder, "seven.txt", "seven\n");
+    });
+    remote.shows(&["t-false.sh", "red 2, nobody has claimed it"]);
+    // An earlier red of it that was fixed does not open a closed one again.
+    says("false", "0");
+    land(&remote, "claude/eight", &|folder| {
+        change(folder, "eight.txt", "eight\n");
+    });
+    remote.shows(&["red 2", "t-false.sh is fixed"]);
+    land(&remote, "claude/nine", &|folder| {
+        change(folder, "t-false.sh", "exit 1\n");
+    });
+    remote.shows(&["t-false.sh", "red 3, nobody has claimed it"]);
+    close(&remote, 3);
+    land(&remote, "claude/ten", &|folder| {
+        change(folder, "ten.txt", "ten\n");
+    });
+    remote.shows(&["t-false.sh", "no open red"]);
+    assert_eq!(checks(&remote).len(), 3);
 }
 
 fn a_repository_is_set_up_once_and_every_run_starts_set_up(format: &str) {
@@ -2962,7 +3105,7 @@ fn a_check_that_already_failed_can_be_read(format: &str) {
     assert!(text.contains("## old\n\nthe words it printed\n"), "{text}");
     let log = fs::read_to_string(&server_log).unwrap();
     assert!(!log.contains("the words it printed"), "{log}");
-    // At a later run too, neither a check that never passed nor one named for the first time blames the landing.
+    // At a later run too, neither a check that never passed nor one named for the first time blames the landing. LAND-163 S8: the one that failed at the run before gets a red, and the new one does not yet.
     let note = land(
         &remote,
         "claude/names-another",
@@ -2973,7 +3116,10 @@ fn a_check_that_already_failed_can_be_read(format: &str) {
         let line = format!("{check} (failing before this landing)");
         assert!(note.contains(&line), "{note}");
     }
-    assert!(reds_on(&remote).is_empty());
+    let reds = polled(&server_log, "the old check got its red", || {
+        Some(reds_on(&remote)).filter(|reds| !reds.is_empty())
+    });
+    assert!(reds.len() == 1 && reds[0]["check"] == "old", "{reds:?}");
     // Once nothing fails, there is nothing to read.
     land(
         &remote,
@@ -3426,7 +3572,7 @@ fn land_161_s5_the_agent_whose_landing_broke_a_test_takes_it_over(format: &str) 
     polled(&server_log, "red 1 was left", || {
         open(&remote, 1).then_some(())
     });
-    // Once bob's break is fixed, carol breaks that test again, and a person closes the red as false. When the test still fails, the red that opens is carol's to take over, and not bob's.
+    // Once bob's break is fixed, carol breaks that test again, and a worker that holds the red lands work that does not fix it. The red that opens then is carol's to take over, and not bob's.
     land(&remote, "claude/mends", "two.txt", "good\n");
     land(&remote, "claude/carol", "two.txt", "bad again\n");
     ran(7);
@@ -3436,13 +3582,9 @@ fn land_161_s5_the_agent_whose_landing_broke_a_test_takes_it_over(format: &str) 
     let broke = |remote: &Remote, number: usize| reds_on(remote)[number - 1]["broke_by"].clone();
     assert_eq!(broke(&remote, 2), serde_json::json!(["claude/bob"]));
     assert_eq!(broke(&remote, 3), serde_json::json!(["claude/carol"]));
-    let told = remote.said(
-        "claude/person",
-        "landfall: close",
-        "{\"red\": 3, \"why\": \"it was no failure\"}",
-    );
-    assert!(matches!(told, Told::Closed { .. }), "{told:?}");
-    land(&remote, "claude/third", "third.txt", "third\n");
+    let told = remote.said("claude/holder", "landfall: claim", "{\"red\": 3}");
+    assert!(matches!(told, Told::Claimed { red: 3, .. }), "{told:?}");
+    land(&remote, "claude/holder", "third.txt", "third\n");
     polled(&server_log, "red 4 opened", || {
         open(&remote, 4).then_some(())
     });

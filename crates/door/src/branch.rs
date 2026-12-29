@@ -17,7 +17,9 @@ use landfall_core::{
     AgentFiles, AgentName, CheckName, CheckRun, CheckRunner, CommitId, Fault, Known, ResultStore,
 };
 
-use crate::helper::{in_use, lock, read_given, read_taken, taken_at, write_given, write_taken};
+use crate::helper::{
+    beside, in_use, lock, read_given, read_taken, taken_at, write_given, write_taken,
+};
 use crate::remote::{
     ANSWER, ANSWERS, CLAIM, ClaimReport, HAND_IN, HandIn, RED, REDS, REDS_FILE, RELEASE, RESULTS,
     AGAIN, QUEUED, RESULTS_FILE, RedReport, ReleaseReport, Reported, TAKEN,
@@ -226,6 +228,29 @@ impl Remote {
             .map_err(|e| format!("The open reds on the remote could not be read ({e}); tell the person who runs Landfall."))?;
         let reds: Vec<RedTold> = serde_json::from_slice(&bytes).map_err(|_| "The open reds on the remote came in a form this helper cannot read; check that the helper and the server are the same version of Landfall.".to_string())?;
         Ok(Some((id, reds)))
+    }
+
+    /// The shared commit the work in the folder at `folder`, whose head is `head`, started from: where its history meets the shared branch, or the shared tip when it meets it nowhere.
+    pub fn started_from(&self, folder: &Path, head: &CommitId) -> Result<CommitId, String> {
+        let could_not = |e: String| {
+            format!("The helper could not find where the work in your folder started ({e}); start work again.")
+        };
+        let tip = self.fetch_shared()?;
+        git(
+            &self.mirror,
+            &[
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                &folder.to_string_lossy(),
+                "+HEAD:refs/landfall/work",
+            ],
+        )
+        .map_err(could_not)?;
+        // History that shares nothing with the shared branch started from none of it, so it is all open work, kept against the shared tip.
+        Ok(text(git(&self.mirror, &["merge-base", &head.0, &tip.0]))
+            .map(CommitId)
+            .unwrap_or(tip))
     }
 
     /// Hands in `work`, the commit the agent's folder at `folder` holds, with
@@ -1144,6 +1169,10 @@ impl OnBranch {
             "its note of work the server took",
             std::fs::remove_file(taken_at(&self.local.given_at)),
         )?;
+        // A note a crash left half written beside its place goes too.
+        for at in [self.local.given_at.clone(), taken_at(&self.local.given_at)] {
+            gone("a note it was writing", std::fs::remove_file(beside(&at)))?;
+        }
         // Only the results part takes its own files away (R3); a store left by an earlier helper is opened to be taken away.
         let open = lock(&self.work).results.take().map(|(_, store)| store);
         let store = match open {
@@ -1540,7 +1569,8 @@ impl OnBranch {
     /// The folder the helper last gave and the shared commit it started from,
     /// when the folder holds commits not handed in, which a new start must keep.
     fn not_handed_in(&self) -> Result<Option<(PathBuf, CommitId)>, String> {
-        let Some((folder, at)) = lock(&self.given).clone() else {
+        let given = lock(&self.given).clone();
+        let Some((folder, at)) = given.map_or_else(|| self.found(), |given| Ok(Some(given)))? else {
             return Ok(None);
         };
         let head = match self.local.files.handed_in(&self.agent) {
@@ -1557,6 +1587,30 @@ impl OnBranch {
             },
         };
         Ok((!self.remote.holds(&at, &head)).then_some((folder, at)))
+    }
+}
+
+impl OnBranch {
+    /// The agent's folder and the shared commit its work started from, found without the note of them, which a crash can cut short (LAND-136); none when there is no folder.
+    fn found(&self) -> Result<Option<(PathBuf, CommitId)>, String> {
+        let could_not = |f: Fault| {
+            format!("The helper could not read your folder: {f}; mend what it names, then try again.")
+        };
+        let Some((folder, _)) = self.local.files.unsaved(&self.agent).map_err(could_not)? else {
+            return Ok(None);
+        };
+        let folder = PathBuf::from(folder.0);
+        let head = self.local.files.handed_in(&self.agent).map_err(could_not)?;
+        // Work the server took to land later is handed in, so it starts no open work.
+        let taken = lock(&self.work).taken.iter().any(|(held, _)| *held == head);
+        let at = if taken {
+            head
+        } else {
+            self.remote.started_from(&folder, &head)?
+        };
+        write_given(&self.local.given_at, &folder, &at);
+        *lock(&self.given) = Some((folder.clone(), at.clone()));
+        Ok(Some((folder, at)))
     }
 }
 

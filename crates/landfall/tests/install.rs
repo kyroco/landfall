@@ -3,13 +3,11 @@
 
 mod released;
 
-use pluck_rust::unlabeled;
 use std::path::Path;
 use std::process::Command;
+use pluck_rust::unlabeled;
 
-#[unlabeled(
-    "checks install.sh, a shell script, and the usage text the programs print, which no library function holds"
-)]
+#[unlabeled("checks install.sh, a shell script, and the usage text the programs print, which no library function holds")]
 #[test]
 fn the_install_command_installs_both_programs_from_a_release() {
     let place =

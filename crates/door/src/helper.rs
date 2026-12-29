@@ -155,9 +155,15 @@ pub(crate) fn write_taken(at: &Path, taken: &[(CommitId, CommitId)]) {
     }
 }
 
+/// Where a note at `at` is written before it is moved into place. Its name starts as no agent's note does, so it is never another agent's note.
+pub(crate) fn beside(at: &Path) -> PathBuf {
+    let name = at.file_name().map_or_else(Default::default, |name| name.to_string_lossy().into_owned());
+    at.with_file_name(format!(".writing{name}"))
+}
+
 /// Writes `bytes` at `at` whole or not at all: beside it first, then moved into place, so a crash never leaves half a note (LAND-136).
 fn write_whole(at: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let beside = PathBuf::from(format!("{}.new", at.display()));
+    let beside = beside(at);
     std::fs::write(&beside, bytes)?;
     std::fs::rename(&beside, at)
 }

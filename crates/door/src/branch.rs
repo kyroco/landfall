@@ -17,7 +17,9 @@ use landfall_core::{
     AgentFiles, AgentName, CheckName, CheckRun, CheckRunner, CommitId, Fault, Known, ResultStore,
 };
 
-use crate::helper::{in_use, lock, read_given, read_taken, taken_at, write_given, write_taken};
+use crate::helper::{
+    beside, in_use, lock, read_given, read_taken, taken_at, write_given, write_taken,
+};
 use crate::remote::{
     ANSWER, ANSWERS, CLAIM, ClaimReport, HAND_IN, HandIn, RED, REDS, REDS_FILE, RELEASE, RESULTS,
     AGAIN, QUEUED, RESULTS_FILE, RedReport, ReleaseReport, Reported, TAKEN,
@@ -1167,6 +1169,10 @@ impl OnBranch {
             "its note of work the server took",
             std::fs::remove_file(taken_at(&self.local.given_at)),
         )?;
+        // A note a crash left half written beside its place goes too.
+        for at in [self.local.given_at.clone(), taken_at(&self.local.given_at)] {
+            gone("a note it was writing", std::fs::remove_file(beside(&at)))?;
+        }
         // Only the results part takes its own files away (R3); a store left by an earlier helper is opened to be taken away.
         let open = lock(&self.work).results.take().map(|(_, store)| store);
         let store = match open {

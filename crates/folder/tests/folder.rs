@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -177,6 +178,46 @@ fn every_file_reads_as_git_holds_it_and_git_works(format: &str) {
             && changed.contains("nested/deep/file.txt"),
         "{changed}"
     );
+
+    // LAND-147: git in the checkout, such as the helper's own `git status`, replaces .git/index
+    // behind the folder. A folder or a file made next can take the inode it freed, and is itself.
+    let checkout = folder.parent().unwrap().join(".landfall").join(&agent.0);
+    let index = checkout.join(".git/index");
+    // Git's format plays no part here, so the SHA-1 run alone checks it.
+    let kinds: &[bool] = if format == "sha1" {
+        &[true, false]
+    } else {
+        &[]
+    };
+    for &folder_first in kinds {
+        let mut made = Vec::new();
+        // Another test beside this one can take the freed inode first, so it is freed again.
+        let reused = (0..20)
+            .find_map(|round| {
+                let freed = fs::metadata(folder.join(".git/index")).unwrap().ino();
+                fs::copy(&index, checkout.join(".git/index.new")).unwrap();
+                fs::rename(checkout.join(".git/index.new"), &index).unwrap();
+                (0..100).find_map(|n| {
+                    let name = folder.join(format!("made{round}-{n}"));
+                    if folder_first {
+                        fs::create_dir(&name).unwrap();
+                    } else {
+                        fs::write(&name, "mine\n").unwrap();
+                    }
+                    made.push(name.clone());
+                    (fs::metadata(&name).unwrap().ino() == freed).then_some(name)
+                })
+            })
+            .expect("the checkout's file system gives a freed inode to a new name");
+        if folder_first {
+            fs::write(reused.join("inside.txt"), "inside\n").unwrap();
+        } else {
+            assert_eq!(fs::read_to_string(&reused).unwrap(), "mine\n");
+        }
+        for made in &made {
+            let _ = fs::remove_dir_all(made).or_else(|_| fs::remove_file(made));
+        }
+    }
 
     git(&folder, &["add", "-A"]);
     git(&folder, &["commit", "-q", "-m", "the agent's work"]);

@@ -175,7 +175,7 @@ impl GitWork for StandInGit {
         Ok(lock(&self.shared).clone())
     }
 
-    fn merge(&self, onto: &CommitId, work: &CommitId) -> Result<Merge, Fault> {
+    fn merge(&self, onto: &CommitId, work: &CommitId, _agent: &AgentName) -> Result<Merge, Fault> {
         let (merged, clashes) = self.merge_files(onto, work)?;
         if !clashes.is_empty() {
             return Ok(Merge::Clash(clashes));

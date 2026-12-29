@@ -488,27 +488,21 @@ impl AgentMerge {
             args.push("-p");
             args.push(work.work.0.as_str());
         }
-        let names: Vec<&str> = lead.works.iter().map(|work| work.work.0.as_str()).collect();
-        let mut message = format!(
-            "Land {}\n\nCombined by Landfall's merge agent.\n",
-            names.join(", ")
-        );
-        let mut subjects = String::new();
+        let mut landed = vec![];
         for work in &lead.works {
             let range = format!("{}..{}", lead.onto.0, work.work.0);
             let text = git_text(
                 folder_git(folder),
                 &["log", "--reverse", "--format=%s", &range],
             )?;
-            for subject in text.lines() {
-                subjects.push_str(subject);
-                subjects.push('\n');
-            }
+            landed.push(landfall_core::LandedWork {
+                agent: work.agent.clone(),
+                work: work.work.clone(),
+                subjects: text.lines().map(str::to_string).collect(),
+            });
         }
-        if !subjects.is_empty() {
-            message.push('\n');
-            message.push_str(&subjects);
-        }
+        let message =
+            landfall_core::landing_message(&landed, Some("Combined by Landfall's merge agent."));
         let output = git_run(folder_git(folder), &args, Some(message.as_bytes()))?;
         let combined = CommitId(String::from_utf8_lossy(&output).trim().to_string());
         let mut wanted = format!("{}\n^{}\n", combined.0, lead.onto.0);

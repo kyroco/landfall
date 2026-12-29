@@ -11,6 +11,13 @@ cover the Rust packages that Landfall is built from.
 
 ## Unreleased
 
+- A landing commit's title is now the agent's branch and what its work did,
+  such as `land-144: a check keeps a name as it saw it`, in place of "Land"
+  and a 64 character hash. Landfall takes the longest subject of the agent's
+  own commits and cuts it at a word when it is too long for GitHub's list.
+  The other subjects follow in the body, and the commit it landed moves to
+  the last line, as `Landfall-Work: <commit>`. Work a merge agent combined
+  names each agent.
 - Landfall no longer tries to tell an agent that a later agent's work clashed
   with its landed work. That message was kept but never reached the agent, so
   it is removed (ADR-0069). The agent whose hand-in clashed is still told the

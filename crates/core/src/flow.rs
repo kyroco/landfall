@@ -245,7 +245,7 @@ impl Flow {
                 self.close(&mut open, agent, None)?;
                 break (tip.clone(), tip);
             }
-            let merged = match self.parts.git.merge(&tip, &work)? {
+            let merged = match self.parts.git.merge(&tip, &work, agent)? {
                 Merge::Merged(merged) => merged,
                 // Only work git cannot merge as text goes to the merge step, so clean work never waits on it.
                 Merge::Clash(files) => {

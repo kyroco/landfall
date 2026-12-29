@@ -144,8 +144,8 @@ impl std::error::Error for Fault {}
 pub trait GitWork: Send + Sync {
     /// The newest commit of the shared branch.
     fn tip(&self) -> Result<CommitId, Fault>;
-    /// Merges `work` onto `onto`, without a checkout.
-    fn merge(&self, onto: &CommitId, work: &CommitId) -> Result<Merge, Fault>;
+    /// Merges `agent`'s `work` onto `onto`, without a checkout.
+    fn merge(&self, onto: &CommitId, work: &CommitId, agent: &AgentName) -> Result<Merge, Fault>;
     /// Whether `newer` holds `older`, reached through any parent, so moving from one to the other loses no commit.
     fn holds(&self, newer: &CommitId, older: &CommitId) -> Result<bool, Fault>;
     /// The id of the content at `path` in commit `at`, starting with its kind as

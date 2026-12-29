@@ -54,8 +54,8 @@ impl GitWork for HeldGit {
         self.inner.tip()
     }
 
-    fn merge(&self, onto: &CommitId, work: &CommitId) -> Result<Merge, Fault> {
-        let merged = self.inner.merge(onto, work)?;
+    fn merge(&self, onto: &CommitId, work: &CommitId, agent: &AgentName) -> Result<Merge, Fault> {
+        let merged = self.inner.merge(onto, work, agent)?;
         self.merges
             .lock()
             .unwrap()

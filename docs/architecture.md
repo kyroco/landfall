@@ -22,8 +22,10 @@ Decisions are in `docs/adr`. Written December 7, 2026 for LAND-1.
    to land it (ADR-0029).
 4. The shared branch moves at once, only if nobody moved it in between (if
    someone did, Landfall merges onto their work and moves again). The landing
-   is a merge commit, so the agent's own commits keep their ids, and its
-   message lists their subjects. Work that git cannot merge as text goes to
+   is a merge commit, so the agent's own commits keep their ids. Its title is
+   the agent's branch and the longest subject of its commits, its body lists
+   the other subjects, and a `Landfall-Work` trailer names the work it landed
+   (`crates/core/src/landing_message.rs`). Work that git cannot merge as text goes to
    the merge step (`MergeStep`), which starts one merge agent to combine it
    (ADR-0032), and a clash on the same files while that agent works is given
    to the same agent (ADR-0036); when `claude` cannot start there, the shared branch does not

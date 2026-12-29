@@ -319,11 +319,13 @@ fn runs_listed_checks_and_answers_from_what_is_kept(setup: &Setup) {
     fs::write(folder.join("flag"), "here\n").unwrap();
     fs::write(folder.join("flag2"), "one\n").unwrap();
     fs::write(folder.join("flag3"), "one\n").unwrap();
+    fs::create_dir(folder.join("d")).unwrap();
+    fs::write(folder.join("d/x"), "x\n").unwrap();
     let wait = format!("cat {} > /dev/null", gate.display());
     let settings = fs::read_to_string(folder.join("landfall.toml")).unwrap().replace(
         "[checks]\n",
         &format!(
-            "[checks]\nflagged = \"test -f flag || exit 1; {wait}\"\nopened = \"test -f flag2; {wait}; cat flag2\"\nrenamed = \"test -f flag3; {wait}; echo mine > t; mv t flag3; cat flag3\"\n"
+            "[checks]\nflagged = \"test -f flag || exit 1; {wait}\"\nopened = \"test -f flag2; {wait}; cat flag2\"\nrenamed = \"test -f flag3; {wait}; echo mine > t; mv t flag3; cat flag3\"\nlisted = \"test -d d; {wait}; touch d/y; ls d\"\n"
         ),
     );
     fs::write(folder.join("landfall.toml"), settings).unwrap();
@@ -364,6 +366,20 @@ fn runs_listed_checks_and_answers_from_what_is_kept(setup: &Setup) {
     assert_eq!(
         setup.run(&ada, "renamed"),
         answer("renamed", true, false, "mine\n")
+    );
+    // A folder a check only looked at, given a name from outside, then one by the check, which lists it:
+    // the folder is kept as it was just before the check's own change, so with both names gone it runs again.
+    assert_eq!(
+        while_running("listed", &|| fs::write(folder.join("d/z"), "z\n").unwrap()),
+        answer("listed", true, false, "x\ny\nz\n")
+    );
+    fs::remove_file(folder.join("d/y")).unwrap();
+    fs::remove_file(folder.join("d/z")).unwrap();
+    let other_end = gate.clone();
+    std::thread::spawn(move || drop(fs::OpenOptions::new().write(true).open(other_end)));
+    assert_eq!(
+        setup.run(&ada, "listed"),
+        answer("listed", true, false, "x\ny\n")
     );
 }
 

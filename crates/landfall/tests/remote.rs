@@ -1850,7 +1850,7 @@ fn landings_are_cleared_by_runners(format: &str) {
     // LAND-163 S1, S3, S4 and S9: the test that failed at the first run, with no red then, was run again after a restart though the list left it out, and the red it has now names only the landing it was seen on, and nobody who broke it.
     let red = red_of(&remote, "t-old.sh", true);
     assert_eq!(red["landings"][0], two.as_str(), "{red}");
-    assert_eq!(red["broke_by"], serde_json::json!([]), "{red}");
+    assert!(red["broke_by"].is_null(), "{red}");
     let notes = [&three, &four, &five].map(|landing| noted(landing));
     assert_eq!(runs(), 3);
     assert!(!notes[0].contains("t-lone.sh"), "{}", notes[0]);

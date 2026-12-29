@@ -896,17 +896,20 @@ impl Remote {
         let chained = held.filter(|held| {
             self.text(&["log", "-1", "--format=%P%x00%s", held])
                 .is_ok_and(|line| {
-                    line.split_once('\0').is_some_and(|(parents, subject)| {
-                        subject == TAKEN || parents.contains(' ')
-                    })
+                    line.split_once('\0')
+                        .is_some_and(|(parents, subject)| subject == TAKEN || parents.contains(' '))
                 })
         });
-        args.extend(chained.into_iter().flat_map(|held| ["-p".to_string(), held]));
+        args.extend(
+            chained
+                .into_iter()
+                .flat_map(|held| ["-p".to_string(), held]),
+        );
         args.extend(["-F".to_string(), "-".to_string()]);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let commit = String::from_utf8_lossy(&self.run(&args, Some(message.as_bytes()))?)
-        .trim()
-        .to_string();
+            .trim()
+            .to_string();
         // The branch hands in now, so an answer whose name clashes with it is of a gone branch, since git keeps no two such branches.
         for stale in self
             .refs(ANSWERS, "objectname")?

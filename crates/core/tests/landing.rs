@@ -173,7 +173,9 @@ fn done() -> Request {
     Request::Done(vec![])
 }
 
-#[unlabeled("Flow::bring_in and Flow::land decide this, and are private, so a test in tests/ cannot name them")]
+#[unlabeled(
+    "Flow::bring_in and Flow::land decide this, and are private, so a test in tests/ cannot name them"
+)]
 #[test]
 fn scenario_1_work_that_meets_nothing_lands_at_once_with_no_check_and_no_wait() {
     let s = setup();

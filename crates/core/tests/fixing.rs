@@ -173,7 +173,9 @@ fn soon(what: &str, mut look: impl FnMut() -> bool) {
     }
 }
 
-#[unlabeled("Flow::tell_landed decides this, with Flow::fix_once, and is private, so a test in tests/ cannot name it")]
+#[unlabeled(
+    "Flow::tell_landed decides this, with Flow::fix_once, and is private, so a test in tests/ cannot name it"
+)]
 #[test]
 fn a_fix_that_does_not_work_never_marks_the_red_fixed() {
     let setup = setup(&[Some("still bad"), Some("bad too"), Some("good")]);

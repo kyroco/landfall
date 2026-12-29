@@ -9,7 +9,7 @@ use gix::hash::{Kind, ObjectId};
 use gix::objs::tree::EntryKind;
 use gix::refs::transaction::PreviousValue;
 use landfall_core::stand_in::{
-    StandInFixer, StandInLandingCheck, StandInMergeStep, StandInNews, StandInBoard, StandInWork,
+    StandInBoard, StandInFixer, StandInLandingCheck, StandInMergeStep, StandInNews, StandInWork,
 };
 use landfall_core::{
     AgentFiles, AgentName, Answer, CommitId, Fault, Flow, Folder, GitWork, Merge, MergeStep, Move,

@@ -3,8 +3,8 @@
 // workspace may reach one except by asking the results part, or the news part
 // or the open work part, which each keep their own file (ADR-0009, ADR-0015).
 
-use std::process::Command;
 use pluck_rust::unlabeled;
+use std::process::Command;
 
 const RESULTS_PART: &str = "landfall-results";
 const OWN_FILES: [&str; 2] = ["landfall-news", "landfall-work"];

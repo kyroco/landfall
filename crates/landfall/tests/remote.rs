@@ -5236,42 +5236,57 @@ fn land_158_s2_a_server_started_later_uses_what_was_saved() {
     assert!(said.contains("on landing"), "{said}");
     remote.stop();
 
-    // What landed on one remote, and what its tests printed, never goes out to the other.
+    // What landed on one remote, and what its tests printed, never goes out to the other: also from the data of an older Landfall, which names no remote, and when the other takes the first one's name.
     git(&remote.github, &["branch", "landing", "main"]);
-    remote.launch_as_typed(&[], &["--remote", "origin"]);
-    let landed_there = remote.lands("claude/there");
-    let red = r#"{"check":"unit","printed":"broken there","landings":[]}"#
-        .replace("[]", &format!("[\"{landed_there}\"]"));
-    let told = remote.said("owner/report", RED, &red);
-    assert!(matches!(told, Told::Reported { .. }), "{told:?}");
-    remote.reds();
-    remote.stop();
-    fs::remove_file(&log).unwrap();
-    remote.launch_as_typed(&[], &["--remote", "second"]);
-    waited_for(&log, "taking work in");
+    let own = remote.server.join(".git/landfall");
+    fs::remove_dir_all(&own).unwrap();
     let other = Path::new(&second);
     let agent = remote.place.join("agent-of-second");
     git(
         &remote.place,
         &["clone", "-q", "-b", "landing", &second, "agent-of-second"],
     );
-    git(&agent, &["switch", "-q", "-c", "claude/second"]);
-    change(&agent, "here.txt", "here\n");
-    git(
-        &agent,
-        &["commit", "-q", "--allow-empty", "-m", "landfall: hand in"],
-    );
-    git(&agent, &["push", "-q", "origin", "claude/second"]);
-    polled(&log, "the other remote's branch took the work", || {
-        git(other, &["ls-tree", "--name-only", "landing"])
-            .contains("here.txt")
-            .then_some(())
-    });
-    remote.stop();
-    let files = git(other, &["ls-tree", "--name-only", "landing"]);
-    assert!(!files.contains("claude-there.txt"), "{files}");
-    let kept = git(other, &["log", "-p", "--all", "--format=%s"]);
-    assert!(!kept.contains("broken there"), "{kept}");
+    for older in [false, true] {
+        remote.launch_as_typed(&[], &["--remote", "origin"]);
+        let landed_there = remote.lands(&format!("claude/there-{older}"));
+        let red = r#"{"check":"unit","printed":"broken there","landings":[]}"#
+            .replace("[]", &format!("[\"{landed_there}\"]"));
+        let told = remote.said("owner/report", RED, &red);
+        assert!(matches!(told, Told::Reported { .. }), "{told:?}");
+        remote.reds();
+        remote.stop();
+        if older {
+            for kept in ["remote", "server.json", "server.data"] {
+                let _ = fs::remove_file(own.join(kept));
+            }
+            git(&remote.server, &["remote", "rename", "origin", "first"]);
+            git(&remote.server, &["remote", "rename", "second", "origin"]);
+        }
+        fs::remove_file(&log).unwrap();
+        let named = if older { "origin" } else { "second" };
+        remote.launch_as_typed(&[], &["--remote", named]);
+        waited_for(&log, "taking work in");
+        let branch = format!("claude/here-{older}");
+        let file = format!("here-{older}.txt");
+        git(&agent, &["fetch", "-q"]);
+        git(&agent, &["switch", "-q", "-c", &branch, "origin/landing"]);
+        change(&agent, &file, "here\n");
+        git(
+            &agent,
+            &["commit", "-q", "--allow-empty", "-m", "landfall: hand in"],
+        );
+        git(&agent, &["push", "-q", "origin", &branch]);
+        polled(&log, "the other remote's branch took the work", || {
+            git(other, &["ls-tree", "--name-only", "landing"])
+                .contains(&file)
+                .then_some(())
+        });
+        remote.stop();
+        let files = git(other, &["ls-tree", "--name-only", "landing"]);
+        assert!(!files.contains("claude-there"), "{files}");
+        let kept = git(other, &["log", "-p", "--all", "--format=%s"]);
+        assert!(!kept.contains("broken there"), "{kept}");
+    }
 }
 
 #[unlabeled(
@@ -5328,6 +5343,17 @@ fn land_158_s3_an_option_typed_at_start_takes_the_place_of_the_saved_one() {
         || saved.exists().then_some(()),
     );
     gone.stop();
+    // Once the remote answers, that setup's branch is still the one the server found.
+    fs::rename(gone.place.join("away"), &gone.github).unwrap();
+    fs::remove_file(gone.place.join("server.log")).unwrap();
+    for branch in ["main", "landing"] {
+        gone.launch_as_typed(&[], &[]);
+        waited_for(&gone.place.join("server.log"), &format!("on {branch}"));
+        gone.stop();
+        if branch == "main" {
+            git(&gone.github, &["branch", "landing", "main"]);
+        }
+    }
 
     // A start that is refused changes nothing.
     let file = remote.place.join("a-file");

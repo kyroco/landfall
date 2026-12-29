@@ -235,6 +235,12 @@ mod tests {
                 vec![change(AFTER, "runners", To::Number(4))],
                 "[checks]\none = \"a\"\n# two = \"b\"\n\n[after_landing]\nrunners = 4\n",
             ),
+            // So do they when only a table under the new one is there.
+            (
+                "[checks]\none = \"a\"\n# two = \"b\"\n[after_landing.checks]\nlint = \"c\"\n",
+                vec![change(AFTER, "runners", To::Number(4))],
+                "[checks]\none = \"a\"\n# two = \"b\"\n[after_landing.checks]\nlint = \"c\"\n\n[after_landing]\nrunners = 4\n",
+            ),
             // Its lines end as on Windows.
             (
                 "[after_landing]\r\nrunners = 2\r\ntogether = 9\r\n",

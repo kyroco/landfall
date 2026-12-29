@@ -3545,11 +3545,11 @@ fn says_once_at_start_how_work_lands_and_what_tests_it() {
     git(&remote.server, &["commit", "-q", "-am", "helpers"]);
     git(&remote.server, &["push", "-q", "origin", "HEAD:main"]);
     assert_eq!(stay_up(&remote, &["--branch", "main"]), [0, 0, 0]);
-    // A start in the terminal brings the copy level first, and says nothing of fixing either.
+    // A start in the terminal brings the copy level first, and says nothing of fixing either, nor of where work lands, since the branch given above is remembered (LAND-158).
     let more = helpers.replace("helpers = 2", "helpers = 1");
     assert_eq!(
         lands(&mut remote, "claude/helpers", &more),
-        (landing, landing)
+        ([0; 3], [0; 3])
     );
 }
 
@@ -4498,7 +4498,8 @@ fn the_server_pushes_with_a_key_of_its_own(format: &str) {
     });
     remote.stop();
 
-    // LAND-80 S7: three clashes with two in a.txt, a merge agent combines the two, and the remote refuses the combined landing, so three is refused and its red is not marked fixed.
+    // LAND-80 S7: three clashes with two in a.txt, a merge agent combines the two, and the remote refuses the combined landing, so three is refused and its red is not marked fixed. The key given above is remembered (LAND-158), so what the server saved is removed first.
+    fs::remove_file(remote.server.join(".git/landfall/server.json")).unwrap();
     remote.launch(&[("PATH", Path::new(&path))], &[]);
     change(&three, "a.txt", "one\n2\nthree\n");
     let told = remote.answer("claude/three", &hand_in(&three, "claude/three", vec![]));
@@ -5185,6 +5186,19 @@ fn land_158_s1_a_running_server_takes_a_saved_setting_once_it_is_idle() {
 fn land_158_s2_a_server_started_later_uses_what_was_saved() {
     let mut remote = Remote::new("sha1");
     git(&remote.github, &["branch", "release", "main"]);
+    // The owner's clone, which the server's copy was made from, holds a commit on release that nobody handed in.
+    git(&remote.server, &["switch", "-q", "-c", "release"]);
+    change(&remote.server, "mine.txt", "mine\n");
+    git(&remote.server, &["switch", "-q", "main"]);
+    remote.launch_as_typed(&[], &[]);
+    waited_for(&remote.place.join("server.log"), "taking work in");
+    remote.stop();
+    let copy = remote.server.join(".git/landfall/repo.git");
+    let _ = Command::new("git")
+        .arg("--git-dir")
+        .arg(&copy)
+        .args(["config", "--unset-all", "landfall.lands-on"])
+        .status();
     let mut screen = remote.config();
     screen.sets("Land work on branch", "release");
     screen.sets("Check GitHub every", "2s");
@@ -5194,6 +5208,8 @@ fn land_158_s2_a_server_started_later_uses_what_was_saved() {
     remote.launch_as_typed(&[], &[]);
     let released = remote.lands("claude/one");
     assert_eq!(remote.at("refs/heads/release"), Some(released));
+    let files = git(&remote.github, &["ls-tree", "--name-only", "release"]);
+    assert!(!files.contains("mine.txt"), "{files}");
 
     // The clone knows a second remote, which another clone on this machine serves.
     let mut remote = Remote::new("sha1");
@@ -5215,6 +5231,11 @@ fn land_158_s2_a_server_started_later_uses_what_was_saved() {
     screen.sets("Git remote", "second");
     screen.saves();
     screen.waits_for("Land work on branch", "landing");
+    // A background server lands there too, though its setup names the branch it found on the old remote.
+    let folder = remote.server.display().to_string();
+    let setup = ["--repo", &folder, "--branch", "main", "--in-background"];
+    remote.launch_as_typed(&[], &setup);
+    waited_for(&remote.place.join("server.log"), "on landing");
 }
 
 #[unlabeled(
@@ -5241,6 +5262,18 @@ fn land_158_s3_an_option_typed_at_start_takes_the_place_of_the_saved_one() {
     let landing = remote.lands("claude/setup");
     assert_eq!(remote.at("refs/heads/release"), Some(landing));
     remote.stop();
+
+    // A branch that setup names only because the server found it is not taken for the owner's choice.
+    let mut found = Remote::new("sha1");
+    let folder = found.server.display().to_string();
+    let setup = ["--repo", &folder, "--branch", "main", "--in-background"];
+    found.launch_as_typed(&[], &setup);
+    waited_for(&found.place.join("server.log"), "taking work in");
+    found.stop();
+    git(&found.github, &["branch", "landing", "main"]);
+    found.launch_as_typed(&[], &[]);
+    waited_for(&found.place.join("server.log"), "on landing");
+    found.stop();
 
     // A start that is refused changes nothing.
     let file = remote.place.join("a-file");

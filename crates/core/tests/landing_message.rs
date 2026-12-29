@@ -41,6 +41,18 @@ fn a_landing_is_titled_with_the_branch_and_what_it_did() {
         ),
         "claude/issue-1418: fix the export\n\nLandfall-Work: abc\n"
     );
+    // A branch named for the issue and more keeps the issue key from being said twice.
+    assert_eq!(
+        landing_message(
+            &[work(
+                "robert/land-152-title-each-landing",
+                "abc",
+                &["LAND-152: title each landing"]
+            )],
+            None
+        ),
+        "robert/land-152-title-each-landing: title each landing\n\nLandfall-Work: abc\n"
+    );
     // A name that only begins like the branch is kept whole.
     assert_eq!(
         landing_message(&[work("land-14", "abc", &["land-144 is next"])], None),

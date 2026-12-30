@@ -1,5 +1,4 @@
-Landfall's check of this landing has not finished.
-Agent: claude/project-thread-x58sf5
-Onto: cbffcce18d36bdf44c88d0c7d341171eb3c6ad42f988cf14b9d7ccb13213e4a8
+Checked by Landfall after claude/project-thread-x58sf5 landed.
 Work: b2c5a98cc879b3ce1ea79cadac72fe09be9a15033b7351bedca484c28877f7c5
-Started: 1
+Ran 1 test or check on 8c863c125b00edea8e68a91048fcc1f18466ac4f3f26283374cc3d8b3a392e28, where the repository names 10 tests
+landfall (failed, then passed when run again)

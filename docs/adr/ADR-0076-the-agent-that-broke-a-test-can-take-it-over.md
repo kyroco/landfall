@@ -4,6 +4,8 @@
 
 Accepted, December 29, 2026 (LAND-161). Makes one exception to ADR-0033, Decision 1, and to ADR-0056, Decision 2.
 
+Revised December 29, 2026 (LAND-163): in decision 1, a test that goes on failing after its red was closed as false opens no new red (ADR-0055, decision 8).
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core decides who wins a claim, and tells its fixer that a red was taken over. It knows of no process to stop.
@@ -41,8 +43,8 @@ and figure out the ones you're not sure of".
    of the agents whose landings they blame, read from Landfall's own landing
    messages. When the title of such a message cannot hold the names as they
    are, a `Landfall-Agent` trailer gives each one. A test that goes on failing
-   after its red ended, because the fix did not work or somebody closed it as
-   false, opens a red with the same names. A red somebody reports names nobody.
+   after its red ended because the fix did not work opens a red with the same
+   names. A red somebody reports names nobody.
 2. **Who can take it over.** While the fixing agent works, a claim by any of
    those branches wins over the fixing agent's. The first of them wins, and
    none has priority over a worker that already holds the red. Any other

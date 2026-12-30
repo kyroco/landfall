@@ -4,6 +4,8 @@
 
 Accepted, December 20, 2026 (LAND-90). Adds to ADR-0033.
 
+Revised December 29, 2026 (LAND-163): decision 4 holds for a report that comes through the remote. The runners now run a failing test again at every run, so a close would have lasted one run. They open a new red for a closed one only once its test has passed and failed again (ADR-0055, decision 8).
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The flow gains one call on the news point.

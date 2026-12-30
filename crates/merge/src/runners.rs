@@ -113,6 +113,8 @@ enum Outcome {
 enum Origin {
     /// One of these landings broke it, after the commit named first.
     Broke(Vec<CommitId>),
+    /// It failed at the last run too, and has no red yet, so it gets one that blames nobody.
+    Still,
     Before,
 }
 
@@ -270,9 +272,15 @@ impl Memory {
             not_here: self
                 .apart
                 .iter()
+                .filter(|name| !self.doubt.contains(*name))
                 .map(|name| told(name, "the test command gave no reason"))
                 .collect(),
         }
+    }
+
+    /// Where a failure of this test is traced from: where it last passed, unless it could not run here since.
+    fn trace_from(&self, name: &str) -> Option<&CommitId> {
+        self.passed.get(name).filter(|_| !self.apart.contains(name))
     }
 
     fn knows(&self, name: &str) -> bool {
@@ -367,14 +375,25 @@ impl AgentMerge {
             .filter(|_| after.tests.is_none() || memory.passed.contains_key(LIST));
         let named = self.names(&mut first, &after, since.as_ref());
         let kept = reds.kept().unwrap_or_default();
-        // A red is standing while it is open, until its test has passed, and while the landing taken to fix it is in this run, which is what sees whether the fix works.
+        // Only the newest red of a test says how it stands now.
+        let last = |name: &str| kept.iter().rfind(|kept| kept.red.check.0 == name);
+        // A red is standing while it is open, until its test has passed, and while the landing taken to fix it is in this run, which is what sees whether the fix works. One closed as false is not.
         let standing = |name: &str| {
-            kept.iter().any(|kept| {
-                kept.red.check.0 == name
+            last(name).is_some_and(|kept| {
+                kept.closed.is_none()
                     && (memory.red.contains(name)
                         || kept.fixed.as_ref().is_none_or(|fixed| {
                             landings.iter().any(|landing| landing.landed == *fixed)
                         }))
+            })
+        };
+        // A failure that somebody said is false is told again only once the test has passed after it.
+        let closed = |name: &str| {
+            last(name).is_some_and(|kept| {
+                let since = memory.passed.get(name).zip(kept.red.landings.last());
+                kept.closed.is_some()
+                    && !since
+                        .is_some_and(|(passed, seen)| self.git.holds(passed, seen).unwrap_or(false))
             })
         };
         let (every, mut doubt) = match &named {
@@ -382,7 +401,9 @@ impl AgentMerge {
             Err(_) => (vec![], vec![]),
         };
         for name in &every {
-            if (memory.doubt.contains(name) || standing(name)) && !doubt.contains(name) {
+            let again =
+                memory.doubt.contains(name) || memory.failing.contains(name) || standing(name);
+            if again && !doubt.contains(name) {
                 doubt.push(name.clone());
             }
         }
@@ -417,10 +438,11 @@ impl AgentMerge {
         let mut origins: BTreeMap<String, Origin> = BTreeMap::new();
         let mut traced = BTreeMap::new();
         for name in failed {
-            let origin = match (&since, memory.passed.get(&name)) {
+            let origin = match (&since, memory.trace_from(&name)) {
                 _ if standing(&name) => Origin::Before,
-                // It failed at its last run too, and never passed here, so no landing since is asked about.
-                (_, None) if memory.failing.contains(&name) => Origin::Before,
+                // It failed at its last run too, so no landing since is asked about.
+                _ if memory.failing.contains(&name) && closed(&name) => Origin::Before,
+                _ if memory.failing.contains(&name) => Origin::Still,
                 // The first run blames nobody, and neither is a check named for the first time a landing's break.
                 (None, None) => Origin::Before,
                 (Some(since), None) if every.contains(&name) && !memory.knows(&name) => {
@@ -460,7 +482,7 @@ impl AgentMerge {
             // One that never passed here is run first where the last run was, which most often settles it with no search.
             let never: Vec<String> = traced
                 .keys()
-                .filter(|name| !memory.passed.contains_key(*name))
+                .filter(|name| memory.trace_from(name).is_none())
                 .cloned()
                 .collect();
             if let (Some(since), false) = (&since, never.is_empty()) {
@@ -484,11 +506,13 @@ impl AgentMerge {
             );
         }
         self.hand_back(&first.folder, &line, first.clean);
+        // Read again, since somebody can have closed a red as false while the tests ran.
+        let kept_now = reds.kept().unwrap_or_else(|_| kept.clone());
         let reported = self.tell_reds(
             newest,
             &found,
             &origins,
-            &kept,
+            &kept_now,
             &standing,
             named.is_ok(),
             reds,
@@ -998,6 +1022,10 @@ impl AgentMerge {
         reds: &dyn Reds,
     ) -> BTreeSet<String> {
         let mut reported = BTreeSet::new();
+        let closed = |name: &str| {
+            let last = kept.iter().rfind(|kept| kept.red.check.0 == name);
+            last.is_some_and(|kept| kept.closed.is_some())
+        };
         // This run had its folders, and most often its names, so a red for either ends too.
         let steps: Vec<(String, Outcome)> = [(SETUP, true), (LIST, named)]
             .into_iter()
@@ -1013,8 +1041,16 @@ impl AgentMerge {
                         Some(Origin::Broke(landings)) => {
                             (landings.clone(), self.whose(&landings[1..]))
                         }
+                        // It names only the landing it was seen on, since none is to blame.
+                        Some(Origin::Still) => {
+                            (self.say)(&format!(
+                                "{} failed at the run before too, with no landing to blame, so it is opened as a red that blames nobody.",
+                                cut(name)
+                            ));
+                            (vec![newest.landed.clone()], vec![])
+                        }
                         // An open red takes each later failure of its test (ADR-0048).
-                        _ if standing(name) => (
+                        _ if standing(name) && !closed(name) => (
                             vec![newest.onto.clone(), newest.landed.clone()],
                             reds.broke_before(&CheckName(name.clone())),
                         ),
@@ -1118,17 +1154,16 @@ impl AgentMerge {
                     memory.failing.insert(name.clone());
                     memory.printed.insert(name.clone(), printed.clone());
                 }
+                // Where it last passed is kept here too, since that says whether it passed after a red of it was closed.
                 Outcome::NotHere(why) => {
                     memory.failing.remove(name);
-                    memory.passed.remove(name);
                     memory.apart.insert(name.clone());
                     if let Some(why) = why {
                         memory.why.insert(name.clone(), why.clone());
                     }
                 }
                 Outcome::Unfinished(why) => {
-                    // This run gave it no result, so what an earlier one found is not shown beside that.
-                    memory.apart.remove(name);
+                    // This run gave it no result, so what an earlier one found is not shown beside that. One that could not run here before stays apart, since it has not passed here since.
                     memory.failing.remove(name);
                     memory.doubt.insert(name.clone());
                     memory.why.insert(name.clone(), why.to_string());

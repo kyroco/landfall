@@ -67,13 +67,13 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0046](ADR-0046-a-check-on-new-work-runs-the-change-s-own-tests-too.md) | A check on new work also runs the tests the change alone could break | Replaced by ADR-0055 |
 | [ADR-0047](ADR-0047-every-clean-landing-ends-with-a-note.md) | Every clean landing ends with a note, and a check the server stopped is found by its note and run again | Accepted, revised by ADR-0053 and ADR-0055 |
 | [ADR-0048](ADR-0048-an-agent-s-folder-has-the-remote-s-tags.md) | An agent's folder has the remote's tags, and an open red takes each later failure of its check | Accepted |
-| [ADR-0049](ADR-0049-a-red-can-be-closed-as-false.md) | Anyone who can push a branch can close a red as false, with the reason | Accepted |
+| [ADR-0049](ADR-0049-a-red-can-be-closed-as-false.md) | Anyone who can push a branch can close a red as false, with the reason | Accepted, revised in LAND-163 |
 | [ADR-0050](ADR-0050-the-server-owns-what-the-tests-need-running.md) | The server owns what a repository's tests need running, in one folder of its own, and takes it down only on stop | Replaced by ADR-0055 |
 | [ADR-0051](ADR-0051-a-server-takes-away-the-locks-a-dead-one-left.md) | A server takes away the lock files a dead one left in its copy of the repository | Accepted |
 | [ADR-0052](ADR-0052-the-helper-answers-checks-state-and-news.md) | The helper alone answers checks, the state and the wait for news, and the core only starts work and lands it | Accepted |
 | [ADR-0053](ADR-0053-a-red-is-proved-before-it-opens.md) | Landfall runs a failed test again before it opens a red, and a passing test ends one | Replaced by ADR-0055 |
 | [ADR-0054](ADR-0054-a-landing-beaten-to-the-remote-lands-again.md) | A landing that someone else's push beat to the remote is landed again on top of it | Accepted |
-| [ADR-0055](ADR-0055-runners-clear-landings-with-no-database.md) | Several runners clear the landings that wait, with what the repository names and no database | Accepted, revised in LAND-149 and LAND-160 |
+| [ADR-0055](ADR-0055-runners-clear-landings-with-no-database.md) | Several runners clear the landings that wait, with what the repository names and no database | Accepted, revised in LAND-149, LAND-160 and LAND-163 |
 | [ADR-0056](ADR-0056-one-supervising-agent-fixes-what-nobody-took-on.md) | One supervising agent, with helpers that divide the work themselves, fixes what a landing broke and nobody took on | Accepted, revised by ADR-0076 |
 | [ADR-0057](ADR-0057-an-agent-works-in-a-built-copy-outside-git.md) | Built copies are kept outside the .git folder, and a merge agent's folder is set up before the work is merged in | Accepted, narrowed by ADR-0071 |
 | [ADR-0058](ADR-0058-what-a-failed-setup-printed-stays-in-the-server-s-log.md) | What a failed setup printed stays in the server's log, and the remote is told only which command failed | Accepted |
@@ -85,5 +85,5 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0073](ADR-0073-an-agent-cannot-change-what-landfall-trusts-in-the-store.md) | An agent's commands cannot change what Landfall trusts in the store | Accepted |
 | [ADR-0074](ADR-0074-a-running-server-goes-on-as-the-new-version.md) | Homebrew installs Landfall, and a running server goes on as the newly installed version by itself | Accepted, revised by ADR-0075 |
 | [ADR-0075](ADR-0075-the-owner-changes-every-setting-on-one-screen.md) | The owner changes every setting on one screen, and the server remembers its options | Accepted |
-| [ADR-0076](ADR-0076-the-agent-that-broke-a-test-can-take-it-over.md) | The agent whose landing broke a test can take the red over from the fixing agent | Accepted |
+| [ADR-0076](ADR-0076-the-agent-that-broke-a-test-can-take-it-over.md) | The agent whose landing broke a test can take the red over from the fixing agent | Accepted, revised in LAND-163 |
 | [ADR-0077](ADR-0077-why-the-fixing-agent-left-a-red-is-kept-with-it.md) | Why the fixing agent did not fix a red is kept with the red | Accepted |

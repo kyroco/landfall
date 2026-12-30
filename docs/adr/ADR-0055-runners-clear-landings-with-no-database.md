@@ -10,6 +10,8 @@ Revised December 28, 2026 (LAND-149): decision 11 no longer holds for the first 
 
 Revised December 29, 2026 (LAND-160): in decision 3, a command that ends with exit code 77 can say why, in a line that starts with `landfall: cannot run here:`. Landfall keeps the text after that and nothing else the command printed, and shows it to the owner (ADR-0072). An earlier Landfall ignores the line. In decision 4, Landfall also keeps why a run left a test without an answer.
 
+Revised December 29, 2026 (LAND-163): decisions 4, 6, 7 and 8. A test that failed with no landing to blame used to wait, with no red, until the list command named it again. On Korium one waited so through 41 landings, and nobody was asked to fix it. Now the next run takes it again, and it gets a red when it still fails.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core loses one call, `LandingCheck::combined`, and names no part.
@@ -75,7 +77,9 @@ had missed.
    no way to. A command that ends with exit code 77 says that what it was
    given cannot run on this machine: it is neither passed nor failed.
 4. **Memory.** Landfall keeps where each test last passed, which ones fail,
-   and which ones a run left without an answer, which the next run takes too.
+   and which ones a run left without an answer. The next run takes those that
+   fail and those without an answer too, whatever landed, each failing one
+   alone.
 5. **A failure is proved before it is a red.** A group that fails is split in
    halves until each failing test is known by name, and that test runs once
    more alone. If it passes, it opens no red. When a group runs past the
@@ -84,13 +88,18 @@ had missed.
 6. **A failure is traced.** The test runs on the landings since it last
    passed, halving them, and the landing before the one to blame is run too.
    When it fails even where it last passed, something other than a landing
-   changed, and no red opens. A test that nobody named before the run is a
-   break of the landings of that run.
+   changed, and no red opens at that run. A test that nobody named before the
+   run is a break of the landings of that run.
    One run traces at most 10 failures, and leaves the rest for the next.
 7. **The first run ever blames nobody**, nor does the first run after a
    repository starts to name tests. A test that fails then was failing before.
+   When a test or check that failed with no red fails at the next run too, a
+   red opens that names only the landing it was seen on, and nobody who broke
+   it, so no agent has priority on it (ADR-0076). The server's log says so.
 8. **A red ends when its test passes** on a later landing, whoever holds it.
-   A test with an open red is run at every run.
+   A test with an open red is run at every run. When somebody closed its red as
+   false, it is still run at every run while it fails, and no new red opens
+   until it has passed once and failed again.
 9. **A repository that can no longer be built is one red**, for making a
    folder ready, traced the same way, and not one for each test. Before that,
    the setup agent is asked again, since a landing may have changed how a

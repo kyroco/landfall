@@ -1,5 +1,5 @@
-Landfall's check of this landing has not finished.
-Agent: claude/project-thread-gagx86
-Onto: e7575f3903f254b41483d9a0c9c0a0875c33ee24d5d0b13db0bcf9423cc32da1
+Checked by Landfall after claude/project-thread-gagx86 landed.
 Work: ea091f279d9788e4c2682277f6fecb2c10fb85c10470e8ed65652b855fb48ead
-Started: 1
+Ran 10 tests or checks on cb9e4998a9b9fa0e9e777fdc4ff594168a4cb7869eae0eb5c9bcd8679e1e1f09, where the repository names 10 tests
+10 tests or checks (passed)
+1 group of tests (failed, then passed when run again)

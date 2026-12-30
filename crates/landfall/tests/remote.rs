@@ -3688,7 +3688,8 @@ fn land_162_why_the_agent_left_a_red_is_kept_with_it(format: &str) {
     )
     .unwrap();
     remote.merge_agent(&format!(
-        "if [ -e '{place}/mended' ]; then\n\
+        "pwd >> '{place}/fixed-in'\n\
+         if [ -e '{place}/mended' ]; then\n\
          rm '{place}/bin/claude'\n\
          echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"fixed\":[3],\"left\":[]}}}}'; exit\n\
          fi\n\
@@ -3764,6 +3765,19 @@ fn land_162_why_the_agent_left_a_red_is_kept_with_it(format: &str) {
     let whys = left(&remote, 2);
     assert_eq!(whys[0], serde_json::json!([saved_none, never]));
     assert_eq!(whys[1], serde_json::json!(["It gave no reason.", never]));
+    // LAND-165 S6: this repository has no setup line, so each try had a fresh folder, taken away after it, and nothing was built ahead.
+    let fixed_in = fs::read_to_string(place.join("fixed-in")).unwrap();
+    let folders: std::collections::BTreeSet<&str> = fixed_in.lines().collect();
+    assert_eq!((folders.len(), fixed_in.lines().count()), (3, 3));
+    for folder in folders {
+        assert!(folder.contains("landfall-fix-"), "{fixed_in}");
+        assert!(!Path::new(folder).exists(), "{folder} was kept");
+    }
+    let copies = remote.home().join(".landfall/copies");
+    let built = fs::read_dir(&copies).map(|dir| dir.flatten().count());
+    assert_eq!(built.unwrap_or(0), 0);
+    let log = fs::read_to_string(&server_log).unwrap();
+    assert!(!log.contains("ahead of need"), "{log}");
     // A server takes in the reds it finds on the remote, where anyone who can push can have written, and cleans their reasons too.
     let mut told = remote.reds().remove(0);
     told.why_left = vec![format!("two\n\u{1b}lines {}", "x".repeat(2000))];

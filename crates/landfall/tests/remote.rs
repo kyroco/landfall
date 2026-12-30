@@ -2486,15 +2486,15 @@ fn land_164_a_red_is_fixed_only_once_its_test_passes() {
     remote.start();
     running(&remote);
     // S5: a release leaves each claim with the fix, also in the server that did not land it.
-    let told = remote.said(
-        "claude/cy",
-        "landfall: release",
-        &format!("{{\"holder\": \"{ada}\"}}"),
-    );
-    let Told::Released { reds, with_fix, .. } = told else {
-        panic!("{told:?}");
+    let release = |remote: &Remote, by: &str| {
+        let body = format!("{{\"holder\": \"{ada}\"}}");
+        match remote.said(by, "landfall: release", &body) {
+            Told::Released { reds, with_fix, .. } => (reds, with_fix),
+            told => panic!("{told:?}"),
+        }
     };
-    assert_eq!((reds, with_fix), (vec![], vec![1, 2, 3, 4, 5, 6, 7]));
+    let all = (vec![], vec![1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(release(&remote, "claude/cy"), all);
     let hers = (Some(ada), None);
     stands(&remote, "every red is ada's", [hers; 7]);
     // Somebody sees one of the two still fail with her fix in.
@@ -2511,6 +2511,7 @@ fn land_164_a_red_is_fixed_only_once_its_test_passes() {
 
     // S10: the two stay with her fix in a server in a new clone too.
     remote.start_in_new_clone();
+    assert_eq!(release(&remote, "claude/di"), (vec![], vec![4, 5]));
     // S7 and S8: a run that cannot name the tests, and a landing that cannot be tested, say nothing of the two.
     fs::write(place.join("no-list"), "").unwrap();
     noted(&land(&remote, "claude/two", "two.txt", "two\n"));

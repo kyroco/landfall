@@ -314,6 +314,14 @@ impl Remote {
         }
     }
 
+    /// Stops the server and starts one in a new clone of the remote, as when the owner moves it to another machine.
+    fn start_in_new_clone(&mut self) {
+        self.stop();
+        fs::rename(&self.server, self.place.join("server-before")).unwrap();
+        git(&self.place, &["clone", "-q", "github", "server"]);
+        self.start();
+    }
+
     /// Whether `folder` is under a .git folder of the test's own, wherever the tests themselves are run.
     fn under_git(&self, folder: &str) -> bool {
         let place = self.place.display().to_string();
@@ -2428,22 +2436,21 @@ fn land_164_a_red_is_fixed_only_once_its_test_passes() {
     let first = land(&remote, "claude/one", "one.txt", "one\n");
     noted(&first);
 
-    // Ada holds a red of each test, and one of a test the repository does not name.
-    let reds = [&tests[..], &["unnamed"]].concat();
+    // Ada holds a red of each test, and two of tests the repository does not name.
+    let reds = [&tests[..], &["unnamed", "seen-again"]].concat();
     let ada = "claude/ada";
-    for (at, test) in reds.iter().enumerate() {
+    let report = |remote: &Remote, test: &str, landing: &str| {
         let check = place.join(test).display().to_string();
-        let told = remote.said(
-            "owner/report",
-            RED,
-            &serde_json::json!({"check": check, "printed": "broken", "landings": [first]})
-                .to_string(),
-        );
+        let red = serde_json::json!({"check": check, "printed": "broken", "landings": [landing]});
+        let told = remote.said("owner/report", RED, &red.to_string());
         assert!(matches!(told, Told::Reported { .. }), "{told:?}");
+    };
+    for (at, test) in reds.iter().enumerate() {
+        report(&remote, test, &first);
         let told = remote.said(ada, CLAIM, &format!("{{\"red\": {}}}", at + 1));
         assert!(matches!(told, Told::Claimed { .. }), "{told:?}");
     }
-    let stands = |remote: &Remote, what: &str, wanted: [(Option<&str>, Option<&str>); 6]| {
+    let stands = |remote: &Remote, what: &str, wanted: [(Option<&str>, Option<&str>); 7]| {
         polled(&server_log, what, || {
             let reds = remote.reds();
             let now = reds
@@ -2479,18 +2486,23 @@ fn land_164_a_red_is_fixed_only_once_its_test_passes() {
     let Told::Released { reds, with_fix, .. } = told else {
         panic!("{told:?}");
     };
-    assert_eq!((reds, with_fix), (vec![], vec![1, 2, 3, 4, 5, 6]));
+    assert_eq!((reds, with_fix), (vec![], vec![1, 2, 3, 4, 5, 6, 7]));
     let hers = (Some(ada), None);
-    stands(&remote, "every red is ada's", [hers; 6]);
+    stands(&remote, "every red is ada's", [hers; 7]);
+    // Somebody sees one of the two still fail with her fix in.
+    report(&remote, "seen-again", &fix);
     assert!(!remote.watched(&remote.server).contains("is fixed"));
-    // S2, S3, S6 and S9: the one that passes is fixed, the one that fails is let go, and those that fail once and then pass stay hers. No run can tell of one that cannot run here, or that the repository does not name, so her landing ends it.
+    // S2, S3, S6 and S9: the one that passes is fixed, the one that fails is let go, and those that fail once and then pass stay hers. No run can tell of one that cannot run here, or that the repository does not name, so her landing ends it, unless somebody saw it fail there, which lets it go.
     fs::remove_file(&hold).unwrap();
     noted(&fix);
     let fixed = (Some(ada), Some(fix.as_str()));
-    let after = [fixed, (None, None), fixed, hers, hers, fixed];
+    let open = (None, None);
+    let after = [fixed, open, fixed, hers, hers, fixed, open];
     stands(&remote, "the run settled what it could", after);
     remote.shows(&["red 1", "is fixed"]);
 
+    // S10: the two stay with her fix in a server in a new clone too.
+    remote.start_in_new_clone();
     // S7 and S8: a run that cannot name the tests, and a landing that cannot be tested, say nothing of the two.
     fs::write(place.join("no-list"), "").unwrap();
     noted(&land(&remote, "claude/two", "two.txt", "two\n"));
@@ -2502,7 +2514,7 @@ fn land_164_a_red_is_fixed_only_once_its_test_passes() {
     // The next run that has a result settles both, though her landing is not among those it clears.
     says("later-bad", "1");
     noted(&land(&remote, "claude/four", "landfall.toml", settings));
-    let after = [fixed, (None, None), fixed, fixed, (None, None), fixed];
+    let after = [fixed, open, fixed, fixed, open, fixed, open];
     stands(&remote, "a later run settled the rest", after);
 }
 

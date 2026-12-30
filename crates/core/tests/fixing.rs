@@ -621,6 +621,7 @@ fn land_162_s7_s10_only_the_red_it_left_keeps_a_reason_and_a_later_break_has_non
     let first = of("b").number;
     assert_eq!(setup.claim("bob", first), Some(agent("bob")));
     setup.land("bob", "b.txt", "good");
+    soon("bob's fix passed", || of("b").fixed.is_some());
     setup.land("bob", "b.txt", "bad again");
     soon("the later break got a red", || of("b").number != first);
     assert!(of("b").why_left.is_empty());

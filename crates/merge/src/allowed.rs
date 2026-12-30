@@ -2,7 +2,8 @@
 //! may use the file tools in its own folder, look at git history, take files
 //! away or rename them with git, and run the commands Landfall writes for it:
 //! the tests and checks the shared branch's `landfall.toml` names. The
-//! supervising agent may also commit. The setup agent may only read, look at git
+//! supervising agent may also commit, and run the commands the server's owner
+//! listed for it (ADR-0078). The setup agent may only read, look at git
 //! history and find programs. Claude Code refuses each of them everything else,
 //! and its sandbox, where the machine has one, keeps what those commands start
 //! to the folder, off the network and away from the files that hold keys.
@@ -26,6 +27,8 @@ pub(crate) struct Commands {
     dir: PathBuf,
     /// Each command as the agent runs it, with what it does.
     listed: Vec<(String, String)>,
+    /// The owner's own commands for the fixing agent, the same way. Each is run with nothing after it.
+    extra: Vec<(String, String)>,
     /// The command for each check, by its name.
     checks: Vec<(String, String)>,
     /// The commands that print the names of tests and run the tests they are given, when the repository names them.
@@ -79,11 +82,12 @@ const STORE_KEPT: [&str; 7] = [
 ];
 
 impl Commands {
-    /// Writes the commands for an agent in `folder` into `place`, the server's own folder for them: the tests and checks `after` names. Those of an earlier agent in the same folder are replaced. `withheld` says the tests and checks were kept from the agent, since this machine has no sandbox.
+    /// Writes the commands for an agent in `folder` into `place`, the server's own folder for them: the tests and checks `after` names, and `extra`, the commands the server's owner listed for the fixing agent. Those of an earlier agent in the same folder are replaced. `withheld` says the tests and checks were kept from the agent, since this machine has no sandbox.
     pub(crate) fn write(
         place: &Path,
         folder: &Path,
         after: Option<&AfterLanding>,
+        extra: &[String],
         withheld: bool,
     ) -> Result<Commands, Attempt> {
         let failed = |_| Attempt::Failed("its commands could not be written".to_string());
@@ -98,6 +102,7 @@ impl Commands {
         let mut commands = Commands {
             dir,
             listed: vec![],
+            extra: vec![],
             checks: vec![],
             tests: None,
             shared: None,
@@ -130,6 +135,13 @@ impl Commands {
                     .push((path.clone(), format!("runs the check named {name}")));
                 commands.checks.push((name.clone(), path));
             }
+        }
+        for (number, command) in extra.iter().enumerate() {
+            let path = write(&commands, &format!("command-{}", number + 1), command)?;
+            commands.extra.push((
+                path,
+                format!("runs `{command}`, and is refused with anything after it"),
+            ));
         }
         Ok(commands)
     }
@@ -164,12 +176,13 @@ impl Commands {
         let mut told = format!(
             "Besides the file tools in this folder, looking at git history with git log, git show and git status, taking files away or renaming them with git rm, git mv and git clean{saving}, these are the only commands you can run. Each is refused in any other form, so run each by itself, never joined to another command:\n"
         );
-        if self.listed.is_empty() && self.withheld {
+        let none = self.listed.is_empty() && self.extra.is_empty();
+        if none && self.withheld {
             told.push_str("\n- none, since Claude Code's sandbox can't run on this machine, so Landfall runs the tests and checks itself after the landing.\n");
-        } else if self.listed.is_empty() {
+        } else if none {
             told.push_str("\n- none, since this repository names no tests in landfall.toml.\n");
         }
-        for (command, does) in &self.listed {
+        for (command, does) in self.listed.iter().chain(&self.extra) {
             told.push_str(&format!("\n- `{command}` {does}."));
         }
         told.push('\n');
@@ -223,6 +236,10 @@ pub(crate) fn args(agent: Agent, commands: Option<&Commands>, store: &Path) -> V
             for (command, _) in commands.map_or(&[][..], |commands| &commands.listed) {
                 let path = command.strip_suffix(" NAME...").unwrap_or(command);
                 allowed.push(format!("Bash({path} *)"));
+            }
+            // With no star, so the owner's command runs exactly as listed.
+            for (path, _) in commands.map_or(&[][..], |commands| &commands.extra) {
+                allowed.push(format!("Bash({path})"));
             }
         }
     }

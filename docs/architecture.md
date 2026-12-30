@@ -58,7 +58,8 @@ Decisions are in `docs/adr`. Written December 7, 2026 for LAND-1.
    `crates/merge/src/fixer.rs`). An agent whose landing broke one of them can
    take it over until there is a fix, and the fixer then stops and starts again
    on the rest (ADR-0076). Why a try did not fix a red is kept with that red
-   (ADR-0077).
+   (ADR-0077). Beside the tests and checks, it may run the commands the server's
+   owner listed on that computer (ADR-0078).
 
 The agent can also ask **what is the state** and **wait for news**. The five
 requests are `Ask` in `crates/door/src/wire.rs`. The helper beside the agent

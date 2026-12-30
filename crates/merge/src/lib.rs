@@ -42,6 +42,8 @@ pub const LIMIT: Duration = Duration::from_secs(600);
 
 /// The flag of `landfall-server start` that lets the merge and supervising agents run the tests and checks on a machine where Claude Code's sandbox cannot run (ADR-0071 Decision 6).
 pub const TESTS_WITHOUT_SANDBOX: &str = "--agents-run-tests-without-sandbox";
+/// The flag of `landfall-server start` that lists one more command the supervising agent may run (ADR-0078).
+pub const FIXING_AGENT_MAY_RUN: &str = "--fixing-agent-may-run";
 /// How long an agent asked to stop is given to end, so what it started can clean up while its folder is still there.
 const GRACE: Duration = Duration::from_secs(30);
 /// How often a running merge agent is looked at to see whether it has ended.
@@ -132,6 +134,8 @@ pub struct AgentMerge {
     unsandboxed: Option<&'static str>,
     /// True when the merge and supervising agents get no command that runs the repository's code, as on a machine with no sandbox unless its owner allows them.
     withheld: bool,
+    /// The commands the server's owner lets the supervising agent run, beside the tests and checks.
+    fixer_may_run: Vec<String>,
     /// Held while commits are brought into the store, so two merges never bring at once.
     bringing: Mutex<()>,
     /// The merges being combined now, so a clash on their files joins the one already running.
@@ -248,6 +252,7 @@ impl AgentMerge {
             limit: LIMIT,
             unsandboxed,
             withheld: unsandboxed.is_some(),
+            fixer_may_run: vec![],
             bringing: Mutex::default(),
             open: Mutex::default(),
             setup: Mutex::default(),
@@ -282,6 +287,12 @@ impl AgentMerge {
                 "Claude Code's sandbox can't run here, since {reason}. So the merge and fixing agents run no tests or checks, and Landfall runs them after each landing.{how} To let the agents run them anyway, start the server with {TESTS_WITHOUT_SANDBOX}."
             )
         });
+        self
+    }
+
+    /// The same part, whose supervising agent may also run each of `commands`, exactly as written, wherever it may run the tests.
+    pub fn with_fixer_commands(mut self, commands: Vec<String>) -> Self {
+        self.fixer_may_run = commands;
         self
     }
 
@@ -504,6 +515,7 @@ impl AgentMerge {
             &self.commands_place(),
             folder,
             after.as_ref(),
+            &[],
             self.withheld,
         )?;
         prompt.push('\n');

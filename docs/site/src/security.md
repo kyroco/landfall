@@ -32,11 +32,12 @@ anything that isn't on its list, and **none of them can push**.
 |---|---|---|
 | **Learns how your repository is built** | Read it, look at its history, list folders and find programs | Change, build or run anything |
 | **Combines work that clashes** | Edit files in its own folder, look at git's history, remove or rename files, and run the tests and checks you named | Commit, or run anything else, such as your setup command |
-| **Fixes a broken test,** if you turned that on | The same, commit its work, and start the helper agents you allowed | Run anything else, such as your setup command |
+| **Fixes a broken test,** if you turned that on | The same, commit its work, start the helper agents you allowed, and run [the commands you listed for it](breaks.md#let-it-run-your-build) | Run anything else, such as your setup command |
 
 ## What the sandbox does
 
-An agent can change a test before running it. So the agents' commands also run in
+An agent can change a test before running it, or the code that a command you
+listed runs. So the agents' commands also run in
 Claude Code's sandbox.
 
 | The sandbox | |
@@ -48,37 +49,39 @@ Claude Code's sandbox.
 | Hides your other files | **No** |
 | Hides the server's environment variables | **No** |
 
-A test that an agent runs can still read your other files, and the environment
-variables the server started with. So don't start the server with a token in
-its environment that a test shouldn't have. What the agent writes in its folder
+A test or a listed command that an agent runs can still read your other files,
+and the environment variables the server started with. So don't start the server with a token in
+its environment that they shouldn't have. What the agent writes in its folder
 reaches your repository.
 
 Claude Code also lets the agents run its own read-only commands, such as `cat`
 and `git blame`, on files in their own folder, even though those commands are
 not on Landfall's lists.
 
-Since the sandbox has no network, a test that needs one fails when an agent runs
-it. It still runs normally after the landing.
+Since the sandbox has no network, a test or a listed command that needs one fails
+when an agent runs it. The test still runs normally after the landing.
 
 ## If the sandbox can't run
 
 **The agents then don't run your tests.** That is the default. They combine and
 fix work by reading it, and Landfall still runs your tests after each landing.
-The few other commands on their lists, such as reading git's history, then run
+The fixing agent doesn't get the commands you listed for it either. The few
+other commands on their lists, such as reading git's history, then run
 without the sandbox.
 
 The server tells you when it starts: "Claude Code's sandbox can't run here", and
 why. On Ubuntu 24.04, the usual reason is the missing
 [AppArmor profile](https://code.claude.com/docs/en/sandboxing).
 
-To let the agents run your tests anyway:
+To let the agents run your tests, and the fixing agent the commands you listed,
+anyway:
 
 ```sh
 landfall-server start --agents-run-tests-without-sandbox
 ```
 
-> **Know the risk:** a test that an agent changed can then do anything you can do
-> on that computer.
+> **Know the risk:** a test that an agent changed, or code it changed that a
+> listed command runs, can then do anything you can do on that computer.
 
 ## What Landfall writes down
 

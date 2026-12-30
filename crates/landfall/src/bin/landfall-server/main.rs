@@ -42,9 +42,10 @@ fn flags_of(command: &str) -> Option<&'static str> {
     Some(match command {
         "start" | "serve" => {
             "\
-landfall-server start [--stay-up] [--remote <name>] [--branch <name>] [--check-github-every <time>] [--agent-limit <time>] [--ssh-key <file>] [--agents-run-tests-without-sandbox] [--repo <path>]
+landfall-server start [--stay-up] [--remote <name>] [--branch <name>] [--check-github-every <time>] [--agent-limit <time>] [--ssh-key <file>] [--agents-run-tests-without-sandbox] [--fixing-agent-may-run <command>]... [--repo <path>]
   --stay-up  run in the background, now and after each restart
   --agents-run-tests-without-sandbox  on a machine where Claude Code's sandbox can't run, let the merge and fixing agents run the tests and checks anyway (off: they run none, and Landfall runs them after each landing; with the sandbox, this changes nothing)
+  --fixing-agent-may-run  one more command the fixing agent may run, exactly as written, such as 'node site/build.mjs'; give it once for each command, and those given take the place of the ones saved before (none; where the agents run no tests, it runs none of these either)
   --ssh-key  the SSH key file Landfall signs in to the remote with, in place of this machine's own sign-in
   --agent-limit  how long a merge agent, or one command after a landing, may run before it is asked to stop, such as 20m or 90s (10m)
   --check-github-every  how long to wait between two checks of GitHub for new work, from 2s to 1m (10s)
@@ -149,6 +150,7 @@ fn main() -> ExitCode {
             CHECK_EVERY,
             "--agent-limit",
             "--ssh-key",
+            landfall_merge::FIXING_AGENT_MAY_RUN,
         ],
         alone: &[
             "--stay-up",
@@ -988,6 +990,7 @@ fn serve(args: &[String]) -> Result<(), String> {
             landfall_door::remote::say,
         )
         .with_tests_without_sandbox(place.options.agents_run_tests_without_sandbox)
+        .with_fixer_commands(place.options.fixing_agent_may_run.clone())
         .with_board(showing.clone());
         let agent = Arc::new(match limit {
             Some(limit) => agent.with_limit(limit),

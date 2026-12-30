@@ -123,6 +123,11 @@ impl AgentMerge {
             &self.commands_place(),
             folder,
             (!self.withheld).then_some(after),
+            if self.withheld {
+                &[]
+            } else {
+                &self.fixer_may_run
+            },
             self.withheld,
         )?;
         commands.share(&taken);

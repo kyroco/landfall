@@ -80,10 +80,11 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0059](ADR-0059-work-a-merge-agent-took-is-answered-down-a-chain.md) | Work a merge agent took is answered down a chain, and no later hand-in or server loses it | Accepted |
 | [ADR-0068](ADR-0068-a-run-ends-with-what-it-left-running.md) | A run in an agent's folder ends with every program it left running | Accepted |
 | [ADR-0069](ADR-0069-an-agent-is-not-told-of-a-later-clash-with-its-landed-work.md) | An agent is not told when later work clashes with its landed work | Accepted |
-| [ADR-0071](ADR-0071-each-agent-runs-only-what-it-needs.md) | Each agent runs only what it needs, in Claude Code's sandbox where the machine has one | Accepted |
+| [ADR-0071](ADR-0071-each-agent-runs-only-what-it-needs.md) | Each agent runs only what it needs, in Claude Code's sandbox where the machine has one | Accepted, added to by ADR-0078 |
 | [ADR-0072](ADR-0072-the-server-shows-what-it-is-doing.md) | The server keeps what it is doing in memory, and `landfall-server watch` asks it on a socket | Accepted, revised in LAND-160 |
 | [ADR-0073](ADR-0073-an-agent-cannot-change-what-landfall-trusts-in-the-store.md) | An agent's commands cannot change what Landfall trusts in the store | Accepted |
 | [ADR-0074](ADR-0074-a-running-server-goes-on-as-the-new-version.md) | Homebrew installs Landfall, and a running server goes on as the newly installed version by itself | Accepted, revised by ADR-0075 |
-| [ADR-0075](ADR-0075-the-owner-changes-every-setting-on-one-screen.md) | The owner changes every setting on one screen, and the server remembers its options | Accepted |
+| [ADR-0075](ADR-0075-the-owner-changes-every-setting-on-one-screen.md) | The owner changes every setting on one screen, and the server remembers its options | Accepted, added to by ADR-0078 |
 | [ADR-0076](ADR-0076-the-agent-that-broke-a-test-can-take-it-over.md) | The agent whose landing broke a test can take the red over from the fixing agent | Accepted, revised in LAND-163 |
 | [ADR-0077](ADR-0077-why-the-fixing-agent-left-a-red-is-kept-with-it.md) | Why the fixing agent did not fix a red is kept with the red | Accepted |
+| [ADR-0078](ADR-0078-the-owner-lists-more-commands-for-the-fixing-agent.md) | The owner lists more commands the fixing agent may run, on the server's computer | Accepted |

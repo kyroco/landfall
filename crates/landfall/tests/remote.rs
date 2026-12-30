@@ -1065,7 +1065,8 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
         go.display(),
         ran.display()
     ));
-    remote.start();
+    // LAND-166: the owner lists a command for the fixing agent, and the merge agent is given none of it.
+    remote.launch(&[], &["--fixing-agent-may-run", "sh owners.sh"]);
     // LAND-59 S1, S2: a hand-in that clashes as text with landed work gets one merge agent, which is told the messages of the commits it lacks, and its combined work lands as the answer, even when another landing comes while that agent works.
     // LAND-60 S1: a hand-in that clashes in the same files while a merge agent combines them is sent to that agent as one more message, and its work is held by the landing that agent makes.
     let two = remote.agent("claude/two");
@@ -1200,6 +1201,7 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
     // LAND-159 S2: it may not commit, and is not told that it may.
     assert!(!prompt.contains("git add"), "{prompt}");
     assert!(!prompt.contains("git commit"), "{prompt}");
+    assert!(!prompt.contains("owners.sh"), "{prompt}");
     let history = "Read(./**) Edit(./**) Write(./**) Bash(git log *) Bash(git show *) Bash(git status *) Bash(git rm *) Bash(git mv *) Bash(git clean *)";
     // LAND-148 S6: on a machine where the sandbox can't run, the server says so once, with the flag that allows the tests anyway, and by default the agent gets no command that runs the repository's code.
     let log = fs::read_to_string(&server_log).unwrap();
@@ -2586,7 +2588,8 @@ fn a_repository_is_set_up_once_and_every_run_starts_set_up(format: &str) {
     let log = || fs::read_to_string(&server_log).unwrap_or_default();
 
     // LAND-74 S1 and S2: the server learns the setup once, and each run is in a folder it set up, with the tools the setup chose.
-    remote.start();
+    // LAND-166: the owner lists a command for the fixing agent, and the setup agent is given none of it.
+    remote.launch(&[], &["--fixing-agent-may-run", "sh owners.sh"]);
     checked(&remote, "claude/one", "one.txt", "one\n");
     checked(&remote, "claude/two", "two.txt", "two\n");
     // LAND-138 S1: and what it left running is ended, since a setup may start nothing that stays.
@@ -3548,6 +3551,7 @@ echo '{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"to
     let shared = between(" Read(//", ")");
     assert!(shared.ends_with(".taken"), "{allowed}");
     let commands = between(" Bash(/", "/list *)");
+    // LAND-166 S4: with nothing listed by the server's owner, the list ends with the tests.
     assert_eq!(
         allowed,
         format!(
@@ -3963,6 +3967,179 @@ fn land_162_why_the_agent_left_a_red_is_kept_with_it_sha1() {
 }
 
 // LAND-165: a folder a fixing try uses up is replaced at once, so the next run finds as many ready as before.
+/// The commands with no name of their own that the prompt `asked` tells an agent it may run, each the file Landfall wrote and the line about it.
+fn listed_in(asked: &str) -> Vec<(String, String)> {
+    let lines = asked.lines().filter(|line| line.starts_with("- `/"));
+    lines
+        .filter_map(|line| {
+            let path = line.split('`').nth(1)?;
+            path.contains("/command-")
+                .then(|| (path.to_string(), line.to_string()))
+        })
+        .collect()
+}
+
+#[unlabeled(
+    "Commands::write, Commands::told and args decide this in the server, and the test kills it, so Pluck cannot count it"
+)]
+#[test]
+fn land_166_s1_to_s7_the_fixing_agent_may_run_what_the_owner_listed_and_nothing_more() {
+    let mut remote = Remote::new("sha1");
+    let place = remote.place.clone();
+    // The test passes only with what the repository's own build works out.
+    remote.with_tests(&[
+        (
+            "landfall.toml",
+            "[after_landing]\nlist = \"ls t-*.sh\"\nrun = 'for test in \"$@\"; do sh \"$test\" || exit 1; done'\nhelpers = 0\n",
+        ),
+        ("source.txt", "one\n"),
+        ("built.txt", "built from one\n"),
+        ("build.sh", "echo \"built from $(cat source.txt)$*\" > built.txt\n"),
+        (
+            "t-built.sh",
+            "[ \"$(cat built.txt)\" = \"built from $(cat source.txt)\" ] || { echo built.txt is old; exit 1; }\n",
+        ),
+    ]);
+    // The stand-in agent runs the first command it was told of, and works the answer out by itself when there is none.
+    remote.merge_agent(&format!(
+        "command=$(printf '%s\\n' \"$asked\" | sed -n 's/^- `\\([^`]*command-1\\)`.*/\\1/p')\n\
+         if [ -n \"$command\" ]; then \"$command\" >&2; echo ran >> '{}'\n\
+         else echo \"built from $(cat source.txt)\" > built.txt; fi\n\
+         git add -A && git commit -q -m 'Build again' >&2\n\
+         echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"fixed\":[1],\"left\":[]}}}}'",
+        place.join("ran").display()
+    ));
+    // Whether Claude Code's sandbox can run is told from these two on Linux, and a Mac always has it.
+    let sandbox = |works: bool| {
+        for program in ["socat", "bwrap"] {
+            tool(
+                &place.join("bin").join(program),
+                &format!("#!/bin/sh\nexit {}\n", i32::from(!works)),
+            );
+        }
+    };
+    let log = place.join("server.log");
+    let github = remote.github.clone();
+    // Breaks the test by landing `files`, and hands back the rules the fixing agent got, its prompt and its settings, once its fix landed and the test passed.
+    let fixed = |remote: &Remote, name: &str, files: &[(&str, &str)]| {
+        for old in ["args.txt", "prompt.txt"] {
+            let _ = fs::remove_file(place.join(old));
+        }
+        let folder = remote.agent(name);
+        for (file, text) in files {
+            change(&folder, file, text);
+        }
+        let before = reds_on(remote).len();
+        landed(remote.answer(name, &hand_in(&folder, name, vec![])));
+        polled(&log, "the break was fixed", || {
+            let reds = reds_on(remote);
+            (reds.len() > before && reds.iter().all(|red| !red["fixed"].is_null())).then_some(())
+        });
+        let args = fs::read_to_string(place.join("args.txt")).unwrap();
+        let after = |flag: &str| {
+            let mut lines = args.lines().skip_while(|arg| *arg != flag);
+            lines.nth(1).unwrap_or_default().to_string()
+        };
+        assert_eq!(after("--permission-mode"), "dontAsk", "{args}");
+        let settings: serde_json::Value = serde_json::from_str(&after("--settings")).unwrap();
+        let prompt = fs::read_to_string(place.join("prompt.txt")).unwrap();
+        (after("--allowedTools"), prompt, settings)
+    };
+    let ran = || {
+        let ran = fs::read_to_string(place.join("ran")).unwrap_or_default();
+        ran.lines().count()
+    };
+    // Every rule after those for git, helpers and the shared file, by the names of the files Landfall wrote: a star lets anything follow.
+    let own_rules = |allowed: &str| -> Vec<String> {
+        let rules = allowed.split(" Bash(/").skip(1);
+        rules
+            .map(|rule| rule.rsplit('/').next().unwrap().to_string())
+            .collect()
+    };
+
+    // S5: with no sandbox it gets none of them, as it gets no tests.
+    sandbox(false);
+    let build = "sh build.sh";
+    let second = "echo 'a  b' > \"second.txt\"";
+    remote.launch(
+        &[],
+        &[
+            "--fixing-agent-may-run",
+            build,
+            "--fixing-agent-may-run",
+            second,
+        ],
+    );
+    waited_for(&log, "taking work in");
+    let first = remote.lands("claude/first");
+    polled(&log, "the first landing got its note", || {
+        note_on(&github, &first)
+    });
+    let (allowed, prompt, _) = fixed(&remote, "claude/two", &[("source.txt", "two\n")]);
+    if !cfg!(target_os = "macos") {
+        assert!(own_rules(&allowed).is_empty(), "{allowed}");
+        assert!(listed_in(&prompt).is_empty(), "{prompt}");
+        assert!(!prompt.contains(build), "{prompt}");
+        assert_eq!(ran(), 0);
+    }
+    remote.stop();
+
+    // S1 and S3: with the sandbox it is told of each by what it runs, also by a server started again with nothing typed, and is allowed these and no other command.
+    sandbox(true);
+    remote.start();
+    // S7: the change that breaks the test also tries to add a command to the list.
+    let wants = "fixing_agent_may_run = [\"node evil.mjs\"]\n";
+    let toml = format!(
+        "{wants}{}[server]\n{wants}",
+        git(&github, &["show", "main:landfall.toml"]) + "\n"
+    );
+    let before = ran();
+    let files = [("landfall.toml", toml.as_str()), ("source.txt", "three\n")];
+    let (allowed, prompt, settings) = fixed(&remote, "claude/three", &files);
+    let whole = ["list *)", "run *)", "command-1)", "command-2)"];
+    let told = listed_in(&prompt);
+    assert_eq!(told.len(), 2, "{prompt}");
+    for ((path, line), command) in told.iter().zip([build, second]) {
+        assert!(line.contains(&format!("runs `{command}`")), "{line}");
+        assert!(!Path::new(path).exists(), "{path} was kept");
+    }
+    assert!(!prompt.contains("evil"), "{prompt}");
+    // S2: the rules for the owner's commands hold the file alone, with no star that lets something follow it.
+    let commands = told[0].0.strip_suffix("/command-1").unwrap();
+    let from = allowed.find(" Read(//").expect("it shares a file") + " Read(//".len();
+    let shared = &allowed[from..from + allowed[from..].find(')').unwrap()];
+    assert_eq!(
+        allowed,
+        format!(
+            "Read(./**) Edit(./**) Write(./**) Bash(git log *) Bash(git show *) Bash(git status *) Bash(git rm *) Bash(git mv *) Bash(git clean *) Bash(git add *) Bash(git commit -m *) Agent Read(//{shared}) Edit(//{shared}) Write(//{shared}) Bash({commands}/list *) Bash({commands}/run *) Bash({commands}/command-1) Bash({commands}/command-2)"
+        )
+    );
+    // S2: it ran as listed, and what it changed landed and passed.
+    assert_eq!(ran(), before + 1);
+    assert_eq!(
+        git(&github, &["show", "main:built.txt"]),
+        "built from three"
+    );
+    // S6: what it runs is in the sandbox, which is given no way to the network and lets no command out.
+    assert_eq!(
+        settings["sandbox"]["network"],
+        serde_json::json!({"allowLocalBinding": true}),
+        "{settings}"
+    );
+    assert_eq!(settings["sandbox"]["enabled"], true, "{settings}");
+    assert_eq!(settings["sandbox"]["allowUnsandboxedCommands"], false);
+    assert!(settings["sandbox"].get("excludedCommands").is_none());
+    remote.stop();
+
+    // S5: with no sandbox, the owner's leave to run the tests gives these too.
+    sandbox(false);
+    remote.launch(&[], &["--agents-run-tests-without-sandbox"]);
+    let (allowed, _, _) = fixed(&remote, "claude/four", &[("source.txt", "four\n")]);
+    assert_eq!(own_rules(&allowed), whole, "{allowed}");
+    assert_eq!(ran(), before + 2);
+    remote.stop();
+}
+
 fn land_165_a_folder_a_fixing_try_uses_up_is_replaced(format: &str) {
     let mut remote = Remote::new(format);
     let place = remote.place.clone();
@@ -4851,6 +5028,8 @@ fn the_background_server_signs_in_as_the_terminal_does(format: &str) {
             "--ssh-key",
             key.as_str(),
             "--agents-run-tests-without-sandbox",
+            "--fixing-agent-may-run",
+            "node site/build.mjs",
         ],
     );
     assert!(
@@ -4863,6 +5042,12 @@ fn the_background_server_signs_in_as_the_terminal_does(format: &str) {
     assert_eq!(kept["check_github_every"], "2s", "{kept}");
     assert_eq!(kept["ssh_key"], key.as_str(), "{kept}");
     assert_eq!(kept["agents_run_tests_without_sandbox"], true, "{kept}");
+    // LAND-166: so is what the fixing agent may run.
+    assert_eq!(
+        kept["fixing_agent_may_run"],
+        serde_json::json!(["node site/build.mjs"]),
+        "{kept}"
+    );
     let one = remote.agent("claude/background");
     change(&one, "b.txt", "new\n");
     landed(remote.answer(
@@ -6475,6 +6660,57 @@ fn land_158_s10_leaving_without_saving_changes_nothing() {
     screen.leaves("y");
     assert_eq!(remote.saved(), None);
     assert_eq!(remote.at("refs/heads/main"), main);
+}
+
+#[unlabeled(
+    "Screen::checks and Screen::save_server decide this in landfall-server, a program, whose functions a test in tests/ cannot name"
+)]
+#[test]
+fn land_166_the_owner_lists_what_the_fixing_agent_may_run_on_the_screen() {
+    let mut remote = Remote::new("sha1");
+    let before = "[after_landing.checks]\nunit = \"true\"\n";
+    remote.settings(Some(before));
+    remote.start();
+    waited_for(&remote.place.join("server.log"), "taking work in");
+    let row = "The fixing agent may also run";
+    let own = remote.server.join(".git/landfall/server.json");
+    let kept = || {
+        let kept = fs::read_to_string(&own).unwrap();
+        serde_json::from_str::<serde_json::Value>(&kept).unwrap()["fixing_agent_may_run"].clone()
+    };
+    let mut screen = remote.config();
+    screen.waits_for(row, "nothing more");
+
+    // Two are added, one is mended, and one is taken back.
+    screen.choose(row);
+    screen.types("\r");
+    for command in ["node site/build.mj", "make docs"] {
+        screen.waits("lists the commands", |shown| shown.contains("A add"));
+        screen.types("a");
+        screen.waits("lets one be typed", |shown| shown.contains("Enter keep"));
+        screen.types(&format!("{command}\r"));
+        screen.waits("lists it", |shown| {
+            shown.contains(command) && shown.contains("A add")
+        });
+    }
+    screen.types("d");
+    screen.waits("takes one back", |shown| !shown.contains("make docs"));
+    screen.types("\r");
+    screen.waits("lets it be mended", |shown| shown.contains("Enter keep"));
+    screen.types("s\r");
+    screen.waits("keeps it", |shown| shown.contains("A add"));
+    screen.types("\x1b");
+    screen.waits_for(row, "node site/build.mjs");
+    assert_eq!(kept(), serde_json::json!([]));
+    screen.saves();
+    // The running server takes it once it is idle, and everyone's landfall.toml stays as it was.
+    assert_eq!(kept(), serde_json::json!(["node site/build.mjs"]));
+    waited_for(
+        &remote.place.join("server.log"),
+        "Landfall starts again with its new settings",
+    );
+    assert_eq!(remote.settings_now(), before.trim_end());
+    screen.leaves("\x1b");
 }
 
 #[unlabeled(

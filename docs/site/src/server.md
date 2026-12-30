@@ -29,10 +29,12 @@ repository, inside a clone of it. To set it up the first time, read
 | `--agent-limit <time>` | How long a merge agent or a test command may run before Landfall stops it, such as `20m`. The default is 10 minutes |
 | `--stay-up` | Keeps the server running in the background |
 | `--agents-run-tests-without-sandbox` | Lets Landfall's agents run your tests even where there is no sandbox |
+| `--fixing-agent-may-run '<command>'` | Lets Landfall's fixing agent [run this command too](breaks.md#let-it-run-your-build), exactly as you write it. Give it once for each command |
 
 The server remembers these options in your clone. After a stop, a plain
 `landfall-server start` comes back the same. To change one, give it again with
-a new value, or use the screen below.
+a new value, or use the screen below. The commands you give with
+`--fixing-agent-may-run` take the place of all the ones it remembered.
 
 ## Change the settings
 
@@ -134,8 +136,8 @@ to unlock a sign-in for it, so use a key with no passphrase, best given with
 ## When there is no sandbox
 
 Landfall's agents run your tests only inside Claude Code's sandbox. Where the
-sandbox can't run, the agents skip your tests, and Landfall still runs them
-after each landing. The server tells you when it starts.
+sandbox can't run, the agents skip your tests and the commands you listed for the
+fixing agent, and Landfall still runs your tests after each landing. The server tells you when it starts.
 
 This can happen on Ubuntu 24.04, for example, until you add the AppArmor profile
 for `bubblewrap`. [Security](security.md) explains the choice and the option

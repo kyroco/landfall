@@ -12,14 +12,14 @@ Revised December 25, 2026 by ADR-0056 (LAND-100): where the repository asks for 
 
 Revised December 29, 2026 by ADR-0076 (LAND-161): a claim by an agent whose landing broke the red also wins over the fixing agent's claim.
 
-Revised December 29, 2026 (LAND-164): decisions 2, 6, 7 and 8. A landing by the agent that holds a red used to mark it fixed at once, before its test had run. When the fix did not work, everyone had heard that it did, and the failure came back as a new red. Now the red stays open and held until its test has run on that landing.
+Revised December 29, 2026 (LAND-164): decisions 2, 3, 6, 7 and 8. A landing by the agent that holds a red used to mark it fixed at once, before its test had run. When the fix did not work, everyone had heard that it did, and the failure came back as a new red. Now the red stays open and held until its test has run on that landing.
 
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core gains `Flow::claim_red`, and `KeptRed` gains who holds it and the landing that fixed it; it names no part and uses Rust's standard library alone.
 - **R2 (every job is a declared point with a stand-in)**: conforms. Claiming a red and marking it fixed are jobs of `NewsDesk`, which gains `claim_red`, `fix_landed`, `let_go` and `release_reds`; its stand-in keeps them in memory and the news part keeps them in its SQLite file.
 - **R3 (one way in and out of each body of data)**: conforms. Claims are kept with the reds, reached only through `NewsDesk`. The remote door reads a claim from an agent's branch and writes the reds file from its own folder; the helper reads that file into its mirror.
-- **R4 (the simplest thing that meets the results)**: conforms. Three columns on the reds table, two commit subjects on the agent's branch (claim and release), and two more fields in the reds file. Landfall starts no agent, picks no fixer, judges no fix and keeps no timer.
+- **R4 (the simplest thing that meets the results)**: conforms. Three columns on the reds table, two commit subjects on the agent's branch (claim and release), and three more fields in the reds file. Landfall starts no agent, picks no fixer, judges no fix and keeps no timer.
 
 ## Context
 

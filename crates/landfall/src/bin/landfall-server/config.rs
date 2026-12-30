@@ -837,17 +837,23 @@ impl<'a> Screen<'a> {
 
     /// Lets the owner type the command of the check at `at`.
     fn command(&mut self, row: usize, at: usize, command: &str) -> Option<String> {
-        let draw = |screen: &Self, edit: &Edit| {
-            screen.draw_checks(
-                row,
-                at,
-                Some((edit, false)),
+        let (hint, empty) = if self.rows[row].id == Id::MayRun {
+            (
                 "Type the command   Enter keep   Esc put back",
-            );
+                "This needs a command; D deletes it.",
+            )
+        } else {
+            (
+                "Command of the check   Enter keep   Esc put back",
+                "A check needs a command; D deletes it.",
+            )
+        };
+        let draw = |screen: &Self, edit: &Edit| {
+            screen.draw_checks(row, at, Some((edit, false)), hint);
         };
         self.edit(command, &draw, &mut |_, command| {
             if command.trim().is_empty() {
-                return Err("This needs a command; D deletes it.".to_string());
+                return Err(empty.to_string());
             }
             Ok(command.to_string())
         })

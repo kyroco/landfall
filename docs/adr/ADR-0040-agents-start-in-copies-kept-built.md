@@ -10,6 +10,12 @@ Revised December 25, 2026 by ADR-0055 (LAND-99): runners take the check agent's 
 
 Revised December 25, 2026 by ADR-0057 (LAND-102): the copies are kept in `~/.landfall/copies`, outside `.git`.
 
+Revised December 29, 2026 in LAND-165, Decision 6: when a fixing try takes a
+ready copy, another is built at once, and whoever finds no copy ready waits for
+one that is being built. Robert, the same day, asked whether to add "build a new
+folder as soon as a fixing try uses one up" to the release: "fix the landfall
+ones".
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core is not touched.
@@ -55,6 +61,16 @@ ready (ADR-0039).
    Copies kept from before a restart are used again.
 5. When the repository has no setup line, each agent gets a fresh folder in
    the system's temporary folder, taken away after it, as before.
+6. Added in LAND-165. A copy a fixing try takes is thrown away after it
+   (ADR-0071 Decision 8), so another is built as soon as the try takes it, at
+   the commit the try works on, the shared branch's newest. These are built one
+   after another, on a thread of their own. This changes Decision 2: whoever
+   finds no copy ready waits for one that is being built, unless as many wait
+   already as are coming, and only then builds one more. A run whose other
+   runners have taken every test does not wait. One that cannot be built is said
+   in the log and is not tried again until a copy is needed. A try that found no
+   copy ready and built its own is not followed by another, so no more copies
+   are kept than before it. A copy a merge agent uses up is not replaced early.
 
 ## Rationale
 

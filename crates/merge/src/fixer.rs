@@ -84,7 +84,7 @@ impl AgentMerge {
             git_run(store_git(&self.store), &["config", name, value], None)?;
         }
         let line = self.setup_line(onto);
-        let folder = self.folder_at("fix", onto, &line)?;
+        let folder = self.folder_at("fix", onto, &line, &|| true)?;
         let made = self.fix_in(&folder, reds, onto, after, helpers, &line, shown, unwanted);
         let _ = std::fs::remove_file(folder.with_extension("taken"));
         // The folder is never kept for another run: what the agent's commands left in it that git ignores would be run later outside the sandbox (ADR-0071).

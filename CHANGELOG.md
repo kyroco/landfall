@@ -39,6 +39,10 @@ cover the Rust packages that Landfall is built from.
   `landfall claim <red>` gives them to whoever takes it on. The agent's second
   try starts from what the first one said.
   [Let Landfall fix it](https://kyroco.github.io/landfall/breaks.html#let-landfall-fix-it).
+- The test run after a fix no longer waits for a new folder to be built from the
+  beginning. Landfall throws away each folder its fixing agent worked in, and it
+  now starts building another as soon as the agent takes one. While the agent
+  works, Landfall keeps one more folder on the disk than before.
 - You can set how often the server checks GitHub for new work:
   `landfall-server start --check-github-every 30s`. It takes a time from 2
   seconds to 1 minute, and a server started with `--stay-up` keeps it.

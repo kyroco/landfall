@@ -58,7 +58,7 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0037](ADR-0037-a-taken-hand-in-ends-done.md) | An agent whose work is taken by a merge agent is done at once, and state says when it lands | Accepted, revised by ADR-0059 |
 | [ADR-0038](ADR-0038-the-helper-runs-on-a-mac-in-a-plain-folder.md) | The helper runs on a Mac in a plain folder, and there the agent picks and runs its own tests | Accepted |
 | [ADR-0039](ADR-0039-a-setup-agent-learns-once-how-a-folder-is-made-ready.md) | A setup agent learns once how a folder is made ready, and each merge or check agent starts in a folder set up that way | Accepted, revised by ADR-0040 and ADR-0050 and ADR-0055 and ADR-0058 and ADR-0071 |
-| [ADR-0040](ADR-0040-agents-start-in-copies-kept-built.md) | Merge and check agents start in copies of the repository that are kept built and used again | Accepted, revised by ADR-0045 and ADR-0050 and ADR-0055 |
+| [ADR-0040](ADR-0040-agents-start-in-copies-kept-built.md) | Merge and check agents start in copies of the repository that are kept built and used again | Accepted, revised by ADR-0045 and ADR-0050 and ADR-0055, and in LAND-165 |
 | [ADR-0041](ADR-0041-the-server-pushes-with-a-key-of-its-own.md) | The server can push with an SSH key of its own, and a landing the remote refuses is taken back | Accepted, revised by ADR-0043 and ADR-0054 |
 | [ADR-0042](ADR-0042-every-clean-landing-gets-one-check-agent.md) | Every clean landing gets one check agent, which runs only the tests it picks | Replaced by ADR-0055 |
 | [ADR-0043](ADR-0043-a-landing-is-told-of-only-once-the-remote-has-it.md) | A landing is told of only once the remote has it | Accepted |

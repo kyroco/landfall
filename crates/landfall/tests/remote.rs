@@ -3971,7 +3971,7 @@ fn land_165_a_folder_a_fixing_try_uses_up_is_replaced(format: &str) {
 }
 
 #[unlabeled(
-    "AgentMerge::free_copy and AgentMerge::keep_ready decide this in the server, and the test kills it, so Pluck cannot count it"
+    "AgentMerge::free_copy and AgentMerge::replace_used_up decide this in the server, and the test kills it, so Pluck cannot count it"
 )]
 #[test]
 fn land_165_a_folder_a_fixing_try_uses_up_is_replaced_sha1() {

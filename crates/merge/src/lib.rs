@@ -138,8 +138,8 @@ pub struct AgentMerge {
     open: Mutex<Vec<Open>>,
     /// The setup line, once it is known in this run of the server.
     setup: Mutex<Option<String>>,
-    /// The built copies no agent is using now, ready to be used again.
-    copies: Mutex<Vec<PathBuf>>,
+    /// The built copies that are ready, and those being built.
+    copies: copies::Copies,
     /// The landings no run has taken yet.
     waiting: Mutex<Vec<Waiting>>,
     /// Held by the one run going now, which clears every landing that waited when it began.
@@ -251,7 +251,7 @@ impl AgentMerge {
             bringing: Mutex::default(),
             open: Mutex::default(),
             setup: Mutex::default(),
-            copies: Mutex::new(Self::kept_copies(&store, &built)),
+            copies: Self::kept_copies(&store, &built),
             waiting: Mutex::default(),
             running: Mutex::default(),
             started: Mutex::default(),
@@ -419,7 +419,7 @@ impl AgentMerge {
     fn attempt(&self, lead: &mut Lead) -> Result<CommitId, Attempt> {
         lead.shown.now("making its folder ready");
         let line = self.setup_line(&lead.onto);
-        let folder = self.folder_at("merge", &lead.onto, &line)?;
+        let folder = self.folder_at("merge", &lead.onto, &line, &|| true)?;
         let tried = self.merge_in(&folder, lead, &line);
         // The folder is never kept for another run: what the agent's commands left in it that git ignores would be run later outside the sandbox (ADR-0071).
         self.hand_back(&folder, &line, false);

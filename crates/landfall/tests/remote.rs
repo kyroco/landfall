@@ -2324,14 +2324,30 @@ fn land_163_a_test_that_failed_with_no_red_is_run_again_at_the_next_run() {
         change(folder, "five.txt", "five\n");
     });
     remote.shows(&["Failing tests", " 0"]);
-    for (name, code) in [("claude/away", "77"), ("claude/six", "1")] {
+    // It next fails together with ten others, which is more than one run traces, so that run gives it no result.
+    let all = place.join("all");
+    let mut note = String::new();
+    for (name, code, others) in [("claude/away", "77", "0"), ("claude/six", "1", "1")] {
         says("false", code);
-        land(&remote, name, &|folder| {
+        says("all", others);
+        note = land(&remote, name, &|folder| {
+            for n in 0..10 {
+                let text = format!("# {name}\nexit $(cat '{}')\n", all.display());
+                fs::write(folder.join(format!("t-all-{n}.sh")), text).unwrap();
+            }
             let test = folder.join("t-false.sh");
             let text = fs::read_to_string(&test).unwrap();
             change(folder, "t-false.sh", &format!("# changed\n{text}"));
         });
     }
+    assert!(
+        note.contains("No answer from 1 test or check: t-false.sh"),
+        "{note}"
+    );
+    says("all", "0");
+    land(&remote, "claude/six-again", &|folder| {
+        change(folder, "six.txt", "six\n");
+    });
     remote.shows(&["t-false.sh", "no open red"]);
     land(&remote, "claude/seven", &|folder| {
         change(folder, "seven.txt", "seven\n");

@@ -64,7 +64,8 @@ failing test printed. The agent is told to put no secret in it.
 - The tries are counted in the server's memory (ADR-0056, Decision 8), so a
   red can get more than two reasons when the server starts again.
 - A fix that a merge agent combined with someone else's landing, or that the
-  shared branch lost to someone else's push, leaves no reason.
+  shared branch lost to someone else's push, leaves no reason. Neither does one
+  whose check had no result for the test.
 - When the server stops while a fix is being checked, the next one cannot tell
   a red the agent left from one it said it fixed. A red that already has a
   reason then gets no other from that check, so none is told of a fix that

@@ -1163,7 +1163,7 @@ fn run_agent(
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|_| Attempt::Failed("it could not start".to_string()))?;
+        .map_err(|e| Attempt::Failed(format!("it could not start: {program}: {e}")))?;
     // Said on disk while it runs, so a server that starts after this one was stopped can end it.
     let marker = runners::mark_running(store, folder, child.id());
     // The prompt goes in on standard input, never in the command line where other programs can read it.

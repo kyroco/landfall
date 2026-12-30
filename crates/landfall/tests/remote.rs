@@ -2417,6 +2417,12 @@ fn land_164_a_red_is_fixed_only_once_its_test_passes() {
         ("list.sh", &list),
     ]);
     remote.merge_agent("exit 1");
+    // A folder can be made ready unless landfall.toml says it is broken.
+    fs::write(
+        place.join("setup-answers"),
+        "{\"setup\":\"! grep -q broken landfall.toml\",\"read\":[]}\n",
+    )
+    .unwrap();
     for test in tests {
         says(test, "0");
     }
@@ -2453,8 +2459,10 @@ fn land_164_a_red_is_fixed_only_once_its_test_passes() {
     let stands = |remote: &Remote, what: &str, wanted: [(Option<&str>, Option<&str>); 7]| {
         polled(&server_log, what, || {
             let reds = remote.reds();
+            // Not the red of a folder that could not be made ready, which comes after hers.
             let now = reds
                 .iter()
+                .take(7)
                 .map(|red| (red.claimed_by.as_deref(), red.fixed.as_deref()));
             now.eq(wanted).then_some(())
         })
@@ -2507,6 +2515,15 @@ fn land_164_a_red_is_fixed_only_once_its_test_passes() {
     fs::write(place.join("no-list"), "").unwrap();
     noted(&land(&remote, "claude/two", "two.txt", "two\n"));
     fs::remove_file(place.join("no-list")).unwrap();
+    // S8: nor does her next fix, after which no folder can be made ready, or a landing while that is so.
+    let broken = format!("# broken\n{settings}");
+    fs::rename(place.join("claude-ada"), place.join("ada-before")).unwrap();
+    let second = land(&remote, ada, "landfall.toml", &broken);
+    let note = noted(&second);
+    assert!(note.contains("making a folder ready (failed)"), "{note}");
+    stands(&remote, "the two are ada's with no folder", after);
+    let note = noted(&land(&remote, "claude/still", "still.txt", "still\n"));
+    assert!(note.contains("making a folder ready (failing"), "{note}");
     let wrong = land(&remote, "claude/three", "landfall.toml", "[after_landing\n");
     let note = noted(&wrong);
     assert!(note.starts_with(NOT_CHECKED), "{note}");
@@ -2514,7 +2531,8 @@ fn land_164_a_red_is_fixed_only_once_its_test_passes() {
     // The next run that has a result settles both, though her landing is not among those it clears.
     says("later-bad", "1");
     noted(&land(&remote, "claude/four", "landfall.toml", settings));
-    let after = [fixed, open, fixed, fixed, open, fixed, open];
+    let later = (Some(ada), Some(second.as_str()));
+    let after = [fixed, open, fixed, later, open, fixed, open];
     stands(&remote, "a later run settled the rest", after);
 }
 

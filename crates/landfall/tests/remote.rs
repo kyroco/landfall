@@ -1065,7 +1065,8 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
         go.display(),
         ran.display()
     ));
-    remote.start();
+    // LAND-166: the owner lists a command for the fixing agent, and the merge agent is given none of it.
+    remote.launch(&[], &["--fixing-agent-may-run", "sh owners.sh"]);
     // LAND-59 S1, S2: a hand-in that clashes as text with landed work gets one merge agent, which is told the messages of the commits it lacks, and its combined work lands as the answer, even when another landing comes while that agent works.
     // LAND-60 S1: a hand-in that clashes in the same files while a merge agent combines them is sent to that agent as one more message, and its work is held by the landing that agent makes.
     let two = remote.agent("claude/two");
@@ -1200,6 +1201,7 @@ fn a_text_clash_is_combined_by_one_merge_agent(format: &str) {
     // LAND-159 S2: it may not commit, and is not told that it may.
     assert!(!prompt.contains("git add"), "{prompt}");
     assert!(!prompt.contains("git commit"), "{prompt}");
+    assert!(!prompt.contains("owners.sh"), "{prompt}");
     let history = "Read(./**) Edit(./**) Write(./**) Bash(git log *) Bash(git show *) Bash(git status *) Bash(git rm *) Bash(git mv *) Bash(git clean *)";
     // LAND-148 S6: on a machine where the sandbox can't run, the server says so once, with the flag that allows the tests anyway, and by default the agent gets no command that runs the repository's code.
     let log = fs::read_to_string(&server_log).unwrap();
@@ -2586,7 +2588,8 @@ fn a_repository_is_set_up_once_and_every_run_starts_set_up(format: &str) {
     let log = || fs::read_to_string(&server_log).unwrap_or_default();
 
     // LAND-74 S1 and S2: the server learns the setup once, and each run is in a folder it set up, with the tools the setup chose.
-    remote.start();
+    // LAND-166: the owner lists a command for the fixing agent, and the setup agent is given none of it.
+    remote.launch(&[], &["--fixing-agent-may-run", "sh owners.sh"]);
     checked(&remote, "claude/one", "one.txt", "one\n");
     checked(&remote, "claude/two", "two.txt", "two\n");
     // LAND-138 S1: and what it left running is ended, since a setup may start nothing that stays.

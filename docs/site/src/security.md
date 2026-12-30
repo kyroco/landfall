@@ -84,7 +84,7 @@ landfall-server start --agents-run-tests-without-sandbox
 
 | Where | What can end up there |
 |---|---|
-| Your repository | What a newly broken test printed, so that agents can fix it |
+| Your repository | What a newly broken test printed, so that agents can fix it, and why Landfall's fixing agent couldn't fix it, in the agent's own words |
 | The server's computer, in `.git/landfall` | What every failing test printed, and the reason a skipped test gave |
 | The server's log, on your computer | The last lines your setup command printed, if it failed |
 

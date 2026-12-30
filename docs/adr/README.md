@@ -86,3 +86,4 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0074](ADR-0074-a-running-server-goes-on-as-the-new-version.md) | Homebrew installs Landfall, and a running server goes on as the newly installed version by itself | Accepted, revised by ADR-0075 |
 | [ADR-0075](ADR-0075-the-owner-changes-every-setting-on-one-screen.md) | The owner changes every setting on one screen, and the server remembers its options | Accepted |
 | [ADR-0076](ADR-0076-the-agent-that-broke-a-test-can-take-it-over.md) | The agent whose landing broke a test can take the red over from the fixing agent | Accepted |
+| [ADR-0077](ADR-0077-why-the-fixing-agent-left-a-red-is-kept-with-it.md) | Why the fixing agent did not fix a red is kept with the red | Accepted |

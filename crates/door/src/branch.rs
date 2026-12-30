@@ -707,8 +707,8 @@ struct Work {
     landed: Option<CommitId>,
     /// The printed output of each check's last failing run here, by check name.
     failed: BTreeMap<String, String>,
-    /// Each red's holder and fix, and whether the agent could take it over, as this helper last told them, by the red's number.
-    told_reds: BTreeMap<u64, (Option<String>, Option<String>, bool)>,
+    /// Each red's holder and fix, whether the agent could take it over, and how many reasons the fixer had given, as this helper last told them, by the red's number.
+    told_reds: BTreeMap<u64, (Option<String>, Option<String>, bool, usize)>,
     /// The open reds as last read, with the id of the reds ref on the remote they were read at.
     reds: Option<(String, Vec<RedTold>)>,
     /// Whether the last hand-in was pushed and its answer is not read yet.
@@ -1313,7 +1313,7 @@ impl OnBranch {
     }
 
     /// The news of each open red as it has changed since this helper last told it,
-    /// a red new to it, a claim, or a fix, and marks each as told in its new state.
+    /// a red new to it, a claim, a fix, or a reason the fixer left it, and marks each as told in its new state.
     fn untold_reds(&self, listed: Option<&str>) -> Result<Vec<Heard>, String> {
         let open = self.open_reds(listed)?;
         let mut work = lock(&self.work);
@@ -1325,12 +1325,14 @@ impl OnBranch {
                 red.claimed_by.clone(),
                 red.fixed.clone().or(closed.clone()),
                 red.can_take_over,
+                red.why_left.len(),
             );
             match work.told_reds.insert(red.red, now) {
                 // A red fixed or closed before this helper first saw it is not news.
                 None if red.fixed.is_none() && closed.is_none() => news.push(Heard::Red(red)),
                 None => {}
-                Some((told_by, told_fixed, told_over)) => {
+                Some((told_by, told_fixed, told_over, told_tries)) => {
+                    let tried = red.why_left.len() > told_tries;
                     if let Some(by) = &red.closed_by {
                         if told_fixed != closed {
                             news.push(Heard::RedClosed {
@@ -1349,18 +1351,25 @@ impl OnBranch {
                             commit: commit.clone(),
                         });
                     } else if let Some(by) = &red.claimed_by
-                        && (told_by.as_ref() != Some(by) || red.can_take_over && !told_over)
+                        && (told_by.as_ref() != Some(by)
+                            || red.can_take_over && !told_over
+                            || tried)
                     {
                         news.push(Heard::RedClaimed {
                             red: red.red,
                             check: red.check,
                             by: by.clone(),
                             can_take_over: red.can_take_over,
+                            why_left: if tried { red.why_left } else { vec![] },
                         });
-                    } else if red.fixed.is_none() && red.claimed_by.is_none() && told_by.is_some() {
+                    } else if red.fixed.is_none()
+                        && red.claimed_by.is_none()
+                        && (told_by.is_some() || tried)
+                    {
                         news.push(Heard::RedReleased {
                             red: red.red,
                             check: red.check,
+                            why_left: red.why_left,
                         });
                     }
                 }

@@ -14,7 +14,8 @@ use pluck_rust::checks;
     SqliteNews::open,
     SqliteNews::keep_red,
     SqliteNews::take_reds,
-    SqliteNews::claim_red
+    SqliteNews::claim_red,
+    SqliteNews::leave_red
 )]
 #[test]
 fn a_news_file_with_clash_news_still_opens() {
@@ -72,6 +73,7 @@ fn a_news_file_with_clash_news_still_opens() {
     assert_eq!(reds[0].red.landings, [CommitId("c1".to_string())]);
     assert_eq!(reds[0].claimed, Some(AgentName("bob".to_string())));
     assert!(reds[0].red.broke.is_empty());
+    assert!(reds[0].why_left.is_empty());
 
     // Whose landings broke a red is kept from now on, each once, and is there after another start (LAND-161).
     let eve = AgentName("eve".to_string());
@@ -89,6 +91,18 @@ fn a_news_file_with_clash_news_still_opens() {
     drop(stand_ins);
     let news = SqliteNews::open(&path).unwrap();
     assert_eq!(news.reds().unwrap(), kept);
+    // Why the fixer left a red is kept too, oldest first, for as long as the red is open (LAND-162).
+    for why in ["It needs a choice.", "It ran out of time."] {
+        assert!(news.leave_red(17, why).unwrap());
+    }
+    assert!(!news.leave_red(99, "There is no such red.").unwrap());
+    drop(news);
+    let news = SqliteNews::open(&path).unwrap();
+    let kept = news.reds().unwrap();
+    assert_eq!(
+        kept[0].why_left,
+        ["It needs a choice.", "It ran out of time."]
+    );
     assert_eq!(kept[1].red.broke, [ada.clone(), eve.clone()]);
     news.take_reds(&kept).unwrap();
     assert_eq!(news.reds().unwrap(), kept);

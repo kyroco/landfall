@@ -128,6 +128,29 @@ pub struct KeptRed {
     pub fixed: Option<CommitId>,
     /// Who closed this red as false and why, once someone has.
     pub closed: Option<(AgentName, String)>,
+    /// Why each try of the fixer at this red did not fix it, oldest first.
+    pub why_left: Vec<String>,
+}
+
+/// How much of why the fixer did not fix a red is kept with it, in characters.
+pub const REASON: usize = 1000;
+
+/// Why the fixer did not fix a red, as it is kept and shown: on one line, without what a terminal would act on, and no longer than `REASON`.
+pub fn reason_to_keep(why: &str) -> String {
+    let plain = why.replace(char::is_control, " ");
+    let words: Vec<&str> = plain.split_whitespace().collect();
+    words.join(" ").chars().take(REASON).collect()
+}
+
+/// What one try of the fixer gave.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Fix {
+    /// The commit that holds the fixes, not yet on the shared branch, or `None` when it made none.
+    pub made: Option<CommitId>,
+    /// The number of each red it says it left, and why.
+    pub left: Vec<(u64, String)>,
+    /// Why the try ended before the fixer could say what it left, when it did.
+    pub cut_short: Option<String>,
 }
 
 /// A part could not do its job. The words say why, and never hold a token or
@@ -331,14 +354,16 @@ pub trait LandingCheck: Send + Sync {
 pub trait Fixer: Send + Sync {
     /// The numbers of the reds this part takes on, out of `open`, the open reds nobody holds, with the shared branch at `onto`.
     fn takes(&self, open: &[KeptRed], onto: &CommitId) -> Vec<u64>;
-    /// Fixes what it can of `reds` on top of the shared commit `onto`, and hands back the commit that holds the fixes, not yet on the shared branch, or `None` when it made none.
+    /// Fixes what it can of `reds` on top of the shared commit `onto`, and says why it left the rest. A red that `left` does not name, in a try that was not cut short, is one it says it fixed.
     /// `taken` names each of `reds` an agent took over since the fix began, and that agent: once it names one, the fixer stops at once, since the core drops what it made.
     fn fix(
         &self,
         reds: &[KeptRed],
         onto: &CommitId,
         taken: &dyn Fn() -> Vec<(u64, AgentName)>,
-    ) -> Result<Option<CommitId>, Fault>;
+    ) -> Fix;
+    /// Why the last try did not fix red `number` is now kept with that red, for the fixer to log, since the core keeps no log.
+    fn reason_kept(&self, _number: u64) {}
     /// The last fix, of `reds`, is dropped since agents took over the ones in `taken`, so it counts as no try at any of them.
     fn let_off(&self, _reds: &[KeptRed], _taken: &[(u64, AgentName)]) {}
 }
@@ -385,6 +410,11 @@ pub trait NewsDesk: Send + Sync {
     /// Marks red `number`, when it is open, as fixed by the landing `commit`, whoever holds it.
     fn fix_red(&self, _number: u64, _commit: &CommitId) -> Result<(), Fault> {
         // Only a news desk that keeps reds can mark one.
+        Err(Fault("this news desk keeps no reds".to_string()))
+    }
+    /// Adds `why`, the reason a try of the fixer did not fix red `number`, to that red when it is open, and says whether it did.
+    fn leave_red(&self, _number: u64, _why: &str) -> Result<bool, Fault> {
+        // Only a news desk that keeps reds can keep a reason with one.
         Err(Fault("this news desk keeps no reds".to_string()))
     }
     /// Keeps `reds` in place of every red it keeps, numbers and all, as another server left them.

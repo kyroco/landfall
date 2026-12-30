@@ -3480,6 +3480,122 @@ fn land_161_s5_the_agent_whose_landing_broke_a_test_takes_it_over_sha1() {
     land_161_s5_the_agent_whose_landing_broke_a_test_takes_it_over("sha1");
 }
 
+// LAND-162: why each try did not fix a red goes on the remote with it, and the next try starts from it.
+fn land_162_why_the_agent_left_a_red_is_kept_with_it(format: &str) {
+    let mut remote = Remote::new(format);
+    let place = remote.place.clone();
+    remote.with_tests(&[
+        (
+            "landfall.toml",
+            "[after_landing]\nlist = \"ls t-*.sh\"\nrun = 'for test in \"$@\"; do sh \"$test\" || exit 1; done'\nhelpers = 0\n",
+        ),
+        ("one.txt", "good\n"),
+        ("two.txt", "good\n"),
+        ("t-one.sh", "grep -q good one.txt\n"),
+        ("t-two.sh", "grep -q good two.txt\n"),
+    ]);
+    // Its first try leaves both, the second of them without saying why, and its second try never ends. Once the tests broke again, it says it fixed the first and says nothing of the second, and then it is gone.
+    let long = format!("It is \\u001b[31mwrong\\nin pool.ex. {}", "x".repeat(2000));
+    let answer = place.join("answer.json");
+    fs::write(
+        &answer,
+        format!("{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"fixed\":[],\"left\":[{{\"red\":1,\"why\":\"{long}\"}},{{\"red\":2,\"why\":\" \"}}]}}}}\n"),
+    )
+    .unwrap();
+    remote.merge_agent(&format!(
+        "if [ -e '{place}/mended' ]; then\n\
+         rm '{place}/bin/claude'\n\
+         echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"fixed\":[3],\"left\":[]}}}}'; exit\n\
+         fi\n\
+         [ -e '{place}/again' ] && exec sleep 600; touch '{place}/again'; cat '{}'",
+        answer.display(),
+        place = place.display()
+    ));
+    // No folder that can hold the owner's real claude is on the PATH, so it is never started once the stand-in is gone.
+    let path = [("PATH", Path::new("/usr/bin:/bin"))];
+    remote.launch(&path, &["--agent-limit", "8s"]);
+    let server_log = place.join("server.log");
+    let github = remote.github.clone();
+    let land = |remote: &Remote, name: &str, text: &str| {
+        let folder = remote.agent(name);
+        change(&folder, "one.txt", text);
+        change(&folder, "two.txt", text);
+        let commit = landed(remote.answer(name, &hand_in(&folder, name, vec![])));
+        polled(&server_log, "the landing got its note", || {
+            note_on(&github, &commit)
+        });
+    };
+    // The reasons of the two reds from number `from` on, once each has two and nobody holds it.
+    let left = |remote: &Remote, from: usize| -> Vec<serde_json::Value> {
+        polled(&server_log, "both tries left both reds", || {
+            let reds = reds_on(remote).split_off(from.min(reds_on(remote).len()));
+            let done = |red: &serde_json::Value| {
+                red["claimed_by"].is_null()
+                    && red["why_left"].as_array().is_some_and(|all| all.len() == 2)
+            };
+            (reds.len() == 2 && reds.iter().all(done))
+                .then(|| reds.iter().map(|red| red["why_left"].clone()).collect())
+        })
+    };
+
+    // The runners blame a landing only from their second run on.
+    land(&remote, "claude/first", "good first\n");
+    land(&remote, "claude/breaks", "bad\n");
+    let whys = left(&remote, 0);
+    // S1: on one line, with nothing a terminal acts on, and cut to 1,000 characters.
+    let first = whys[0][0].as_str().unwrap();
+    assert!(
+        first.starts_with("It is [31mwrong in pool.ex. xxx"),
+        "{first}"
+    );
+    assert_eq!(first.len(), 1000);
+    // S8, and S5 for both.
+    let late = "It ran out of time after 8 seconds.";
+    assert_eq!(whys[0][1], late);
+    assert_eq!(whys[1], serde_json::json!(["It gave no reason.", late]));
+    // S2: the second try was given what the first said, and the first was given nothing.
+    let prompts = fs::read_to_string(place.join("prompt.txt")).unwrap();
+    let told = "An earlier try did not fix this. It said:";
+    assert_eq!(prompts.matches(told).count(), 2, "{prompts}");
+    assert!(
+        prompts.contains(&format!("{told}\n\n{first}\n")),
+        "{prompts}"
+    );
+    // What an agent wrote is on neither the owner's screen nor in the server's log.
+    let shown = remote.watched(&remote.server);
+    let log = fs::read_to_string(&server_log).unwrap();
+    for said in [&shown, &log] {
+        assert!(!said.contains("pool.ex"), "{said}");
+    }
+    let kept = "Why the supervising agent did not fix red 1 is kept with the red.";
+    assert_eq!(log.matches(kept).count(), 2, "{log}");
+
+    // S10, S4 and the other half of S5: the tests are fixed and break again, and the reds that open hold only what comes now.
+    land(&remote, "claude/mends", "good\n");
+    fs::write(place.join("mended"), "").unwrap();
+    land(&remote, "claude/again", "worse\n");
+    let never = "It could not start.";
+    let saved_none = "It said it fixed this, but saved no commit.";
+    let whys = left(&remote, 2);
+    assert_eq!(whys[0], serde_json::json!([saved_none, never]));
+    assert_eq!(whys[1], serde_json::json!(["It gave no reason.", never]));
+    // A server takes in the reds it finds on the remote, where anyone who can push can have written, and cleans their reasons too.
+    let mut told = remote.reds().remove(0);
+    told.why_left = vec![format!("two\n\u{1b}lines {}", "x".repeat(2000))];
+    let taken = landfall_core::KeptRed::from(told);
+    assert!(taken.why_left[0].starts_with("two lines xxx"));
+    assert_eq!(taken.why_left[0].len(), 1000);
+    remote.stop();
+}
+
+#[unlabeled(
+    "Flow::fix_once and AgentMerge::fix decide this in the server, and the test kills it, so Pluck cannot count it"
+)]
+#[test]
+fn land_162_why_the_agent_left_a_red_is_kept_with_it_sha1() {
+    land_162_why_the_agent_left_a_red_is_kept_with_it("sha1");
+}
+
 fn an_old_setup_is_taken_away(format: &str) {
     let mut remote = Remote::new(format);
     // LAND-35 S2: a Mac that ran the setup of 0.1.2 to 0.1.4 has its server and tunnel launch agents, one of them turned off by stop.

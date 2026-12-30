@@ -85,6 +85,8 @@ it runs to get past its sandbox, we would like to hear about it.
 
 When a test fails, Landfall puts what the test printed on the remote, so that agents can fix it. MAKE SURE YOUR TESTS DON'T PRINT SECRETS.
 
+When Landfall's fixing agent can't fix a test, Landfall also puts the agent's reason on the remote with it, in at most 1,000 characters. The agent reads your files, and is told to put no secret in its reason, but Landfall can't check that. The reason is never in the server's log.
+
 These are the kinds of problems we would like to hear about:
 
 - Somebody who can't push to the repository gets work landed, or gets a command
@@ -94,7 +96,8 @@ These are the kinds of problems we would like to hear about:
 - Work lands that nobody handed in, or work is reported as landed when it isn't
   on the shared branch.
 - Landfall writes a password, a token or what is in your files into its log or
-  onto the remote, beyond what a failing test printed, as said above. There is
+  onto the remote, beyond what a failing test printed and what the fixing agent
+  gave as its reason, as said above. There is
   one more exception, in the log only: when the command that makes a folder
   ready fails, the server's log on your computer keeps the last lines it
   printed, so that you can see why. Those lines never go onto the remote.

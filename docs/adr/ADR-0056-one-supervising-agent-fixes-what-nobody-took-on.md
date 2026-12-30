@@ -6,6 +6,8 @@ Accepted, December 25, 2026 (LAND-100). Builds on ADR-0055, and revises ADR-0033
 
 Revised December 29, 2026 by ADR-0076 (LAND-161): the agent whose landing broke a red can take it over from the fixing agent.
 
+Revised December 29, 2026 by ADR-0077 (LAND-162): why each try did not fix a red is kept with the red, and the second try is given what the first one said.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core claims the reds, hands them to a point and lands the commit that comes back. It knows of no agent, model or prompt.
@@ -52,6 +54,8 @@ specialized agents?", then "I guess landing can have one supervising agent".
 3. **The agent works in one built folder** at the newest landing. It is told
    each break, the command that shows it, what it printed, and what the
    landings since say they did, oldest first and at most 4,000 characters.
+   On a second try it is also told why the first one did not fix the break
+   (ADR-0077).
 4. **The helpers are all alike.** Each gets the whole list. They say who
    takes what in one file beside the folder, and take nothing another has
    named. Landfall assigns nothing, and how many are started is asked of the

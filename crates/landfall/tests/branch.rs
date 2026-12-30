@@ -1658,6 +1658,23 @@ fn land63_s1_the_first_claim_on_a_red_wins_sha1() {
     land63_s1_the_first_claim_on_a_red_wins("sha1");
 }
 
+/// Lands `text` in `file` as `agent`, and waits until the runners have looked at that landing, since they blame a landing only from their second run on.
+fn land_and_clear(remote: &Remote, agent: &Agent, file: &str, text: &str) {
+    commit(&agent.start(), file, text);
+    let done = agent.ask("done");
+    assert_eq!(done.code, 0, "{}", done.text);
+    let landing = git(&remote.origin, &["rev-parse", "main"]);
+    let cleared = format!("on {landing} in ");
+    let started = Instant::now();
+    while !fs::read_to_string(remote.place.join("server.log"))
+        .unwrap()
+        .contains(&cleared)
+    {
+        assert!(started.elapsed().as_secs() < 60, "no run on {landing}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 // LAND-161 S3: the agent whose landing broke a test hears from wait and state that it can take the red over from Landfall's fixing agent, and no other agent hears that.
 fn land_161_s3_the_agent_that_broke_it_is_told_it_can_take_it_over(format: &str) {
     let mut remote = Remote::with_checks(
@@ -1669,24 +1686,8 @@ fn land_161_s3_the_agent_that_broke_it_is_told_it_can_take_it_over(format: &str)
     remote.serve();
     let ada = remote.agent("claude/ada", 60);
     let bo = remote.agent("claude/bo", 60);
-    let land = |agent: &Agent, file: &str, text: &str| {
-        commit(&agent.start(), file, text);
-        let done = agent.ask("done");
-        assert_eq!(done.code, 0, "{}", done.text);
-        // The runners blame a landing only from their second run on, so each landing waits for its own.
-        let landing = git(&remote.origin, &["rev-parse", "main"]);
-        let cleared = format!("on {landing} in ");
-        let started = Instant::now();
-        while !fs::read_to_string(remote.place.join("server.log"))
-            .unwrap()
-            .contains(&cleared)
-        {
-            assert!(started.elapsed().as_secs() < 60, "no run on {landing}");
-            std::thread::sleep(Duration::from_millis(100));
-        }
-    };
-    land(&bo, "b.txt", "bo\n");
-    land(&ada, "a.txt", "bad\n");
+    land_and_clear(&remote, &bo, "b.txt", "bo\n");
+    land_and_clear(&remote, &ada, "a.txt", "bad\n");
     let words = "Your landing broke it. Landfall's fixing agent has started on it; landfall claim 1 takes it over.";
     let hears = |agent: &Agent, what: &str| {
         // After a landing each wait answers at once, so it is asked until the server has told of the red.
@@ -1732,6 +1733,74 @@ fn land_161_s3_the_agent_that_broke_it_is_told_it_can_take_it_over(format: &str)
 #[test]
 fn land_161_s3_the_agent_that_broke_it_is_told_it_can_take_it_over_sha1() {
     land_161_s3_the_agent_that_broke_it_is_told_it_can_take_it_over("sha1");
+}
+
+// LAND-162 S1 and S3: every listener hears why Landfall's fixing agent did not fix a red, and so does whoever claims it.
+fn land_162_s1_s3_why_the_fixing_agent_left_a_red_is_told_with_it(format: &str) {
+    let mut remote = Remote::with_checks(
+        format,
+        "[after_landing]\nhelpers = 1\n[after_landing.checks]\nlooks = \"! grep -q bad a.txt\"\n",
+    );
+    // Its second try waits until the test has heard what the first one said.
+    let place = remote.place.display();
+    let answer = |why: &str| {
+        format!(
+            "echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"fixed\":[],\"left\":[{{\"red\":1,\"why\":\"{why}\"}}]}}}}'"
+        )
+    };
+    let [first, second] = [
+        "Changing the type breaks three callers.",
+        "The third caller needs a choice.",
+    ];
+    remote.merge_agent(&format!(
+        "case \"$*\" in *'\"fixed\"'*) ;; *) exit 1 ;; esac\n\
+         cat > /dev/null\n\
+         if [ ! -e '{place}/tried' ]; then touch '{place}/tried'; {}; exit; fi\n\
+         while [ ! -e '{place}/heard' ]; do sleep 0.1; done\n{}",
+        answer(first),
+        answer(second)
+    ));
+    let heard_first = remote.place.join("heard");
+    remote.serve();
+    let ada = remote.agent("claude/ada", 60);
+    let bo = remote.agent("claude/bo", 60);
+    land_and_clear(&remote, &bo, "b.txt", "bo\n");
+    land_and_clear(&remote, &ada, "a.txt", "bad\n");
+    let hears = |what: &str| {
+        let (mut heard, started) = (String::new(), Instant::now());
+        while !news_of_red(&heard, 1).contains(what) {
+            assert!(started.elapsed().as_secs() < 60, "no {what:?} in {heard}");
+            heard.push_str(&bo.ask("wait").text);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let title = "  Landfall's fixing agent tried and did not fix it:\n";
+    hears(&format!("{title}  1. {first}\n"));
+    fs::write(heard_first, "").unwrap();
+    let both = format!("{title}  1. {first}\n  2. {second}\n");
+    hears(&both);
+    let state = bo.ask("state");
+    let red = line_starting(&state.text, "Red 1: check looks");
+    assert!(
+        state.text.contains(&format!("{red}\n{both}")),
+        "{}",
+        state.text
+    );
+    let claimed = bo.ask_with("claim", "1");
+    let won = line_starting(&claimed.text, "Claimed: red 1 (check looks)");
+    assert!(
+        claimed.text.contains(&format!("{won}\n{both}")),
+        "{}",
+        claimed.text
+    );
+}
+
+#[unlabeled(
+    "OnBranch::untold_reds decides this in the helper, and the test kills it, so Pluck cannot count it"
+)]
+#[test]
+fn land_162_s1_s3_why_the_fixing_agent_left_a_red_is_told_with_it_sha1() {
+    land_162_s1_s3_why_the_fixing_agent_left_a_red_is_told_with_it("sha1");
 }
 
 // LAND-63 S2: a red whose claimed fix lands shows as fixed with the fix's landing commit, to every listener.

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::flow::{Flow, Reply, Request};
 use crate::points::{
-    AgentFiles, AgentName, Board, CheckName, CheckRun, CommitId, Event, Fault, Fixer, Folder,
+    AgentFiles, AgentName, Board, CheckName, CheckRun, CommitId, Event, Fault, Fix, Fixer, Folder,
     FrontDoor, GitWork, Job, KeptRed, Known, LandingCheck, Merge, MergeStep, Move, NewsDesk,
     OpenWork, Parts, Red, Reds, ResultStore, Untested, Whose, WorkBook, counted,
 };
@@ -408,8 +408,8 @@ impl Fixer for StandInFixer {
         _reds: &[KeptRed],
         _onto: &CommitId,
         _taken: &dyn Fn() -> Vec<(u64, AgentName)>,
-    ) -> Result<Option<CommitId>, Fault> {
-        Ok(None)
+    ) -> Fix {
+        Fix::default()
     }
 }
 
@@ -448,6 +448,7 @@ impl NewsDesk for StandInNews {
             claimed: None,
             fixed: None,
             closed: None,
+            why_left: vec![],
         };
         reds.push(kept.clone());
         Ok(kept)
@@ -507,6 +508,16 @@ impl NewsDesk for StandInNews {
             }
         }
         Ok(())
+    }
+
+    fn leave_red(&self, number: u64, why: &str) -> Result<bool, Fault> {
+        let mut reds = lock(&self.reds);
+        let open = reds
+            .iter_mut()
+            .find(|kept| kept.number == number && kept.fixed.is_none() && kept.closed.is_none());
+        Ok(open
+            .map(|kept| kept.why_left.push(why.to_string()))
+            .is_some())
     }
 
     fn release_reds(&self, holder: &AgentName) -> Result<Vec<KeptRed>, Fault> {

@@ -24,6 +24,11 @@ cover the Rust packages that Landfall is built from.
   `landfall claim <red>` does it. Landfall's agent stops and goes on with the
   other broken tests it had.
   [Let Landfall fix it](https://kyroco.github.io/landfall/breaks.html#let-landfall-fix-it).
+- When Landfall's fixing agent can't fix a broken test, it now says why.
+  `landfall wait` and `landfall state` show each reason under the test, and
+  `landfall claim <red>` gives them to whoever takes it on. The agent's second
+  try starts from what the first one said.
+  [Let Landfall fix it](https://kyroco.github.io/landfall/breaks.html#let-landfall-fix-it).
 - You can set how often the server checks GitHub for new work:
   `landfall-server start --check-github-every 30s`. It takes a time from 2
   seconds to 1 minute, and a server started with `--stay-up` keeps it.

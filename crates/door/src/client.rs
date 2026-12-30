@@ -139,9 +139,14 @@ fn render_said(said: &Said) -> (String, i32) {
             ),
             0,
         ),
-        Told::Claimed { red, check } => (
+        Told::Claimed {
+            red,
+            check,
+            why_left,
+        } => (
             format!(
-                "Claimed: red {red} (check {check}) is yours to fix, and every listener is told you have it. Hand the fix in with landfall done.\n"
+                "Claimed: red {red} (check {check}) is yours to fix, and every listener is told you have it. Hand the fix in with landfall done.\n{}",
+                tries(why_left)
             ),
             0,
         ),
@@ -304,7 +309,22 @@ fn render_reds(reds: &[RedTold], now: u64) -> String {
             ),
         };
         out.push_str(&line);
+        if red.fixed.is_none() {
+            out.push_str(&tries(&red.why_left));
+        }
         out.push_str(&take_over(red.red, red.can_take_over));
+    }
+    out
+}
+
+/// The lines under a red that say why each try of Landfall's own fixer did not fix it, and nothing when it gave no reason yet.
+fn tries(why_left: &[String]) -> String {
+    if why_left.is_empty() {
+        return String::new();
+    }
+    let mut out = "  Landfall's fixing agent tried and did not fix it:\n".to_string();
+    for (at, why) in why_left.iter().enumerate() {
+        out.push_str(&format!("  {}. {why}\n", at + 1));
     }
     out
 }
@@ -378,11 +398,12 @@ fn render_news(heard: &Heard) -> String {
                 ),
             };
             format!(
-                "News: red {} on the shared branch: check {} fails there, found on {}. It printed:\n{}{holder}",
+                "News: red {} on the shared branch: check {} fails there, found on {}. It printed:\n{}{}{holder}",
                 red.red,
                 red.check,
                 red.landings.join(", "),
-                indent(&red.printed)
+                indent(&red.printed),
+                tries(&red.why_left)
             )
         }
         Heard::RedClaimed {
@@ -390,8 +411,10 @@ fn render_news(heard: &Heard) -> String {
             check,
             by,
             can_take_over,
+            why_left,
         } => format!(
-            "News: red {red} (check {check}) is claimed by {by}.\n{}",
+            "News: red {red} (check {check}) is claimed by {by}.\n{}{}",
+            tries(why_left),
             take_over(*red, *can_take_over)
         ),
         Heard::RedFixed { red, check, commit } => {
@@ -407,8 +430,13 @@ fn render_news(heard: &Heard) -> String {
                 "News: red {red} (check {check}) was closed as false by {by}: {why}. It needs no fix.\n"
             )
         }
-        Heard::RedReleased { red, check } => format!(
-            "News: red {red} (check {check}) is open and unclaimed again; landfall claim {red} takes it.\n"
+        Heard::RedReleased {
+            red,
+            check,
+            why_left,
+        } => format!(
+            "News: red {red} (check {check}) is open and unclaimed again; landfall claim {red} takes it.\n{}",
+            tries(why_left)
         ),
         Heard::Unknown => String::new(),
         Heard::LandedNear {

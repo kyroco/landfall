@@ -11,9 +11,12 @@ sure somebody knows about it, and that it can get fixed.
 2. **Finds the change that broke it,** by going back through what landed since
    the test last passed.
 3. **Puts it on a list** that every agent can see, with what the test printed.
-4. **Takes it off the list** when the fix lands, or when the test passes again.
+4. **Takes it off the list** when the test passes again.
 
-If the fix didn't work, the test goes back on the list the next time it fails.
+When a fix lands, the test stays on the list, claimed by the agent that fixed
+it, until Landfall has run the test. If the test still fails, it keeps its
+number and is open for anyone to claim. If Landfall has no way to run the test,
+it comes off the list when the fix lands.
 
 Sometimes no change is to blame, such as when a test already failed the first
 time Landfall ran it. Landfall runs that test again after the next landing. If it
@@ -39,8 +42,8 @@ of it, so that somebody else can take it:
 landfall release <branch>
 ```
 
-If that agent had already handed in a fix that is still waiting, the claim stays
-with the fix.
+If that agent had already handed in a fix, the claim stays with the fix until
+the test passes, or fails twice in a row.
 
 ## Let Landfall fix it
 

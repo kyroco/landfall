@@ -148,7 +148,7 @@ pub enum Told {
     Released {
         holder: String,
         reds: Vec<u64>,
-        /// The reds that stay with the holder's handed-in fix, which has no answer yet.
+        /// The reds that stay with the holder's handed-in fix, which has no answer yet, or whose landing waits for the test of the red.
         #[serde(default)]
         with_fix: Vec<u64>,
     },
@@ -194,6 +194,9 @@ pub struct RedTold {
     /// The branch that holds it, when one does.
     #[serde(default)]
     pub claimed_by: Option<String>,
+    /// The landing its holder made to fix it, until a run says whether the test passes there, for a server that takes over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix_landed: Option<String>,
     /// The landing that fixed it, once one has.
     #[serde(default)]
     pub fixed: Option<String>,
@@ -231,6 +234,7 @@ impl From<KeptRed> for RedTold {
                 .collect(),
             since: kept.since,
             claimed_by: kept.claimed.map(|agent| agent.0),
+            fix_landed: kept.fix_landed.map(|commit| commit.0),
             fixed: kept.fixed.map(|commit| commit.0),
             closed_by: kept.closed.as_ref().map(|(by, _)| by.0.clone()),
             closed_why: kept.closed.map(|(_, why)| why),
@@ -261,6 +265,7 @@ impl From<RedTold> for KeptRed {
                 broke: told.broke_by.into_iter().map(AgentName).collect(),
             },
             claimed: told.claimed_by.map(AgentName),
+            fix_landed: told.fix_landed.map(landfall_core::CommitId),
             fixed: told.fixed.map(landfall_core::CommitId),
             closed,
             // The file is read from the remote, where anyone who can push can have written it.

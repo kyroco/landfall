@@ -15,7 +15,11 @@ use pluck_rust::checks;
     SqliteNews::keep_red,
     SqliteNews::take_reds,
     SqliteNews::claim_red,
-    SqliteNews::leave_red
+    SqliteNews::leave_red,
+    SqliteNews::fix_landed,
+    SqliteNews::let_go,
+    SqliteNews::release_reds,
+    SqliteNews::close_red
 )]
 #[test]
 fn a_news_file_with_clash_news_still_opens() {
@@ -115,4 +119,29 @@ fn a_news_file_with_clash_news_still_opens() {
     assert_eq!(holder(&eve, None), ada);
     assert_eq!(holder(&eve, Some(&eve)), ada);
     assert_eq!(holder(&eve, Some(&ada)), eve);
+    // A landed fix is kept with the claim, which no release lets go of, over another start too, until a run says it did not work (LAND-164).
+    let [fix, newer] = ["c2", "c3"].map(|id| CommitId(id.to_string()));
+    news.fix_landed(&eve, &fix).unwrap();
+    news.take_reds(&news.reds().unwrap()).unwrap();
+    drop(news);
+    let news = SqliteNews::open(&path).unwrap();
+    let red = |number: u64| {
+        let reds = news.reds().unwrap();
+        let red = reds.into_iter().find(|kept| kept.number == number);
+        red.map(|kept| (kept.claimed, kept.fix_landed)).unwrap()
+    };
+    let bob = AgentName("bob".to_string());
+    assert_eq!(red(18), (Some(eve.clone()), Some(fix.clone())));
+    assert_eq!(red(17), (Some(bob.clone()), None));
+    assert!(news.release_reds(&eve).unwrap().is_empty());
+    // What an older landing did says nothing of a newer fix.
+    news.fix_landed(&eve, &newer).unwrap();
+    news.let_go(18, &fix).unwrap();
+    assert_eq!(red(18), (Some(eve), Some(newer.clone())));
+    news.let_go(18, &newer).unwrap();
+    assert_eq!(red(18), (None, None));
+    // One closed as false waits for no fix.
+    news.fix_landed(&bob, &fix).unwrap();
+    news.close_red(17, &ada, "It is false.").unwrap();
+    assert_eq!(red(17), (None, None));
 }

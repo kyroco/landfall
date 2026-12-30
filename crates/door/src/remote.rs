@@ -1722,7 +1722,7 @@ impl RemoteDoor {
         let holder_name = AgentName(asked.holder.clone());
         let reds = flow.release_reds(&holder_name)?;
         let numbers: Vec<u64> = reds.iter().map(|red| red.number).collect();
-        // A red the flow kept claimed stays with a fix that landed but is not yet on the remote.
+        // A red the flow kept claimed stays with a fix that landed but is not yet on the remote, or whose test has not run yet.
         let with_fix: Vec<u64> = flow
             .reds()?
             .into_iter()

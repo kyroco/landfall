@@ -115,7 +115,7 @@ impl Flow {
         })
     }
 
-    /// The same flow, which marks no red fixed, starts no check and tells no
+    /// The same flow, which takes no landing as a fix, starts no check and tells no
     /// one of a landing until `published` says the published shared branch holds it.
     pub fn held_until_published(self) -> Self {
         Flow {
@@ -248,7 +248,7 @@ impl Flow {
         matches!(*self.fixing(), Fixing::Working { .. })
     }
 
-    /// Lets go of every red `holder` holds that is not fixed, for whatever started that worker once it ends, so the next claim wins; no timer does this.
+    /// Lets go of every red `holder` holds that is not fixed and has no landed fix waiting for its test, for whatever started that worker once it ends, so the next claim wins; no timer does this.
     pub fn release_reds(&self, holder: &AgentName) -> Result<Vec<KeptRed>, Fault> {
         let Some(held) = &self.held else {
             return self.parts.news.release_reds(holder);
@@ -395,7 +395,7 @@ impl Flow {
         Ok(Answer::Landed { commit: landed })
     }
 
-    /// Marks the agent's claimed reds fixed by the landing, and starts its check.
+    /// Keeps the landing as the fix of each red the agent holds, which only the red's test can say worked, and starts its check.
     fn tell_landed(&self, landing: Landed) {
         let Landed {
             agent,
@@ -413,21 +413,10 @@ impl Flow {
             took: began.elapsed(),
             combined,
         });
-        // The fixer's own reds are marked fixed only by a check on which their test passes, since nobody else read the fix.
+        // The fixer lets go of its own reds once its fix is checked.
         if agent.0 != FIXER {
-            // The landing stands even when the news desk cannot mark the red it fixed.
-            let held: Vec<KeptRed> = self.reds().unwrap_or_default();
-            if self.parts.news.fix_reds(&agent, &landed).is_ok() {
-                for kept in held
-                    .into_iter()
-                    .filter(|kept| kept.claimed.as_ref() == Some(&agent) && is_open(kept))
-                {
-                    self.parts.board.happened(Event::Fixed {
-                        number: kept.number,
-                        check: kept.red.check,
-                    });
-                }
-            }
+            // The landing stands even when the news desk cannot keep it as a fix.
+            let _ = self.parts.news.fix_landed(&agent, &landed);
         }
         self.start_check(agent, onto, work, landed, by_agent);
     }
@@ -776,13 +765,34 @@ struct LandingReds {
     board: Arc<dyn Board>,
 }
 
+impl LandingReds {
+    /// Marks `kept` as fixed by the landing `fix`, and says so on the board.
+    fn fixed(&self, kept: &KeptRed, fix: &CommitId) -> Result<(), Fault> {
+        self.news.fix_red(kept.number, fix)?;
+        self.board.happened(Event::Fixed {
+            number: kept.number,
+            check: kept.red.check.clone(),
+        });
+        Ok(())
+    }
+}
+
 impl Reds for LandingReds {
     fn kept(&self) -> Result<Vec<KeptRed>, Fault> {
         self.news.reds()
     }
 
     fn report(&self, red: Red) -> Result<KeptRed, Fault> {
-        keep_red(&*self.news, &*self.board, red)
+        let on = red.landings.last().cloned();
+        let mut kept = keep_red(&*self.news, &*self.board, red)?;
+        if let (Some(fix), Some(on)) = (&kept.fix_landed, on)
+            && self.git.holds(&on, fix)?
+        {
+            self.news.let_go(kept.number, fix)?;
+            kept.claimed = None;
+            kept.fix_landed = None;
+        }
+        Ok(kept)
     }
 
     fn passed(&self, number: u64, landed: &CommitId) -> Result<bool, Fault> {
@@ -799,12 +809,32 @@ impl Reds for LandingReds {
                 return Ok(false);
             }
         }
-        self.news.fix_red(number, landed)?;
-        self.board.happened(Event::Fixed {
-            number,
-            check: kept.red.check.clone(),
-        });
+        // The holder's own landing is what fixed it, when that is in the landing the test passed on.
+        let fix = match &kept.fix_landed {
+            Some(fix) if self.git.holds(landed, fix)? => fix,
+            _ => landed,
+        };
+        self.fixed(kept, fix)?;
         Ok(true)
+    }
+
+    fn fixed_untested(&self, landed: &CommitId, never: &dyn Fn(&CheckName) -> bool) {
+        for kept in self.kept().unwrap_or_default() {
+            if let Some(fix) = &kept.fix_landed
+                && is_open(&kept)
+                && never(&kept.red.check)
+                && self.git.holds(landed, fix).unwrap_or(false)
+            {
+                // Somebody can have seen it still fail with the fix in, and reported that.
+                let seen = |at: &CommitId| self.git.holds(at, fix).unwrap_or(false);
+                // One that cannot be changed now stays with its holder, and the next run asks again.
+                let _ = if kept.red.landings.iter().any(seen) {
+                    self.news.let_go(kept.number, fix)
+                } else {
+                    self.fixed(&kept, fix)
+                };
+            }
+        }
     }
 
     fn broke_before(&self, check: &CheckName) -> Vec<AgentName> {

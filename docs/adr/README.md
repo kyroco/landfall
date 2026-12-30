@@ -51,7 +51,7 @@ Each decision about Landfall is one short record in this folder, named
 | [ADR-0030](ADR-0030-the-agent-hands-in-once.md) | The agent hands in once, runs no check to do it, and is told landed or clash | Accepted |
 | [ADR-0031](ADR-0031-a-red-is-announced-through-the-remote.md) | A red reported to the server is announced to every listener through the remote | Accepted, built on by ADR-0033, revised by ADR-0048 |
 | [ADR-0032](ADR-0032-one-merge-agent-for-a-text-clash.md) | A text clash starts one merge agent on the Mac, which combines the work, and the server lands it | Accepted, revised by ADR-0036, ADR-0037, ADR-0053, ADR-0059 and ADR-0071 |
-| [ADR-0033](ADR-0033-the-first-claim-on-a-red-wins.md) | The first claim on a red wins, and the fix that lands marks it fixed | Accepted, built on by ADR-0049, revised by ADR-0053, ADR-0056 and ADR-0076 |
+| [ADR-0033](ADR-0033-the-first-claim-on-a-red-wins.md) | The first claim on a red wins, and its test says when the fix worked | Accepted, built on by ADR-0049, revised by ADR-0053, ADR-0056 and ADR-0076, and in LAND-164 |
 | [ADR-0034](ADR-0034-one-check-agent-after-a-clean-merge-on-new-work.md) | After a clean merge on top of new work, one check agent runs the tests the two changes share, and notes what it found on the landing | Replaced by ADR-0055 |
 | [ADR-0035](ADR-0035-the-check-agent-reports-each-failed-test-as-a-red.md) | The check agent reports each test it found failing to the server as a red | Accepted, revised by ADR-0053 |
 | [ADR-0036](ADR-0036-one-merge-agent-for-every-clash-on-the-same-files.md) | Hand-ins that clash on the same files are combined by one merge agent, which takes in each later clash as one more message | Accepted |

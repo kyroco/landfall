@@ -6,6 +6,8 @@ Accepted, December 21, 2026 (LAND-94). Revises ADR-0032, ADR-0033, ADR-0035 and 
 
 Replaced December 25, 2026 by ADR-0055 (LAND-99): runners clear the landings that wait, with no database and no check agent. Since December 29, 2026 (LAND-163), a test that was failing before a landing no longer goes without a red for good: it gets one at the next run, when it still fails.
 
+The last sentence of decision 4 no longer holds since December 29, 2026 (LAND-164, ADR-0033): when a test still fails on the landing taken to fix its red, the same red stays open and its claim is let go.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core gains one small trait, `Reds`, which it fills itself, and names no part.

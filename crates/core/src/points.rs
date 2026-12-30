@@ -124,6 +124,8 @@ pub struct KeptRed {
     pub red: Red,
     /// The agent that holds this red, when anyone does.
     pub claimed: Option<AgentName>,
+    /// The landing its holder made to fix it, until a run says whether the test passes there, so the claim stays with that fix.
+    pub fix_landed: Option<CommitId>,
     /// The landing that fixed this red, once one has.
     pub fixed: Option<CommitId>,
     /// Who closed this red as false and why, once someone has.
@@ -319,12 +321,14 @@ pub trait MergeStep: Send + Sync {
 pub trait Reds {
     /// Every red, oldest first, each with the landing taken to fix it, or who closed it as false, if any.
     fn kept(&self) -> Result<Vec<KeptRed>, Fault>;
-    /// Keeps `red`, and hands it back with its number.
+    /// Keeps `red`, and hands it back with its number. When the landing its holder made to fix it is in the last landing it was seen on, that fix did not work, so the claim is let go.
     fn report(&self, red: Red) -> Result<KeptRed, Fault>;
     /// Says the test of the open red `number` passes on the landing `landed`, and
     /// hands back whether that fixed the red: a landing that lacks one the red was
     /// seen on, or is one of them, fixes nothing.
     fn passed(&self, number: u64, landed: &CommitId) -> Result<bool, Fault>;
+    /// Marks fixed each open red whose holder's fix is in the landing `landed` and whose test no run can give a result for, as `never` says of its name, since nothing better than the landing will ever say so. One that was seen to fail with the fix in is let go instead.
+    fn fixed_untested(&self, landed: &CommitId, never: &dyn Fn(&CheckName) -> bool);
     /// Whose landings broke the newest red of `check`, even one closed as false, for a failure that goes on after that red ended.
     fn broke_before(&self, check: &CheckName) -> Vec<AgentName>;
 }
@@ -403,8 +407,12 @@ pub trait NewsDesk: Send + Sync {
         // Only a news desk that keeps reds can close one.
         Err(Fault("this news desk keeps no reds".to_string()))
     }
-    /// Marks every red `agent` holds that is not fixed yet as fixed by the landing `commit`.
-    fn fix_reds(&self, _agent: &AgentName, _commit: &CommitId) -> Result<(), Fault> {
+    /// Keeps `commit` as the landing made to fix every red `agent` holds that is not fixed yet. Each stays open and held.
+    fn fix_landed(&self, _agent: &AgentName, _commit: &CommitId) -> Result<(), Fault> {
+        Ok(())
+    }
+    /// Lets go of red `number`, whose test failed with the landing `fix` in, so it is open and unclaimed again, unless `fix` is no longer the landing made to fix it.
+    fn let_go(&self, _number: u64, _fix: &CommitId) -> Result<(), Fault> {
         Ok(())
     }
     /// Marks red `number`, when it is open, as fixed by the landing `commit`, whoever holds it.
@@ -422,7 +430,7 @@ pub trait NewsDesk: Send + Sync {
         // A news desk that keeps no reds has none to replace.
         Ok(())
     }
-    /// Lets go of every red `holder` holds that is not fixed, so each is open and unclaimed again, and hands those reds back as they are after.
+    /// Lets go of every red `holder` holds that is not fixed and has no landed fix waiting for its test, so each is open and unclaimed again, and hands those reds back as they are after.
     fn release_reds(&self, _holder: &AgentName) -> Result<Vec<KeptRed>, Fault> {
         // A news desk that keeps no reds holds no claim to let go.
         Ok(vec![])

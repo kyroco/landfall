@@ -1864,7 +1864,7 @@ fn land63_s2_a_landed_fix_shows_the_red_fixed(format: &str) {
 }
 
 #[unlabeled(
-    "Flow::published, through SqliteNews::fix_reds, decides this in the server, and the test kills it, so Pluck cannot count it"
+    "Flow::published, through LandingReds::fixed_untested, decides this in the server, and the test kills it, so Pluck cannot count it"
 )]
 #[test]
 fn land63_s2_a_landed_fix_shows_the_red_fixed_sha1() {

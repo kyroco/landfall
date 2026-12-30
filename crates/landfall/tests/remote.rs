@@ -2417,6 +2417,12 @@ fn land_164_a_red_is_fixed_only_once_its_test_passes() {
         ("list.sh", &list),
     ]);
     remote.merge_agent("exit 1");
+    // A folder can be made ready unless landfall.toml says it is broken.
+    fs::write(
+        place.join("setup-answers"),
+        "{\"setup\":\"! grep -q broken landfall.toml\",\"read\":[]}\n",
+    )
+    .unwrap();
     for test in tests {
         says(test, "0");
     }
@@ -2453,8 +2459,10 @@ fn land_164_a_red_is_fixed_only_once_its_test_passes() {
     let stands = |remote: &Remote, what: &str, wanted: [(Option<&str>, Option<&str>); 7]| {
         polled(&server_log, what, || {
             let reds = remote.reds();
+            // Not the red of a folder that could not be made ready, which comes after hers.
             let now = reds
                 .iter()
+                .take(7)
                 .map(|red| (red.claimed_by.as_deref(), red.fixed.as_deref()));
             now.eq(wanted).then_some(())
         })
@@ -2478,15 +2486,15 @@ fn land_164_a_red_is_fixed_only_once_its_test_passes() {
     remote.start();
     running(&remote);
     // S5: a release leaves each claim with the fix, also in the server that did not land it.
-    let told = remote.said(
-        "claude/cy",
-        "landfall: release",
-        &format!("{{\"holder\": \"{ada}\"}}"),
-    );
-    let Told::Released { reds, with_fix, .. } = told else {
-        panic!("{told:?}");
+    let release = |remote: &Remote, by: &str| {
+        let body = format!("{{\"holder\": \"{ada}\"}}");
+        match remote.said(by, "landfall: release", &body) {
+            Told::Released { reds, with_fix, .. } => (reds, with_fix),
+            told => panic!("{told:?}"),
+        }
     };
-    assert_eq!((reds, with_fix), (vec![], vec![1, 2, 3, 4, 5, 6, 7]));
+    let all = (vec![], vec![1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(release(&remote, "claude/cy"), all);
     let hers = (Some(ada), None);
     stands(&remote, "every red is ada's", [hers; 7]);
     // Somebody sees one of the two still fail with her fix in.
@@ -2503,10 +2511,20 @@ fn land_164_a_red_is_fixed_only_once_its_test_passes() {
 
     // S10: the two stay with her fix in a server in a new clone too.
     remote.start_in_new_clone();
+    assert_eq!(release(&remote, "claude/di"), (vec![], vec![4, 5]));
     // S7 and S8: a run that cannot name the tests, and a landing that cannot be tested, say nothing of the two.
     fs::write(place.join("no-list"), "").unwrap();
     noted(&land(&remote, "claude/two", "two.txt", "two\n"));
     fs::remove_file(place.join("no-list")).unwrap();
+    // S8: nor does her next fix, after which no folder can be made ready, or a landing while that is so.
+    let broken = format!("# broken\n{settings}");
+    fs::rename(place.join("claude-ada"), place.join("ada-before")).unwrap();
+    let second = land(&remote, ada, "landfall.toml", &broken);
+    let note = noted(&second);
+    assert!(note.contains("making a folder ready (failed)"), "{note}");
+    stands(&remote, "the two are ada's with no folder", after);
+    let note = noted(&land(&remote, "claude/still", "still.txt", "still\n"));
+    assert!(note.contains("making a folder ready (failing"), "{note}");
     let wrong = land(&remote, "claude/three", "landfall.toml", "[after_landing\n");
     let note = noted(&wrong);
     assert!(note.starts_with(NOT_CHECKED), "{note}");
@@ -2514,7 +2532,8 @@ fn land_164_a_red_is_fixed_only_once_its_test_passes() {
     // The next run that has a result settles both, though her landing is not among those it clears.
     says("later-bad", "1");
     noted(&land(&remote, "claude/four", "landfall.toml", settings));
-    let after = [fixed, open, fixed, fixed, open, fixed, open];
+    let later = (Some(ada), Some(second.as_str()));
+    let after = [fixed, open, fixed, later, open, fixed, open];
     stands(&remote, "a later run settled the rest", after);
 }
 

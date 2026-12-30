@@ -1490,7 +1490,7 @@ dependencies = [
 
 [[package]]
 name = "landfall"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "jiff",
  "landfall-checks",
@@ -1513,7 +1513,7 @@ dependencies = [
 
 [[package]]
 name = "landfall-checks"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "landfall-core",
  "landfall-folder",
@@ -1525,14 +1525,14 @@ dependencies = [
 
 [[package]]
 name = "landfall-core"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "pluck-rust",
 ]
 
 [[package]]
 name = "landfall-door"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "jiff",
  "landfall-core",
@@ -1542,7 +1542,7 @@ dependencies = [
 
 [[package]]
 name = "landfall-folder"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "fuser",
  "gix",
@@ -1553,7 +1553,7 @@ dependencies = [
 
 [[package]]
 name = "landfall-git"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "gix",
  "gix-pack",
@@ -1563,7 +1563,7 @@ dependencies = [
 
 [[package]]
 name = "landfall-merge"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "jiff",
  "landfall-core",
@@ -1573,7 +1573,7 @@ dependencies = [
 
 [[package]]
 name = "landfall-news"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "landfall-core",
  "pluck-rust",
@@ -1582,7 +1582,7 @@ dependencies = [
 
 [[package]]
 name = "landfall-results"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "landfall-core",
  "pluck-rust",
@@ -1592,7 +1592,7 @@ dependencies = [
 
 [[package]]
 name = "landfall-work"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "landfall-core",
  "rusqlite",

@@ -9,7 +9,7 @@ a release that could break the way you use Landfall gets a new first number.
 That covers the two programs, their commands, and `landfall.toml`. It does not
 cover the Rust packages that Landfall is built from.
 
-## Unreleased
+## 1.3.0 (December 29, 2026)
 
 - A test that fails with no change to blame, such as one that already failed when
   Landfall first ran it, is now run again after the next landing. If it still
@@ -63,9 +63,9 @@ cover the Rust packages that Landfall is built from.
 - A server that is given no time now checks every 10 seconds, where it used to
   check every 2, so an agent waits a few seconds longer for its answer. To keep
   the old time, start the server with `--check-github-every 2s`.
-- The agent that fixes a break no longer loses its fix. Landfall left `git add`
-  out of the commands it said the agent may run, so the agent often made a fix
-  and could not commit it, and Landfall threw it away.
+- The agent that fixes a break no longer loses its fix for want of `git add`.
+  Landfall left it out of the commands it said the agent may run, so the agent
+  often made a fix and could not commit it, and Landfall threw it away.
 - `landfall-server watch` names the tests that have no result, and says why.
   Tests that can't run on the server's computer, such as those that need a
   database, have a quiet list of their own and no longer count in a test run.

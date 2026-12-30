@@ -459,6 +459,8 @@ fn land_161_s5_the_fixer_starts_again_on_what_was_not_taken_over() {
     let files = files.unwrap();
     assert_eq!((&files["a.txt"][..], &files["b.txt"][..]), ("bad", "good"));
     assert_eq!(setup.let_off().len(), 1);
+    // LAND-162 S9: the run that was stopped did not give up, so neither red has a reason.
+    assert!(setup.reds().iter().all(|kept| kept.why_left.is_empty()));
 }
 
 #[checks(landfall_core::Flow::claim_red, landfall_core::Flow::fixer_at_work)]

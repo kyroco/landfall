@@ -3759,7 +3759,7 @@ fn land_162_why_the_agent_left_a_red_is_kept_with_it(format: &str) {
     land(&remote, "claude/mends", "good\n");
     fs::write(place.join("mended"), "").unwrap();
     land(&remote, "claude/again", "worse\n");
-    let never = "It could not start.";
+    let never = "It could not start: claude: No such file or directory (os error 2).";
     let saved_none = "It said it fixed this, but saved no commit.";
     let whys = left(&remote, 2);
     assert_eq!(whys[0], serde_json::json!([saved_none, never]));

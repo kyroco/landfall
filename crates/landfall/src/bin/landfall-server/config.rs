@@ -34,6 +34,7 @@ enum Id {
     Data,
     StayUp,
     Unsandboxed,
+    MayRun,
     Runners,
     Together,
     Fix,
@@ -50,7 +51,7 @@ enum Id {
 enum Set {
     Text(String),
     On(bool),
-    /// Checks, each its name and its command.
+    /// Checks, each its name and its command. The commands the fixing agent may run are kept the same way, with no names.
     Checks(Vec<(String, String)>),
 }
 
@@ -85,6 +86,7 @@ impl Row {
         match self.id {
             Id::Key => "(this computer's sign-in)",
             Id::Branch => "(landing, or the default branch)",
+            Id::MayRun => "nothing more",
             _ => "(not set)",
         }
     }
@@ -198,6 +200,11 @@ fn text(id: Id, options: &Options, place: &Place) -> Set {
             let short = data.strip_prefix(place.folder()).unwrap_or(&data);
             short.display().to_string()
         }
+        Id::MayRun => {
+            let commands = options.fixing_agent_may_run.iter();
+            let unnamed = commands.map(|command| (String::new(), command.clone()));
+            return Set::Checks(unnamed.collect());
+        }
         _ => return Set::On(options.agents_run_tests_without_sandbox),
     })
 }
@@ -288,6 +295,11 @@ impl<'a> Screen<'a> {
             Id::Unsandboxed,
             "Let agents run tests without a sandbox",
             text(Id::Unsandboxed, &options, place),
+        ));
+        screen.rows.push(Row::new(
+            Id::MayRun,
+            "The fixing agent may also run",
+            text(Id::MayRun, &options, place),
         ));
         println!("Reading landfall.toml from {}...", options.remote());
         screen.load();
@@ -752,9 +764,10 @@ impl<'a> Screen<'a> {
         }
     }
 
-    /// The screen of one setting that holds checks, each a name and a command.
+    /// The screen of one setting that holds checks, each a name and a command, or commands alone.
     fn checks(&mut self, row: usize) {
         let mut at = 0;
+        let unnamed = self.rows[row].id == Id::MayRun;
         while !self.gone {
             let Set::Checks(checks) = self.rows[row].now.clone() else {
                 return;
@@ -792,16 +805,20 @@ impl<'a> Screen<'a> {
                             "Name of the check   Enter next   Esc put back",
                         );
                     };
-                    let name = self.edit("", &draw, &mut |_, name| {
-                        let name = name.trim();
-                        if name.is_empty() {
-                            return Err("A check needs a name.".to_string());
-                        }
-                        if checks.iter().any(|(other, _)| other == name) {
-                            return Err(format!("There is a check named {name} already."));
-                        }
-                        Ok(name.to_string())
-                    });
+                    let name = if unnamed {
+                        Some(String::new())
+                    } else {
+                        self.edit("", &draw, &mut |_, name| {
+                            let name = name.trim();
+                            if name.is_empty() {
+                                return Err("A check needs a name.".to_string());
+                            }
+                            if checks.iter().any(|(other, _)| other == name) {
+                                return Err(format!("There is a check named {name} already."));
+                            }
+                            Ok(name.to_string())
+                        })
+                    };
                     if let Some(name) = name {
                         next.push((name, String::new()));
                         self.rows[row].now = Set::Checks(next.clone());
@@ -825,12 +842,12 @@ impl<'a> Screen<'a> {
                 row,
                 at,
                 Some((edit, false)),
-                "Command of the check   Enter keep   Esc put back",
+                "Type the command   Enter keep   Esc put back",
             );
         };
         self.edit(command, &draw, &mut |_, command| {
             if command.trim().is_empty() {
-                return Err("A check needs a command; D deletes it.".to_string());
+                return Err("This needs a command; D deletes it.".to_string());
             }
             Ok(command.to_string())
         })
@@ -898,6 +915,14 @@ impl<'a> Screen<'a> {
                         let data = place.folder().join(typed);
                         let data = std::path::absolute(&data).unwrap_or(data);
                         options.data = Some(data.display().to_string());
+                    }
+                    Id::MayRun => {
+                        if let Some(Set::Checks(commands)) = self.row(*id).map(|row| &row.now) {
+                            options.fixing_agent_may_run = commands
+                                .iter()
+                                .map(|(_, command)| command.clone())
+                                .collect();
+                        }
                     }
                     Id::Unsandboxed => {
                         options.agents_run_tests_without_sandbox = self.on(Id::Unsandboxed);
@@ -982,7 +1007,8 @@ impl<'a> Screen<'a> {
                 To::Command(text.to_string())
             }
         };
-        for row in self.rows.iter().filter(|row| row.changed()) {
+        let ours = |row: &&Row| row.changed() && !row.of_server();
+        for row in self.rows.iter().filter(ours) {
             match (row.id, &row.saved, &row.now) {
                 (Id::Runners | Id::Together, _, Set::Text(text)) => {
                     let name = if row.id == Id::Runners {
@@ -1153,11 +1179,10 @@ impl<'a> Screen<'a> {
                 }
                 Set::Text(text) => line.push((Color::Plain, one_line(text))),
                 Set::Checks(checks) => {
-                    let names: Vec<&str> = checks.iter().map(|(name, _)| name.as_str()).collect();
-                    let names = if names.is_empty() {
+                    let names = if checks.is_empty() {
                         row.unset().to_string()
                     } else {
-                        names.join(", ")
+                        listed(checks)
                     };
                     line.push((Color::Plain, format!("{names:<20} ")));
                     line.push((Color::Dim, "Enter to edit".to_string()));
@@ -1190,6 +1215,8 @@ impl<'a> Screen<'a> {
             Set::Text(old) if old.is_empty() => "not set".to_string(),
             Set::Text(old) => old,
             Set::On(true) => "on".to_string(),
+            Set::Checks(old) if old.is_empty() => row.unset().to_string(),
+            Set::Checks(old) => listed(&old),
             _ => "off".to_string(),
         };
         Some((
@@ -1208,6 +1235,14 @@ impl<'a> Screen<'a> {
         };
         let (mut chosen, mut cursor) = (0, None);
         let new = checks.len();
+        // A command with no name starts where a name would.
+        let unnamed = self.rows[row].id == Id::MayRun;
+        let start = |text: &str, here: bool| {
+            let (color, name) = name(text, &Set::Text(String::new()), here);
+            let wide = if unnamed { 2 } else { name.len() };
+            (color, name.chars().take(wide).collect::<String>())
+        };
+        let before = if unnamed { 0 } else { NAMES };
         for (here, check) in checks
             .iter()
             .map(|(name, command)| (name.as_str(), command.as_str()))
@@ -1218,7 +1253,6 @@ impl<'a> Screen<'a> {
             if here == at {
                 chosen = lines.len();
             }
-            let text = Set::Text(String::new());
             lines.push(match typing {
                 Some((edit, true)) => {
                     let (shown, at) = edit.shown(columns.saturating_sub(3));
@@ -1226,12 +1260,12 @@ impl<'a> Screen<'a> {
                     vec![(Color::Bold, format!("> {shown}"))]
                 }
                 Some((edit, false)) => {
-                    let (shown, at) = edit.shown(columns.saturating_sub(NAMES + 3));
-                    cursor = Some(NAMES + 2 + at);
-                    vec![name(check.0, &text, true), (Color::Plain, shown)]
+                    let (shown, at) = edit.shown(columns.saturating_sub(before + 3));
+                    cursor = Some(before + 2 + at);
+                    vec![start(check.0, true), (Color::Plain, shown)]
                 }
                 None => vec![
-                    name(check.0, &text, here == at),
+                    start(check.0, here == at),
                     (Color::Plain, one_line(check.1)),
                 ],
             });
@@ -1324,6 +1358,18 @@ fn name(name: &str, set: &Set, here: bool) -> (Color, String) {
         _ => format!("{mark}{}", named(name)),
     };
     (color, text)
+}
+
+/// Checks as one row shows them: by their names, and those with none by their commands.
+fn listed(checks: &[(String, String)]) -> String {
+    let shown = checks.iter().map(|(name, command)| {
+        if name.is_empty() {
+            one_line(command)
+        } else {
+            name.clone()
+        }
+    });
+    shown.collect::<Vec<_>>().join(", ")
 }
 
 /// A command as one row shows it: its first line that says something, and how many there are.

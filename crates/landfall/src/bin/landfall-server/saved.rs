@@ -23,6 +23,8 @@ pub(crate) struct Options {
     pub ssh_key: Option<String>,
     pub data: Option<String>,
     pub agents_run_tests_without_sandbox: bool,
+    /// The commands the fixing agent may run beside the tests and checks.
+    pub fixing_agent_may_run: Vec<String>,
 }
 
 fn file(own: &Path) -> PathBuf {
@@ -165,6 +167,11 @@ impl Options {
             agents_run_tests_without_sandbox: args
                 .iter()
                 .any(|arg| arg == landfall_merge::TESTS_WITHOUT_SANDBOX),
+            fixing_agent_may_run: args
+                .windows(2)
+                .filter(|pair| pair[0] == landfall_merge::FIXING_AGENT_MAY_RUN)
+                .map(|pair| pair[1].clone())
+                .collect(),
         }
     }
 
@@ -180,6 +187,12 @@ impl Options {
             data: self.data.or(saved.data),
             agents_run_tests_without_sandbox: self.agents_run_tests_without_sandbox
                 || saved.agents_run_tests_without_sandbox,
+            // The commands typed are the whole list, so one left out is taken back.
+            fixing_agent_may_run: if self.fixing_agent_may_run.is_empty() {
+                saved.fixing_agent_may_run
+            } else {
+                self.fixing_agent_may_run
+            },
         }
     }
 

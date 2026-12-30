@@ -39,7 +39,12 @@ list of what it may run, and Claude Code refuses it everything else:
   that `landfall.toml` names on the shared branch, through commands Landfall
   writes in a folder of its own.
 - The agent that fixes a break can do the same, and can also run `git add` and
-  `git commit -m`, and write the file it shares with its helpers.
+  `git commit -m`, and write the file it shares with its helpers. If you listed
+  more commands for it, with `landfall-server start --fixing-agent-may-run` or on
+  the screen of `landfall-server config`, it can run those too, each exactly as
+  you wrote it and with nothing after it. That list is kept on the server's
+  own computer, not in `landfall.toml`, since work handed in can change that
+  file. The other agents get none of these.
 
 No agent can run the setup line, and none can push. Git's `--output`,
 `--no-index` and `--pathspec-from-file` are refused to them, and `git diff`,
@@ -49,8 +54,9 @@ every agent run its own read-only commands, such as `cat`, `grep` and
 `git blame`, on files inside its folder, and write what a command prints to a
 file there, whatever the lists say. Outside the folder it refuses them.
 
-The tests are where the lists stop helping, because a test is code and an agent
-can change it before it runs it. So, where the machine has it, Claude Code runs
+The tests, and any commands you listed, are where the lists stop helping, because
+each runs your repository's code, and an agent can change that code before it
+runs it. So, where the machine has it, Claude Code runs
 the agents' commands in its sandbox. The sandbox keeps what they write inside
 the agent's folder, its git folder and the temporary folder, keeps them off the
 network, and hides the places programs keep keys and sign-ins: `~/.ssh`,
@@ -67,16 +73,17 @@ them, and what the agent writes in its folder lands on your remote with its
 work. A test also sees the server's environment variables, so start the server
 without a token that a test should not have. Since the sandbox keeps them off the network, a test that needs
 the network fails when an agent runs it, though it still runs after the
-landing. A Mac needs nothing for the sandbox. On Linux it needs `bubblewrap`
+landing. A command you listed that needs the network fails too. The rest of what
+is said here of a test an agent runs is true of a command you listed. A Mac needs nothing for the sandbox. On Linux it needs `bubblewrap`
 and `socat`, and on Ubuntu 24.04 also
 [bubblewrap's AppArmor profile](https://code.claude.com/docs/en/sandboxing).
 
 When the sandbox can't run, the server says so once when it starts, and by
-default the merge and fixing agents get no tests or checks to run, so their
-lists hold: they combine and fix by reading, and Landfall runs the tests after
+default the merge and fixing agents get no tests or checks to run, and the
+fixing agent none of the commands you listed, so their lists hold: they combine and fix by reading, and Landfall runs the tests after
 the landing. `landfall-server start --agents-run-tests-without-sandbox` gives
-the tests and checks back to them on such a machine, and a test an agent changed
-can then do anything you can do. Where the sandbox runs, the flag changes
+all of these back to them on such a machine, and a test an agent changed, or code
+it changed that a listed command runs, can then do anything you can do. Where the sandbox runs, the flag changes
 nothing. It is a flag on the server's own machine, not a setting in
 `landfall.toml`, since work handed in can change that file.
 

@@ -80,6 +80,28 @@ stops, nothing it was working on lands, and it starts again on any other broken
 tests it had. Once Landfall's agent has handed in a fix, the claim stays with
 that fix until its test has run.
 
+### Let it run your build
+
+Landfall's fixing agent can run your tests and checks, and a few git commands.
+Some breaks need more, such as a file that only your own build can write. List
+the command on the server's computer:
+
+```sh
+landfall-server start --fixing-agent-may-run 'node site/build.mjs'
+```
+
+Give the option once for each command. You can also list them on the screen of
+[`landfall-server config`](server.md#change-the-settings), under "The fixing
+agent may also run", and take them back there.
+
+- The agent can run each command only exactly as you wrote it, from the top of
+  its folder.
+- It runs in [the sandbox](security.md#what-the-sandbox-does), so it has no
+  network. Where the sandbox can't run, the agent gets none of these commands,
+  unless you let the agents run your tests there.
+- The list stays on the server's computer. Nobody can add to it by landing a
+  change. If you run the server on two computers, each has its own list.
+
 ## Report one yourself
 
 If an agent finds a test that fails on the shared branch, and its own change

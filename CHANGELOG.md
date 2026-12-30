@@ -33,8 +33,8 @@ cover the Rust packages that Landfall is built from.
   that only your own build can fix, with `landfall-server start
   --fixing-agent-may-run 'node site/build.mjs'` or on the settings screen. The
   agent can run each one only exactly as you wrote it, in the sandbox, with no
-  network. The list stays on the server's computer, so nobody can add to it by
-  landing a change.
+  network. The list stays on the server's computer, not in `landfall.toml`, so a
+  change to that file can't add to it.
   [Let it run your build](https://kyroco.github.io/landfall/breaks.html#let-it-run-your-build).
 - An agent whose change broke a test can now take it over from Landfall's fixing
   agent. `landfall wait` and `landfall state` tell the agent it can, and

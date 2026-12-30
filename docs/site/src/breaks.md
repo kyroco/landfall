@@ -99,8 +99,9 @@ agent may also run", and take them back there.
 - It runs in [the sandbox](security.md#what-the-sandbox-does), so it has no
   network. Where the sandbox can't run, the agent gets none of these commands,
   unless you let the agents run your tests there.
-- The list stays on the server's computer. Nobody can add to it by landing a
-  change. If you run the server on two computers, each has its own list.
+- The list stays on the server's computer, not in `landfall.toml`, so a change to
+  that file can't add to it. If you run the server on two computers, each has its
+  own list.
 
 ## Report one yourself
 

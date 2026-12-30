@@ -67,6 +67,11 @@ sandbox.
 
 What the command changes is landed and tested as any other fix.
 
+A change to `landfall.toml` cannot add to the list. A landed test can do anything
+the server's owner can, as `SECURITY.md` says, so it could change the server's
+own files, this list among them. That gives nobody anything new, since such a
+test already runs with no sandbox.
+
 ## Architecture Alignment
 
 - **The server**: conforms. It keeps one more option of its own, and hands it to
@@ -97,4 +102,4 @@ Builds: Linux x86_64 and Mac arm64.
 ## Falsifiability
 
 This is wrong if a fixing agent runs a listed command with anything added to
-it, or if work handed in changes the list.
+it, or if a change to `landfall.toml` changes the list.

@@ -1,6 +1,7 @@
 // What a landing broke and nobody took on is handed to the fixer, one fix at a
 // time, and only a passing check says it is fixed (LAND-100, ADR-0056), on the
 // stand-in parts. An agent whose landing broke a red takes it over from the fixer (LAND-161, ADR-0076).
+// Whoever lands a fix, only its test ends the red (LAND-164, ADR-0033).
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,8 +22,8 @@ struct LooksForBad {
     unfinished: Mutex<Vec<(AgentName, CommitId, CommitId, CommitId)>>,
     /// More agents whose work each landing is taken to hold, beside the one that handed it in.
     also: Mutex<Vec<AgentName>>,
-    /// While true, the check of the fixer's own landing waits.
-    hold_fixer: AtomicBool,
+    /// The agents whose landings' checks wait.
+    hold: Mutex<Vec<AgentName>>,
     ended: Mutex<Vec<AgentName>>,
 }
 
@@ -35,7 +36,7 @@ impl LandingCheck for LooksForBad {
         landed: &CommitId,
         reds: &dyn Reds,
     ) -> Result<(), Fault> {
-        while agent.0 == FIXER && self.hold_fixer.load(Ordering::SeqCst) {
+        while self.hold.lock().unwrap().contains(agent) {
             std::thread::sleep(Duration::from_millis(1));
         }
         let before = self.git.files(onto)?;
@@ -175,7 +176,7 @@ fn setup(next: &[Option<&'static str>]) -> Setup {
         git: stand_ins.git.clone(),
         unfinished: Mutex::default(),
         also: Mutex::default(),
-        hold_fixer: AtomicBool::new(false),
+        hold: Mutex::default(),
         ended: Mutex::default(),
     });
     let fixer = Arc::new(Writes {
@@ -219,6 +220,15 @@ impl Setup {
         {
             Answer::Landed { commit } => commit,
             other => panic!("the work of {name} did not land: {other:?}"),
+        }
+    }
+
+    /// Makes the checks of the landings of `name` wait, or lets them go on.
+    fn hold_check(&self, name: &str, wait: bool) {
+        let mut hold = self.check.hold.lock().unwrap();
+        hold.retain(|held| held.0 != name);
+        if wait {
+            hold.push(agent(name));
         }
     }
 
@@ -369,7 +379,7 @@ fn a_server_that_starts_waits_for_the_check_of_the_last_fix() {
         (fixer.clone(), broke.clone(), fix.clone(), fix.clone()),
         (bob.clone(), fix.clone(), other.clone(), other.clone()),
     ];
-    setup.check.hold_fixer.store(true, Ordering::SeqCst);
+    setup.hold_check(FIXER, true);
     setup.flow.check_unfinished();
     soon("the other check ended", || {
         setup.check.ended.lock().unwrap().contains(&bob)
@@ -377,7 +387,7 @@ fn a_server_that_starts_waits_for_the_check_of_the_last_fix() {
     // Long enough for a fix that did not wait to be seen.
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(setup.looks(), 0);
-    setup.check.hold_fixer.store(false, Ordering::SeqCst);
+    setup.hold_check(FIXER, false);
     soon("the red was fixed", || {
         setup.reds().first().is_some_and(|red| red.fixed.is_some())
     });
@@ -467,7 +477,7 @@ fn land_161_s5_the_fixer_starts_again_on_what_was_not_taken_over() {
 #[test]
 fn land_161_s6_a_claim_stays_with_the_fixers_fix_until_its_check_ends() {
     let setup = setup(&[Some("still bad")]);
-    setup.check.hold_fixer.store(true, Ordering::SeqCst);
+    setup.hold_check(FIXER, true);
     let broke = setup.at_work_on_adas_break();
     assert!(setup.flow.fixer_at_work());
     setup.fixer.hold.store(false, Ordering::SeqCst);
@@ -477,7 +487,7 @@ fn land_161_s6_a_claim_stays_with_the_fixers_fix_until_its_check_ends() {
     assert!(!setup.flow.fixer_at_work());
     assert_eq!(setup.claim("ada", 1), Some(agent(FIXER)));
     // The fix does not work, so the red is open again.
-    setup.check.hold_fixer.store(false, Ordering::SeqCst);
+    setup.hold_check(FIXER, false);
     setup.let_go_after(1);
     assert_eq!(setup.claim("ada", 1), Some(agent("ada")));
 }
@@ -666,4 +676,63 @@ fn land_162_s6_a_server_that_starts_still_says_the_last_fix_did_not_work() {
     assert_eq!(reds[0].why_left, [landed]);
     assert_eq!(reds[1].why_left, [why]);
     assert!(reds[2].why_left.is_empty());
+}
+
+// LAND-164: a landing by the agent that holds a red ends nothing until the red's test has run on it.
+
+#[checks(landfall_core::Flow::claim_red, landfall_core::Flow::release_reds)]
+#[test]
+fn land_164_s1_s2_s4_s5_a_red_stays_with_its_landed_fix_until_the_test_passes() {
+    let setup = setup(&[]);
+    setup.land("bob", "a.txt", "bad");
+    soon("the fixer left it", || setup.looks() == 1);
+    assert_eq!(setup.claim("ada", 1), Some(agent("ada")));
+    setup.hold_check("ada", true);
+    let fix = setup.land("ada", "a.txt", "good");
+    // S1 and S4: it is open and hers, whoever asks.
+    assert_eq!(setup.claim("bob", 1), Some(agent("ada")));
+    // S5: a release lets go only of what she holds with no landed fix.
+    let tip = setup.stand_ins.git.tip().unwrap();
+    let later = Red {
+        check: CheckName("later".to_string()),
+        printed: String::new(),
+        landings: vec![tip],
+        broke: vec![],
+    };
+    setup.flow.report_red(later).unwrap();
+    assert_eq!(setup.claim("ada", 2), Some(agent("ada")));
+    let released = setup.flow.release_reds(&agent("ada")).unwrap();
+    assert_eq!(numbers(&released), [2]);
+    assert_eq!(setup.claim("bob", 1), Some(agent("ada")));
+    // S2: the test passes, and only that ends it.
+    setup.hold_check("ada", false);
+    soon("the red was fixed", || setup.reds()[0].fixed.is_some());
+    assert_eq!(setup.reds()[0].fixed, Some(fix));
+}
+
+#[unlabeled("LandingReds::report decides this, and is private, so a test in tests/ cannot name it")]
+#[test]
+fn land_164_s3_a_fix_whose_test_still_fails_lets_the_claim_go() {
+    let setup = setup(&[]);
+    setup.land("bob", "a.txt", "bad");
+    soon("the fixer left it", || setup.looks() == 1);
+    assert_eq!(setup.claim("ada", 1), Some(agent("ada")));
+    for name in ["ada", "eve"] {
+        setup.hold_check(name, true);
+    }
+    setup.land("eve", "b.txt", "eve");
+    let fix = setup.land("ada", "a.txt", "still bad");
+    // Eve's landing has no fix in it, so a failure there says nothing of Ada's.
+    setup.hold_check("eve", false);
+    soon("eve's landing was checked", || setup.looks() == 2);
+    assert_eq!(setup.reds()[0].claimed, Some(agent("ada")));
+    setup.hold_check("ada", false);
+    soon("ada's landing was checked", || setup.looks() == 3);
+    let reds = setup.reds();
+    assert_eq!(reds.len(), 1);
+    assert_eq!((&reds[0].claimed, &reds[0].fixed), (&None, &None));
+    assert_eq!(reds[0].red.landings.last(), Some(&fix));
+    // The fixer is offered it with everyone else, and the next claim wins.
+    assert_eq!(setup.fixer.offered.lock().unwrap().last(), Some(&1));
+    assert_eq!(setup.claim("bob", 1), Some(agent("bob")));
 }

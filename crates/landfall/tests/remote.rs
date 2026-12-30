@@ -1737,6 +1737,16 @@ fn landings_are_cleared_by_runners(format: &str) {
                 .find(|red| red["check"] == check && red["fixed"].is_null() == open)
         })
     };
+    // The only red of `check` is still red `number`, saw its last failure on `landing`, and nobody holds it.
+    let still_open = |remote: &Remote, check: &str, number: &serde_json::Value, landing: &str| {
+        polled(&server_log, "the red was let go", || {
+            let mut reds = reds_on(remote);
+            reds.retain(|red| red["check"] == check);
+            let seen = reds[0]["landings"].as_array().unwrap().last().unwrap() == landing;
+            let open = reds[0]["claimed_by"].is_null() && reds[0]["fixed"].is_null();
+            (reds.len() == 1 && reds[0]["red"] == *number && seen && open).then_some(())
+        })
+    };
     let runs = || {
         fs::read_to_string(&server_log)
             .unwrap_or_default()
@@ -1882,7 +1892,7 @@ fn landings_are_cleared_by_runners(format: &str) {
         mended.as_str()
     );
 
-    // LAND-94: a failing test the landing itself added is a break. A landing by the agent that holds its red marks it fixed, and when the test still fails there the break is announced again.
+    // LAND-94: a failing test the landing itself added is a break. LAND-164: a landing by the agent that holds its red ends nothing, and when the test still fails there the same red takes the failure and is open to anyone again.
     let added = land(
         &remote,
         "claude/adder",
@@ -1898,8 +1908,7 @@ fn landings_are_cleared_by_runners(format: &str) {
     );
     let held = land(&remote, "claude/holder", "holder.txt", "not a fix\n");
     noted(&held);
-    assert_eq!(red_of(&remote, "t-new.sh", false)["fixed"], held.as_str());
-    assert_ne!(red_of(&remote, "t-new.sh", true)["red"], number);
+    still_open(&remote, "t-new.sh", &number, &held);
     // The same holds for a test that was failing before Landfall ever ran it. And a test with an open red is run though it never failed here and the list leaves it out, so one that somebody reports is fixed once it passes.
     let told = remote.said(
         "owner/report",
@@ -1915,9 +1924,8 @@ fn landings_are_cleared_by_runners(format: &str) {
     );
     let held = land(&remote, "claude/older", "older.txt", "not a fix\n");
     noted(&held);
-    assert_eq!(red_of(&remote, "t-old.sh", false)["fixed"], held.as_str());
+    still_open(&remote, "t-old.sh", &number, &held);
     assert_eq!(red_of(&remote, "t-two.sh", false)["fixed"], held.as_str());
-    assert_ne!(red_of(&remote, "t-old.sh", true)["red"], number);
     // The runners only report, so the shared branch still ends at the last landing.
     assert_eq!(remote.at("refs/heads/main").as_deref(), Some(held.as_str()));
 
@@ -2369,6 +2377,133 @@ fn land_163_a_test_that_failed_with_no_red_is_run_again_at_the_next_run() {
     });
     remote.shows(&["t-false.sh", "no open red"]);
     assert_eq!(checks(&remote).len(), 3);
+}
+
+#[unlabeled(
+    "AgentMerge::clear, with LandingReds, decides this in the server, and the test kills it, so Pluck cannot count it"
+)]
+#[test]
+fn land_164_a_red_is_fixed_only_once_its_test_passes() {
+    let mut remote = Remote::new("sha1");
+    let place = remote.place.clone();
+    let hold = place.join("hold");
+    // What each test does is in its own file on the machine: the code it ends with, or `once` to fail and pass from then on.
+    let says = |name: &str, what: &str| fs::write(place.join(name), what).unwrap();
+    let tests = ["works", "breaks", "away", "later-good", "later-bad"];
+    let run = format!(
+        "while [ -e '{}' ]; do sleep 0.1; done\ncase $(cat \"$1\") in once) echo 0 > \"$1\"; exit 1 ;; *) exit $(cat \"$1\") ;; esac\n",
+        hold.display()
+    );
+    let list = format!(
+        "[ ! -e '{}' ] || exit 1\n[ -n \"$1\" ] || printf '%s\\n' {}\n",
+        place.join("no-list").display(),
+        tests
+            .map(|test| place.join(test).display().to_string())
+            .join(" ")
+    );
+    let settings =
+        "[after_landing]\nlist = 'sh list.sh \"$1\"'\nrun = 'sh run.sh \"$@\"'\ntogether = 1\n";
+    remote.with_tests(&[
+        ("landfall.toml", settings),
+        ("run.sh", &run),
+        ("list.sh", &list),
+    ]);
+    remote.merge_agent("exit 1");
+    for test in tests {
+        says(test, "0");
+    }
+    remote.start();
+    let server_log = place.join("server.log");
+    let github = remote.github.clone();
+    let land = |remote: &Remote, name: &str, file: &str, text: &str| {
+        let folder = remote.agent(name);
+        change(&folder, file, text);
+        landed(remote.answer(name, &hand_in(&folder, name, vec![])))
+    };
+    let noted = |commit: &str| {
+        polled(&server_log, "the landing got its note", || {
+            note_on(&github, commit)
+        })
+    };
+    let first = land(&remote, "claude/one", "one.txt", "one\n");
+    noted(&first);
+
+    // Ada holds a red of each test, and one of a test the repository does not name.
+    let reds = [&tests[..], &["unnamed"]].concat();
+    let ada = "claude/ada";
+    for (at, test) in reds.iter().enumerate() {
+        let check = place.join(test).display().to_string();
+        let told = remote.said(
+            "owner/report",
+            RED,
+            &serde_json::json!({"check": check, "printed": "broken", "landings": [first]})
+                .to_string(),
+        );
+        assert!(matches!(told, Told::Reported { .. }), "{told:?}");
+        let told = remote.said(ada, CLAIM, &format!("{{\"red\": {}}}", at + 1));
+        assert!(matches!(told, Told::Claimed { .. }), "{told:?}");
+    }
+    let stands = |remote: &Remote, what: &str, wanted: [(Option<&str>, Option<&str>); 6]| {
+        polled(&server_log, what, || {
+            let reds = remote.reds();
+            let now = reds
+                .iter()
+                .map(|red| (red.claimed_by.as_deref(), red.fixed.as_deref()));
+            now.eq(wanted).then_some(())
+        })
+    };
+
+    // S1: her fix lands, and while its tests run every red is open and hers.
+    for (test, does) in [
+        ("breaks", "1"),
+        ("away", "77"),
+        ("later-good", "once"),
+        ("later-bad", "once"),
+    ] {
+        says(test, does);
+    }
+    fs::write(&hold, "").unwrap();
+    let running = |remote: &Remote| remote.shows(&["Test runners", "for 1 landing"]);
+    let fix = land(&remote, ada, "fix.txt", "fix\n");
+    running(&remote);
+    // S10: the same holds when the server stops then, and starts again.
+    remote.stop();
+    remote.start();
+    running(&remote);
+    // S5: a release leaves each claim with the fix, also in the server that did not land it.
+    let told = remote.said(
+        "claude/cy",
+        "landfall: release",
+        &format!("{{\"holder\": \"{ada}\"}}"),
+    );
+    let Told::Released { reds, with_fix, .. } = told else {
+        panic!("{told:?}");
+    };
+    assert_eq!((reds, with_fix), (vec![], vec![1, 2, 3, 4, 5, 6]));
+    let hers = (Some(ada), None);
+    stands(&remote, "every red is ada's", [hers; 6]);
+    assert!(!remote.watched(&remote.server).contains("is fixed"));
+    // S2, S3, S6 and S9: the one that passes is fixed, the one that fails is let go, and those that fail once and then pass stay hers. No run can tell of one that cannot run here, or that the repository does not name, so her landing ends it.
+    fs::remove_file(&hold).unwrap();
+    noted(&fix);
+    let fixed = (Some(ada), Some(fix.as_str()));
+    let after = [fixed, (None, None), fixed, hers, hers, fixed];
+    stands(&remote, "the run settled what it could", after);
+    remote.shows(&["red 1", "is fixed"]);
+
+    // S7 and S8: a run that cannot name the tests, and a landing that cannot be tested, say nothing of the two.
+    fs::write(place.join("no-list"), "").unwrap();
+    noted(&land(&remote, "claude/two", "two.txt", "two\n"));
+    fs::remove_file(place.join("no-list")).unwrap();
+    let wrong = land(&remote, "claude/three", "landfall.toml", "[after_landing\n");
+    let note = noted(&wrong);
+    assert!(note.starts_with(NOT_CHECKED), "{note}");
+    stands(&remote, "the two are still ada's", after);
+    // The next run that has a result settles both, though her landing is not among those it clears.
+    says("later-bad", "1");
+    noted(&land(&remote, "claude/four", "landfall.toml", settings));
+    let after = [fixed, (None, None), fixed, fixed, (None, None), fixed];
+    stands(&remote, "a later run settled the rest", after);
 }
 
 fn a_repository_is_set_up_once_and_every_run_starts_set_up(format: &str) {

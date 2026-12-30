@@ -267,8 +267,13 @@ impl AgentMerge {
             )
             && !said.is_empty()
         {
+            let blamed = if kept.red.broke.is_empty() {
+                "No agent's landing is known to have broken it, so it may have failed before all of these"
+            } else {
+                "What broke it is most likely near the top"
+            };
             told.push_str(&format!(
-                "\nWhat landed after {}, oldest first, and why. What broke it is most likely near the top:\n{}\n",
+                "\nWhat landed after {}, oldest first, and why. {blamed}:\n{}\n",
                 first.0,
                 said.chars().take(HISTORY).collect::<String>()
             ));

@@ -277,6 +277,11 @@ impl Memory {
         }
     }
 
+    /// Where a failure of this test is traced from: where it last passed, unless it could not run here since.
+    fn trace_from(&self, name: &str) -> Option<&CommitId> {
+        self.passed.get(name).filter(|_| !self.apart.contains(name))
+    }
+
     fn knows(&self, name: &str) -> bool {
         self.passed.contains_key(name)
             || self.failing.contains(name)
@@ -432,7 +437,7 @@ impl AgentMerge {
         let mut origins: BTreeMap<String, Origin> = BTreeMap::new();
         let mut traced = BTreeMap::new();
         for name in failed {
-            let origin = match (&since, memory.passed.get(&name)) {
+            let origin = match (&since, memory.trace_from(&name)) {
                 _ if standing(&name) => Origin::Before,
                 // It failed at its last run too, so no landing since is asked about.
                 _ if memory.failing.contains(&name) && closed(&name) => Origin::Before,
@@ -476,7 +481,7 @@ impl AgentMerge {
             // One that never passed here is run first where the last run was, which most often settles it with no search.
             let never: Vec<String> = traced
                 .keys()
-                .filter(|name| !memory.passed.contains_key(*name))
+                .filter(|name| memory.trace_from(name).is_none())
                 .cloned()
                 .collect();
             if let (Some(since), false) = (&since, never.is_empty()) {
@@ -500,11 +505,13 @@ impl AgentMerge {
             );
         }
         self.hand_back(&first.folder, &line, first.clean);
+        // Read again, since somebody can have closed a red as false while the tests ran.
+        let kept_now = reds.kept().unwrap_or_else(|_| kept.clone());
         let reported = self.tell_reds(
             newest,
             &found,
             &origins,
-            &kept,
+            &kept_now,
             &standing,
             named.is_ok(),
             reds,
@@ -1014,6 +1021,10 @@ impl AgentMerge {
         reds: &dyn Reds,
     ) -> BTreeSet<String> {
         let mut reported = BTreeSet::new();
+        let closed = |name: &str| {
+            let last = kept.iter().rfind(|kept| kept.red.check.0 == name);
+            last.is_some_and(|kept| kept.closed.is_some())
+        };
         // This run had its folders, and most often its names, so a red for either ends too.
         let steps: Vec<(String, Outcome)> = [(SETUP, true), (LIST, named)]
             .into_iter()
@@ -1038,7 +1049,7 @@ impl AgentMerge {
                             (vec![newest.landed.clone()], vec![])
                         }
                         // An open red takes each later failure of its test (ADR-0048).
-                        _ if standing(name) => (
+                        _ if standing(name) && !closed(name) => (
                             vec![newest.onto.clone(), newest.landed.clone()],
                             reds.broke_before(&CheckName(name.clone())),
                         ),
@@ -1142,9 +1153,9 @@ impl AgentMerge {
                     memory.failing.insert(name.clone());
                     memory.printed.insert(name.clone(), printed.clone());
                 }
+                // Where it last passed is kept here too, since that says whether it passed after a red of it was closed.
                 Outcome::NotHere(why) => {
                     memory.failing.remove(name);
-                    memory.passed.remove(name);
                     memory.apart.insert(name.clone());
                     if let Some(why) = why {
                         memory.why.insert(name.clone(), why.clone());
@@ -1152,7 +1163,9 @@ impl AgentMerge {
                 }
                 Outcome::Unfinished(why) => {
                     // This run gave it no result, so what an earlier one found is not shown beside that.
-                    memory.apart.remove(name);
+                    if memory.apart.remove(name) {
+                        memory.passed.remove(name);
+                    }
                     memory.failing.remove(name);
                     memory.doubt.insert(name.clone());
                     memory.why.insert(name.clone(), why.to_string());

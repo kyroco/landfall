@@ -354,11 +354,11 @@ impl AgentMerge {
             &counted(landings.len(), "landing"),
             &[],
         );
-        let mut ready = self.runner(at, &line, 1);
+        let mut ready = self.runner(at, &line, 1, &|| true);
         if matches!(ready, Err(Attempt::Failed(_))) && memory.passed.contains_key(SETUP) {
             // A landing may have changed how a folder is made ready, so that is learned again before anything is blamed.
             line = self.learn_again(at);
-            ready = self.runner(at, &line, 1);
+            ready = self.runner(at, &line, 1, &|| true);
         }
         let mut first = match ready {
             Ok(runner) => runner,
@@ -643,8 +643,14 @@ impl AgentMerge {
         (chain.len() - 1).saturating_sub(since)
     }
 
-    /// Runner `number`, with a folder at `at`, made ready by `line`, which is tried twice, since a download can fail once.
-    fn runner(&self, at: &CommitId, line: &str, number: usize) -> Result<Runner, Attempt> {
+    /// Runner `number`, with a folder at `at`, made ready by `line`, which is tried twice, since a download can fail once. Fails when it is no longer `needed` while it waits for its folder.
+    fn runner(
+        &self,
+        at: &CommitId,
+        line: &str,
+        number: usize,
+        needed: &dyn Fn() -> bool,
+    ) -> Result<Runner, Attempt> {
         let shown = Shown::new(
             &self.board,
             JobKind::Runner,
@@ -652,7 +658,7 @@ impl AgentMerge {
             &[],
         );
         shown.now("making its folder ready");
-        let folder = self.folder_at("check", at, line)?;
+        let folder = self.folder_at("check", at, line, needed)?;
         let ready = setup::run_setup(&folder, line, &self.store, self.limit, self.say)
             .or_else(|_| setup::run_setup(&folder, line, &self.store, self.limit, self.say));
         match ready {
@@ -767,8 +773,11 @@ impl AgentMerge {
             let more: Vec<_> = (1..count)
                 .map(|number| {
                     let work = &work;
-                    scope.spawn(move || match self.runner(at, line, number + 1) {
+                    // A run does not wait for a folder that is being built once the others have taken every job.
+                    let needed = || !lock(&jobs).is_empty();
+                    scope.spawn(move || match self.runner(at, line, number + 1, &needed) {
                         Ok(runner) => Some(work(runner)),
+                        Err(_) if !needed() => None,
                         // The others do its share.
                         Err(_) => {
                             (self.say)("One runner's folder could not be made ready, so the others do its share.");
@@ -1313,13 +1322,15 @@ impl AgentMerge {
                 .get(SETUP)
                 .map_or(0, |passed| self.place(chain, passed));
             let mut test = |at: &CommitId, _: &[String]| {
-                let ready = lines.iter().any(|line| match self.runner(at, line, 1) {
-                    Ok(runner) => {
-                        self.hand_back(&runner.folder, line, true);
-                        true
-                    }
-                    Err(_) => false,
-                });
+                let ready = lines
+                    .iter()
+                    .any(|line| match self.runner(at, line, 1, &|| true) {
+                        Ok(runner) => {
+                            self.hand_back(&runner.folder, line, true);
+                            true
+                        }
+                        Err(_) => false,
+                    });
                 vec![Some(ready)]
             };
             trace(

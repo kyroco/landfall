@@ -1,23 +1,45 @@
 //! Where a merge agent or a runner works: when the repository has a setup line,
 //! copies of the repository are kept built and used again, one made ready when
-//! the server starts and one more whenever every copy is in use; with no setup
-//! line, each gets a fresh folder that is taken away after it.
+//! the server starts, one for each that a fixing try uses up, and one more
+//! whenever every copy is in use and none is being built; with no setup line,
+//! each gets a fresh folder that is taken away after it.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
+use std::sync::{Condvar, Mutex};
 use std::time::Instant;
 
 use landfall_core::CommitId;
 
 use super::{
-    AgentMerge, Attempt, FOLDERS, folder_git, git_raw, git_run, lock, runners, setup, store_git,
+    AgentMerge, Attempt, FOLDERS, POLL, folder_git, git_raw, git_run, lock, runners, setup,
+    store_git,
 };
+
+/// The built copies of the repository, and those to be built ahead of need.
+#[derive(Default)]
+pub(crate) struct Copies {
+    held: Mutex<Held>,
+    /// Told whenever a copy is asked for, handed back, or built or not built after all.
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct Held {
+    /// Those no agent is using now, ready to be used again.
+    free: Vec<PathBuf>,
+    /// The commit and setup line of each to be built ahead of need, the first of them being built now.
+    coming: VecDeque<(CommitId, String)>,
+    /// How many wait for one that is coming, so no two wait for the same one.
+    awaited: usize,
+}
 
 impl AgentMerge {
     /// The copies kept from an earlier run of the server, so a restart does not build them again.
-    pub(crate) fn kept_copies(store: &Path, built: &Path) -> Vec<PathBuf> {
+    pub(crate) fn kept_copies(store: &Path, built: &Path) -> Copies {
         runners::end_left_running(store);
-        std::fs::read_dir(built)
+        let free = std::fs::read_dir(built)
             .map(|dir| {
                 dir.filter_map(Result::ok)
                     .map(|entry| entry.path())
@@ -25,7 +47,14 @@ impl AgentMerge {
                     .filter(|path| path.join(".git").is_file())
                     .collect()
             })
-            .unwrap_or_default()
+            .unwrap_or_default();
+        Copies {
+            held: Mutex::new(Held {
+                free,
+                ..Held::default()
+            }),
+            ..Copies::default()
+        }
     }
 
     /// Makes one copy ready at the shared branch's newest commit, so the first run after a start finds it built.
@@ -47,8 +76,34 @@ impl AgentMerge {
         if line.is_empty() {
             return;
         }
+        self.make_ready(&line, || self.folder_at("copy", &tip, &line, &|| true));
+    }
+
+    /// Builds each copy that is to take the place of one a fixing try uses up, one after another. It never comes back, and a run that holds the turn to run can wait for what it builds, so it needs a thread of its own.
+    pub fn replace_used_up(&self) {
+        let mut held = lock(&self.copies.held);
+        loop {
+            let Some((at, line)) = held.coming.front().cloned() else {
+                held = self
+                    .copies
+                    .changed
+                    .wait(held)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                continue;
+            };
+            drop(held);
+            self.make_ready(&line, || self.new_copy(&at));
+            held = lock(&self.copies.held);
+            // Counted as coming until it is handed back, so whoever waits for it never misses it.
+            held.coming.pop_front();
+            self.copies.changed.notify_all();
+        }
+    }
+
+    /// Runs the setup `line` in the copy that `make` hands over, and keeps it to be used, saying how it went.
+    fn make_ready(&self, line: &str, make: impl FnOnce() -> Result<PathBuf, Attempt>) {
         let started = Instant::now();
-        let folder = match self.folder_at("copy", &tip, &line) {
+        let folder = match make() {
             Ok(folder) => folder,
             Err(_) => {
                 (self.say)(
@@ -57,7 +112,7 @@ impl AgentMerge {
                 return;
             }
         };
-        let ran = setup::run_setup(&folder, &line, &self.store, self.limit, self.say);
+        let ran = setup::run_setup(&folder, line, &self.store, self.limit, self.say);
         match &ran {
             Ok(_) => (self.say)(&format!(
                 "A copy of the repository was made ready ahead of need, in {} seconds.",
@@ -70,21 +125,53 @@ impl AgentMerge {
                 "No copy was made ready ahead of need, since its folder could not be read.",
             ),
         }
-        self.hand_back(&folder, &line, ran.is_ok());
+        self.hand_back(&folder, line, ran.is_ok());
     }
 
-    /// A folder at `at` for a `kind` agent: with a setup line, a kept copy brought to `at`, or a new one when every copy is in use; with none, a fresh folder.
+    /// Takes a copy that is ready, or waits for one that is being built; nothing when every copy is in use and none is coming for it. Fails when it is no longer `needed` while it waits. One a fixing try takes is replaced at once, since it is thrown away after the try.
+    fn free_copy(
+        &self,
+        kind: &str,
+        at: &CommitId,
+        line: &str,
+        needed: &dyn Fn() -> bool,
+    ) -> Result<Option<PathBuf>, Attempt> {
+        let mut held = lock(&self.copies.held);
+        held.awaited += 1;
+        while held.free.is_empty() && held.coming.len() >= held.awaited {
+            if !needed() {
+                held.awaited -= 1;
+                return Err(Attempt::Failed("its folder is not needed now".to_string()));
+            }
+            // Looked at again now and then, since nothing tells it that it is no longer needed.
+            held = self
+                .copies
+                .changed
+                .wait_timeout(held, POLL)
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .0;
+        }
+        held.awaited -= 1;
+        let copy = held.free.pop();
+        if copy.is_some() && kind == "fix" {
+            held.coming.push_back((at.clone(), line.to_string()));
+            self.copies.changed.notify_all();
+        }
+        Ok(copy)
+    }
+
+    /// A folder at `at` for a `kind` agent: with a setup line, a kept copy brought to `at`, or a new one when every copy is in use and none is being built; with none, a fresh folder. Fails when it is no longer `needed` while it waits for one.
     pub(crate) fn folder_at(
         &self,
         kind: &str,
         at: &CommitId,
         line: &str,
+        needed: &dyn Fn() -> bool,
     ) -> Result<PathBuf, Attempt> {
-        let number = FOLDERS.fetch_add(1, Ordering::Relaxed);
-        let pid = std::process::id();
         if line.is_empty() {
+            let pid = std::process::id();
             // A server that was stopped during a check leaves its folder behind, and a later one can get the same process id, so a name in use is passed over.
-            let mut number = number;
+            let mut number = FOLDERS.fetch_add(1, Ordering::Relaxed);
             let named = |number: usize| {
                 std::env::temp_dir().join(format!("landfall-{kind}-{pid}-{number}"))
             };
@@ -94,8 +181,7 @@ impl AgentMerge {
             let folder = named(number);
             return self.add(&folder, at).map(|_| folder);
         }
-        let kept = lock(&self.copies).pop();
-        if let Some(copy) = kept {
+        if let Some(copy) = self.free_copy(kind, at, line, needed)? {
             // A copy that lost its .git file is not reset, since git run in it would reach the repository around it.
             let whole = copy.join(".git").is_file();
             runners::mark_in_use(&self.store, &copy);
@@ -121,8 +207,14 @@ impl AgentMerge {
         } else {
             (self.say)("Every ready copy of the repository is in use, so one more is made ready.");
         }
+        self.new_copy(at)
+    }
+
+    /// A new copy at `at`, with nothing built in it yet.
+    fn new_copy(&self, at: &CommitId) -> Result<PathBuf, Attempt> {
+        let pid = std::process::id();
+        let mut number = FOLDERS.fetch_add(1, Ordering::Relaxed);
         // A kept copy from an earlier run of the server can carry the same name, and is in use, so the next free name is taken.
-        let mut number = number;
         while self.built.join(format!("copy-{pid}-{number}")).exists() {
             number = FOLDERS.fetch_add(1, Ordering::Relaxed);
         }
@@ -132,7 +224,7 @@ impl AgentMerge {
 
     /// Takes away every kept copy, since a repository with no setup line uses none.
     pub(crate) fn remove_copies(&self) {
-        let kept: Vec<PathBuf> = lock(&self.copies).drain(..).collect();
+        let kept: Vec<PathBuf> = std::mem::take(&mut lock(&self.copies.held).free);
         if kept.is_empty() {
             return;
         }
@@ -149,7 +241,8 @@ impl AgentMerge {
     pub(crate) fn hand_back(&self, folder: &Path, line: &str, ended_well: bool) {
         if !line.is_empty() && ended_well {
             let _ = std::fs::remove_file(runners::in_use(&self.store, folder));
-            lock(&self.copies).push(folder.to_path_buf());
+            lock(&self.copies.held).free.push(folder.to_path_buf());
+            self.copies.changed.notify_all();
         } else {
             self.remove(folder);
         }

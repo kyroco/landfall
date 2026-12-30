@@ -142,7 +142,9 @@ that fixes breaks (ADR-0056), and the setup agent (ADR-0039).
    output. An agent still starts in a copy that is already built, as ADR-0057
    says. What goes is the copy's reuse afterward, at the cost of one build
    after a clash or a fix, which are rare beside runs. The foreman ruled
-   this, December 28, 2026.
+   this, December 28, 2026. (Since LAND-165, the build after a fix starts
+   when the fixing try takes its folder, so the next run seldom waits for it:
+   ADR-0040 Decision 6.)
 
 ## Rationale
 

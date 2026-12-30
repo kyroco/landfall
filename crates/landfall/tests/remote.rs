@@ -3688,7 +3688,8 @@ fn land_162_why_the_agent_left_a_red_is_kept_with_it(format: &str) {
     )
     .unwrap();
     remote.merge_agent(&format!(
-        "if [ -e '{place}/mended' ]; then\n\
+        "pwd >> '{place}/fixed-in'\n\
+         if [ -e '{place}/mended' ]; then\n\
          rm '{place}/bin/claude'\n\
          echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"fixed\":[3],\"left\":[]}}}}'; exit\n\
          fi\n\
@@ -3764,6 +3765,19 @@ fn land_162_why_the_agent_left_a_red_is_kept_with_it(format: &str) {
     let whys = left(&remote, 2);
     assert_eq!(whys[0], serde_json::json!([saved_none, never]));
     assert_eq!(whys[1], serde_json::json!(["It gave no reason.", never]));
+    // LAND-165 S6: this repository has no setup line, so each try had a fresh folder, taken away after it, and nothing was built ahead.
+    let fixed_in = fs::read_to_string(place.join("fixed-in")).unwrap();
+    let folders: std::collections::BTreeSet<&str> = fixed_in.lines().collect();
+    assert_eq!((folders.len(), fixed_in.lines().count()), (3, 3));
+    for folder in folders {
+        assert!(folder.contains("landfall-fix-"), "{fixed_in}");
+        assert!(!Path::new(folder).exists(), "{folder} was kept");
+    }
+    let copies = remote.home().join(".landfall/copies");
+    let built = fs::read_dir(&copies).map(|dir| dir.flatten().count());
+    assert_eq!(built.unwrap_or(0), 0);
+    let log = fs::read_to_string(&server_log).unwrap();
+    assert!(!log.contains("ahead of need"), "{log}");
     // A server takes in the reds it finds on the remote, where anyone who can push can have written, and cleans their reasons too.
     let mut told = remote.reds().remove(0);
     told.why_left = vec![format!("two\n\u{1b}lines {}", "x".repeat(2000))];
@@ -3779,6 +3793,189 @@ fn land_162_why_the_agent_left_a_red_is_kept_with_it(format: &str) {
 #[test]
 fn land_162_why_the_agent_left_a_red_is_kept_with_it_sha1() {
     land_162_why_the_agent_left_a_red_is_kept_with_it("sha1");
+}
+
+// LAND-165: a folder a fixing try uses up is replaced at once, so the next run finds as many ready as before.
+fn land_165_a_folder_a_fixing_try_uses_up_is_replaced(format: &str) {
+    let mut remote = Remote::new(format);
+    let place = remote.place.clone();
+    let file = |name: &str| place.join(name);
+    let lines = |name: &str| -> Vec<String> {
+        let said = fs::read_to_string(file(name)).unwrap_or_default();
+        said.lines().map(str::to_string).collect()
+    };
+    // Two checks for two runners, so a run uses two folders. Each notes the folder it runs in.
+    remote.with_tests(&[
+        (".gitignore", "built/\n"),
+        ("one.txt", "good\n"),
+        ("two.txt", "good\n"),
+        (
+            "look.sh",
+            &format!("pwd -P >> '{}'; grep -q good $1\n", file("ran").display()),
+        ),
+        (
+            "landfall.toml",
+            "[after_landing]\nrunners = 2\nhelpers = 0\n[after_landing.checks]\none = \"sh look.sh one.txt\"\ntwo = \"sh look.sh two.txt\"\n",
+        ),
+    ]);
+    // The setup line builds only in a folder not built yet, notes each build as it begins, waits while the hold file is there, and fails while the fail file is.
+    fs::write(
+        file("setup-answers"),
+        format!(
+            "{{\"setup\":\"[ -e built/out ] || {{ pwd -P >> '{place}/builds'; while [ -e '{place}/hold' ]; do sleep 0.1; done; [ ! -e '{place}/fail' ] && mkdir -p built && touch built/out; }}\",\"read\":[]}}\n",
+            place = place.display()
+        ),
+    )
+    .unwrap();
+    // The stand-in fixing agent notes its folder, waits while the gate of its start is there, commits a fix when it is told to, and otherwise leaves the break.
+    remote.merge_agent(&format!(
+        "pwd -P >> '{place}/fixes'\n\
+         at=$(wc -l < '{place}/fixes' | tr -d ' ')\n\
+         while [ -e \"{place}/gate-$at\" ]; do sleep 0.1; done\n\
+         if [ -e '{place}/mend' ]; then echo good > one.txt; git commit -q -a -m 'Mend it' >&2; fi\n\
+         echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"structured_output\":{{\"fixed\":[],\"left\":[]}}}}'",
+        place = place.display()
+    ));
+    for gate in 1..=4 {
+        fs::write(file(&format!("gate-{gate}")), "").unwrap();
+    }
+    let server_log = file("server.log");
+    let github = remote.github.clone();
+    let land = |remote: &Remote, name: &str, changed: &str, text: &str| {
+        let folder = remote.agent(name);
+        change(&folder, changed, text);
+        landed(remote.answer(name, &hand_in(&folder, name, vec![])))
+    };
+    let noted = |landing: &str| {
+        polled(&server_log, "the landing got its note", || {
+            note_on(&github, landing)
+        })
+    };
+    let reach = |name: &str, count: usize| -> Vec<String> {
+        polled(&server_log, &format!("{name} had {count} lines"), || {
+            Some(lines(name)).filter(|all| all.len() >= count)
+        })
+    };
+    let logged = |said: &str| {
+        let log = fs::read_to_string(&server_log).unwrap();
+        log.matches(said).count()
+    };
+    let ahead = "A copy of the repository was made ready ahead of need, in ";
+    let one_more = "so one more is made ready";
+
+    // One folder is made ready at the start, and the first run builds a second for its other runner.
+    remote.start();
+    polled(&server_log, "a copy was made ready at start", || {
+        (logged(ahead) == 1).then_some(())
+    });
+    noted(&land(&remote, "claude/first", "first.txt", "first\n"));
+    let ready = lines("builds");
+    assert_eq!(ready.len(), 2, "{ready:?}");
+    let asked = logged(one_more);
+
+    // S1: a try takes one of the two, and another starts to build while the agent works.
+    fs::write(file("hold"), "").unwrap();
+    noted(&land(&remote, "claude/breaks", "one.txt", "bad\n"));
+    let first_try = reach("fixes", 1).remove(0);
+    let first_new = reach("builds", 3).remove(2);
+    assert!(ready.contains(&first_try), "{first_try} was not ready");
+
+    // S3: a run that starts meanwhile uses the folder that is ready, and ends with the replacement still not built.
+    let before = lines("ran").len();
+    noted(&land(&remote, "claude/meanwhile", "other.txt", "other\n"));
+    let other = ready.iter().find(|folder| **folder != first_try).unwrap();
+    let ran = lines("ran").split_off(before);
+    assert!(
+        !ran.is_empty() && ran.iter().all(|folder| folder == other),
+        "{ran:?}"
+    );
+    assert_eq!((lines("builds").len(), logged(ahead)), (3, 1));
+
+    // S2: the second try, right after the first failed, takes the other folder. Its replacement waits for the first one.
+    fs::remove_file(file("gate-1")).unwrap();
+    assert_eq!(reach("fixes", 2)[1], *other);
+
+    // S4: no folder is ready now, so a run waits for the one being built.
+    let before = lines("ran").len();
+    let waits = land(&remote, "claude/waits", "third.txt", "third\n");
+    remote.shows(&["runner 1", "making its folder ready"]);
+    assert_eq!((lines("ran").len(), lines("builds").len()), (before, 3));
+    fs::remove_file(file("hold")).unwrap();
+    noted(&waits);
+    assert_eq!(lines("ran")[before], first_new);
+    // S2: the second replacement is built once the first one is.
+    polled(&server_log, "both replacements were made ready", || {
+        (logged(ahead) == 3).then_some(())
+    });
+    let builds = lines("builds");
+    assert_eq!(builds.len(), 4, "{builds:?}");
+    assert_eq!(logged(one_more), asked, "a run built its own");
+    // Once the second try has ended, the two folders kept are the two replacements, as many as before the first.
+    fs::remove_file(file("gate-2")).unwrap();
+    let copies = Path::new(&first_new).parent().unwrap();
+    let kept = || {
+        let mut kept: Vec<String> = fs::read_dir(copies)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir())
+            .map(|path| path.display().to_string())
+            .collect();
+        kept.sort();
+        kept
+    };
+    let mut both = builds[2..].to_vec();
+    both.sort();
+    polled(&server_log, "only the replacements were left", || {
+        (kept() == both).then_some(())
+    });
+
+    // S5: a replacement that cannot be built is said in the log, and is tried again only when a run needs a folder.
+    noted(&land(&remote, "claude/mends", "one.txt", "good\n"));
+    fs::write(file("fail"), "").unwrap();
+    noted(&land(&remote, "claude/breaks-again", "one.txt", "worse\n"));
+    assert!(both.contains(&reach("fixes", 3)[2]));
+    polled(&server_log, "the log said why none was made", || {
+        (logged("No copy was made ready ahead of need, since its setup ") == 1).then_some(())
+    });
+    fs::remove_file(file("fail")).unwrap();
+    let asked = logged(one_more);
+    fs::write(file("mend"), "").unwrap();
+    fs::remove_file(file("gate-3")).unwrap();
+    polled(&server_log, "the fix was checked", || {
+        reds_on(&remote)
+            .iter()
+            .all(|red| !red["fixed"].is_null())
+            .then_some(())
+    });
+    noted(&remote.at("refs/heads/main").unwrap());
+    assert_eq!((lines("builds").len(), logged(one_more)), (6, asked + 1));
+
+    // S7: the server stops while a replacement is being built, and the next one does not use what was built of it.
+    fs::write(file("hold"), "").unwrap();
+    noted(&land(&remote, "claude/breaks-more", "one.txt", "worst\n"));
+    reach("fixes", 4);
+    let half = reach("builds", 7).remove(6);
+    remote.stop();
+    assert!(Path::new(&half).exists());
+    fs::remove_file(file("hold")).unwrap();
+    fs::remove_file(file("gate-4")).unwrap();
+    let (ran, fixed) = (lines("ran").len(), lines("fixes").len());
+    remote.start();
+    noted(&land(&remote, "claude/after", "fourth.txt", "fourth\n"));
+    reach("fixes", fixed + 1);
+    let used = [lines("ran").split_off(ran), lines("fixes").split_off(fixed)].concat();
+    assert!(!used.contains(&half), "{half} was used: {used:?}");
+    assert!(!Path::new(&half).exists());
+    remote.stop();
+}
+
+#[unlabeled(
+    "AgentMerge::free_copy and AgentMerge::replace_used_up decide this in the server, and the test kills it, so Pluck cannot count it"
+)]
+#[test]
+fn land_165_a_folder_a_fixing_try_uses_up_is_replaced_sha1() {
+    land_165_a_folder_a_fixing_try_uses_up_is_replaced("sha1");
 }
 
 fn an_old_setup_is_taken_away(format: &str) {

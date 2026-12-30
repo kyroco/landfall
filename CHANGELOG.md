@@ -38,6 +38,7 @@ cover the Rust packages that Landfall is built from.
   `landfall wait` and `landfall state` show each reason under the test, and
   `landfall claim <red>` gives them to whoever takes it on. The agent's second
   try starts from what the first one said.
+  [Let Landfall fix it](https://kyroco.github.io/landfall/breaks.html#let-landfall-fix-it).
 - A broken test now stays on the list, with its claim, after its fix lands, and
   comes off once Landfall has run it and it passes. It used to come off as soon
   as the fix landed, so everyone was told it was fixed even when it wasn't. If it

@@ -363,13 +363,13 @@ fn release_told(holder: &str, reds: &[u64], with_fix: &[u64]) -> String {
     };
     if !with_fix.is_empty() {
         let list = red_words(with_fix);
-        let (verb, it, when) = if with_fix.len() == 1 {
-            ("is", "it", "it is")
+        let (verb, it) = if with_fix.len() == 1 {
+            ("is", "it")
         } else {
-            ("are", "them", "they are")
+            ("are", "them")
         };
         out.push_str(&format!(
-            "{list} held by {holder} {verb} kept with the fix {holder} handed in, which has no answer yet, so no one else can claim {it}; when that fix lands, {when} fixed.\n"
+            "{list} held by {holder} {verb} kept with the fix {holder} handed in, so no one else can claim {it} until that fix has landed and been tested.\n"
         ));
     }
     out

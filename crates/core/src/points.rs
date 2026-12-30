@@ -327,7 +327,7 @@ pub trait Reds {
     /// hands back whether that fixed the red: a landing that lacks one the red was
     /// seen on, or is one of them, fixes nothing.
     fn passed(&self, number: u64, landed: &CommitId) -> Result<bool, Fault>;
-    /// Marks fixed each open red whose holder's fix is in the landing `landed` and whose test no run can give a result for, as `never` says of its name, since nothing better than the landing will ever say so.
+    /// Marks fixed each open red whose holder's fix is in the landing `landed` and whose test no run can give a result for, as `never` says of its name, since nothing better than the landing will ever say so. One that was seen to fail with the fix in is let go instead.
     fn fixed_untested(&self, landed: &CommitId, never: &dyn Fn(&CheckName) -> bool);
     /// Whose landings broke the newest red of `check`, even one closed as false, for a failure that goes on after that red ended.
     fn broke_before(&self, check: &CheckName) -> Vec<AgentName>;

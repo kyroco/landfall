@@ -825,8 +825,14 @@ impl Reds for LandingReds {
                 && never(&kept.red.check)
                 && self.git.holds(landed, fix).unwrap_or(false)
             {
-                // One that cannot be marked now stays with its holder, and the next run asks again.
-                let _ = self.fixed(&kept, fix);
+                // Somebody can have seen it still fail with the fix in, and reported that.
+                let seen = |at: &CommitId| self.git.holds(at, fix).unwrap_or(false);
+                // One that cannot be changed now stays with its holder, and the next run asks again.
+                let _ = if kept.red.landings.iter().any(seen) {
+                    self.news.let_go(kept.number, fix)
+                } else {
+                    self.fixed(&kept, fix)
+                };
             }
         }
     }

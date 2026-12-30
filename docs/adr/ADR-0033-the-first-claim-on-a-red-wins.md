@@ -94,15 +94,19 @@ much of a fan of timers if you didn't notice".
      it;
    - no run can ever give a result, since the repository names nothing to run
      after a landing, or does not name that test, or the test cannot run on
-     this computer: the landing marks it fixed (`Reds::fixed_untested`).
+     this computer: the landing marks it fixed (`Reds::fixed_untested`), unless
+     somebody reported the test failing with the fix in, which lets the claim
+     go.
 
-   The landing is kept in the server's own file, so a server that stops before
-   the test has run settles the red after it starts again. The fix is handed in
+   The landing is kept with the red, in the server's own file and in the reds
+   file, so a server that stops before the test has run, or one that takes over
+   on another machine, settles the red after it starts. The fix is handed in
    through the same door as any work, with `landfall done`. A fixed red is
    never claimed again.
 3. **The reds file.** `refs/landfall/reds` lists every red, open and fixed,
-   each with `"claimed_by"` (the holder's branch, or null) and `"fixed"`
-   (the landing commit, or null). The server writes it in the round a claim
+   each with `"claimed_by"` (the holder's branch, or null), `"fix_landed"` (the
+   landing of the holder's fix, only while its test has not settled it) and
+   `"fixed"` (the landing commit, or null). The server writes it in the round a claim
    is answered and right after a landing, with the answers.
 4. **The listener.** `landfall claim <red>` claims a red and gives the
    server's answer; it needs no open work, and is refused while the agent's

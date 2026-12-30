@@ -43,7 +43,7 @@ landfall release <branch>
 ```
 
 If that agent had already handed in a fix, the claim stays with the fix until
-Landfall has run the test.
+the test passes, or fails twice in a row.
 
 ## Let Landfall fix it
 

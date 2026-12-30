@@ -272,6 +272,7 @@ impl Memory {
             not_here: self
                 .apart
                 .iter()
+                .filter(|name| !self.doubt.contains(*name))
                 .map(|name| told(name, "the test command gave no reason"))
                 .collect(),
         }
@@ -1162,10 +1163,7 @@ impl AgentMerge {
                     }
                 }
                 Outcome::Unfinished(why) => {
-                    // This run gave it no result, so what an earlier one found is not shown beside that.
-                    if memory.apart.remove(name) {
-                        memory.passed.remove(name);
-                    }
+                    // This run gave it no result, so what an earlier one found is not shown beside that. One that could not run here before stays apart, since it has not passed here since.
                     memory.failing.remove(name);
                     memory.doubt.insert(name.clone());
                     memory.why.insert(name.clone(), why.to_string());

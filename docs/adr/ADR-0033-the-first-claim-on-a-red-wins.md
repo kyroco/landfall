@@ -1,4 +1,4 @@
-# ADR-0033: The first claim on a red wins, and the fix that lands marks it fixed
+# ADR-0033: The first claim on a red wins, and its test says when the fix worked
 
 ## Status
 
@@ -12,12 +12,14 @@ Revised December 25, 2026 by ADR-0056 (LAND-100): where the repository asks for 
 
 Revised December 29, 2026 by ADR-0076 (LAND-161): a claim by an agent whose landing broke the red also wins over the fixing agent's claim.
 
+Revised December 29, 2026 (LAND-164): decisions 2, 6, 7 and 8. A landing by the agent that holds a red used to mark it fixed at once, before its test had run. When the fix did not work, everyone had heard that it did, and the failure came back as a new red. Now the red stays open and held until its test has run on that landing.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core gains `Flow::claim_red`, and `KeptRed` gains who holds it and the landing that fixed it; it names no part and uses Rust's standard library alone.
-- **R2 (every job is a declared point with a stand-in)**: conforms. Claiming a red and marking it fixed are jobs of `NewsDesk`, which gains `claim_red`, `fix_reds` and `release_reds`; its stand-in keeps them in memory and the news part keeps them in its SQLite file.
+- **R2 (every job is a declared point with a stand-in)**: conforms. Claiming a red and marking it fixed are jobs of `NewsDesk`, which gains `claim_red`, `fix_landed`, `let_go` and `release_reds`; its stand-in keeps them in memory and the news part keeps them in its SQLite file.
 - **R3 (one way in and out of each body of data)**: conforms. Claims are kept with the reds, reached only through `NewsDesk`. The remote door reads a claim from an agent's branch and writes the reds file from its own folder; the helper reads that file into its mirror.
-- **R4 (the simplest thing that meets the results)**: conforms. Two columns on the reds table, two commit subjects on the agent's branch (claim and release), and two more fields in the reds file. Landfall starts no agent, picks no fixer, judges no fix and keeps no timer.
+- **R4 (the simplest thing that meets the results)**: conforms. Three columns on the reds table, two commit subjects on the agent's branch (claim and release), and two more fields in the reds file. Landfall starts no agent, picks no fixer, judges no fix and keeps no timer.
 
 ## Context
 
@@ -80,9 +82,24 @@ much of a fan of timers if you didn't notice".
    A claim of a number the server never gave is refused. `NewsDesk::claim_red`
    takes the claim in one transaction, so the first claim to reach it wins.
 2. **The fix.** When work handed in by the agent that holds a red lands, the
-   flow marks every red that agent holds as fixed by that landing commit
-   (`NewsDesk::fix_reds`). The fix is handed in through the same door as any
-   work, with `landfall done`. A fixed red is never claimed again.
+   flow keeps that landing with every red the agent holds
+   (`NewsDesk::fix_landed`), and each stays open and held. The next run with
+   that landing in it settles each one:
+   - its test passes: the red is fixed by that landing;
+   - its test fails, and fails again: the same red takes the failure and the
+     claim is let go (`NewsDesk::let_go`), so anyone can claim it, the fixing
+     agent (ADR-0056) too;
+   - it fails, then passes when run again, or the run has no result for it, or
+     the landing could not be tested: nothing changes, and a later run settles
+     it;
+   - no run can ever give a result, since the repository names nothing to run
+     after a landing, or does not name that test, or the test cannot run on
+     this computer: the landing marks it fixed (`Reds::fixed_untested`).
+
+   The landing is kept in the server's own file, so a server that stops before
+   the test has run settles the red after it starts again. The fix is handed in
+   through the same door as any work, with `landfall done`. A fixed red is
+   never claimed again.
 3. **The reds file.** `refs/landfall/reds` lists every red, open and fixed,
    each with `"claimed_by"` (the holder's branch, or null) and `"fixed"`
    (the landing commit, or null). The server writes it in the round a claim
@@ -97,8 +114,11 @@ much of a fan of timers if you didn't notice".
    held by a branch, with how long it has been open, and each fixed red
    with its landing commit.
 6. **A new report.** A report of a check whose red is fixed opens a new red.
+   One of a check whose fix has landed and not been tested goes to the red that
+   is open.
 7. **The release.** Whatever started a worker, once that worker ends,
-   releases every red the worker's branch holds and that is not fixed:
+   releases every red the worker's branch holds that is not fixed and has no
+   landed fix waiting for its test:
    `landfall release <branch>`, or with git a commit whose subject is
    exactly `landfall: release` and whose body is `{"holder": branch}`,
    pushed to its own branch. The server calls `Flow::release_reds`
@@ -111,7 +131,8 @@ much of a fan of timers if you didn't notice".
    holder has a hand-in with no answer yet, or one being landed, that
    hand-in may be the fix, so every red the holder holds stays held with it:
    the release lets none of them go and names them in `with_fix`. When the
-   fix lands, it marks those reds fixed, as decision 2 says. When it does not
+   fix lands, they stay held until their tests have run, as decision 2 says,
+   and a release until then names them in `with_fix` too. When it does not
    land (a clash or a refusal), the reds stay held by that branch, and a
    later release, sent when no fix of the holder is waiting, lets them go.
    Robert, December 13, 2026, about 9:00 PM Eastern: "not yet, ask again is
@@ -138,7 +159,8 @@ Builds: Linux x86_64 and Mac arm64.
 - AC-1 (LAND-63 S1): Two listeners claim an announced red; the first wins,
   the second is told it is taken and by whom, and every listener hears it
   is taken.
-- AC-2 (LAND-63 S2): The holder's fix lands; the red shows fixed with the
+- AC-2 (LAND-63 S2): The holder's fix lands and its test passes, or no run
+  can test it; the red shows fixed with the
   landing commit, and every listener hears it.
 - AC-3 (LAND-63 S3): A listener that starts late is told every open red and
   who holds each.
@@ -147,12 +169,18 @@ Builds: Linux x86_64 and Mac arm64.
 - AC-5 (LAND-63 S5): A red held by a worker that ended is released by
   whatever started it; every listener hears it is open and unclaimed again,
   and the next claim wins.
-- AC-6: All of them in SHA-1 and SHA-256 repositories.
+- AC-6: All but AC-7 in SHA-1 and SHA-256 repositories.
+- AC-7 (LAND-164): A red stays open and held from the landing of its fix until
+  its test has run there, over a claim, a release and a restart. A pass fixes
+  it, a failure keeps the same red and lets the claim go, and a run with no
+  sure result changes nothing.
 
 ## You Are Done When
 
 - AC-1 to AC-6: `crates/landfall/tests/branch.rs` passes in
   `cargo test --workspace --locked` on Linux, through the real server.
+- AC-7: the `land_164` tests pass, in `crates/core/tests/fixing.rs` and
+  `crates/landfall/tests/remote.rs`.
 
 ## Falsifiability
 

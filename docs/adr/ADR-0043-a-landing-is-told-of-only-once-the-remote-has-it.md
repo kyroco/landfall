@@ -4,6 +4,8 @@
 
 Accepted, December 19, 2026 (LAND-80). Revises ADR-0041, Known limits.
 
+Since December 29, 2026 (LAND-164, ADR-0033), a landing marks no red fixed by itself: the test of the red does. Decisions 1 and 5 and AC-1 say so.
+
 ## Principle Alignment
 
 - **R1 (the core names no part)**: conforms. The core says only "published"; it names no remote, git or push, and still depends on the standard library alone.
@@ -35,8 +37,8 @@ ruled on December 18, 2026, "yes land now, and open an issue".
 ## Decision
 
 1. `Flow::held_until_published` makes a flow that, after a landing, keeps
-   it in a list in memory instead of marking its reds fixed, starting its
-   check and telling the agent's wait. The server started on a remote
+   it in a list in memory instead of taking it as the fix of its agent's
+   reds (ADR-0033, Decision 2), starting its check and telling the agent's wait. The server started on a remote
    builds its flow this way. `Flow::new` still tells of each landing at
    once, so a flow with no remote behind it works as before.
 2. The remote door calls `Flow::published` with the remote's shared branch
@@ -48,7 +50,7 @@ ruled on December 18, 2026, "yes land now, and open an issue".
 4. A landing whose push failed any other way stays held, and the round whose
    push gets it to the remote tells of it.
 5. The reds file that shows a red fixed goes out with the next round's push,
-   up to one round after the landing's answer.
+   up to one round after its test passed.
 6. While an agent's landing is held, a release of that agent's claims lets
    go of none, so the claims stay with the fix as ADR-0033 says.
 
@@ -71,8 +73,8 @@ Builds: Linux x86_64 and Mac arm64.
 
 ## Acceptance Criteria
 
-- AC-1: A landing the remote takes marks its red fixed and gets one check
-  agent (LAND-80 S1, S5, S6).
+- AC-1: A landing the remote takes counts as the fix of its agent's red and
+  gets one check (LAND-80 S1, S5, S6).
 - AC-2: A landing the remote refuses marks no red fixed and gets no check
   agent, alone or with another landing in the same push, and when a merge
   agent combined it (LAND-80 S2, S3, S7).

@@ -1020,8 +1020,11 @@ impl LandingCheck for AgentMerge {
             }
             // The reason above can quote the line the setup agent wrote, which the board never holds.
             let shown = match self.wanted_or_why(&newest.landed) {
-                // A repository that names no tests is not told so again after each landing.
-                Ok(None) => None,
+                // A repository that names no tests is not told so again after each landing, and no run will ever say whether a fix works there.
+                Ok(None) => {
+                    reds.fixed_untested(&newest.landed, &|_| true);
+                    None
+                }
                 Ok(Some(_)) => Some("the server's log says why".to_string()),
                 Err(why) => Some(why),
             };
@@ -1073,8 +1076,10 @@ impl LandingCheck for NoAgent {
         _onto: &CommitId,
         _work: &CommitId,
         landed: &CommitId,
-        _reds: &dyn Reds,
+        reds: &dyn Reds,
     ) -> Result<(), Fault> {
+        // No run will ever say whether a fix works, so the landing does.
+        reds.fixed_untested(landed, &|_| true);
         let why = "nothing can be run on the server's machine, where claude is not installed or not signed in";
         if self
             .git

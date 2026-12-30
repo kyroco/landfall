@@ -43,7 +43,7 @@ and figure out the ones you're not sure of".
    of the agents whose landings they blame, read from Landfall's own landing
    messages. When the title of such a message cannot hold the names as they
    are, a `Landfall-Agent` trailer gives each one. A test that goes on failing
-   after its red ended because the fix did not work opens a red with the same
+   after its red ended without a run that saw it pass opens a red with the same
    names. A red somebody reports names nobody.
 2. **Who can take it over.** While the fixing agent works, a claim by any of
    those branches wins over the fixing agent's. The first of them wins, and

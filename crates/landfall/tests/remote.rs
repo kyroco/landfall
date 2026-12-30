@@ -3750,7 +3750,7 @@ fn land_161_s5_the_agent_whose_landing_broke_a_test_takes_it_over(format: &str) 
     polled(&server_log, "red 1 was left", || {
         open(&remote, 1).then_some(())
     });
-    // Once bob's break is fixed, carol breaks that test again, and a worker that holds the red lands work that does not fix it. The red that opens then is carol's to take over, and not bob's.
+    // Once bob's break is fixed, carol breaks that test again, and a worker that holds the red lands work that does not fix it. That red is let go under its number (LAND-164), and is still carol's to take over, and not bob's.
     land(&remote, "claude/mends", "two.txt", "good\n");
     land(&remote, "claude/carol", "two.txt", "bad again\n");
     ran(7);
@@ -3763,10 +3763,11 @@ fn land_161_s5_the_agent_whose_landing_broke_a_test_takes_it_over(format: &str) 
     let told = remote.said("claude/holder", "landfall: claim", "{\"red\": 3}");
     assert!(matches!(told, Told::Claimed { red: 3, .. }), "{told:?}");
     land(&remote, "claude/holder", "third.txt", "third\n");
-    polled(&server_log, "red 4 opened", || {
-        open(&remote, 4).then_some(())
+    polled(&server_log, "red 3 was let go", || {
+        open(&remote, 3).then_some(())
     });
-    assert_eq!(broke(&remote, 4), serde_json::json!(["claude/carol"]));
+    assert_eq!(broke(&remote, 3), serde_json::json!(["claude/carol"]));
+    assert_eq!(reds_on(&remote).len(), 3);
     remote.stop();
     let log = fs::read_to_string(&server_log).unwrap();
     let on: Vec<&str> = log

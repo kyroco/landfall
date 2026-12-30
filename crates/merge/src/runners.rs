@@ -377,14 +377,10 @@ impl AgentMerge {
         let kept = reds.kept().unwrap_or_default();
         // Only the newest red of a test says how it stands now.
         let last = |name: &str| kept.iter().rfind(|kept| kept.red.check.0 == name);
-        // A red is standing while it is open, until its test has passed, and while the landing taken to fix it is in this run, which is what sees whether the fix works. One closed as false is not.
+        // A red is standing while it is open, and until its test has passed. One closed as false is not.
         let standing = |name: &str| {
             last(name).is_some_and(|kept| {
-                kept.closed.is_none()
-                    && (memory.red.contains(name)
-                        || kept.fixed.as_ref().is_none_or(|fixed| {
-                            landings.iter().any(|landing| landing.landed == *fixed)
-                        }))
+                kept.closed.is_none() && (memory.red.contains(name) || kept.fixed.is_none())
             })
         };
         // A failure that somebody said is false is told again only once the test has passed after it.
@@ -517,6 +513,13 @@ impl AgentMerge {
             named.is_ok(),
             reds,
         );
+        // No run on this machine will say whether a fix works when its test cannot run here, or is one the repository does not name.
+        reds.fixed_untested(at, &|check| match found.outcomes.get(&check.0) {
+            Some(outcome) => matches!(outcome, Outcome::NotHere(_)),
+            None => {
+                named.is_ok() && ![SETUP, LIST].contains(&&check.0[..]) && !every.contains(&check.0)
+            }
+        });
         self.remember(&mut memory, &every, &after, at, &found);
         memory.keep_failing_only();
         // One that passes again may be taken on again when it next breaks.

@@ -148,7 +148,7 @@ pub enum Told {
     Released {
         holder: String,
         reds: Vec<u64>,
-        /// The reds that stay with the holder's handed-in fix, which has no answer yet.
+        /// The reds that stay with the holder's handed-in fix, which has no answer yet, or whose landing waits for the test of the red.
         #[serde(default)]
         with_fix: Vec<u64>,
     },
@@ -261,6 +261,8 @@ impl From<RedTold> for KeptRed {
                 broke: told.broke_by.into_iter().map(AgentName).collect(),
             },
             claimed: told.claimed_by.map(AgentName),
+            // Not told on the remote, so another server that takes over takes the holder's next landing as the fix.
+            fix_landed: None,
             fixed: told.fixed.map(landfall_core::CommitId),
             closed,
             // The file is read from the remote, where anyone who can push can have written it.

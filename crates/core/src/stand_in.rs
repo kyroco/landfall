@@ -446,6 +446,7 @@ impl NewsDesk for StandInNews {
             since,
             red,
             claimed: None,
+            fix_landed: None,
             fixed: None,
             closed: None,
             why_left: vec![],
@@ -487,15 +488,29 @@ impl NewsDesk for StandInNews {
         };
         if kept.fixed.is_none() && kept.closed.is_none() {
             kept.claimed = None;
+            kept.fix_landed = None;
             kept.closed = Some((by.clone(), why.to_string()));
         }
         Ok(Some(kept.clone()))
     }
 
-    fn fix_reds(&self, agent: &AgentName, commit: &CommitId) -> Result<(), Fault> {
+    fn fix_landed(&self, agent: &AgentName, commit: &CommitId) -> Result<(), Fault> {
         for kept in lock(&self.reds).iter_mut() {
             if kept.claimed.as_ref() == Some(agent) && kept.fixed.is_none() {
-                kept.fixed = Some(commit.clone());
+                kept.fix_landed = Some(commit.clone());
+            }
+        }
+        Ok(())
+    }
+
+    fn let_go(&self, number: u64, fix: &CommitId) -> Result<(), Fault> {
+        for kept in lock(&self.reds).iter_mut() {
+            if kept.number == number
+                && kept.fix_landed.as_ref() == Some(fix)
+                && kept.fixed.is_none()
+            {
+                kept.claimed = None;
+                kept.fix_landed = None;
             }
         }
         Ok(())
@@ -523,7 +538,10 @@ impl NewsDesk for StandInNews {
     fn release_reds(&self, holder: &AgentName) -> Result<Vec<KeptRed>, Fault> {
         let mut released = vec![];
         for kept in lock(&self.reds).iter_mut() {
-            if kept.claimed.as_ref() == Some(holder) && kept.fixed.is_none() {
+            if kept.claimed.as_ref() == Some(holder)
+                && kept.fix_landed.is_none()
+                && kept.fixed.is_none()
+            {
                 kept.claimed = None;
                 released.push(kept.clone());
             }

@@ -40,6 +40,7 @@ impl SqliteNews {
             "closed_why TEXT",
             "broke_by BLOB",
             "why_left BLOB",
+            "fix_landed TEXT",
         ] {
             let _ = db.execute(&format!("ALTER TABLE reds ADD COLUMN {column}"), []);
         }
@@ -56,8 +57,8 @@ impl SqliteNews {
 
 /// One row of the reds table: number, check, printed, landings, since, the agent
 /// holding it, the landing that fixed it, who closed it as false and why, whose
-/// landings broke it, and why the fixer left it. A red kept by an older server does not say
-/// the last two.
+/// landings broke it, why the fixer left it, and the landing its holder made to fix it, until
+/// its test has run there. A red kept by an older server does not say the last three.
 type RedRow = (
     i64,
     String,
@@ -70,6 +71,7 @@ type RedRow = (
     Option<String>,
     Option<Vec<u8>>,
     Option<Vec<u8>>,
+    Option<String>,
 );
 
 impl NewsDesk for SqliteNews {
@@ -79,7 +81,7 @@ impl NewsDesk for SqliteNews {
         let tx = db.transaction().map_err(|e| fault("keep a red", e))?;
         let open: Option<RedRow> = tx
             .query_row(
-                "SELECT number, check_name, printed, landings, since, claimed_by, fixed, closed_by, closed_why, broke_by, why_left
+                "SELECT number, check_name, printed, landings, since, claimed_by, fixed, closed_by, closed_why, broke_by, why_left, fix_landed
                  FROM reds WHERE check_name = ?1 AND fixed IS NULL AND closed_by IS NULL",
                 params![red.check.0],
                 red_row,
@@ -100,6 +102,7 @@ impl NewsDesk for SqliteNews {
                 closed_why,
                 broke_by,
                 why_left,
+                fix_landed,
             )) => {
                 let landings = joined(&landings, red.landings.iter().map(|commit| &commit.0))?;
                 let broke_by = joined(
@@ -129,6 +132,7 @@ impl NewsDesk for SqliteNews {
                     closed_why,
                     Some(broke_by),
                     why_left,
+                    fix_landed,
                 )
             }
             None => {
@@ -151,6 +155,7 @@ impl NewsDesk for SqliteNews {
                     None,
                     None,
                     Some(broke_by),
+                    None,
                     None,
                 )
             }
@@ -175,8 +180,8 @@ impl NewsDesk for SqliteNews {
             );
             let broke_by = join(kept.red.broke.iter().map(|agent| agent.0.clone()).collect());
             tx.execute(
-                "INSERT INTO reds (number, check_name, printed, landings, since, claimed_by, fixed, closed_by, closed_why, broke_by, why_left)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                "INSERT INTO reds (number, check_name, printed, landings, since, claimed_by, fixed, closed_by, closed_why, broke_by, why_left, fix_landed)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![
                     kept.number as i64,
                     kept.red.check.0,
@@ -189,6 +194,7 @@ impl NewsDesk for SqliteNews {
                     kept.closed.as_ref().map(|(_, why)| why.as_str()),
                     broke_by,
                     join(kept.why_left.clone()),
+                    kept.fix_landed.as_ref().map(|commit| commit.0.as_str()),
                 ],
             )
             .map_err(|e| fault("take in the reds", e))?;
@@ -201,7 +207,7 @@ impl NewsDesk for SqliteNews {
         let rows: Vec<RedRow> = {
             let mut query = db
                 .prepare(
-                    "SELECT number, check_name, printed, landings, since, claimed_by, fixed, closed_by, closed_why, broke_by, why_left
+                    "SELECT number, check_name, printed, landings, since, claimed_by, fixed, closed_by, closed_why, broke_by, why_left, fix_landed
                      FROM reds ORDER BY number",
                 )
                 .map_err(|e| fault("read the reds", e))?;
@@ -231,7 +237,7 @@ impl NewsDesk for SqliteNews {
         .map_err(|e| fault("claim a red", e))?;
         let row: Option<RedRow> = tx
             .query_row(
-                "SELECT number, check_name, printed, landings, since, claimed_by, fixed, closed_by, closed_why, broke_by, why_left
+                "SELECT number, check_name, printed, landings, since, claimed_by, fixed, closed_by, closed_why, broke_by, why_left, fix_landed
                  FROM reds WHERE number = ?1",
                 params![number as i64],
                 red_row,
@@ -248,14 +254,14 @@ impl NewsDesk for SqliteNews {
         let tx = db.transaction().map_err(|e| fault("close a red", e))?;
         // A closed red is held by no one, so a landing of its old holder marks nothing fixed.
         tx.execute(
-            "UPDATE reds SET closed_by = ?2, closed_why = ?3, claimed_by = NULL
+            "UPDATE reds SET closed_by = ?2, closed_why = ?3, claimed_by = NULL, fix_landed = NULL
              WHERE number = ?1 AND fixed IS NULL AND closed_by IS NULL",
             params![number as i64, by.0, why],
         )
         .map_err(|e| fault("close a red", e))?;
         let row: Option<RedRow> = tx
             .query_row(
-                "SELECT number, check_name, printed, landings, since, claimed_by, fixed, closed_by, closed_why, broke_by, why_left
+                "SELECT number, check_name, printed, landings, since, claimed_by, fixed, closed_by, closed_why, broke_by, why_left, fix_landed
                  FROM reds WHERE number = ?1",
                 params![number as i64],
                 red_row,
@@ -266,13 +272,24 @@ impl NewsDesk for SqliteNews {
         row.map(red_from_row).transpose()
     }
 
-    fn fix_reds(&self, agent: &AgentName, commit: &CommitId) -> Result<(), Fault> {
+    fn fix_landed(&self, agent: &AgentName, commit: &CommitId) -> Result<(), Fault> {
         self.db()
             .execute(
-                "UPDATE reds SET fixed = ?2 WHERE claimed_by = ?1 AND fixed IS NULL",
+                "UPDATE reds SET fix_landed = ?2 WHERE claimed_by = ?1 AND fixed IS NULL",
                 params![agent.0, commit.0],
             )
-            .map_err(|e| fault("mark a red fixed", e))?;
+            .map_err(|e| fault("keep the fix of a red", e))?;
+        Ok(())
+    }
+
+    fn let_go(&self, number: u64, fix: &CommitId) -> Result<(), Fault> {
+        self.db()
+            .execute(
+                "UPDATE reds SET claimed_by = NULL, fix_landed = NULL
+                 WHERE number = ?1 AND fix_landed = ?2 AND fixed IS NULL",
+                params![number as i64, fix.0],
+            )
+            .map_err(|e| fault("let go of a claim", e))?;
         Ok(())
     }
 
@@ -322,7 +339,7 @@ impl NewsDesk for SqliteNews {
             let mut query = tx
                 .prepare(
                     "SELECT number FROM reds
-                     WHERE claimed_by = ?1 AND fixed IS NULL ORDER BY number",
+                     WHERE claimed_by = ?1 AND fix_landed IS NULL AND fixed IS NULL ORDER BY number",
                 )
                 .map_err(|e| fault("let go of a claim", e))?;
             query
@@ -331,7 +348,8 @@ impl NewsDesk for SqliteNews {
                 .map_err(|e| fault("let go of a claim", e))?
         };
         tx.execute(
-            "UPDATE reds SET claimed_by = NULL WHERE claimed_by = ?1 AND fixed IS NULL",
+            "UPDATE reds SET claimed_by = NULL
+             WHERE claimed_by = ?1 AND fix_landed IS NULL AND fixed IS NULL",
             params![holder.0],
         )
         .map_err(|e| fault("let go of a claim", e))?;
@@ -339,7 +357,7 @@ impl NewsDesk for SqliteNews {
         for number in numbers {
             let row = tx
                 .query_row(
-                    "SELECT number, check_name, printed, landings, since, claimed_by, fixed, closed_by, closed_why, broke_by, why_left
+                    "SELECT number, check_name, printed, landings, since, claimed_by, fixed, closed_by, closed_why, broke_by, why_left, fix_landed
                      FROM reds WHERE number = ?1",
                     params![number],
                     red_row,
@@ -365,6 +383,7 @@ fn red_row(row: &rusqlite::Row) -> rusqlite::Result<RedRow> {
         row.get(8)?,
         row.get(9)?,
         row.get(10)?,
+        row.get(11)?,
     ))
 }
 
@@ -381,6 +400,7 @@ fn red_from_row(
         closed_why,
         broke_by,
         why_left,
+        fix_landed,
     ): RedRow,
 ) -> Result<KeptRed, Fault> {
     Ok(KeptRed {
@@ -396,6 +416,7 @@ fn red_from_row(
                 .collect(),
         },
         claimed: claimed.map(AgentName),
+        fix_landed: fix_landed.map(CommitId),
         fixed: fixed.map(CommitId),
         closed: closed_by.map(|by| (AgentName(by), closed_why.unwrap_or_default())),
         why_left: split(&why_left.unwrap_or_default())?,

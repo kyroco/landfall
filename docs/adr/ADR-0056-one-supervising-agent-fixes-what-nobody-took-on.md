@@ -69,8 +69,10 @@ specialized agents?", then "I guess landing can have one supervising agent".
    committed before it failed or ran out of time lands too. A fix the shared
    branch loses to someone else's push is made again, as another try.
 7. **Only the runners say what is fixed.** A landing of the supervising
-   agent marks no red fixed, unlike a worker's (ADR-0033, Decision 2). A red
-   ends when its test passes, and what is still broken is let go.
+   agent marks no red fixed. A red ends when its test passes, and what is still
+   broken is let go. Since LAND-164 a worker's landing is treated the same way,
+   except that a worker keeps its claim until a run has a result (ADR-0033,
+   Decision 2).
 8. **A break is taken on at most twice** until it has passed again, or the
    server starts again. After that it is open to anyone, so a break the agent
    cannot fix spends no more.

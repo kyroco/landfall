@@ -47,8 +47,10 @@ Decisions are in `docs/adr`. Written December 7, 2026 for LAND-1.
    is reported through `Reds`, which the flow hands it. A landing that is not
    checked gets a note saying so and why, and one the server stopped before it
    was checked is found by its note when the server starts and checked then,
-   at most twice (ADR-0047). On the server started on a remote, a landing
-   marks its reds fixed and is checked only once the remote has it, and never
+   at most twice (ADR-0047). A red whose holder's fix landed stays open and
+   held until its test has run there: a pass marks it fixed, and a failure lets
+   the claim go (ADR-0033). On the server started on a remote, a landing counts
+   as a fix and is checked only once the remote has it, and never
    when the remote refused it (ADR-0043).
 7. When a check ends, the flow claims the open reds nobody holds that the
    fixer (`Fixer`) takes on, hands them to it, and lands the commit it gives back as any
@@ -118,7 +120,7 @@ core.
 |---|---|---|
 | The repository's files, commits and branches | `GitWork` | Commit ids, content ids, the bytes of a file at a commit, a merge or a clash, a move or "someone moved it", a git pack of commits, a count of landings, the newest commit of Landfall's notes; it takes an agent's commits in as a git pack, writes a note on a commit (ADR-0034), and makes a commit that changes one file, for `landfall-server config` (ADR-0075) |
 | The results of checks | `ResultStore` | Passed or failed with the paths that run read (and for a failure what it printed last), or unknown, for a check and its inputs; every kept result as the bytes of one file (`export`); it takes in such a file (`take_in`) and takes away every file it keeps (`take_away`, LAND-145) |
-| The open reds on the shared branch | `NewsDesk` | A red kept with its number and time, whose landings broke it (ADR-0076), why each try of the fixer did not fix it (ADR-0077), who claimed it, the claims a release lets go of, and the landing that fixed it, and every red (ADR-0031, ADR-0033); it keeps no news for an agent (ADR-0069) |
+| The open reds on the shared branch | `NewsDesk` | A red kept with its number and time, whose landings broke it (ADR-0076), why each try of the fixer did not fix it (ADR-0077), who claimed it, the claims a release lets go of, the landing its holder made to fix it until its test has run there, and the landing that fixed it, and every red (ADR-0031, ADR-0033); it keeps no news for an agent (ADR-0069) |
 | Each agent's open work | `WorkBook` (`crates/work`) | Every agent's open work as last kept: where it started and the landings since |
 | What the server is doing now, and what it did since it started | `Board` (`watch.rs` in the server program) | To the parts, nothing: they only tell it names, steps and times, and why a test has no result, for a skipped test in its command's own words. To `landfall-server watch`, all of it as JSON, on a socket in `~/.landfall/servers` that only the owner can reach (ADR-0072) |
 | The server's own options, as its owner left them (`server.json` in `<git folder>/landfall`, with the data folder it last ran with in `server.data`, and in the data folder the repository it is of in `repository`, with a folder for each other one under `repositories`) | `saved.rs` in the server program | Each option the owner chose, with the path of an SSH key and never the key, that data folder, and the names of those repositories (ADR-0075) |
